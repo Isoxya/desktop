@@ -1,0 +1,61 @@
+app-id: com.github.allaeddineomc.webstudio
+runtime: org.gnome.Platform
+runtime-version: '50'
+sdk: org.gnome.Sdk
+command: webstudio
+finish-args:
+  - --share=ipc
+  - --socket=x11
+  - --socket=wayland
+  - --share=network
+  - --device=dri
+  - --socket=fallback-x11
+  - --socket=session-bus
+  - --own-name=com.github.allaeddineomc.webstudio
+  - --talk-name=org.a11y.Bus
+  - --filesystem=host
+  - --talk-name=org.freedesktop.portal.*
+  - --system-talk-name=org.freedesktop.NetworkManager
+  - --filesystem=xdg-run/app/com.google.Chrome:create
+  - --filesystem=xdg-run/org.mozilla.firefox:create
+  - --filesystem=xdg-config/google-chrome:ro
+  - --filesystem=xdg-config/chromium:ro
+  - --filesystem=xdg-data/mozilla:ro
+  - --filesystem=~/.var/app:ro
+modules:
+  - .build/python-modules.json
+  - name: webdrivers
+    buildsystem: simple
+    sources:
+      - type: file
+        path: drivers/chromedriver
+        dest-filename: chromedriver
+      - type: file
+        path: drivers/geckodriver
+        dest-filename: geckodriver
+    build-commands:
+      - mkdir -p /app/bin
+      - cp chromedriver /app/bin/chromedriver
+      - cp geckodriver /app/bin/geckodriver
+      - chmod +x /app/bin/chromedriver /app/bin/geckodriver
+  - name: webstudio
+    buildsystem: simple
+    sources:
+      - type: dir
+        path: .
+    build-commands:
+      # Copy files into a nested 'webstudio' package directory under /app/share/webstudio/
+      - mkdir -p /app/share/webstudio/webstudio
+      - cp -r actions browser ui utils config.py state.py __init__.py main.py /app/share/webstudio/webstudio/
+      - |
+        cat << 'WRAPPER' > /app/bin/webstudio
+        #!/usr/bin/env bash
+        export PATH="/app/bin:$PATH"
+        export PYTHONPATH="/app/share/webstudio:$PYTHONPATH"
+        export GTK_ACCESSIBILITY=0
+        export NO_AT_BRIDGE=1
+        exec python3 /app/share/webstudio/webstudio/main.py "$@"
+        WRAPPER
+        chmod +x /app/bin/webstudio
+      - install -Dm644 build-assets/com.github.allaeddineomc.webstudio.desktop /app/share/applications/com.github.allaeddineomc.webstudio.desktop
+      - install -Dm644 build-assets/com.github.allaeddineomc.webstudio.svg /app/share/icons/hicolor/scalable/apps/com.github.allaeddineomc.webstudio.svg
