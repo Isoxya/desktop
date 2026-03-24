@@ -8,6 +8,20 @@ gi.require_version("Pango", "1.0")
 
 from gi.repository import Gtk, Adw, Pango, Gdk
 
+from webstudio.actions.catalog import SINGLE_ELEMENT_ACTIONS
+from webstudio.utils.helpers import split_var_path, walk_path
+
+def _plain_row(title="", subtitle=""):
+    """ActionRow whose title/subtitle are shown literally (values may contain < > &)."""
+    row = Adw.ActionRow(title=title, subtitle=subtitle)
+    row.set_use_markup(False)
+    return row
+
+def _short(value, limit=80):
+    text = str(value)
+    return text if len(text) <= limit else text[:limit - 3] + "..."
+
+
 class VariableSelectorPopup(Adw.Window):
     def __init__(self, parent_edit_dialog, allowed_types, on_variable_selected, on_variable_created):
         super().__init__(transient_for=parent_edit_dialog, modal=True)
@@ -89,9 +103,9 @@ class VariableSelectorPopup(Adw.Window):
                     show_main = False
 
             if show_main:
-                row = Adw.ActionRow(
+                row = _plain_row(
                     title=f"@{var_name}", 
-                    subtitle=f"Type: {v_type.__name__} | Value: {str(var_val)}" + ("" if is_valid_type else " (Incompatible Type)")
+                    subtitle=f"Type: {v_type.__name__} | Value: {_short(var_val)}" + ("" if is_valid_type else " (Incompatible Type)")
                 )
                 row.set_activatable(is_valid_type)
                 if not is_valid_type:
@@ -111,9 +125,9 @@ class VariableSelectorPopup(Adw.Window):
                     if self.allowed_types:
                         is_valid_sub = isinstance(dict_val, self.allowed_types)
 
-                    sub_row = Adw.ActionRow(
+                    sub_row = _plain_row(
                         title=sub_str,
-                        subtitle=f"Dictionary Item | Type: {sub_type.__name__} | Value: {str(dict_val)}" + ("" if is_valid_sub else " (Incompatible Type)")
+                        subtitle=f"Dictionary Item | Type: {sub_type.__name__} | Value: {_short(dict_val)}" + ("" if is_valid_sub else " (Incompatible Type)")
                     )
                     sub_row.set_activatable(is_valid_sub)
                     if not is_valid_sub:
@@ -133,9 +147,9 @@ class VariableSelectorPopup(Adw.Window):
                     if self.allowed_types:
                         is_valid_sub = isinstance(list_val, self.allowed_types)
 
-                    sub_row = Adw.ActionRow(
+                    sub_row = _plain_row(
                         title=sub_str,
-                        subtitle=f"List Item | Type: {sub_type.__name__} | Value: {str(list_val)}" + ("" if is_valid_sub else " (Incompatible Type)")
+                        subtitle=f"List Item | Type: {sub_type.__name__} | Value: {_short(list_val)}" + ("" if is_valid_sub else " (Incompatible Type)")
                     )
                     sub_row.set_activatable(is_valid_sub)
                     if not is_valid_sub:
@@ -150,6 +164,11 @@ class VariableSelectorPopup(Adw.Window):
     def on_create_clicked(self, button):
         t_idx = self.var_type_dropdown.get_selected()
         main_win = getattr(self.edit_dialog, "parent_window", None)
+
+        # Only reachable from an editor dialog (blocked while locked), but this
+        # path mutates project variables directly, so refuse here too.
+        if main_win is not None and main_win.refuse_edit():
+            return
 
         if t_idx in [5, 6]:
             dialog = Gtk.FileDialog.new()
@@ -166,10 +185,11 @@ class VariableSelectorPopup(Adw.Window):
                             var_name = f"var_{var_name}"
 
                         if main_win:
+                            var_name = main_win._unique_var_name(var_name)
                             main_win.push_undo_state()
                             main_win.variables[var_name] = path
                             main_win.runtime_variables = dict(main_win.variables)
-                            main_win.rebuild_var_list()
+                            main_win.rebuild_var_list(animate=True)
                             main_win.save_app_state()
 
                         if self.on_variable_created:
@@ -193,7 +213,7 @@ class VariableSelectorPopup(Adw.Window):
                     del main_win.variables[old_name]
                 main_win.variables[new_name] = val
                 main_win.runtime_variables = dict(main_win.variables)
-                main_win.rebuild_var_list()
+                main_win.rebuild_var_list(animate=True)
                 main_win.save_app_state()
             
             if self.allowed_types and not isinstance(val, self.allowed_types):
@@ -212,7 +232,14 @@ class VariableSelectorPopup(Adw.Window):
                 self.on_variable_selected(new_name)
             self.close()
 
-        dialog = AddOrEditVariableDialog(parent=self, var_type_idx=t_idx, var_name="", var_val=None, on_saved=on_saved)
+        dialog = AddOrEditVariableDialog(
+            parent=self,
+            var_type_idx=t_idx,
+            var_name="",
+            var_val=None,
+            on_saved=on_saved,
+            name_exists=(lambda n: n in main_win.variables) if main_win else None,
+        )
         dialog.present()
 
     def on_chosen(self, var_name):
@@ -222,12 +249,14 @@ class VariableSelectorPopup(Adw.Window):
 
 
 class AddOrEditVariableDialog(Adw.Window):
-    def __init__(self, parent, var_type_idx, var_name="", var_val=None, on_saved=None, is_container_item=False):
+    def __init__(self, parent, var_type_idx, var_name="", var_val=None, on_saved=None, is_container_item=False, name_exists=None):
         super().__init__(transient_for=parent, modal=True)
         self.old_name = var_name
         self.on_saved = on_saved
         self.var_type_idx = var_type_idx
         self.is_container_item = is_container_item
+        # Callable that reports whether a name would overwrite a sibling.
+        self.name_exists = name_exists
         
         type_names = ["String", "Int", "Boolean", "List", "Dictionary", "File", "Folder"]
         type_label = type_names[var_type_idx] if 0 <= var_type_idx < len(type_names) else "Variable"
@@ -430,6 +459,17 @@ class AddOrEditVariableDialog(Adw.Window):
         if not name and not self.is_container_item:
             return
 
+        # Adding/renaming onto an existing sibling would silently destroy it.
+        if name and name != self.old_name and self.name_exists and self.name_exists(name):
+            dialog = Adw.MessageDialog(
+                transient_for=self,
+                heading="Name Already Exists",
+                body=f"'{name}' already exists here. Choose a different name instead of overwriting it.",
+            )
+            dialog.add_response("ok", "OK")
+            dialog.present()
+            return
+
         try:
             if self.var_type_idx == 0:  # String
                 parsed_val = str(self.val_entry.get_text())
@@ -528,13 +568,7 @@ class EditActionDialog(Adw.Window):
         self.variable_buttons = {}
         name = action_item["name"]
         
-        single_element_actions = [
-            "Type Text", "Press Element", "Double Click Element", "Right Click Element", 
-            "Hover Over Element", "Select Dropdown Option", "Check Box", "Upload File", 
-            "Scroll to Element", "Get Element Text", "Get Element Attribute", 
-            "Wait for Element Visible", "Wait for Element Clickable", "Wait for Element Invisible",
-            "Wait for Element Stale", "Press Key", "Save Element to Disk"
-        ]
+        single_element_actions = SINGLE_ELEMENT_ACTIONS
 
         def add_entry(key, label_text, default_text="", expected_type=str):
             lbl = Gtk.Label(label=label_text)
@@ -884,6 +918,11 @@ class EditActionDialog(Adw.Window):
             elif name == "Save Element to Disk":
                 add_entry("attr", "Source Attribute to Download (e.g. src, href):", action_item.get("attr", ""), str)
                 add_variable_button("extra", "Destination Folder Variable:", allowed_types=(str,), current_val="" if is_new else action_item.get("extra", ""))
+            elif name == "Extract Table Data":
+                add_variable_button("extra", "Save table rows into variable name (list):", allowed_types=(list,), current_val="" if is_new else action_item.get("extra", ""))
+
+        elif name in ("Get Page Title", "Get Current URL"):
+            add_variable_button("extra", "Save into variable name (string):", allowed_types=(str,), current_val="" if is_new else action_item.get("extra", ""))
 
         else:
             param_labels = {
@@ -936,18 +975,18 @@ class EditActionDialog(Adw.Window):
                 self.show_error(f"Please select a variable for field '{key}'.")
                 return
             
-            base_vname = vname.split("[")[0] if "[" in vname else vname
+            base_vname, path_keys = split_var_path(vname)
             if allowed_types and base_vname in self.parent_window.variables:
                 val = self.parent_window.variables[base_vname]
-                if "[" in vname:
+                if path_keys:
                     try:
-                        resolved_val = eval(f"val{vname[len(base_vname):]}", {}, {})
-                        if not isinstance(resolved_val, allowed_types):
-                            type_names = " / ".join(t.__name__ for t in allowed_types)
-                            self.show_error(f"Sub-item '@{vname}' has incompatible type, requires: {type_names}.")
-                            return
-                    except Exception:
-                        pass
+                        resolved_val = walk_path(val, path_keys)
+                    except (KeyError, IndexError, TypeError):
+                        resolved_val = None  # sub-item not resolvable here; skip the type check
+                    if resolved_val is not None and not isinstance(resolved_val, allowed_types):
+                        type_names = " / ".join(t.__name__ for t in allowed_types)
+                        self.show_error(f"Sub-item '@{vname}' has incompatible type, requires: {type_names}.")
+                        return
                 else:
                     if not isinstance(val, allowed_types):
                         type_names = " / ".join(t.__name__ for t in allowed_types)
@@ -1109,7 +1148,7 @@ class EditActionDialog(Adw.Window):
             if k in self.entries and self.action_item["name"] not in ["Math Operation", "API Call", "Comment / Note", "Run Python Code", "Execute JavaScript", "Run Shell Command / Script", "RegEx Match / Extract", "User Prompt / Ask for User Input", "Get List Item by Index", "Get Dictionary Item", "Get Folder Item by Index", "Update List Item by Index", "Update Dictionary Item", "Save Dictionary as JSON", "Delete Variable", "Try / Catch", "Upload File", "Save Element to Disk"]:
                 self.action_item[k] = self.entries[k][0].get_text()
 
-        if "extra" in self.variable_buttons and self.action_item["name"] in ["Get Element Text", "Get Element Attribute"]:
+        if "extra" in self.variable_buttons and self.action_item["name"] in ["Get Element Text", "Get Element Attribute", "Extract Table Data", "Get Page Title", "Get Current URL"]:
             _, vname, _ = self.variable_buttons["extra"]
             self.action_item["extra"] = vname
 
@@ -1189,7 +1228,7 @@ class AddActionDialog(Adw.Window):
             list_box.add_css_class("boxed-list")
             
             for action_name, action_desc in filtered_actions:
-                row = Adw.ActionRow(title=action_name, subtitle=action_desc)
+                row = _plain_row(title=action_name, subtitle=action_desc)
                 row.set_activatable(True)
                 row.connect("activated", lambda r, name=action_name: self.on_action_chosen(name))
                 list_box.append(row)

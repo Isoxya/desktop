@@ -1,34 +1,56 @@
 # -*- coding: utf-8 -*-
 import os
+import re
 import sys
 import json
 import time
-import re
+import copy
+import queue
 import subprocess
-import urllib.request
-import urllib.error
-import urllib.parse
 import datetime
 import hashlib
 import random
 import pathlib
 import glob
 import shutil
-import queue
+import tempfile
+import urllib.request
+import urllib.error
+import urllib.parse
 
 from webstudio.browser.driver import init_selenium_driver
+from webstudio.browser.builtin import create_builtin_driver, is_builtin_config
+from webstudio.actions.catalog import SINGLE_ELEMENT_ACTIONS
+from webstudio.utils.helpers import split_var_path, walk_path, atomic_write_text
 
 try:
-    from selenium import webdriver
     from selenium.webdriver.common.by import By
     from selenium.webdriver.common.keys import Keys
     from selenium.webdriver.support.ui import WebDriverWait, Select
     from selenium.webdriver.support import expected_conditions as EC
     from selenium.webdriver.common.action_chains import ActionChains
+    from selenium.common.exceptions import TimeoutException, NoSuchElementException
     HAS_SELENIUM = True
 except ImportError:
+    # No Selenium installed: fall back to the bundled stand-ins so automations
+    # keep working on the built-in browser.
+    from webstudio.browser.selenium_shims import (
+        By, Keys, WebDriverWait, Select, EC, ActionChains,
+        TimeoutException, NoSuchElementException,
+    )
     HAS_SELENIUM = False
 
+DEFAULT_TIMEOUT = 10  # seconds; override with "wait_timeout" in the webdriver config
+
+COMPARISON_RE = re.compile(r"^\s*(.+?)\s+(==|!=|>=|<=|>|<)\s+(.+?)\s*$", re.S)
+_INT_RE = re.compile(r"^[+-]?\d+$")
+_FLOAT_RE = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
+KEY_ALIASES = {"ESC": "ESCAPE", "RETURN": "ENTER", "DEL": "DELETE"}
+
+
+# --------------------------------------------------------------------------- #
+# Generic helpers
+# --------------------------------------------------------------------------- #
 def get_selenium_locator(by_str, value):
     mapping = {
         "CSS Selector": By.CSS_SELECTOR,
@@ -48,580 +70,895 @@ def log_verbose(parent_window, msg):
     if config.get("verbose_logging", False) or "ERROR" in msg:
         parent_window.log_message(msg)
 
+def get_timeout(parent_window):
+    try:
+        return float(getattr(parent_window, "webdriver_config", {}).get("wait_timeout", DEFAULT_TIMEOUT))
+    except (TypeError, ValueError):
+        return DEFAULT_TIMEOUT
+
+def snapshot_vars(runtime_vars):
+    """Copy of the variables that is safe to hand to the UI thread."""
+    try:
+        return copy.deepcopy(runtime_vars)
+    except Exception:
+        return dict(runtime_vars)
+
+def notify_vars(parent_window, runtime_vars):
+    parent_window.ui_queue.put(("vars_updated", snapshot_vars(runtime_vars)))
+
+def interruptible_sleep(parent_window, seconds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if getattr(parent_window, "stop_requested", False):
+            return
+        time.sleep(min(0.1, max(0.0, end - time.monotonic())))
+
+def _to_int(value):
+    if isinstance(value, int):
+        return int(value)
+    return int(float(str(value).strip()))
+
+def _dest(action, key, default):
+    return str(action.get(key) or default).strip().lstrip("@")
+
+def _is_quoted(s):
+    return len(s) >= 2 and s[0] == s[-1] and s[0] in "'\""
+
+def start_driver(parent_window, driver):
+    """Return the running driver, starting the browser if needed."""
+    if driver:
+        return driver
+    if is_builtin_config(getattr(parent_window, "webdriver_config", {})):
+        log_verbose(parent_window, "[VERBOSE] Attaching to the built-in browser...")
+        driver = create_builtin_driver(parent_window)
+    else:
+        log_verbose(parent_window, "[VERBOSE] Initializing Selenium WebDriver...")
+        driver = init_selenium_driver(parent_window.webdriver_config)
+    if not driver:
+        raise RuntimeError("Failed to initialize Selenium WebDriver. Check browser and driver installation.")
+    parent_window.active_driver = driver
+    return driver
+
+def require_driver(driver, action_name):
+    if not driver:
+        raise RuntimeError(f"'{action_name}' needs an open browser. Add an 'Open URL' action before it.")
+    return driver
+
+def _wait_for_alert(d, timeout):
+    """Poll until a JavaScript dialog is open.
+
+    Works the same for real Selenium drivers, the built-in driver and the
+    bundled shims: keep polling while the browser says "no dialog yet".
+    """
+    if getattr(d, "IS_BUILTIN", False):
+        # The built-in driver keeps dialogs in its own broker and can pump the
+        # main loop while it waits (needed when called from the main thread).
+        return d.wait_for_alert(timeout)
+    end = time.monotonic() + max(0.1, float(timeout))
+    last = None
+    while True:
+        try:
+            alert = d.switch_to.alert
+            _ = alert.text
+            return alert
+        except Exception as exc:
+            # Only keep polling for "there is no dialog"; anything else (a
+            # closed window, a driver bug, ...) must surface immediately.
+            if type(exc).__name__ != "NoAlertPresentException":
+                raise
+            last = exc
+        if time.monotonic() >= end:
+            raise TimeoutException(f"No JavaScript dialog was opened within {timeout} seconds.") from last
+        time.sleep(0.2)
+
+
+# --------------------------------------------------------------------------- #
+# Variable resolution & typing
+# --------------------------------------------------------------------------- #
+def classify_expr(expr, runtime_vars):
+    """'var' (variable reference), 'quoted' (string literal) or 'bare' (unquoted literal)."""
+    s = str(expr).strip()
+    if s.startswith("@"):
+        return "var"
+    if _is_quoted(s):
+        return "quoted"
+    base, _ = split_var_path(s)
+    return "var" if base in runtime_vars else "bare"
+
+def auto_cast(value):
+    """'true' -> True, '10' -> 10, '2.5' -> 2.5; everything else is returned unchanged."""
+    if not isinstance(value, str):
+        return value
+    s = value.strip()
+    if s.lower() == "true":
+        return True
+    if s.lower() == "false":
+        return False
+    if _INT_RE.match(s):
+        return int(s)
+    if _FLOAT_RE.match(s):
+        return float(s)
+    return value
+
 def resolve_val(val_str, runtime_vars, parent_window=None):
     if not isinstance(val_str, str):
         return val_str
-        
+
     clean_val = val_str.strip()
     var_expr = clean_val.lstrip("@")
 
-    # Explicitly check for list/dict indexing: e.g. tags[1] or user_profile['role']
+    # list / dict subscripts: tags[1], user_profile['role'], @a['b'][0]
     if "[" in var_expr and var_expr.endswith("]"):
-        vname = var_expr.split("[", 1)[0].strip()
-        sub_accessor = var_expr[len(vname):]
-        
-        if vname in runtime_vars:
+        base, keys = split_var_path(var_expr)
+        if base in runtime_vars and keys:
             try:
-                base_obj = runtime_vars[vname]
-                resolved = eval(f"base_obj{sub_accessor}", {"__builtins__": {}}, {"base_obj": base_obj})
-                if parent_window:
-                    log_verbose(parent_window, f"[VERBOSE RESOLVE] Lookup subscript '{val_str}' (base: @{vname}, accessor: {sub_accessor}) -> Value: {repr(resolved)} [Type: {type(resolved).__name__}]")
-                return resolved
-            except Exception as e:
-                if parent_window:
-                    log_verbose(parent_window, f"[VERBOSE RESOLVE ERROR] Failed to evaluate subscript '{val_str}': {e}")
-                return val_str
-    
-    # Direct variable lookup (e.g. @count or count)
+                resolved = walk_path(runtime_vars[base], keys)
+            except (KeyError, IndexError, TypeError) as e:
+                raise ValueError(f"Cannot resolve '{val_str}': {e!r}") from e
+            if parent_window:
+                log_verbose(parent_window, f"[VERBOSE RESOLVE] Lookup subscript '{val_str}' -> {repr(resolved)} [Type: {type(resolved).__name__}]")
+            return resolved
+
+    # direct variable lookup (@count or count)
     if var_expr in runtime_vars:
         resolved = runtime_vars[var_expr]
         if parent_window:
-            log_verbose(parent_window, f"[VERBOSE RESOLVE] Lookup variable '@{var_expr}' -> Value: {repr(resolved)} [Type: {type(resolved).__name__}]")
+            log_verbose(parent_window, f"[VERBOSE RESOLVE] Lookup variable '@{var_expr}' -> {repr(resolved)} [Type: {type(resolved).__name__}]")
         return resolved
-            
-    # Handle quoted literal strings on right-hand side
-    if (val_str.startswith("'") and val_str.endswith("'")) or (val_str.startswith('"') and val_str.endswith('"')):
-        lit_val = val_str[1:-1]
+
+    # quoted literal strings
+    if _is_quoted(clean_val):
+        lit_val = clean_val[1:-1]
         if parent_window:
-            log_verbose(parent_window, f"[VERBOSE RESOLVE] Literal string '{val_str}' -> Value: {repr(lit_val)}")
+            log_verbose(parent_window, f"[VERBOSE RESOLVE] Literal string '{val_str}' -> {repr(lit_val)}")
         return lit_val
-            
+
     if parent_window:
         log_verbose(parent_window, f"[VERBOSE RESOLVE] Unresolved literal/value '{val_str}'")
     return val_str
 
+def resolve_typed(expr, runtime_vars, parent_window=None):
+    """Like resolve_val, but unquoted literals get their natural type (5 -> int, true -> bool)."""
+    kind = classify_expr(expr, runtime_vars) if isinstance(expr, str) else "var"
+    value = resolve_val(expr, runtime_vars, parent_window)
+    return auto_cast(value) if kind == "bare" else value
+
+def _detach(value):
+    """Containers are copied so two variables never alias the same list/dict."""
+    return copy.deepcopy(value) if isinstance(value, (dict, list)) else value
+
+def _get_container(action, key, runtime_vars, parent_window, expected, label):
+    raw = action.get(key, "")
+    obj = resolve_val(raw, runtime_vars, parent_window)
+    if not isinstance(obj, expected):
+        raise TypeError(f"'{raw}' is not a {label} (got {type(obj).__name__}).")
+    return obj
+
+
+# --------------------------------------------------------------------------- #
+# Conditions (If / While)
+# --------------------------------------------------------------------------- #
+def _is_number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+def coerce_operands(left, right, right_kind):
+    if isinstance(left, str):
+        left = left.strip()
+    if isinstance(right, str):
+        right = right.strip()
+        if right_kind == "bare":
+            right = None if right.lower() == "none" else auto_cast(right)
+
+    # number vs numeric string -> compare as numbers
+    if isinstance(left, str) and _is_number(right):
+        cast = auto_cast(left)
+        left = cast if _is_number(cast) else left
+    elif isinstance(right, str) and _is_number(left):
+        cast = auto_cast(right)
+        right = cast if _is_number(cast) else right
+
+    # bool vs "true"/"false" text
+    if isinstance(left, bool) and isinstance(right, str) and right.lower() in ("true", "false"):
+        right = right.lower() == "true"
+    elif isinstance(right, bool) and isinstance(left, str) and left.lower() in ("true", "false"):
+        left = left.lower() == "true"
+    return left, right
+
+def evaluate_condition(param, runtime_vars, parent_window):
+    m = COMPARISON_RE.match(param or "")
+    if not m:
+        raise ValueError(f"Invalid condition '{param}'. Expected: <value> <==|!=|>|<|>=|<=> <value>")
+    left_expr, op, right_expr = m.groups()
+
+    left = resolve_val(left_expr, runtime_vars, parent_window)
+    right = resolve_val(right_expr, runtime_vars, parent_window)
+    left, right = coerce_operands(left, right, classify_expr(right_expr, runtime_vars))
+
+    try:
+        if op == "==":
+            result = left == right
+        elif op == "!=":
+            result = left != right
+        elif op == ">":
+            result = left > right
+        elif op == "<":
+            result = left < right
+        elif op == ">=":
+            result = left >= right
+        else:
+            result = left <= right
+    except TypeError:
+        raise TypeError(f"Cannot compare {type(left).__name__} {op} {type(right).__name__}: {left!r} {op} {right!r}")
+
+    log_verbose(parent_window, f"[VERBOSE] Condition: {left!r} [{type(left).__name__}] {op} {right!r} [{type(right).__name__}] -> {result}")
+    return result
+
+
+# --------------------------------------------------------------------------- #
+# Math
+# --------------------------------------------------------------------------- #
+def _to_num(x):
+    if _is_number(x):
+        return x
+    if isinstance(x, str):
+        s = x.strip()
+        if _INT_RE.match(s):
+            return int(s)
+        if _FLOAT_RE.match(s):
+            return float(s)
+        return x
+    return str(x)
+
+def run_math(param, runtime_vars, parent_window):
+    if "=" not in param:
+        raise ValueError(f"Invalid math expression '{param}'. Expected: target = a + b")
+    target, expr = [p.strip() for p in param.split("=", 1)]
+    target = target.lstrip("@")
+
+    for op in ("+", "-", "*"):
+        if f" {op} " in expr:
+            left, right = [x.strip() for x in expr.split(f" {op} ", 1)]
+            break
+    else:
+        raise ValueError(f"Invalid math expression '{param}'. Use '+', '-' or '*' with spaces around it.")
+
+    v1 = _to_num(resolve_val(left, runtime_vars, parent_window))
+    v2 = _to_num(resolve_val(right, runtime_vars, parent_window))
+    both_num = _is_number(v1) and _is_number(v2)
+
+    if op == "+":
+        result = v1 + v2 if both_num else str(v1) + str(v2)
+    elif op == "-":
+        if not both_num:
+            raise TypeError(f"Subtraction needs two numbers, got {v1!r} and {v2!r}")
+        result = v1 - v2
+    else:
+        if not (both_num or (isinstance(v1, str) and isinstance(v2, int)) or (isinstance(v1, int) and isinstance(v2, str))):
+            raise TypeError(f"Cannot multiply {v1!r} by {v2!r}")
+        result = v1 * v2
+    runtime_vars[target] = result
+    return target, result
+
+
+# --------------------------------------------------------------------------- #
+# API call
+# --------------------------------------------------------------------------- #
+def _parse_headers(raw):
+    if isinstance(raw, dict):
+        return {str(k): str(v) for k, v in raw.items()}
+    text = str(raw or "").strip()
+    if not text:
+        return {}
+    if text.startswith("{"):
+        try:
+            return {str(k): str(v) for k, v in json.loads(text).items()}
+        except (json.JSONDecodeError, AttributeError):
+            pass
+    headers = {}
+    # "A: 1, B: 2" or one per line; commas inside a value ("Accept: a, b") are kept
+    for part in re.split(r"\n|,\s*(?=[\w-]+\s*:)", text):
+        if ":" in part:
+            k, v = part.split(":", 1)
+            headers[k.strip()] = v.strip()
+    return headers
+
+def _build_body(raw, headers):
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, (dict, list)):
+        data, ctype = json.dumps(raw), "application/json"
+    else:
+        data = str(raw)
+        stripped = data.strip()
+        if stripped and stripped[0] in "{[":
+            ctype = "application/json"
+        elif "=" in stripped:
+            ctype = "application/x-www-form-urlencoded"
+        else:
+            ctype = "text/plain"
+    if not any(k.lower() == "content-type" for k in headers):
+        headers["Content-Type"] = ctype
+    return data.encode("utf-8")
+
+def run_api_call(action, runtime_vars, parent_window):
+    method = str(action.get("by", "GET")).upper()
+    url = str(resolve_val(action.get("param", ""), runtime_vars, parent_window))
+    dest_var = _dest(action, "attr", "api_response")
+
+    headers = _parse_headers(resolve_val(action.get("extra", ""), runtime_vars, parent_window))
+    body_raw = resolve_val(action.get("selector", ""), runtime_vars, parent_window)
+    body = None
+    if method in ("POST", "PUT", "DELETE", "PATCH"):
+        body = _build_body(body_raw, headers)
+    elif body_raw not in (None, ""):
+        log_verbose(parent_window, f"[VERBOSE] Request body ignored for {method} request.")
+    if not any(k.lower() == "user-agent" for k in headers):
+        headers["User-Agent"] = "WebStudio/1.0"
+
+    log_verbose(parent_window, f"[VERBOSE] API Call [{method}] {url} | headers={headers} | body={'yes' if body else 'no'}")
+    req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            charset = resp.headers.get_content_charset() or "utf-8"
+            resp_body = resp.read().decode(charset, "replace")
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")[:300]
+        raise RuntimeError(f"HTTP {e.code} {e.reason} from {url}: {detail}") from e
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"Request to {url} failed: {e.reason}") from e
+
+    try:
+        runtime_vars[dest_var] = json.loads(resp_body)
+    except json.JSONDecodeError:
+        runtime_vars[dest_var] = resp_body
+    return dest_var
+
+
+# --------------------------------------------------------------------------- #
+# Browser actions
+# --------------------------------------------------------------------------- #
+def _resolve_key(name):
+    if not isinstance(name, str):
+        name = str(name)
+    key = KEY_ALIASES.get(name.strip().upper(), name.strip().upper())
+    value = getattr(Keys, key, None)
+    if value is None:
+        raise ValueError(f"Unknown key '{name}'. Try ENTER, TAB, ESCAPE, BACKSPACE, SPACE, DELETE, ARROW_DOWN, ...")
+    return value
+
+def _parse_pair(value):
+    if isinstance(value, (list, tuple)) and len(value) == 2:
+        return float(value[0]), float(value[1])
+    parts = [p for p in re.split(r"[,xX\s]+", str(value).strip()) if p]
+    if len(parts) != 2:
+        raise ValueError(f"Expected two numbers like '800, 600', got '{value}'")
+    return float(parts[0]), float(parts[1])
+
+def _download(url, dest_path):
+    req = urllib.request.Request(url, headers={"User-Agent": "WebStudio/1.0"})
+    directory = os.path.dirname(os.path.abspath(dest_path))
+    os.makedirs(directory, exist_ok=True)
+    # Download to a temp file first so a failed download never truncates an
+    # existing file at the destination.
+    fd, tmp_path = tempfile.mkstemp(prefix=".webstudio-dl-", suffix=".part", dir=directory)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp, os.fdopen(fd, "wb") as f:
+            shutil.copyfileobj(resp, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, dest_path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+def _run_element_action(pw, name, action, runtime_vars, driver, timeout):
+    d = require_driver(driver, name)
+    by_str = action.get("by", "XPath")
+    sel = resolve_val(action.get("selector", ""), runtime_vars, pw)
+    loc = get_selenium_locator(by_str, sel)
+    res = lambda key, default="": resolve_val(action.get(key, default), runtime_vars, pw)
+    wait = lambda cond: WebDriverWait(d, timeout).until(cond(loc))
+    log_verbose(pw, f"[VERBOSE] {name} on element by {by_str}: '{sel}'")
+
+    if name == "Type Text":
+        wait(EC.element_to_be_clickable).send_keys(str(res("extra")))
+    elif name == "Press Key":
+        wait(EC.element_to_be_clickable).send_keys(_resolve_key(res("extra", "ENTER")))
+    elif name == "Press Element":
+        wait(EC.element_to_be_clickable).click()
+    elif name == "Double Click Element":
+        el = wait(EC.element_to_be_clickable)
+        if getattr(d, "IS_BUILTIN", False):
+            d.double_click(el)
+        else:
+            ActionChains(d).double_click(el).perform()
+    elif name == "Right Click Element":
+        el = wait(EC.element_to_be_clickable)
+        if getattr(d, "IS_BUILTIN", False):
+            d.context_click(el)
+        else:
+            ActionChains(d).context_click(el).perform()
+    elif name == "Hover Over Element":
+        el = wait(EC.visibility_of_element_located)
+        if getattr(d, "IS_BUILTIN", False):
+            d.move_to(el)
+        else:
+            ActionChains(d).move_to_element(el).perform()
+    elif name == "Select Dropdown Option":
+        dropdown = Select(wait(EC.presence_of_element_located))
+        option = str(res("extra"))
+        try:
+            dropdown.select_by_visible_text(option)
+        except NoSuchElementException:
+            dropdown.select_by_value(option)
+    elif name == "Check Box":
+        el = wait(EC.element_to_be_clickable)
+        if not el.is_selected():
+            el.click()
+    elif name == "Upload File":
+        wait(EC.presence_of_element_located).send_keys(str(res("extra")))
+    elif name == "Scroll to Element":
+        el = wait(EC.presence_of_element_located)
+        d.execute_script("arguments[0].scrollIntoView({behavior: 'smooth', block: 'center'});", el)
+    elif name == "Get Element Text":
+        dest = _dest(action, "extra", "scraped_text")
+        runtime_vars[dest] = wait(EC.presence_of_element_located).text
+        notify_vars(pw, runtime_vars)
+    elif name == "Get Element Attribute":
+        dest = _dest(action, "extra", "scraped_attr")
+        runtime_vars[dest] = wait(EC.presence_of_element_located).get_attribute(action.get("attr", "href"))
+        notify_vars(pw, runtime_vars)
+    elif name == "Extract Table Data":
+        dest = _dest(action, "extra", "table_data")
+        table = wait(EC.presence_of_element_located)
+        rows = []
+        for tr in table.find_elements(By.XPATH, ".//tr"):
+            rows.append([c.text.strip() for c in tr.find_elements(By.XPATH, "./th|./td")])
+        runtime_vars[dest] = rows
+        notify_vars(pw, runtime_vars)
+        log_verbose(pw, f"[VERBOSE] Extracted {len(rows)} table rows into @{dest}")
+    elif name == "Wait for Element Visible":
+        wait(EC.visibility_of_element_located)
+    elif name == "Wait for Element Clickable":
+        wait(EC.element_to_be_clickable)
+    elif name == "Wait for Element Invisible":
+        wait(EC.invisibility_of_element_located)
+    elif name == "Wait for Element Stale":
+        try:
+            el = WebDriverWait(d, 2).until(EC.presence_of_element_located(loc))
+        except TimeoutException:
+            log_verbose(pw, "[VERBOSE] Element is already gone; nothing to wait for.")
+            return
+        WebDriverWait(d, timeout).until(EC.staleness_of(el))
+    elif name == "Assert Element Exists":
+        try:
+            wait(EC.presence_of_element_located)
+        except TimeoutException:
+            raise AssertionError(f"Element not found ({by_str}: {sel})")
+    elif name == "Save Element to Disk":
+        el = wait(EC.presence_of_element_located)
+        file_url = el.get_attribute(action.get("attr", "src"))
+        if not file_url:
+            raise ValueError(f"Element has no '{action.get('attr', 'src')}' attribute to download.")
+        file_url = urllib.parse.urljoin(d.current_url, file_url)
+        dest_path = os.path.expanduser(str(res("extra", "downloaded_file.jpg")))
+        if os.path.isdir(dest_path):
+            base = os.path.basename(urllib.parse.urlparse(file_url).path) or "downloaded_file.jpg"
+            dest_path = os.path.join(dest_path, base)
+        os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
+        _download(file_url, dest_path)
+        log_verbose(pw, f"[VERBOSE] Saved element file from {file_url} to {dest_path}")
+    else:
+        raise NotImplementedError(name)
+
+def run_browser_action(pw, name, action, runtime_vars, driver):
+    """Runs every non-flow browser action. Returns True if `name` was handled."""
+    timeout = get_timeout(pw)
+    res = lambda key, default="": resolve_val(action.get(key, default), runtime_vars, pw)
+
+    if name in SINGLE_ELEMENT_ACTIONS:
+        _run_element_action(pw, name, action, runtime_vars, driver, timeout)
+        return True
+
+    if name == "Drag and Drop Element":
+        d = require_driver(driver, name)
+        src_loc = get_selenium_locator(action.get("src_by", "XPath"), res("src_selector"))
+        tgt_loc = get_selenium_locator(action.get("tgt_by", "XPath"), res("tgt_selector"))
+        src = WebDriverWait(d, timeout).until(EC.presence_of_element_located(src_loc))
+        tgt = WebDriverWait(d, timeout).until(EC.presence_of_element_located(tgt_loc))
+        if getattr(d, "IS_BUILTIN", False):
+            d.drag_and_drop(src, tgt)
+        else:
+            ActionChains(d).drag_and_drop(src, tgt).perform()
+        return True
+
+    handled = {
+        "Go Back", "Go Forward", "Refresh Page", "Switch Tab", "Switch to Frame", "Switch to Parent Frame",
+        "Maximize Window", "Minimize Window", "Fullscreen Window", "Set Window Size",
+        "Add Cookie", "Delete Cookie", "Delete All Cookies", "Take Screenshot",
+        "Get Page Title", "Get Current URL", "Wait for Page to Load", "Wait for URL to Contain",
+        "Wait for Page Title", "Execute JavaScript", "Accept Alert", "Dismiss Alert", "Scroll by Pixels",
+    }
+    if name not in handled:
+        return False
+
+    d = require_driver(driver, name)
+
+    if name == "Go Back":
+        d.back()
+    elif name == "Go Forward":
+        d.forward()
+    elif name == "Refresh Page":
+        d.refresh()
+    elif name == "Switch Tab":
+        idx = _to_int(res("param", "0"))
+        handles = d.window_handles
+        if not -len(handles) <= idx < len(handles):
+            raise IndexError(f"Tab index {idx} out of range ({len(handles)} tabs open)")
+        d.switch_to.window(handles[idx])
+    elif name == "Switch to Frame":
+        target = res("param")
+        if isinstance(target, str) and re.fullmatch(r"-?\d+", target.strip()):
+            target = int(target.strip())
+        d.switch_to.frame(target)
+    elif name == "Switch to Parent Frame":
+        d.switch_to.parent_frame()
+    elif name == "Maximize Window":
+        d.maximize_window()
+    elif name == "Minimize Window":
+        d.minimize_window()
+    elif name == "Fullscreen Window":
+        d.fullscreen_window()
+    elif name == "Set Window Size":
+        w, h = _parse_pair(res("param"))
+        d.set_window_size(int(w), int(h))
+    elif name == "Scroll by Pixels":
+        x, y = _parse_pair(res("param"))
+        d.execute_script("window.scrollBy(arguments[0], arguments[1]);", x, y)
+    elif name == "Add Cookie":
+        cookie = res("param")
+        if not isinstance(cookie, dict):
+            if "=" not in str(cookie):
+                raise ValueError(f"Cookie must look like Name=Value, got '{cookie}'")
+            k, v = str(cookie).split("=", 1)
+            cookie = {"name": k.strip(), "value": v.strip()}
+        d.add_cookie(cookie)
+    elif name == "Delete Cookie":
+        d.delete_cookie(str(res("param")))
+    elif name == "Delete All Cookies":
+        d.delete_all_cookies()
+    elif name == "Take Screenshot":
+        path = os.path.expanduser(str(res("param", "screenshot.png")))
+        if os.path.isdir(path):
+            path = os.path.join(path, time.strftime("screenshot_%Y%m%d_%H%M%S.png"))
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        if not d.save_screenshot(path):
+            raise RuntimeError(f"Could not save screenshot to {path}")
+        log_verbose(pw, f"[VERBOSE] Screenshot saved to {path}")
+    elif name in ("Get Page Title", "Get Current URL"):
+        dest = _dest(action, "extra", "page_title" if name == "Get Page Title" else "current_url")
+        runtime_vars[dest] = d.title if name == "Get Page Title" else d.current_url
+        notify_vars(pw, runtime_vars)
+    elif name == "Wait for Page to Load":
+        t = float(res("param", timeout))
+        WebDriverWait(d, t).until(lambda drv: drv.execute_script("return document.readyState") == "complete")
+    elif name == "Wait for URL to Contain":
+        WebDriverWait(d, timeout).until(EC.url_contains(str(res("param"))))
+    elif name == "Wait for Page Title":
+        WebDriverWait(d, timeout).until(EC.title_contains(str(res("param"))))
+    elif name == "Execute JavaScript":
+        result = d.execute_script(action.get("param", ""))
+        log_verbose(pw, f"[VERBOSE] JS execution result: {result}")
+    elif name in ("Accept Alert", "Dismiss Alert"):
+        alert = _wait_for_alert(d, timeout)
+        alert.accept() if name == "Accept Alert" else alert.dismiss()
+    return True
+
+
+# --------------------------------------------------------------------------- #
+# Main interpreter
+# --------------------------------------------------------------------------- #
+_EXEC_DEPTH = 0
+
+
 def execute_actions(parent_window, actions_list, runtime_vars, driver=None):
-    i = 0
-    while i < len(actions_list):
-        if parent_window.check_pause_and_stop():
-            log_verbose(parent_window, "[VERBOSE] Execution paused or stopped by user.")
+    """Run an action list and write mutated browser profiles back afterwards.
+
+    Nested blocks (If/While/Try children) recurse through this wrapper, so
+    the profile snapshot runs exactly once per outermost run — on success,
+    stop and error alike.
+    """
+    global _EXEC_DEPTH
+    _EXEC_DEPTH += 1
+    try:
+        return _execute_actions_impl(parent_window, actions_list, runtime_vars, driver)
+    finally:
+        _EXEC_DEPTH -= 1
+        if _EXEC_DEPTH == 0:
+            try:
+                from webstudio.browser import profiles
+                profiles.sync_dirty_profiles()
+            except Exception as exc:
+                print(f"Could not write browser profile changes back: {exc}")
+
+
+def _execute_actions_impl(parent_window, actions_list, runtime_vars, driver=None):
+    pw = parent_window
+    driver = driver or getattr(pw, "active_driver", None)
+    prev_if = None    # result of the preceding If Condition (consumed by Else Block)
+    prev_try = None   # {"error": Exception | None} of the preceding Try / Catch (Catch / Finally)
+
+    def res(expr):
+        return resolve_val(expr, runtime_vars, pw)
+
+    def run_block(act):
+        """Run an action's children. Returns True if a Break was hit."""
+        nonlocal driver
+        if not act.get("children"):
+            return False
+        driver, brk = execute_actions(pw, act["children"], runtime_vars, driver)
+        return brk
+
+    for index, action in enumerate(actions_list):
+        if pw.check_pause_and_stop():
+            log_verbose(pw, "[VERBOSE] Execution paused or stopped by user.")
             return driver, False
 
-        action = actions_list[i]
         name = action["name"]
-        parent_window.ui_queue.put(("highlight", action))
-        log_verbose(parent_window, f"[VERBOSE] >>> Starting Action [{i+1}/{len(actions_list)}]: '{name}' | Details: {action}")
+        if name not in ("If Condition", "Else Block", "Comment / Note"):
+            prev_if = None
+        if name not in ("Try / Catch", "Catch Block", "Finally Block", "Comment / Note"):
+            prev_try = None
+
+        pw.ui_queue.put(("highlight", action))
+        log_verbose(pw, f"[VERBOSE] >>> Starting Action [{index + 1}/{len(actions_list)}]: '{name}' | Details: {action}")
 
         try:
+            # ---------------- variables & data ----------------
             if name == "Comment / Note":
-                log_verbose(parent_window, f"[VERBOSE] Comment: {action.get('param', '')}")
+                log_verbose(pw, f"[VERBOSE] Comment: {action.get('param', '')}")
 
+            elif name == "Set Variable":
+                param = action.get("param", "")
+                if "=" not in param:
+                    raise ValueError(f"Set Variable needs 'name = value', got '{param}'")
+                vname, vexpr = [p.strip() for p in param.split("=", 1)]
+                vname = vname.lstrip("@")
+                runtime_vars[vname] = _detach(resolve_typed(vexpr, runtime_vars, pw))
+                notify_vars(pw, runtime_vars)
+                log_verbose(pw, f"[VERBOSE] @{vname} = {runtime_vars[vname]!r}")
+
+            elif name == "Delete Variable":
+                base, keys = split_var_path(action.get("param", ""))
+                if not keys:
+                    if base not in runtime_vars:
+                        raise KeyError(f"Variable '@{base}' does not exist")
+                    del runtime_vars[base]
+                else:
+                    del walk_path(runtime_vars[base], keys[:-1])[keys[-1]]
+                notify_vars(pw, runtime_vars)
+                log_verbose(pw, f"[VERBOSE] Deleted '@{base}{''.join(f'[{k!r}]' for k in keys)}'")
+
+            elif name == "Math Operation":
+                target, result = run_math(action.get("param", ""), runtime_vars, pw)
+                notify_vars(pw, runtime_vars)
+                log_verbose(pw, f"[VERBOSE] Math result -> @{target} = {result}")
+
+            elif name == "RegEx Match / Extract":
+                pattern = str(res(action.get("param", "")))
+                text_input = str(res(action.get("selector", "")))
+                dest_var = _dest(action, "attr", "regex_match")
+                group_idx = _to_int(res(action.get("extra") or "1"))
+                match = re.search(pattern, text_input)
+                if match and group_idx <= len(match.groups()):
+                    out = match.group(group_idx) or ""
+                else:
+                    out = match.group(0) if match else ""
+                runtime_vars[dest_var] = out
+                notify_vars(pw, runtime_vars)
+                log_verbose(pw, f"[VERBOSE] RegEx extracted -> @{dest_var} = {out!r}")
+
+            elif name == "Get List Item by Index":
+                lst = _get_container(action, "param", runtime_vars, pw, list, "list")
+                idx = _to_int(res(action.get("selector", "0")))
+                if not -len(lst) <= idx < len(lst):
+                    raise IndexError(f"Index {idx} out of range (list has {len(lst)} items)")
+                dest_var = _dest(action, "attr", "list_item")
+                runtime_vars[dest_var] = _detach(lst[idx])
+                notify_vars(pw, runtime_vars)
+
+            elif name == "Update List Item by Index":
+                lst = _get_container(action, "param", runtime_vars, pw, list, "list")
+                idx = _to_int(res(action.get("selector", "0")))
+                if not -len(lst) <= idx < len(lst):
+                    raise IndexError(f"Index {idx} out of range (list has {len(lst)} items)")
+                lst[idx] = _detach(resolve_typed(action.get("extra", ""), runtime_vars, pw))
+                notify_vars(pw, runtime_vars)
+
+            elif name == "Get Dictionary Item":
+                dct = _get_container(action, "param", runtime_vars, pw, dict, "dictionary")
+                key = str(res(action.get("selector", "")))
+                if key not in dct:
+                    raise KeyError(f"Key '{key}' not found in {action.get('param')}")
+                dest_var = _dest(action, "attr", "dict_val")
+                runtime_vars[dest_var] = _detach(dct[key])
+                notify_vars(pw, runtime_vars)
+
+            elif name == "Update Dictionary Item":
+                dct = _get_container(action, "param", runtime_vars, pw, dict, "dictionary")
+                key = str(res(action.get("selector", "")))
+                dct[key] = _detach(resolve_typed(action.get("extra", ""), runtime_vars, pw))
+                notify_vars(pw, runtime_vars)
+
+            elif name == "Save Dictionary as JSON":
+                obj = _get_container(action, "param", runtime_vars, pw, (dict, list), "dictionary or list")
+                file_path = os.path.expanduser(str(res(action.get("extra") or "data.json")))
+                payload = json.dumps(obj, indent=4, ensure_ascii=False, default=str)
+                atomic_write_text(file_path, payload)
+                log_verbose(pw, f"[VERBOSE] Saved JSON to {file_path}")
+
+            elif name == "Get Folder Item by Index":
+                folder = res(action.get("param", ""))
+                if not isinstance(folder, str) or not os.path.isdir(folder):
+                    raise NotADirectoryError(f"'{folder}' is not a valid directory")
+                sort_by = action.get("by", "Name")
+                reverse = "Descending" in action.get("extra", "")
+                paths = [os.path.join(folder, e) for e in os.listdir(folder)]
+                if sort_by == "Size":
+                    paths.sort(key=lambda p: os.path.getsize(p) if os.path.isfile(p) else 0, reverse=reverse)
+                elif sort_by == "Modification Time":
+                    paths.sort(key=os.path.getmtime, reverse=reverse)
+                else:
+                    paths.sort(key=lambda p: os.path.basename(p).lower(), reverse=reverse)
+                idx = _to_int(res(action.get("selector", "0")))
+                if not -len(paths) <= idx < len(paths):
+                    raise IndexError(f"Index {idx} out of range (folder has {len(paths)} items)")
+                dest_var = _dest(action, "attr", "folder_item")
+                runtime_vars[dest_var] = paths[idx]
+                notify_vars(pw, runtime_vars)
+
+            # ---------------- scripting ----------------
+            elif name == "Run Python Code":
+                code_snippet = action.get("param", "")
+                log_verbose(pw, f"[VERBOSE] Running Python Code Snippet:\n{code_snippet}")
+                # One shared namespace so functions/imports defined in the snippet can see each other.
+                scope = {
+                    "__builtins__": __builtins__, "variables": runtime_vars, "driver": driver,
+                    "os": os, "sys": sys, "re": re, "json": json, "time": time, "datetime": datetime,
+                    "random": random, "hashlib": hashlib, "pathlib": pathlib, "glob": glob, "shutil": shutil,
+                }
+                exec(code_snippet, scope)
+                notify_vars(pw, runtime_vars)
+
+            elif name == "Run Shell Command / Script":
+                cmd = str(res(action.get("param", "")))
+                dest_var = _dest(action, "attr", "shell_output")
+                log_verbose(pw, f"[VERBOSE] Running shell command: {cmd}")
+                proc = subprocess.run(cmd, shell=True, capture_output=True, text=True)
+                runtime_vars[dest_var] = proc.stdout.strip()
+                notify_vars(pw, runtime_vars)
+                if proc.returncode != 0:
+                    pw.log_message(f"WARNING: shell command exited with code {proc.returncode}: {proc.stderr.strip()}")
+
+            elif name == "API Call":
+                dest_var = run_api_call(action, runtime_vars, pw)
+                notify_vars(pw, runtime_vars)
+                log_verbose(pw, f"[VERBOSE] API response saved to @{dest_var}")
+
+            elif name == "User Prompt / Ask for User Input":
+                title = action.get("param", "Input Required")
+                dest_var = _dest(action, "attr", "user_input")
+                prompt_q = queue.Queue()
+                pw.ui_queue.put(("user_prompt", (title, title, prompt_q.put)))
+                while True:
+                    try:
+                        user_val = prompt_q.get(timeout=0.25)
+                        break
+                    except queue.Empty:
+                        if pw.check_pause_and_stop():
+                            return driver, False
+                runtime_vars[dest_var] = user_val
+                notify_vars(pw, runtime_vars)
+
+            # ---------------- control flow ----------------
+            elif name == "Wait":
+                dur = float(res(action.get("param", "1")))
+                log_verbose(pw, f"[VERBOSE] Waiting for {dur} seconds...")
+                interruptible_sleep(pw, dur)
+
+            elif name == "If Condition":
+                prev_if = evaluate_condition(action.get("param", ""), runtime_vars, pw)
+                if prev_if and run_block(action):
+                    return driver, True
+
+            elif name == "Else Block":
+                if prev_if is None:
+                    pw.log_message("WARNING: 'Else Block' has no preceding 'If Condition'; skipped.")
+                elif prev_if is False and run_block(action):
+                    return driver, True
+                prev_if = None
+
+            elif name == "Repeat Loop":
+                count = _to_int(res(action.get("param", "1")))
+                for iteration in range(count):
+                    log_verbose(pw, f"[VERBOSE] Repeat Loop iteration {iteration + 1}/{count}")
+                    if pw.check_pause_and_stop():
+                        return driver, True
+                    if run_block(action):
+                        break
+
+            elif name == "While Loop":
+                while True:
+                    if pw.check_pause_and_stop():
+                        return driver, True
+                    if not evaluate_condition(action.get("param", ""), runtime_vars, pw):
+                        break
+                    if run_block(action):
+                        break
+
+            elif name == "Try / Catch":
+                state = {"error": None}
+                try:
+                    if run_block(action):
+                        return driver, True
+                except Exception as ex:
+                    driver = getattr(pw, "active_driver", None) or driver
+                    state["error"] = ex
+                    runtime_vars[_dest(action, "attr", "error_message")] = str(ex)
+                    notify_vars(pw, runtime_vars)
+                    log_verbose(pw, f"[VERBOSE] Caught exception in Try/Catch: {ex}")
+                prev_try = state
+
+            elif name == "Catch Block":
+                if prev_try is None:
+                    pw.log_message("WARNING: 'Catch Block' has no preceding 'Try / Catch'; skipped.")
+                elif prev_try["error"] is not None and run_block(action):
+                    return driver, True
+
+            elif name == "Finally Block":
+                if prev_try is None:
+                    pw.log_message("WARNING: 'Finally Block' has no preceding 'Try / Catch'; skipped.")
+                elif run_block(action):
+                    return driver, True
+
+            elif name == "Break":
+                log_verbose(pw, "[VERBOSE] Break executed.")
+                return driver, True
+
+            # ---------------- browser session ----------------
             elif name == "Open URL":
-                url = resolve_val(action.get("param", ""), runtime_vars, parent_window)
-                log_verbose(parent_window, f"[VERBOSE] Resolved URL: {url}")
-                if not driver:
-                    log_verbose(parent_window, "[VERBOSE] Initializing Selenium WebDriver...")
-                    driver = init_selenium_driver(parent_window.webdriver_config)
-                    if not driver:
-                        raise Exception("Failed to initialize Selenium WebDriver. Check browser and driver installation.")
+                url = res(action.get("param", ""))
+                driver = start_driver(pw, driver)
                 driver.get(str(url))
-                log_verbose(parent_window, f"[VERBOSE] Successfully opened URL: {url}")
+                log_verbose(pw, f"[VERBOSE] Opened URL: {url}")
 
-            elif name == "Go Back":
-                if driver:
-                    driver.back()
-                    log_verbose(parent_window, "[VERBOSE] Executed browser back.")
-
-            elif name == "Go Forward":
-                if driver:
-                    driver.forward()
-                    log_verbose(parent_window, "[VERBOSE] Executed browser forward.")
-
-            elif name == "Refresh Page":
-                if driver:
-                    driver.refresh()
-                    log_verbose(parent_window, "[VERBOSE] Refreshed browser page.")
+            elif name in ("Open New Tab", "Open New Window"):
+                driver = start_driver(pw, driver)
+                driver.switch_to.new_window("tab" if name == "Open New Tab" else "window")
 
             elif name == "Close Tab":
                 if driver:
                     driver.close()
-                    log_verbose(parent_window, "[VERBOSE] Closed current browser tab.")
+                    handles = driver.window_handles
+                    if handles:
+                        driver.switch_to.window(handles[-1])
 
             elif name == "Close Browser":
                 if driver:
                     driver.quit()
-                    driver = None
-                    log_verbose(parent_window, "[VERBOSE] Closed browser session completely.")
+                driver = None
+                pw.active_driver = None
 
-            elif name == "Wait":
-                dur_raw = action.get("param", "1")
-                dur = float(resolve_val(dur_raw, runtime_vars, parent_window))
-                log_verbose(parent_window, f"[VERBOSE] Waiting for {dur} seconds (raw param: {dur_raw})...")
-                time.sleep(dur)
-                log_verbose(parent_window, "[VERBOSE] Wait complete.")
-
-            elif name == "Set Variable":
-                param = action.get("param", "")
-                log_verbose(parent_window, f"[VERBOSE] Setting variable with assignment string: '{param}'")
-                if "=" in param:
-                    parts = [p.strip() for p in param.split("=", 1)]
-                    vname = parts[0]
-                    vval_raw = resolve_val(parts[1], runtime_vars, parent_window)
-                    
-                    if isinstance(vval_raw, str):
-                        if vval_raw.lower() == "true":
-                            vval = True
-                        elif vval_raw.lower() == "false":
-                            vval = False
-                        else:
-                            try:
-                                if "." in vval_raw:
-                                    vval = float(vval_raw)
-                                else:
-                                    vval = int(vval_raw)
-                            except ValueError:
-                                vval = vval_raw
-                    else:
-                        vval = vval_raw
-
-                    runtime_vars[vname] = vval
-                    parent_window.ui_queue.put(("vars_updated", None))
-                    log_verbose(parent_window, f"[VERBOSE] Variable set successfully -> @{vname} = {vval} (Type: {type(vval).__name__})")
-
-            elif name == "Delete Variable":
-                vname = resolve_val(action.get("param", ""), runtime_vars, parent_window).lstrip("@")
-                log_verbose(parent_window, f"[VERBOSE] Deleting variable '@{vname}'")
-                if vname in runtime_vars:
-                    del runtime_vars[vname]
-                    parent_window.ui_queue.put(("vars_updated", None))
-                    log_verbose(parent_window, f"[VERBOSE] Variable '@{vname}' deleted.")
-
-            elif name == "Math Operation":
-                param = action.get("param", "")
-                log_verbose(parent_window, f"[VERBOSE] Evaluating Math Expression: '{param}'")
-                if "=" in param:
-                    parts = [p.strip() for p in param.split("=", 1)]
-                    tvar = parts[0].lstrip("@")
-                    expr = parts[1]
-                    
-                    matched_op = None
-                    for op in ["+", "-", "*"]:
-                        if f" {op} " in expr:
-                            matched_op = op
-                            sub = [x.strip() for x in expr.split(op, 1)]
-                            break
-                    
-                    if matched_op:
-                        val1_raw = resolve_val(sub[0], runtime_vars, parent_window)
-                        val2_raw = resolve_val(sub[1], runtime_vars, parent_window)
-                        
-                        def to_num(x):
-                            try:
-                                return float(x) if "." in str(x) else int(x)
-                            except ValueError:
-                                return str(x)
-
-                        v1 = to_num(val1_raw)
-                        v2 = to_num(val2_raw)
-
-                        if matched_op == "+":
-                            res = v1 + v2 if type(v1) == type(v2) else str(v1) + str(v2)
-                        elif matched_op == "-":
-                            res = v1 - v2
-                        elif matched_op == "*":
-                            res = v1 * v2
-
-                        runtime_vars[tvar] = res
-                        parent_window.ui_queue.put(("vars_updated", None))
-                        log_verbose(parent_window, f"[VERBOSE] Math result -> @{tvar} = {res}")
-
-            elif name == "RegEx Match / Extract":
-                pattern = str(resolve_val(action.get("param", ""), runtime_vars, parent_window))
-                text_input = str(resolve_val(action.get("selector", ""), runtime_vars, parent_window))
-                dest_var = action.get("attr", "regex_match")
-                group_idx = int(resolve_val(action.get("extra", "1"), runtime_vars, parent_window))
-                log_verbose(parent_window, f"[VERBOSE] Running RegEx pattern '{pattern}' on text '{text_input}'")
-
-                match = re.search(pattern, text_input)
-                if match:
-                    res = match.group(group_idx) if group_idx < len(match.groups()) + 1 else match.group(0)
-                else:
-                    res = ""
-                runtime_vars[dest_var] = res
-                parent_window.ui_queue.put(("vars_updated", None))
-                log_verbose(parent_window, f"[VERBOSE] RegEx extracted -> @{dest_var} = '{res}'")
-
-            elif name == "Get List Item by Index":
-                lst_var = resolve_val(action.get("param", ""), runtime_vars, parent_window)
-                idx_val = int(resolve_val(action.get("selector", "0"), runtime_vars, parent_window))
-                dest_var = action.get("attr", "list_item")
-                
-                lst_obj = runtime_vars.get(str(lst_var).lstrip("@"), [])
-                log_verbose(parent_window, f"[VERBOSE] Getting list item from @{lst_var} at index {idx_val}. List object: {lst_obj}")
-                if isinstance(lst_obj, list) and -len(lst_obj) <= idx_val < len(lst_obj):
-                    runtime_vars[dest_var] = lst_obj[idx_val]
-                    parent_window.ui_queue.put(("vars_updated", None))
-                    log_verbose(parent_window, f"[VERBOSE] Got list item -> @{dest_var} = {lst_obj[idx_val]}")
-
-            elif name == "Get Folder Item by Index":
-                folder_var = resolve_val(action.get("param", ""), runtime_vars, parent_window)
-                sort_by = action.get("by", "Name")
-                order_mode = action.get("extra", "Ascending (Not Reversed)")
-                idx_val = int(resolve_val(action.get("selector", "0"), runtime_vars, parent_window))
-                dest_var = action.get("attr", "folder_item")
-
-                folder_path = str(folder_var).lstrip("@")
-                resolved_folder_path = resolve_val(folder_var, runtime_vars, parent_window)
-                if not isinstance(resolved_folder_path, str) or not os.path.exists(resolved_folder_path) or not os.path.isdir(resolved_folder_path):
-                    if folder_path in runtime_vars:
-                        resolved_folder_path = runtime_vars[folder_path]
-
-                log_verbose(parent_window, f"[VERBOSE] Getting folder item from path: '{resolved_folder_path}', sorted by {sort_by}, order: {order_mode}, index: {idx_val}")
-
-                if isinstance(resolved_folder_path, str) and os.path.exists(resolved_folder_path) and os.path.isdir(resolved_folder_path):
-                    try:
-                        entries = sorted(os.listdir(resolved_folder_path))
-                        full_paths = [os.path.join(resolved_folder_path, e) for e in entries]
-
-                        reverse_sort = "Descending" in order_mode
-
-                        if sort_by == "Size":
-                            full_paths.sort(key=lambda x: os.path.getsize(x) if os.path.isfile(x) else 0, reverse=reverse_sort)
-                        elif sort_by == "Modification Time":
-                            full_paths.sort(key=lambda x: os.path.getmtime(x), reverse=reverse_sort)
-                        else:  # Name
-                            full_paths.sort(key=lambda x: os.path.basename(x).lower(), reverse=reverse_sort)
-
-                        if -len(full_paths) <= idx_val < len(full_paths):
-                            runtime_vars[dest_var] = full_paths[idx_val]
-                            parent_window.ui_queue.put(("vars_updated", None))
-                            log_verbose(parent_window, f"[VERBOSE] Got folder item -> @{dest_var} = {full_paths[idx_val]}")
-                        else:
-                            log_verbose(parent_window, f"[VERBOSE ERROR] Index {idx_val} out of range for folder contents (length: {len(full_paths)})")
-                    except Exception as ex:
-                        log_verbose(parent_window, f"[VERBOSE ERROR] Failed to read folder contents: {ex}")
-                else:
-                    log_verbose(parent_window, f"[VERBOSE ERROR] Path '{resolved_folder_path}' is not a valid directory.")
-
-            elif name == "Get Dictionary Item":
-                dict_var = resolve_val(action.get("param", ""), runtime_vars, parent_window)
-                key_val = str(resolve_val(action.get("selector", ""), runtime_vars, parent_window))
-                dest_var = action.get("attr", "dict_val")
-                
-                dict_obj = runtime_vars.get(str(dict_var).lstrip("@"), {})
-                log_verbose(parent_window, f"[VERBOSE] Getting dict item from @{dict_var} with key '{key_val}'. Dict object: {dict_obj}")
-                if isinstance(dict_obj, dict) and key_val in dict_obj:
-                    runtime_vars[dest_var] = dict_obj[key_val]
-                    parent_window.ui_queue.put(("vars_updated", None))
-                    log_verbose(parent_window, f"[VERBOSE] Got dict item -> @{dest_var} = {dict_obj[key_val]}")
-
-            elif name == "Update List Item by Index":
-                lst_var = resolve_val(action.get("param", ""), runtime_vars, parent_window)
-                idx_val = int(resolve_val(action.get("selector", "0"), runtime_vars, parent_window))
-                new_val = resolve_val(action.get("extra", ""), runtime_vars, parent_window)
-                
-                lst_obj = runtime_vars.get(str(lst_var).lstrip("@"), [])
-                if isinstance(lst_obj, list) and -len(lst_obj) <= idx_val < len(lst_obj):
-                    lst_obj[idx_val] = new_val
-                    parent_window.ui_queue.put(("vars_updated", None))
-                    log_verbose(parent_window, f"[VERBOSE] Updated list index {idx_val} to {new_val}")
-
-            elif name == "Update Dictionary Item":
-                dict_var = resolve_val(action.get("param", ""), runtime_vars, parent_window)
-                key_val = str(resolve_val(action.get("selector", ""), runtime_vars, parent_window))
-                new_val = resolve_val(action.get("extra", ""), runtime_vars, parent_window)
-                
-                dict_obj = runtime_vars.get(str(dict_var).lstrip("@"), {})
-                if isinstance(dict_obj, dict):
-                    dict_obj[key_val] = new_val
-                    parent_window.ui_queue.put(("vars_updated", None))
-                    log_verbose(parent_window, f"[VERBOSE] Updated dict key '{key_val}' to {new_val}")
-
-            elif name == "Save Dictionary as JSON":
-                dict_var = resolve_val(action.get("param", ""), runtime_vars, parent_window)
-                file_path = str(resolve_val(action.get("extra", "data.json"), runtime_vars, parent_window))
-                
-                obj = runtime_vars.get(str(dict_var).lstrip("@"), {})
-                with open(file_path, "w", encoding="utf-8") as f:
-                    json.dump(obj, f, indent=4)
-                log_verbose(parent_window, f"[VERBOSE] Saved dictionary to JSON file: {file_path}")
-
-            elif name == "Run Python Code":
-                code_snippet = action.get("param", "")
-                log_verbose(parent_window, f"[VERBOSE] Running Python Code Snippet:\n{code_snippet}")
-                local_scope = {"variables": runtime_vars, "driver": driver}
-                exec(code_snippet, {"__builtins__": __builtins__}, local_scope)
-                parent_window.ui_queue.put(("vars_updated", None))
-                log_verbose(parent_window, "[VERBOSE] Python execution finished.")
-
-            elif name == "Execute JavaScript":
-                js_snippet = action.get("param", "")
-                log_verbose(parent_window, f"[VERBOSE] Executing JS: {js_snippet}")
-                if driver:
-                    res_js = driver.execute_script(js_snippet)
-                    log_verbose(parent_window, f"[VERBOSE] JS execution result: {res_js}")
-
-            elif name == "Run Shell Command / Script":
-                cmd = resolve_val(action.get("param", ""), runtime_vars, parent_window)
-                dest_var = action.get("attr", "shell_output")
-                log_verbose(parent_window, f"[VERBOSE] Running shell command: {cmd}")
-                res = subprocess.run(cmd, shell=True, capture_output=True, text=True)
-                runtime_vars[dest_var] = res.stdout.strip()
-                parent_window.ui_queue.put(("vars_updated", None))
-                log_verbose(parent_window, f"[VERBOSE] Shell command output saved to @{dest_var}")
-
-            elif name == "User Prompt / Ask for User Input":
-                title = action.get("param", "Input Required")
-                dest_var = action.get("attr", "user_input")
-                
-                prompt_q = queue.Queue()
-                def on_input_submitted(val):
-                    prompt_q.put(val)
-
-                parent_window.ui_queue.put(("user_prompt", (title, title, on_input_submitted)))
-                user_val = prompt_q.get()
-                runtime_vars[dest_var] = user_val
-                parent_window.ui_queue.put(("vars_updated", None))
-                log_verbose(parent_window, f"[VERBOSE] User input received for @{dest_var}")
-
-            elif name == "API Call":
-                method = action.get("by", "GET")
-                url = str(resolve_val(action.get("param", ""), runtime_vars, parent_window))
-                dest_var = action.get("attr", "api_response")
-                log_verbose(parent_window, f"[VERBOSE] Making API Call [{method}] to URL: {url}")
-                
-                req = urllib.request.Request(url, method=method)
-                with urllib.request.urlopen(req, timeout=15) as resp:
-                    resp_body = resp.read().decode("utf-8")
-                    try:
-                        parsed_json = json.loads(resp_body)
-                        runtime_vars[dest_var] = parsed_json
-                    except json.JSONDecodeError:
-                        runtime_vars[dest_var] = resp_body
-                parent_window.ui_queue.put(("vars_updated", None))
-                log_verbose(parent_window, f"[VERBOSE] API response saved to @{dest_var}")
-
-            elif name == "If Condition":
-                param = action.get("param", "")
-                log_verbose(parent_window, f"[VERBOSE] Evaluating If Condition expression: '{param}'")
-                matched_op = None
-                for op in ["==", "!=", ">=", "<=", ">", "<"]:
-                    if f" {op} " in param or param.startswith(op):
-                        matched_op = op
-                        parts = [p.strip() for p in param.split(op, 1)]
-                        break
-                
-                if matched_op:
-                    left_expr = parts[0].strip()
-                    right_expr = parts[1].strip()
-
-                    log_verbose(parent_window, f"[VERBOSE] Resolving Left-hand expression: '{left_expr}'")
-                    val_left = resolve_val(left_expr, runtime_vars, parent_window)
-                    
-                    log_verbose(parent_window, f"[VERBOSE] Resolving Right-hand expression: '{right_expr}'")
-                    val_right = resolve_val(right_expr, runtime_vars, parent_window)
-
-                    if isinstance(val_left, str):
-                        val_left = val_left.strip()
-                    if isinstance(val_right, str):
-                        val_right = val_right.strip()
-
-                    cond_met = False
-                    if matched_op == "==":
-                        cond_met = (val_left == val_right)
-                    elif matched_op == "!=":
-                        cond_met = (val_left != val_right)
-                    elif matched_op == ">":
-                        cond_met = (val_left > val_right)
-                    elif matched_op == "<":
-                        cond_met = (val_left < val_right)
-                    elif matched_op == ">=":
-                        cond_met = (val_left >= val_right)
-                    elif matched_op == "<=":
-                        cond_met = (val_left <= val_right)
-
-                    log_verbose(parent_window, f"[VERBOSE] Condition Evaluation: {repr(val_left)} [{type(val_left).__name__}] {matched_op} {repr(val_right)} [{type(val_right).__name__}] -> Result: {cond_met}")
-
-                    if cond_met and action.get("children"):
-                        log_verbose(parent_window, f"[VERBOSE] Condition met. Executing {len(action['children'])} child actions inside If Condition.")
-                        driver, should_break = execute_actions(parent_window, action["children"], runtime_vars, driver)
-                        if should_break:
-                            return driver, True
-                    else:
-                        log_verbose(parent_window, "[VERBOSE] Condition not met or no child actions found.")
-
-            elif name == "Repeat Loop":
-                count = int(resolve_val(action.get("param", "1"), runtime_vars, parent_window))
-                log_verbose(parent_window, f"[VERBOSE] Starting Repeat Loop for {count} iterations.")
-                for iteration in range(count):
-                    log_verbose(parent_window, f"[VERBOSE] Repeat Loop iteration {iteration + 1}/{count}")
-                    if parent_window.check_pause_and_stop():
-                        return driver, True
-                    if action.get("children"):
-                        driver, should_break = execute_actions(parent_window, action["children"], runtime_vars, driver)
-                        if should_break:
-                            break
-
-            elif name == "While Loop":
-                log_verbose(parent_window, "[VERBOSE] Starting While Loop evaluation.")
-                while True:
-                    if parent_window.check_pause_and_stop():
-                        return driver, True
-                    
-                    param = action.get("param", "")
-                    matched_op = None
-                    for op in ["==", "!=", ">=", "<=", ">", "<"]:
-                        if f" {op} " in param:
-                            matched_op = op
-                            parts = [p.strip() for p in param.split(op, 1)]
-                            break
-                    
-                    if not matched_op:
-                        break
-                    
-                    left_expr = parts[0].strip()
-                    right_expr = parts[1].strip()
-
-                    val_left = resolve_val(left_expr, runtime_vars, parent_window)
-                    val_right = resolve_val(right_expr, runtime_vars, parent_window)
-
-                    if isinstance(val_left, str):
-                        val_left = val_left.strip()
-                    if isinstance(val_right, str):
-                        val_right = val_right.strip()
-
-                    cond_met = False
-                    if matched_op == "==":
-                        cond_met = (val_left == val_right)
-                    elif matched_op == "!=":
-                        cond_met = (val_left != val_right)
-                    elif matched_op == ">":
-                        cond_met = (val_left > val_right)
-                    elif matched_op == "<":
-                        cond_met = (val_left < val_right)
-                    elif matched_op == ">=":
-                        cond_met = (val_left >= val_right)
-                    elif matched_op == "<=":
-                        cond_met = (val_left <= val_right)
-
-                    log_verbose(parent_window, f"[VERBOSE] While Loop Condition Check: {repr(val_left)} {matched_op} {repr(val_right)} -> {cond_met}")
-                    if not cond_met:
-                        break
-
-                    if action.get("children"):
-                        driver, should_break = execute_actions(parent_window, action["children"], runtime_vars, driver)
-                        if should_break:
-                            return driver, True
-
-            elif name == "Try / Catch":
-                log_verbose(parent_window, "[VERBOSE] Entering Try / Catch block.")
-                try:
-                    if action.get("children"):
-                        driver, should_break = execute_actions(parent_window, action["children"], runtime_vars, driver)
-                        if should_break:
-                            return driver, True
-                except Exception as ex:
-                    err_var = action.get("attr", "error_message")
-                    runtime_vars[err_var] = str(ex)
-                    parent_window.ui_queue.put(("vars_updated", None))
-                    log_verbose(parent_window, f"[VERBOSE] Caught exception in Try/Catch: {ex}")
-
-            elif name == "Break":
-                log_verbose(parent_window, "[VERBOSE] Break executed.")
-                return driver, True
-
-            elif name == "Type Text":
-                if driver:
-                    by_str = action.get("by", "XPath")
-                    sel = resolve_val(action.get("selector", ""), runtime_vars, parent_window)
-                    text = resolve_val(action.get("extra", ""), runtime_vars, parent_window)
-                    log_verbose(parent_window, f"[VERBOSE] Typing text '{text}' into element by {by_str}: '{sel}'")
-                    loc = get_selenium_locator(by_str, sel)
-                    el = WebDriverWait(driver, 10).until(EC.element_to_be_clickable(loc))
-                    el.send_keys(str(text))
-
-            elif name == "Upload File":
-                if driver:
-                    by_str = action.get("by", "XPath")
-                    sel = resolve_val(action.get("selector", ""), runtime_vars, parent_window)
-                    file_path = resolve_val(action.get("extra", ""), runtime_vars, parent_window)
-                    log_verbose(parent_window, f"[VERBOSE] Uploading file '{file_path}' into element by {by_str}: '{sel}'")
-                    loc = get_selenium_locator(by_str, sel)
-                    el = WebDriverWait(driver, 10).until(EC.presence_of_element_located(loc))
-                    el.send_keys(str(file_path))
-                    log_verbose(parent_window, f"[VERBOSE] Uploaded file successfully: {file_path}")
-
-            elif name == "Press Key":
-                if driver:
-                    by_str = action.get("by", "XPath")
-                    sel = resolve_val(action.get("selector", ""), runtime_vars, parent_window)
-                    key_name = resolve_val(action.get("extra", "ENTER"), runtime_vars, parent_window).upper()
-                    log_verbose(parent_window, f"[VERBOSE] Pressing key '{key_name}' on element by {by_str}: '{sel}'")
-                    loc = get_selenium_locator(by_str, sel)
-                    el = WebDriverWait(driver, 10).until(EC.element_to_be_clickable(loc))
-                    
-                    key_map = {
-                        "ENTER": Keys.ENTER,
-                        "TAB": Keys.TAB,
-                        "ESCAPE": Keys.ESCAPE,
-                        "BACKSPACE": Keys.BACKSPACE,
-                        "SPACE": Keys.SPACE
-                    }
-                    el.send_keys(key_map.get(key_name, Keys.ENTER))
-
-            elif name == "Press Element":
-                if driver:
-                    by_str = action.get("by", "XPath")
-                    sel = resolve_val(action.get("selector", ""), runtime_vars, parent_window)
-                    log_verbose(parent_window, f"[VERBOSE] Clicking element by {by_str}: '{sel}'")
-                    loc = get_selenium_locator(by_str, sel)
-                    el = WebDriverWait(driver, 10).until(EC.element_to_be_clickable(loc))
-                    el.click()
-
-            elif name == "Get Element Text":
-                if driver:
-                    by_str = action.get("by", "XPath")
-                    sel = resolve_val(action.get("selector", ""), runtime_vars, parent_window)
-                    dest_var = action.get("extra", "scraped_text")
-                    log_verbose(parent_window, f"[VERBOSE] Getting text from element by {by_str}: '{sel}' into @{dest_var}")
-                    loc = get_selenium_locator(by_str, sel)
-                    el = WebDriverWait(driver, 10).until(EC.presence_of_element_located(loc))
-                    runtime_vars[dest_var] = el.text
-                    parent_window.ui_queue.put(("vars_updated", None))
-                    log_verbose(parent_window, f"[VERBOSE] Scraped text: '{el.text}'")
-
-            elif name == "Get Element Attribute":
-                if driver:
-                    by_str = action.get("by", "XPath")
-                    sel = resolve_val(action.get("selector", ""), runtime_vars, parent_window)
-                    attr_name = action.get("attr", "href")
-                    dest_var = action.get("extra", "scraped_attr")
-                    log_verbose(parent_window, f"[VERBOSE] Getting attribute '{attr_name}' from element by {by_str}: '{sel}' into @{dest_var}")
-                    loc = get_selenium_locator(by_str, sel)
-                    el = WebDriverWait(driver, 10).until(EC.presence_of_element_located(loc))
-                    runtime_vars[dest_var] = el.get_attribute(attr_name)
-                    parent_window.ui_queue.put(("vars_updated", None))
-
-            elif name == "Save Element to Disk":
-                if driver:
-                    by_str = action.get("by", "XPath")
-                    sel = resolve_val(action.get("selector", ""), runtime_vars, parent_window)
-                    attr_name = action.get("attr", "src")
-                    filename = resolve_val(action.get("extra", "downloaded_file.jpg"), runtime_vars, parent_window)
-                    loc = get_selenium_locator(by_str, sel)
-                    el = WebDriverWait(driver, 10).until(EC.presence_of_element_located(loc))
-                    file_url = el.get_attribute(attr_name)
-                    if file_url:
-                        dest_path = str(filename)
-                        if os.path.isdir(dest_path):
-                            parsed_url_path = urllib.parse.urlparse(file_url).path
-                            base_filename = os.path.basename(parsed_url_path)
-                            if not base_filename or base_filename == "":
-                                base_filename = "downloaded_file.jpg"
-                            dest_path = os.path.join(dest_path, base_filename)
-                        urllib.request.urlretrieve(file_url, dest_path)
-                        log_verbose(parent_window, f"[VERBOSE] Saved element file from {file_url} to {dest_path}")
-
-            elif name == "Take Screenshot":
-                if driver:
-                    path = resolve_val(action.get("param", "screenshot.png"), runtime_vars, parent_window)
-                    driver.save_screenshot(str(path))
-                    log_verbose(parent_window, f"[VERBOSE] Screenshot saved to {path}")
+            # ---------------- everything else needs a browser ----------------
+            elif not run_browser_action(pw, name, action, runtime_vars, driver):
+                pw.log_message(f"WARNING: action '{name}' is not implemented and was skipped.")
 
         except Exception as e:
-            log_verbose(parent_window, f"[VERBOSE ERROR] Error executing action '{name}': {e}")
-            raise e
-
-        i += 1
+            log_verbose(pw, f"[VERBOSE ERROR] Error executing action '{name}': {e}")
+            raise
 
     return driver, False

@@ -7,6 +7,9 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Gtk, Adw, Gdk, GObject
 
+from webstudio.actions.catalog import SINGLE_ELEMENT_ACTIONS
+from webstudio.ui.animation import enable_revealer_animation
+
 def create_chip(text, val_type):
     label = Gtk.Label(label=text)
     label.set_ellipsize(3)
@@ -45,13 +48,7 @@ def get_val_type(val_str):
     return "string"
 
 def populate_action_level(window_self, action_list, container, level):
-    single_element_actions = [
-        "Type Text", "Press Element", "Double Click Element", "Right Click Element", 
-        "Hover Over Element", "Select Dropdown Option", "Check Box", "Upload File", 
-        "Scroll to Element", "Get Element Text", "Get Element Attribute", 
-        "Wait for Element Visible", "Wait for Element Clickable", "Wait for Element Invisible",
-        "Wait for Element Stale", "Press Key", "Save Element to Disk"
-    ]
+    single_element_actions = SINGLE_ELEMENT_ACTIONS
 
     for index, action_obj in enumerate(action_list):
         item_wrapper = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -87,11 +84,12 @@ def populate_action_level(window_self, action_list, container, level):
             above_drop.connect("drop", make_drop_above(action_list, action_obj))
             
             above_box = Gtk.Box()
-            above_box.set_size_request(-1, 6)
+            above_box.add_css_class("drop-line")
             above_box.add_controller(above_drop)
             main_row_container.append(above_box)
 
         row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        row_box.add_css_class("action-row")
         row_box.set_margin_top(8)
         row_box.set_margin_bottom(8)
         row_box.set_margin_start(10)
@@ -101,18 +99,23 @@ def populate_action_level(window_self, action_list, container, level):
         if not window_self.is_running:
             drag_handle = Gtk.Button(icon_name="list-drag-handle-symbolic")
             drag_handle.add_css_class("flat")
+            drag_handle.add_css_class("drag-handle")
             drag_handle.set_tooltip_text("Drag to reorder or nest action")
             drag_handle.set_cursor(Gdk.Cursor.new_from_name("grab"))
 
             drag_source = Gtk.DragSource.new()
             drag_source.set_actions(Gdk.DragAction.MOVE)
-            
+
             def make_prepare(obj, lst):
                 return lambda source, x, y: window_self.handle_drag_prepare(obj, lst)
 
             drag_source.connect("prepare", make_prepare(action_obj, action_list))
+            drag_source.connect("drag-begin", lambda src, drag, r=row_box: r.add_css_class("dragging"))
+            drag_source.connect("drag-end", lambda src, drag, delete_data, r=row_box: r.remove_css_class("dragging"))
             drag_handle.add_controller(drag_source)
             row_box.append(drag_handle)
+
+        reveal_holder = {}
 
         info_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         info_box.set_hexpand(True)
@@ -127,7 +130,7 @@ def populate_action_level(window_self, action_list, container, level):
             info_box.set_cursor(Gdk.Cursor.new_from_name("pointer"))
 
         title_text = action_obj["name"]
-        if action_obj == window_self.current_running_action:
+        if action_obj is window_self.current_running_action:
             title_text = "⚡ [RUNNING] " + title_text
         
         title_lbl = Gtk.Label(label=title_text)
@@ -217,7 +220,7 @@ def populate_action_level(window_self, action_list, container, level):
             chips_box.append(create_chip(f"File: {file_path}", "string"))
         elif name == "Delete Variable":
             var_name = action_obj.get("param", "")
-            chips_box.append(create_chip(f"Delete: @{var_name}", "variable"))
+            chips_box.append(create_chip(f"Delete: @{var_name.lstrip('@')}", "variable"))
         elif name == "Math Operation":
             param = action_obj.get("param", "")
             if "=" in param:
@@ -237,7 +240,7 @@ def populate_action_level(window_self, action_list, container, level):
             for op in ["==", "!=", ">=", "<=", ">", "<"]:
                 if op in param:
                     parts = [p.strip() for p in param.split(op, 1)]
-                    chips_box.append(create_chip(f"@{parts[0]}", "variable"))
+                    chips_box.append(create_chip("@" + parts[0].lstrip("@"), "variable"))
                     chips_box.append(create_chip(op, "string"))
                     val_clean = parts[1].strip("'\"")
                     chips_box.append(create_chip(val_clean, get_val_type(val_clean)))
@@ -259,7 +262,7 @@ def populate_action_level(window_self, action_list, container, level):
             if name in ["Type Text", "Press Key", "Select Dropdown Option", "Upload File"]:
                 ext = action_obj.get("extra", "")
                 chips_box.append(create_chip(ext, get_val_type(ext)))
-            elif name == "Get Element Text":
+            elif name in ("Get Element Text", "Extract Table Data"):
                 ext = action_obj.get("extra", "scraped_text")
                 chips_box.append(create_chip(f"Save: @{ext}", "variable"))
             elif name == "Get Element Attribute":
@@ -272,6 +275,8 @@ def populate_action_level(window_self, action_list, container, level):
                 filename = action_obj.get("extra", "file.jpg")
                 chips_box.append(create_chip(f"Attr: {attr}", "string"))
                 chips_box.append(create_chip(f"File: {filename}", "string"))
+        elif name in ("Get Page Title", "Get Current URL"):
+            chips_box.append(create_chip(f"Save: @{str(action_obj.get('extra', '')).lstrip('@')}", "variable"))
         else:
             p = action_obj.get("param", "")
             if p:
@@ -283,20 +288,25 @@ def populate_action_level(window_self, action_list, container, level):
         btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         btn_box.set_valign(Gtk.Align.CENTER)
 
+        # Locked projects keep their rows readable, but the buttons that would
+        # change the automation are visibly inert (handlers refuse as well).
+        locked = window_self.edits_locked()
+
         if not window_self.is_running:
             if action_obj.get("children") is not None:
                 is_collapsed = action_obj.get("collapsed", False)
                 collapse_btn = Gtk.Button(icon_name="pan-down-symbolic" if not is_collapsed else "pan-end-symbolic")
                 collapse_btn.add_css_class("flat")
                 collapse_btn.set_tooltip_text("Collapse/Expand section")
-                def make_collapse_handler(obj):
-                    return lambda b: window_self.toggle_collapse(obj)
-                collapse_btn.connect("clicked", make_collapse_handler(action_obj))
+                reveal_holder["btn"] = collapse_btn
+                collapse_btn.connect("clicked", lambda b, obj=action_obj, h=reveal_holder: window_self.toggle_collapse(obj, h))
                 btn_box.append(collapse_btn)
 
                 add_child_btn = Gtk.Button(icon_name="list-add-symbolic")
                 add_child_btn.add_css_class("flat")
                 add_child_btn.set_tooltip_text("Add nested action")
+                if locked:
+                    add_child_btn.set_sensitive(False)
                 def make_add_child_handler(obj):
                     return lambda b: (setattr(window_self, 'last_focused_action', obj), window_self.add_child_to_block(obj))
                 add_child_btn.connect("clicked", make_add_child_handler(action_obj))
@@ -312,19 +322,34 @@ def populate_action_level(window_self, action_list, container, level):
             paste_btn.add_css_class("flat")
             paste_btn.set_tooltip_text("Paste Action")
             def make_direct_paste(obj, lst):
-                return lambda b: (
-                    window_self.push_undo_state(),
-                    (obj.get("children").append(copy.deepcopy(window_self.clipboard_action)) if obj.get("children") is not None else lst.append(copy.deepcopy(window_self.clipboard_action))) if window_self.clipboard_action else None,
-                    window_self.rebuild_list_box(),
-                    window_self.save_app_state(),
-                    window_self.toast_overlay.add_toast(Adw.Toast.new("Action pasted successfully!")) if window_self.clipboard_action else None
-                )
+                def _paste(b):
+                    if window_self.refuse_edit():
+                        return
+                    if not window_self.clipboard_action:
+                        return
+                    window_self.push_undo_state()
+                    pasted = copy.deepcopy(window_self.clipboard_action)
+                    if obj.get("children") is not None:
+                        obj["children"].append(pasted)
+                        obj["collapsed"] = False  # reveal where the paste landed
+                    else:
+                        lst.append(pasted)
+                    window_self.flash_action = pasted
+                    window_self.rebuild_list_box()
+                    window_self.save_app_state()
+                    window_self.toast_overlay.add_toast(Adw.Toast.new("Action pasted successfully!"))
+                return _paste
             paste_btn.connect("clicked", make_direct_paste(action_obj, action_list))
+            if locked:
+                paste_btn.set_sensitive(False)
+                paste_btn.set_tooltip_text("Unlock the project to paste")
             btn_box.append(paste_btn)
 
             del_btn = Gtk.Button(icon_name="user-trash-symbolic")
             del_btn.add_css_class("flat")
             del_btn.set_tooltip_text("Delete Action")
+            if locked:
+                del_btn.set_sensitive(False)
             del_btn.connect("clicked", lambda b, lst=action_list, obj=action_obj: window_self.remove_action(lst, obj))
             btn_box.append(del_btn)
 
@@ -334,6 +359,14 @@ def populate_action_level(window_self, action_list, container, level):
                     return lambda target, value, x, y: window_self.handle_drop_center(target_obj, value)
                 center_drop.connect("drop", make_drop_center(action_obj))
                 row_box.add_controller(center_drop)
+
+        if action_obj is window_self.current_running_action:
+            row_box.add_css_class("running-action")
+            window_self.current_running_widget = item_wrapper
+
+        if getattr(window_self, "flash_action", None) is action_obj:
+            row_box.add_css_class("ws-flash")
+            window_self.flash_action = None
 
         row_box.append(btn_box)
         main_row_container.append(row_box)
@@ -345,12 +378,28 @@ def populate_action_level(window_self, action_list, container, level):
             below_drop.connect("drop", make_drop_below(action_list, action_obj))
 
             below_box = Gtk.Box()
-            below_box.set_size_request(-1, 6)
+            below_box.add_css_class("drop-line")
             below_box.add_controller(below_drop)
             main_row_container.append(below_box)
 
         item_wrapper.append(main_row_container)
         container.append(item_wrapper)
 
-        if action_obj.get("children") and not action_obj.get("collapsed", False):
-            populate_action_level(window_self, action_obj["children"], container, level + 1)
+        # Nested blocks live in a revealer so collapse/expand animates without
+        # rebuilding (and therefore re-animating) the whole list.
+        if action_obj.get("children") is not None:
+            children_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            populate_action_level(window_self, action_obj["children"], children_container, level + 1)
+
+            revealer = Gtk.Revealer()
+            revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+            revealer.set_child(children_container)
+
+            collapsed = action_obj.get("collapsed", False)
+            if window_self.is_running and id(action_obj) in getattr(window_self, "running_ancestors", ()):
+                collapsed = False
+
+            enable_revealer_animation(revealer)
+            revealer.set_reveal_child(not collapsed)
+            reveal_holder["revealer"] = revealer
+            container.append(revealer)

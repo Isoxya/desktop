@@ -5,7 +5,6 @@ sdk: org.gnome.Sdk
 command: webstudio
 finish-args:
   - --share=ipc
-  - --socket=x11
   - --socket=wayland
   - --share=network
   - --device=dri
@@ -18,9 +17,6 @@ finish-args:
   - --system-talk-name=org.freedesktop.NetworkManager
   - --filesystem=xdg-run/app/com.google.Chrome:create
   - --filesystem=xdg-run/org.mozilla.firefox:create
-  - --filesystem=xdg-config/google-chrome:ro
-  - --filesystem=xdg-config/chromium:ro
-  - --filesystem=xdg-data/mozilla:ro
   - --filesystem=~/.var/app:ro
 modules:
   - .build/python-modules.json

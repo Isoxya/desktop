@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
 import os
+import re
+import ast
 import shutil
 import subprocess
+import tempfile
 
 def find_executable(names):
     search_paths = os.environ.get("PATH", "").split(os.pathsep) + [
@@ -20,6 +23,81 @@ def find_executable(names):
         if found:
             return found
     return None
+
+def _fsync_dir(directory):
+    """Best-effort fsync of a directory so a rename survives a power loss."""
+    try:
+        fd = os.open(directory, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def atomic_write_text(path, text, encoding="utf-8"):
+    """Replace ``path`` with ``text`` without ever leaving a half-written file.
+
+    The content is written to a temporary file in the same directory, flushed
+    to disk, and then renamed over the destination.  A crash, a full disk or a
+    serialization error can therefore never truncate the existing file.
+    """
+    directory = os.path.dirname(os.path.abspath(path))
+    os.makedirs(directory, exist_ok=True)
+
+    # Preserve the permissions of an existing file (mkstemp creates 0600).
+    try:
+        existing_mode = os.stat(path).st_mode & 0o777
+    except OSError:
+        existing_mode = None
+
+    fd, tmp_path = tempfile.mkstemp(prefix=".webstudio-", suffix=".tmp", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding=encoding) as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        if existing_mode is not None:
+            os.chmod(tmp_path, existing_mode)
+        os.replace(tmp_path, path)
+        tmp_path = None
+        _fsync_dir(directory)
+    finally:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+def atomic_copy_file(src, dest):
+    """Copy ``src`` over ``dest`` atomically (used for project import/export)."""
+    directory = os.path.dirname(os.path.abspath(dest))
+    os.makedirs(directory, exist_ok=True)
+
+    fd, tmp_path = tempfile.mkstemp(prefix=".webstudio-", suffix=".tmp", dir=directory)
+    try:
+        with open(src, "rb") as fin, os.fdopen(fd, "wb") as fout:
+            shutil.copyfileobj(fin, fout)
+            fout.flush()
+            os.fsync(fout.fileno())
+        try:
+            shutil.copystat(src, tmp_path)
+        except OSError:
+            pass
+        os.replace(tmp_path, dest)
+        tmp_path = None
+        _fsync_dir(directory)
+    finally:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
 
 def create_host_browser_wrapper(app_id, native_names):
     wrapper_dir = os.path.expanduser("~/.config/webstudio/bin")
@@ -59,3 +137,25 @@ fi
 
     os.chmod(wrapper_path, 0o755)
     return wrapper_path
+
+
+_SUBSCRIPT_RE = re.compile(r"\[([^\[\]]+)\]")
+
+def split_var_path(expr):
+    """"@data['a'][0]" -> ("data", ["a", 0]);  "@x" -> ("x", [])."""
+    expr = str(expr).strip().lstrip("@")
+    base = expr.split("[", 1)[0].strip()
+    keys = []
+    for raw in _SUBSCRIPT_RE.findall(expr[len(base):]):
+        raw = raw.strip()
+        try:
+            keys.append(ast.literal_eval(raw))
+        except (ValueError, SyntaxError):
+            keys.append(raw)
+    return base, keys
+
+def walk_path(obj, keys):
+    """Follow a list of dict keys / list indexes without using eval()."""
+    for key in keys:
+        obj = obj[key]
+    return obj

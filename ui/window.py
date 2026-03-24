@@ -12,13 +12,30 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Gtk, Adw, GLib, Gdk, Gio, GObject
 
-from webstudio.config import DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG, DEFAULT_STATE_FILE_PATH
-from webstudio.state import save_app_state, load_app_state
+from webstudio.config import (
+    DEFAULT_VARIABLES,
+    DEFAULT_WEBDRIVER_CONFIG,
+    DEFAULT_STATE_FILE_PATH,
+    load_app_settings,
+    save_app_settings,
+)
+from webstudio.state import (
+    save_app_state as write_state_file,
+    load_app_state as read_state_file,
+    backup_state_file,
+    StateLoadError,
+)
 from webstudio.browser.embedded import create_browser_sidebar_widget
-from webstudio.ui.dialogs import WebDriverConfigDialog, ChildTypePickerDialog
+from webstudio.ui.dialogs import (
+    WebDriverConfigDialog,
+    ChildTypePickerDialog,
+    ProfileManagerDialog,
+    _is_safe_project_name,
+)
 from webstudio.actions.editor import AddActionDialog, EditActionDialog, AddOrEditVariableDialog
 from webstudio.ui.actions_list import populate_action_level
 from webstudio.ui.variables_list import populate_var_level
+from webstudio.ui.animation import flash, scroll_child_into_view
 
 from webstudio.ui.window_runner import WindowRunnerMixin
 from webstudio.ui.window_sidebar import WindowSidebarMixin
@@ -121,6 +138,78 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
                 font-weight: bold;
                 border-radius: 24px;
             }
+
+            /* ---------------- Motion design ---------------- */
+            @keyframes ws-pulse {
+                0%   { background-color: alpha(@accent_color, 0.12); box-shadow: 0 0 0 0 alpha(@accent_color, 0.00); }
+                50%  { background-color: alpha(@accent_color, 0.34); box-shadow: 0 0 0 3px alpha(@accent_color, 0.16); }
+                100% { background-color: alpha(@accent_color, 0.12); box-shadow: 0 0 0 0 alpha(@accent_color, 0.00); }
+            }
+            @keyframes ws-flash {
+                0%   { opacity: 0.0; background-color: alpha(@accent_color, 0.32); }
+                35%  { opacity: 1.0; background-color: alpha(@accent_color, 0.32); }
+                100% { opacity: 1.0; background-color: transparent; }
+            }
+            @keyframes ws-soft-flash {
+                0%   { background-color: alpha(@accent_color, 0.22); }
+                100% { background-color: transparent; }
+            }
+
+            .action-row, .var-row {
+                transition: background-color 160ms ease, box-shadow 160ms ease,
+                            opacity 160ms ease, border-color 160ms ease;
+                border-radius: 10px;
+            }
+            .action-row:hover {
+                background-color: alpha(currentColor, 0.05);
+            }
+            list row.var-row:hover, .boxed-list row.var-row:hover {
+                background-color: alpha(currentColor, 0.05);
+            }
+            .action-row.dragging, .var-row.dragging {
+                opacity: 0.40;
+            }
+            .action-row:drop(active), .var-row:drop(active) {
+                background-color: alpha(@accent_color, 0.18);
+                box-shadow: inset 0 0 0 2px alpha(@accent_color, 0.65);
+            }
+
+            .running-action {
+                animation: ws-pulse 1.25s ease-in-out infinite;
+            }
+            .ws-flash { animation: ws-flash 620ms ease-out 1; }
+            .ws-soft-flash { animation: ws-soft-flash 640ms ease-out 1; }
+
+            .drop-line {
+                min-height: 6px;
+                background-color: transparent;
+                border-radius: 999px;
+                transition: min-height 130ms ease, background-color 130ms ease;
+            }
+            .drop-line:drop(active) {
+                min-height: 10px;
+                background-color: @accent_color;
+            }
+
+            .drag-handle {
+                opacity: 0.5;
+                transition: opacity 160ms ease;
+            }
+            .action-row:hover .drag-handle,
+            list row.var-row:hover .drag-handle {
+                opacity: 1.0;
+            }
+
+            /* Variable nesting mirrors the accent-tinted nesting of the actions
+               list.  Each level uses its own class so an outer provider never
+               bleeds its border/tint onto deeper levels. */
+            .var-nested { border-radius: 8px; }
+            .var-nested-l1 { border-left: 4px solid alpha(@accent_color, 0.45); background-color: alpha(@accent_color, 0.05); }
+            .var-nested-l2 { border-left: 5px solid alpha(@accent_color, 0.55); background-color: alpha(@accent_color, 0.09); }
+            .var-nested-l3 { border-left: 6px solid alpha(@accent_color, 0.65); background-color: alpha(@accent_color, 0.13); }
+            .var-nested-l4 { border-left: 7px solid alpha(@accent_color, 0.75); background-color: alpha(@accent_color, 0.17); }
+            .var-nested-l5 { border-left: 7px solid alpha(@accent_color, 0.85); background-color: alpha(@accent_color, 0.21); }
+            .var-nested-l6 { border-left: 7px solid alpha(@accent_color, 0.95); background-color: alpha(@accent_color, 0.25); }
         """)
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(),
@@ -149,13 +238,17 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         main_split_view.connect("notify::show-sidebar", self.on_var_sidebar_notify_show)
         self.overlay_split_view.set_content(main_split_view)
 
-        self.default_variables = DEFAULT_VARIABLES
-        self.default_webdriver_config = DEFAULT_WEBDRIVER_CONFIG
+        # Deep copies: the defaults contain nested lists/dicts, and a project
+        # must never mutate the shared template (or another project).
+        self.default_variables = copy.deepcopy(DEFAULT_VARIABLES)
+        # New projects start from the application-wide settings, not from
+        # whatever the currently open project happens to use.
+        self.default_webdriver_config = load_app_settings(DEFAULT_WEBDRIVER_CONFIG)
 
         self.actions = []
-        self.variables = dict(self.default_variables)
-        self.runtime_variables = dict(self.variables)
-        self.webdriver_config = dict(self.default_webdriver_config)
+        self.variables = copy.deepcopy(self.default_variables)
+        self.runtime_variables = copy.deepcopy(self.variables)
+        self.webdriver_config = copy.deepcopy(self.default_webdriver_config)
         self.collapsed_vars = set()
         self.var_filter_text = ""
 
@@ -164,7 +257,13 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         self.clipboard_action = None
 
         self.state_file_path = DEFAULT_STATE_FILE_PATH
-        self.load_app_state()
+        self._pending_load_error = None
+        self._close_dialog_open = False
+        self._save_error_path = None
+        self._load_initial_state()
+        # The profile the browser panel currently runs on; a settings change
+        # compares against it to know when the tabs must be rebuilt.
+        self._applied_builtin_profile = self.builtin_profile_name()
 
         key_controller = Gtk.EventControllerKey.new()
         key_controller.connect("key-pressed", self.on_key_pressed)
@@ -193,15 +292,41 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         self.save_proj_btn.connect("clicked", self.on_save_project_clicked)
         self.header_bar.pack_start(self.save_proj_btn)
 
+        # Editing lock.  A locked project stays fully runnable and browsable,
+        # but actions and variables become read-only, so a working automation
+        # cannot be damaged by a stray click, drag or delete.  The toggle now
+        # lives in Project Settings; this button stays off-screen but keeps the
+        # state/icon bookkeeping (and the lock flow) in one place.
+        self.lock_btn = Gtk.Button(icon_name="changes-allow-symbolic")
+        self.lock_btn.set_tooltip_text("Lock Editing on This Project")
+        self.lock_btn.connect("clicked", self.on_toggle_project_lock_clicked)
+        self.lock_btn.set_visible(False)
+
         menu = Gio.Menu()
-        menu.append("Configuration & Settings", "win.open_webdriver_config")
+        menu.append("Project Manager", "win.open_project_manager")
+        menu.append("Project Settings", "win.open_project_settings")
+        menu.append("Profile Manager", "win.open_profile_manager")
+        menu.append("Preferences", "win.open_webdriver_config")
         menu.append("Keyboard Shortcuts", "win.open_shortcuts")
+        self._lock_menu = menu
 
         popover = Gtk.PopoverMenu.new_from_model(menu)
         self.menu_btn = Gtk.MenuButton()
         self.menu_btn.set_icon_name("open-menu-symbolic")
         self.menu_btn.set_popover(popover)
         self.header_bar.pack_start(self.menu_btn)
+
+        action_pm = Gio.SimpleAction.new("open_project_manager", None)
+        action_pm.connect("activate", lambda a, p: self.on_projects_clicked(None))
+        self.add_action(action_pm)
+
+        action_ps = Gio.SimpleAction.new("open_project_settings", None)
+        action_ps.connect("activate", lambda a, p: self.on_open_project_settings())
+        self.add_action(action_ps)
+
+        action_prm = Gio.SimpleAction.new("open_profile_manager", None)
+        action_prm.connect("activate", lambda a, p: self.open_profile_manager())
+        self.add_action(action_prm)
 
         action_cfg = Gio.SimpleAction.new("open_webdriver_config", None)
         action_cfg.connect("activate", lambda a, p: self.on_open_webdriver_config(None))
@@ -282,8 +407,11 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         scrolled = Gtk.ScrolledWindow()
         scrolled.set_child(list_wrapper)
         scrolled.set_vexpand(True)
-        
+        self.list_scrolled = scrolled
+
         self.main_stack = Gtk.Stack()
+        self.main_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.main_stack.set_transition_duration(220)
         self.main_stack.add_named(status_box, "empty")
         self.main_stack.add_named(scrolled, "list")
 
@@ -304,9 +432,15 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         self.log_scrolled = Gtk.ScrolledWindow()
         self.log_scrolled.set_child(self.log_text_view)
         self.log_scrolled.set_size_request(-1, 160)
-        self.log_scrolled.set_visible(False)
         self.log_scrolled.add_css_class("log-console")
-        main_content_box.append(self.log_scrolled)
+
+        # Revealer so expanding/collapsing the console slides instead of snapping.
+        self.log_revealer = Gtk.Revealer()
+        self.log_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+        self.log_revealer.set_transition_duration(250)
+        self.log_revealer.set_reveal_child(False)
+        self.log_revealer.set_child(self.log_scrolled)
+        main_content_box.append(self.log_revealer)
 
         self.status_bar_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         self.status_bar_box.add_css_class("status-bar")
@@ -350,31 +484,104 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         self.is_recording = False
         
         self.is_running = False
+        self.runtime_snapshot = None
+        self.active_driver = None
         self.is_paused = False
         self.stop_requested = False
         self.pause_cond = threading.Condition()
         self.current_running_action = None
+        self.current_running_widget = None
+        self.running_ancestors = set()
+        self.flash_action = None
+        self._scroll_anim = None
         self.ui_queue = queue.Queue()
         self.is_log_expanded = False
         
         self.rebuild_var_list()
         self.rebuild_list_box()
 
+        # Reflect the project's saved lock state on the UI (no dialog: the
+        # project file already records the user's choice).
+        self.apply_project_lock()
+
+        if self._pending_load_error:
+            GLib.idle_add(self._show_pending_load_error)
+
         GLib.timeout_add(50, self.process_ui_queue)
 
     def setup_browser_sidebar(self):
         self.sidebar_toolbar = Adw.ToolbarView()
         self.sidebar_header = Adw.HeaderBar()
-        self.sidebar_header.set_title_widget(Gtk.Label(label="Browser"))
+
+        # Navigation (back / forward / address bar) and the browser actions live
+        # in the panel header bar; the tabbed browser itself sits below it.
+        self.populate_browser_header(self.sidebar_header)
         self.sidebar_toolbar.add_top_bar(self.sidebar_header)
 
         self.browser_content_widget = create_browser_sidebar_widget(self)
         self.sidebar_toolbar.set_content(self.browser_content_widget)
         self.overlay_split_view.set_sidebar(self.sidebar_toolbar)
 
+    def build_browser_nav(self):
+        """Create the shared browser navigation/actions toolbar."""
+        nav_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        nav_box.set_hexpand(True)
+
+        # Tabs are managed from the overview grid only; there is no tab strip
+        # or "new tab" button. It sits at the far left for visual balance.
+        self.browser_overview_btn = Gtk.Button(icon_name="view-grid-symbolic")
+        self.browser_overview_btn.set_tooltip_text("Manage Tabs (Overview)")
+        self.browser_overview_btn.connect("clicked", self.on_browser_overview_clicked)
+        nav_box.append(self.browser_overview_btn)
+
+        self.back_btn = Gtk.Button(icon_name="go-previous-symbolic")
+        self.back_btn.set_tooltip_text("Go Back")
+        self.back_btn.connect("clicked", self.on_browser_back)
+        nav_box.append(self.back_btn)
+
+        self.forward_btn = Gtk.Button(icon_name="go-next-symbolic")
+        self.forward_btn.set_tooltip_text("Go Forward")
+        self.forward_btn.connect("clicked", self.on_browser_forward)
+        nav_box.append(self.forward_btn)
+
+        self.url_entry = Gtk.Entry()
+        self.url_entry.set_placeholder_text("Enter URL and press Enter...")
+        self.url_entry.set_hexpand(True)
+        self.url_entry.connect("activate", self.on_url_activated)
+        nav_box.append(self.url_entry)
+
+        self.browser_devtools_btn = Gtk.Button(icon_name="utilities-terminal-symbolic")
+        self.browser_devtools_btn.set_tooltip_text("Toggle Developer Tools (Web Inspector)")
+        self.browser_devtools_btn.connect("clicked", self.on_browser_devtools_clicked)
+        nav_box.append(self.browser_devtools_btn)
+
+        self.detach_btn = Gtk.Button(icon_name="view-restore-symbolic")
+        self.detach_btn.set_tooltip_text("Detach Panel into Separate Window")
+        self.detach_btn.connect("clicked", self.on_detach_toggle_clicked)
+        nav_box.append(self.detach_btn)
+
+        return nav_box
+
+    def populate_browser_header(self, header_bar):
+        """Place the shared browser navigation into `header_bar`.
+
+        The navigation is built once and moved between the attached sidebar
+        header and the detached window header, so it is never duplicated.
+        """
+        if not hasattr(self, "browser_nav_box"):
+            self.browser_nav_box = self.build_browser_nav()
+        else:
+            owner = getattr(self, "_browser_nav_owner", None)
+            if owner is not None and owner is not header_bar:
+                owner.set_title_widget(None)
+            elif self.browser_nav_box.get_parent() is not None and owner is not header_bar:
+                self.browser_nav_box.unparent()
+        header_bar.set_title_widget(self.browser_nav_box)
+        self._browser_nav_owner = header_bar
+
     def on_browser_expand_log_clicked(self, button):
-        current_vis = self.browser_log_scrolled.get_visible()
-        self.browser_log_scrolled.set_visible(not current_vis)
+        current_vis = self.browser_log_revealer.get_reveal_child()
+        self.browser_log_revealer.set_reveal_child(not current_vis)
         if not current_vis:
             self.browser_expand_log_btn.set_label("Collapse Log")
         else:
@@ -389,6 +596,9 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         self.browser_status_lbl.set_text(first_line)
 
     def on_record_clicked(self, button):
+        # Recording appends actions to the project, so it is an edit too.
+        if not self.is_recording and self.refuse_edit():
+            return
         self.is_recording = not self.is_recording
         if self.is_recording:
             button.add_css_class("destructive-action")
@@ -405,133 +615,134 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
             self.toast_overlay.add_toast(toast)
             self.inject_recorder_script(enable=False)
 
-    def inject_recorder_script(self, enable):
-        if not hasattr(self, "web_view"):
+    RECORDER_JS = r"""
+    window.__recorderBy = '__METHOD__';
+    if (!window.__webstudioRecorderInjected) {
+        window.__webstudioRecorderInjected = true;
+
+        var getLocator = function(node, method) {
+            if (!node || node.nodeType !== 1) return '';
+            if (method === 'ID' && node.id) return node.id;
+            if (method === 'Class Name' && node.className) return String(node.className).split(' ')[0];
+            if (method === 'Name' && node.name) return node.name;
+            if (method === 'Tag Name') return node.tagName.toLowerCase();
+            if (method === 'CSS Selector') {
+                if (node.id) return '#' + node.id;
+                var cssPath = node.tagName.toLowerCase();
+                if (node.className && typeof node.className === 'string') {
+                    var cls = node.className.trim().replace(/\s+/g, '.');
+                    if (cls) cssPath += '.' + cls;
+                }
+                return cssPath;
+            }
+            if (node.id !== '') return '//*[@id="' + node.id + '"]';
+            if (node === document.body) return '/html/body';
+            var siblings = node.parentNode ? node.parentNode.childNodes : [];
+            var sameTagCount = 0, sameTagIndex = 1;
+            var tagName = node.tagName.toLowerCase();
+            for (var j = 0; j < siblings.length; j++) {
+                var sibling = siblings[j];
+                if (sibling.nodeType === 1 && sibling.tagName.toLowerCase() === tagName) {
+                    sameTagCount++;
+                    if (sibling === node) sameTagIndex = sameTagCount;
+                }
+            }
+            var path = getLocator(node.parentNode, 'XPath') + '/' + tagName;
+            return sameTagCount > 1 ? path + '[' + sameTagIndex + ']' : path;
+        };
+
+        var post = function(payload) {
+            window.webkit.messageHandlers.recorderHandler.postMessage(JSON.stringify(payload));
+        };
+
+        // Typing is recorded once per field (when it is committed), not once per keystroke.
+        var pending = null;
+        var flushPending = function() {
+            if (!pending) return;
+            var t = pending; pending = null;
+            var loc = getLocator(t, window.__recorderBy);
+            if (loc) post({type: 'type', by: window.__recorderBy, selector: loc, value: t.value || ''});
+        };
+        window.__recorderFlush = flushPending;
+
+        var isToggle = function(t) { return t.type === 'checkbox' || t.type === 'radio'; };
+
+        document.addEventListener('input', function(e) {
+            if (!window.__recorderActive) return;
+            var t = e.target;
+            if (t.tagName.toLowerCase() === 'select' || isToggle(t)) return;
+            if (pending && pending !== t) flushPending();
+            pending = t;
+        }, true);
+
+        document.addEventListener('change', function(e) {
+            if (!window.__recorderActive) return;
+            var t = e.target;
+            var loc = getLocator(t, window.__recorderBy);
+            if (!loc) return;
+            if (t.tagName.toLowerCase() === 'select') {
+                flushPending();
+                post({type: 'select', by: window.__recorderBy, selector: loc, value: t.value || ''});
+            } else if (isToggle(t)) {
+                if (t.checked) post({type: 'check', by: window.__recorderBy, selector: loc});
+            } else if (pending === t) {
+                flushPending();
+            }
+        }, true);
+
+        document.addEventListener('mousedown', function(e) {
+            if (!window.__recorderActive) return;
+            flushPending();
+            var loc = getLocator(e.target, window.__recorderBy);
+            if (!loc) return;
+            post({type: 'click', by: window.__recorderBy, selector: loc});
+        }, true);
+
+        document.addEventListener('keydown', function(e) {
+            if (!window.__recorderActive) return;
+            if (['Enter', 'Tab', 'Escape'].indexOf(e.key) === -1) return;
+            flushPending();   // keep "type" before the key press that submits it
+            var loc = getLocator(e.target, window.__recorderBy);
+            if (!loc) return;
+            post({type: 'keypress', by: window.__recorderBy, selector: loc, key: e.key.toUpperCase()});
+        }, true);
+
+        // "Scroll by Pixels" replays an offset, so record the distance moved, not the position.
+        var lastX = window.scrollX, lastY = window.scrollY, scrollTimer = null;
+        window.addEventListener('scroll', function() {
+            if (!window.__recorderActive) return;
+            clearTimeout(scrollTimer);
+            scrollTimer = setTimeout(function() {
+                flushPending();
+                var dx = Math.round(window.scrollX - lastX), dy = Math.round(window.scrollY - lastY);
+                lastX = window.scrollX; lastY = window.scrollY;
+                if (dx || dy) post({type: 'scroll', dx: dx, dy: dy});
+            }, 250);
+        }, true);
+    }
+    window.__recorderActive = true;
+    """
+
+    def inject_recorder_script(self, enable, web_view=None):
+        web_view = web_view or getattr(self, "web_view", None)
+        if web_view is None:
             return
 
-        method = self.webdriver_config.get("default_selector", "XPath")
-
         if enable:
-            js_code = f"""
-            if (!window.__webstudioRecorderInjected) {{
-                window.__webstudioRecorderInjected = true;
-
-                function getLocator(node, method) {{
-                    if (!node || node.nodeType !== 1) return '';
-                    if (method === 'ID' && node.id) return node.id;
-                    if (method === 'Class Name' && node.className) return node.className.split(' ')[0];
-                    if (method === 'Name' && node.name) return node.name;
-                    if (method === 'Tag Name') return node.tagName.toLowerCase();
-                    if (method === 'CSS Selector') {{
-                        if (node.id) return '#' + node.id;
-                        let path = node.tagName.toLowerCase();
-                        if (node.className) {{
-                            let cls = node.className.trim().replace(/\\s+/g, '.');
-                            if (cls) path += '.' + cls;
-                        }}
-                        return path;
-                    }}
-                    if (node.id !== '') {{
-                        return '//*[@id="' + node.id + '"]';
-                    }}
-                    if (node === document.body) {{
-                        return '/html/body';
-                    }}
-                    let siblings = node.parentNode ? node.parentNode.childNodes : [];
-                    let sameTagCount = 0;
-                    let sameTagIndex = 1;
-                    let tagName = node.tagName.toLowerCase();
-                    for (let j = 0; j < siblings.length; j++) {{
-                        let sibling = siblings[j];
-                        if (sibling.nodeType === 1 && sibling.tagName.toLowerCase() === tagName) {{
-                            sameTagCount++;
-                            if (sibling === node) sameTagIndex = sameTagCount;
-                        }}
-                    }}
-                    let parentPath = getLocator(node.parentNode, 'XPath');
-                    let path = parentPath + '/' + tagName;
-                    return sameTagCount > 1 ? path + '[' + sameTagIndex + ']' : path;
-                }}
-
-                document.addEventListener('mousedown', function(e) {{
-                    if (!window.__recorderActive) return;
-                    let locator = getLocator(e.target, '{method}');
-                    if (!locator) return;
-                    window.webkit.messageHandlers.recorderHandler.postMessage(JSON.stringify({{
-                        type: "click",
-                        by: "{method}",
-                        selector: locator
-                    }}));
-                }}, true);
-
-                document.addEventListener('input', function(e) {{
-                    if (!window.__recorderActive) return;
-                    let target = e.target;
-                    let locator = getLocator(target, '{method}');
-                    if (!locator) return;
-
-                    if (target.tagName.toLowerCase() === 'select') {{
-                        window.webkit.messageHandlers.recorderHandler.postMessage(JSON.stringify({{
-                            type: "select",
-                            by: "{method}",
-                            selector: locator,
-                            value: target.value || ''
-                        }}));
-                    }} else if (target.type === 'checkbox' || target.type === 'radio') {{
-                        if (target.checked) {{
-                            window.webkit.messageHandlers.recorderHandler.postMessage(JSON.stringify({{
-                                type: "check",
-                                by: "{method}",
-                                selector: locator
-                            }}));
-                        }}
-                    }} else {{
-                        window.webkit.messageHandlers.recorderHandler.postMessage(JSON.stringify({{
-                            type: "type",
-                            by: "{method}",
-                            selector: locator,
-                            value: target.value || ''
-                        }}));
-                    }}
-                }}, true);
-
-                document.addEventListener('keydown', function(e) {{
-                    if (!window.__recorderActive) return;
-                    if (['Enter', 'Tab', 'Escape'].includes(e.key)) {{
-                        let target = e.target;
-                        let locator = getLocator(target, '{method}');
-                        if (!locator) return;
-                        window.webkit.messageHandlers.recorderHandler.postMessage(JSON.stringify({{
-                            type: "keypress",
-                            by: "{method}",
-                            selector: locator,
-                            key: e.key.toUpperCase()
-                        }}));
-                    }}
-                }}, true);
-
-                let scrollTimer = null;
-                window.addEventListener('scroll', function() {{
-                    if (!window.__recorderActive) return;
-                    clearTimeout(scrollTimer);
-                    scrollTimer = setTimeout(function() {{
-                        window.webkit.messageHandlers.recorderHandler.postMessage(JSON.stringify({{
-                            type: "scroll",
-                            x: window.scrollX,
-                            y: window.scrollY
-                        }}));
-                    }}, 100);
-                }}, true);
-            }}
-            window.__recorderActive = true;
-            """
+            method = self.webdriver_config.get("default_selector", "XPath")
+            js_code = self.RECORDER_JS.replace("__METHOD__", method)
         else:
-            js_code = "window.__recorderActive = false;"
+            js_code = "if (window.__recorderFlush) window.__recorderFlush(); window.__recorderActive = false;"
 
-        self.web_view.evaluate_javascript(js_code, -1, None, None, None, None, None)
+        web_view.evaluate_javascript(js_code, -1, None, None, None, None, None)
 
     def on_recorded_event_received(self, content_manager, result):
         try:
+            # Recorder events mutate the action list; a locked project must not
+            # absorb them even if recording was started before locking.
+            if self.refuse_edit():
+                return
+
             res_str = ""
             if hasattr(result, "to_string"):
                 res_str = result.to_string()
@@ -545,6 +756,9 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
             by_method = data.get("by", "XPath")
             selector = data.get("selector", "")
             default_by = self.webdriver_config.get("default_selector", "XPath")
+
+            if ev_type == "scroll" and not (data.get("dx") or data.get("dy")):
+                return
 
             self.push_undo_state()
 
@@ -642,8 +856,8 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
                 self.log_browser_message(f"Recorded checkbox toggle on {selector}")
 
             elif ev_type == "scroll":
-                sx = data.get("x", 0)
-                sy = data.get("y", 0)
+                sx = int(data.get("dx", 0))
+                sy = int(data.get("dy", 0))
                 action_obj = {
                     "name": "Scroll by Pixels",
                     "by": default_by,
@@ -659,7 +873,7 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
                     "collapsed": False
                 }
                 self.actions.append(action_obj)
-                self.log_browser_message(f"Recorded scroll to ({sx}, {sy})")
+                self.log_browser_message(f"Recorded scroll by ({sx}, {sy})")
 
             self.rebuild_list_box()
             self.main_stack.set_visible_child_name("list")
@@ -682,8 +896,9 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
             self.log_browser_message("Eyedropper deactivated")
             self.inject_eyedropper_script(enable=False)
 
-    def inject_eyedropper_script(self, enable):
-        if not hasattr(self, "web_view"):
+    def inject_eyedropper_script(self, enable, web_view=None):
+        web_view = web_view or getattr(self, "web_view", None)
+        if web_view is None:
             return
 
         method = self.webdriver_config.get("default_selector", "XPath")
@@ -781,7 +996,7 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
             }
             """
         
-        self.web_view.evaluate_javascript(js_code, -1, None, None, None, None, None)
+        web_view.evaluate_javascript(js_code, -1, None, None, None, None, None)
 
     def on_xpath_received(self, content_manager, result):
         try:
@@ -812,20 +1027,23 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
             print(f"Error handling Locator: {e}")
 
     def on_browser_back(self, button):
-        if hasattr(self, "web_view") and self.web_view.can_go_back():
-            self.web_view.go_back()
+        web_view = getattr(self, "web_view", None)
+        if web_view is not None and web_view.can_go_back():
+            web_view.go_back()
 
     def on_browser_forward(self, button):
-        if hasattr(self, "web_view") and self.web_view.can_go_forward():
-            self.web_view.go_forward()
+        web_view = getattr(self, "web_view", None)
+        if web_view is not None and web_view.can_go_forward():
+            web_view.go_forward()
 
     def on_url_activated(self, entry):
         url = entry.get_text().strip()
         if url:
             if not url.startswith("http://") and not url.startswith("https://"):
                 url = "https://" + url
-            if hasattr(self, "web_view"):
-                self.web_view.load_uri(url)
+            web_view = getattr(self, "web_view", None)
+            if web_view is not None:
+                web_view.load_uri(url)
                 
                 if self.is_recording:
                     self.push_undo_state()
@@ -850,25 +1068,291 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
                     self.save_app_state()
 
     def on_web_uri_changed(self, web_view, pspec):
+        # Only the visible tab drives the address bar and back/forward buttons.
+        if web_view is not getattr(self, "web_view", None):
+            return
         uri = web_view.get_uri()
         if uri:
             self.url_entry.set_text(uri)
+        self.update_browser_nav_buttons()
 
     def on_web_load_changed(self, web_view, load_event):
         try:
             from gi.repository import WebKit
+            is_active = web_view is getattr(self, "web_view", None)
             if load_event == WebKit.LoadEvent.STARTED:
-                self.browser_status_lbl.set_text("Loading page...")
-            elif load_event == WebKit.LoadEvent.COMMISSIONED:
+                if is_active:
+                    self.browser_status_lbl.set_text("Loading page...")
+            elif load_event == WebKit.LoadEvent.COMMITTED:
                 pass
             elif load_event == WebKit.LoadEvent.FINISHED:
-                self.browser_status_lbl.set_text("Page load complete")
-                if self.is_recording:
-                    self.inject_recorder_script(enable=True)
-                if self.eyedropper_active:
-                    self.inject_eyedropper_script(enable=True)
+                if is_active:
+                    self.browser_status_lbl.set_text("Page load complete")
+                    self.update_browser_nav_buttons()
+                if getattr(self, "is_recording", False):
+                    self.inject_recorder_script(enable=True, web_view=web_view)
+                if getattr(self, "eyedropper_active", False):
+                    self.inject_eyedropper_script(enable=True, web_view=web_view)
         except Exception as e:
             print(f"Error handling load-changed: {e}")
+
+    def on_web_title_changed(self, web_view, pspec):
+        tab_view = getattr(self, "browser_tab_view", None)
+        if tab_view is None:
+            return
+        # A view that is mid-close no longer belongs to the tab view; get_page()
+        # would assert, so membership is proven with a scan first.
+        page = None
+        try:
+            for i in range(tab_view.get_n_pages()):
+                candidate = tab_view.get_nth_page(i)
+                if candidate is not None and candidate.get_child() is web_view:
+                    page = candidate
+                    break
+        except Exception:
+            page = None
+        if page is None:
+            return
+        title = web_view.get_title() or "New Tab"
+        page.set_title(title)
+        page.set_tooltip(title)
+
+    # ------------------------------------------------------------------ #
+    # Built-in browser profiles (persistent cookies and site data)
+    # ------------------------------------------------------------------ #
+    def builtin_profile_name(self):
+        """Name of the built-in browser profile selected in the settings."""
+        cfg = getattr(self, "webdriver_config", None) or {}
+        try:
+            from webstudio.browser.profiles import DEFAULT_PROFILE
+        except Exception:
+            DEFAULT_PROFILE = "Default"
+        return cfg.get("builtin_profile") or DEFAULT_PROFILE
+
+    def create_browser_webview(self):
+        """A WebKit view bound to the selected profile's network session.
+
+        One session per profile means cookies, logins and site storage are
+        reused on every run and never leak between profiles.  Falls back to
+        WebKit's shared default session if the profile cannot be opened.
+        """
+        from gi.repository import WebKit
+        view = None
+        try:
+            from webstudio.browser import profiles
+            session = profiles.network_session(self.builtin_profile_name())
+            if session is not None:
+                view = WebKit.WebView(network_session=session)
+        except Exception as exc:
+            print(f"Could not open the built-in browser profile, using the shared session: {exc}")
+        if view is None:
+            view = WebKit.WebView()
+        return view
+
+    def apply_builtin_profile_change(self):
+        """Rebuild the browser tabs so they run on the newly selected profile.
+
+        Views created earlier keep the old profile's session until they are
+        replaced, so a profile switch never mixes cookies of two profiles in
+        the panel.  Open tabs and their URLs are preserved.
+        """
+        tab_view = getattr(self, "browser_tab_view", None)
+        if tab_view is None:
+            return False
+        urls = []
+        pages = []
+        selected = None
+        current = tab_view.get_selected_page()
+        for i in range(tab_view.get_n_pages()):
+            page = tab_view.get_nth_page(i)
+            pages.append(page)
+            if page is current:
+                selected = len(pages) - 1
+            view = page.get_child() if page is not None else None
+            uri = view.get_uri() if view is not None and hasattr(view, "get_uri") else None
+            urls.append(uri or "https://duckduckgo.com")
+        if not pages:
+            self.create_browser_tab(urls[0] if urls else None)
+            return True
+        self._recreating_browser_tabs = True
+        try:
+            for page in pages:
+                try:
+                    tab_view.close_page(page)
+                except Exception as exc:
+                    print(f"Could not close browser tab during profile switch: {exc}")
+        finally:
+            self._recreating_browser_tabs = False
+        if selected is None or selected >= len(urls):
+            selected = 0
+        for i, url in enumerate(urls):
+            self.create_browser_tab(url, select=(i == selected))
+        return True
+
+    def on_webdriver_config_saved(self):
+        """Persist browser settings; re-home the tabs on a profile change."""
+        new_profile = self.builtin_profile_name()
+        old_profile = getattr(self, "_applied_builtin_profile", None)
+        if old_profile != new_profile and not self.is_running:
+            self.apply_builtin_profile_change()
+        self._applied_builtin_profile = new_profile
+        return self.save_app_state()
+
+    def on_profile_library_change(self, token, old_name=None, new_name=None):
+        """Keep the active profile selection valid after library edits.
+
+        Called by the profile manager when a profile was renamed (``new_name``
+        set) or deleted (``new_name`` None) so the settings and any open tabs
+        follow along instead of pointing at a profile that no longer exists.
+        """
+        from webstudio.browser import profiles
+        key = "builtin_profile" if token == profiles.BUILTIN_TOKEN else "profile"
+        cfg = getattr(self, "webdriver_config", None)
+        if not isinstance(cfg, dict) or not old_name:
+            return
+        current = cfg.get(key)
+        if current != old_name:
+            return
+        changed = False
+        if new_name:
+            cfg[key] = new_name
+            changed = True
+        else:
+            names = [r["name"] for r in profiles.list_library_profiles(token, adopt=False)]
+            fallback = None
+            if profiles.DEFAULT_PROFILE in names:
+                fallback = profiles.DEFAULT_PROFILE
+            elif names:
+                fallback = names[0]
+            if fallback:
+                cfg[key] = fallback
+                changed = True
+            else:
+                cfg.pop(key, None)
+                changed = True
+        if not changed:
+            return
+        if token == profiles.BUILTIN_TOKEN and not self.is_running:
+            if getattr(self, "_applied_builtin_profile", None) != cfg.get(key):
+                self.apply_builtin_profile_change()
+            self._applied_builtin_profile = cfg.get(key)
+        try:
+            self.save_app_state()
+        except Exception as exc:
+            print(f"Could not persist the profile change: {exc}")
+
+    # ------------------------------------------------------------------ #
+    # Tabs
+    # ------------------------------------------------------------------ #
+    def create_browser_tab(self, url=None, select=True):
+        """Open a new browser tab and return its Adw.TabPage."""
+        if not hasattr(self, "browser_tab_view"):
+            return None
+
+        try:
+            from gi.repository import WebKit
+        except Exception:
+            WebKit = None
+
+        if WebKit is not None:
+            child = self.create_browser_webview()
+            child.set_vexpand(True)
+            child.set_hexpand(True)
+            try:
+                child.get_settings().set_enable_developer_extras(True)
+            except Exception:
+                pass
+            child.connect("notify::uri", self.on_web_uri_changed)
+            child.connect("notify::title", self.on_web_title_changed)
+            child.connect("load-changed", self.on_web_load_changed)
+            try:
+                content_manager = child.get_user_content_manager()
+                content_manager.register_script_message_handler("xpathHandler")
+                content_manager.connect("script-message-received::xpathHandler", self.on_xpath_received)
+                content_manager.register_script_message_handler("recorderHandler")
+                content_manager.connect("script-message-received::recorderHandler", self.on_recorded_event_received)
+            except Exception:
+                pass
+        else:
+            child = Gtk.Label(
+                label="WebKitGTK (WebKit 6.0) is not available.\n"
+                      "Embedded browser preview requires python3-webkit6."
+            )
+            child.set_justify(Gtk.Justification.CENTER)
+            child.set_vexpand(True)
+            child.set_valign(Gtk.Align.CENTER)
+
+        page = self.browser_tab_view.append(child)
+        page.set_title("New Tab")
+        page.set_tooltip("New Tab")
+
+        if url and WebKit is not None:
+            child.load_uri(url)
+
+        if select:
+            self.browser_tab_view.set_selected_page(page)
+            self.sync_browser_active_view()
+
+        return page
+
+    def sync_browser_active_view(self):
+        """Point `self.web_view` at the selected tab and refresh the chrome."""
+        tab_view = getattr(self, "browser_tab_view", None)
+        page = tab_view.get_selected_page() if tab_view is not None else None
+        child = page.get_child() if page is not None else None
+
+        # A tab is only usable for recording/injection if it is a WebKit view.
+        self.web_view = child if (child is not None and hasattr(child, "load_uri")) else None
+
+        if self.web_view is not None:
+            uri = self.web_view.get_uri()
+            if uri:
+                self.url_entry.set_text(uri)
+        self.update_browser_nav_buttons()
+
+    def update_browser_nav_buttons(self):
+        web_view = getattr(self, "web_view", None)
+        if hasattr(self, "back_btn"):
+            self.back_btn.set_sensitive(bool(web_view is not None and web_view.can_go_back()))
+        if hasattr(self, "forward_btn"):
+            self.forward_btn.set_sensitive(bool(web_view is not None and web_view.can_go_forward()))
+
+    def on_browser_tab_selected(self, tab_view, pspec):
+        self.sync_browser_active_view()
+        if getattr(self, "is_recording", False):
+            self.inject_recorder_script(enable=True)
+        if getattr(self, "eyedropper_active", False):
+            self.inject_eyedropper_script(enable=True)
+
+    def on_browser_tab_close_page(self, tab_view, page):
+        last_tab = tab_view.get_n_pages() <= 1
+        tab_view.close_page_finish(page, True)
+        # Never leave the panel without a page to show — unless the tabs are
+        # being rebuilt on purpose (built-in browser profile switch).
+        if last_tab and not getattr(self, "_recreating_browser_tabs", False):
+            self.create_browser_tab("https://duckduckgo.com")
+        return True
+
+    def on_browser_overview_create_tab(self, overview):
+        self.create_browser_tab("https://duckduckgo.com")
+
+    def on_browser_overview_clicked(self, button):
+        overview = getattr(self, "browser_overview", None)
+        if overview is None:
+            return
+        overview.set_open(not overview.get_open())
+
+    def on_browser_devtools_clicked(self, button):
+        web_view = getattr(self, "web_view", None)
+        if web_view is None or not hasattr(web_view, "get_inspector"):
+            toast = Adw.Toast.new("Developer Tools are only available in the embedded browser.")
+            self.toast_overlay.add_toast(toast)
+            return
+        try:
+            web_view.get_inspector().show()
+            self.log_browser_message("Opened developer tools (Web Inspector)")
+        except Exception as e:
+            print(f"Error opening developer tools: {e}")
 
     def log_message(self, msg):
         timestamp = time.strftime("[%H:%M:%S] ")
@@ -876,66 +1360,231 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         self.ui_queue.put(("log_append", full_line))
 
     def on_expand_log_clicked(self, button):
-        current_vis = self.log_scrolled.get_visible()
-        self.log_scrolled.set_visible(not current_vis)
+        current_vis = self.log_revealer.get_reveal_child()
+        self.log_revealer.set_reveal_child(not current_vis)
         if not current_vis:
             self.expand_log_btn.set_label("Collapse Log")
         else:
             self.expand_log_btn.set_label("Expand Log")
 
-    def save_app_state(self):
-        save_app_state(self.state_file_path, self.actions, self.variables, self.webdriver_config)
-        self.has_unsaved_changes = False
+    # ------------------------------------------------------------------ #
+    # Project persistence
+    # ------------------------------------------------------------------ #
+    def _project_name(self):
+        if not self.state_file_path:
+            return "project"
+        return os.path.basename(self.state_file_path).removesuffix(".webstudio")
 
-    def load_app_state(self):
-        self.actions, self.variables, self.webdriver_config = load_app_state(
-            self.state_file_path, self.default_variables, self.default_webdriver_config
+    def _show_error_dialog(self, heading, body, transient_for=None):
+        dialog = Adw.MessageDialog(
+            transient_for=transient_for or self,
+            heading=heading,
+            body=body,
         )
-        self.runtime_variables = dict(self.variables)
+        dialog.add_response("ok", "OK")
+        dialog.present()
+
+    def _recovery_state_path(self, original_path):
+        """A fresh path used when the original project could not be decoded.
+
+        New work is saved here so the unreadable (but possibly recoverable)
+        original file is never overwritten.
+        """
+        directory = os.path.dirname(original_path) or "."
+        base = os.path.basename(original_path)
+        stem, ext = os.path.splitext(base)
+        if not ext:
+            ext = ".webstudio"
+        candidate = os.path.join(directory, f"{stem}.recovered{ext}")
+        counter = 1
+        while os.path.exists(candidate):
+            candidate = os.path.join(directory, f"{stem}.recovered-{counter}{ext}")
+            counter += 1
+        return candidate
+
+    def _load_initial_state(self):
+        try:
+            self.actions, self.variables, self.webdriver_config, self.project_locked = read_state_file(
+                self.state_file_path,
+                self.default_variables,
+                self.default_webdriver_config,
+            )
+        except StateLoadError as exc:
+            original = self.state_file_path
+            backup = None
+            try:
+                backup = backup_state_file(original, reason="corrupt")
+            except Exception as backup_error:
+                print(f"Could not back up unreadable project: {backup_error}")
+            self.state_file_path = self._recovery_state_path(original)
+            self.actions = []
+            self.variables = copy.deepcopy(self.default_variables)
+            self.webdriver_config = copy.deepcopy(self.default_webdriver_config)
+            self.project_locked = False
+            self._pending_load_error = (original, backup, self.state_file_path, str(exc))
+
+        self.runtime_variables = copy.deepcopy(self.variables)
         self.has_unsaved_changes = False
 
-    def on_close_request(self, window):
-        if self.has_unsaved_changes:
-            dialog = Adw.MessageDialog(
-                transient_for=self,
-                heading="Unsaved Changes",
-                body="You have unsaved changes in your project. Do you want to save before quitting?"
-            )
-            dialog.add_response("cancel", "Cancel")
-            dialog.add_response("discard", "Discard")
-            dialog.add_response("save", "Save")
-            dialog.set_response_appearance("save", Adw.ResponseAppearance.SUGGESTED)
-            dialog.set_response_appearance("discard", Adw.ResponseAppearance.DESTRUCTIVE)
+    def _show_pending_load_error(self):
+        if not self._pending_load_error:
+            return False
+        original, backup, recovered, detail = self._pending_load_error
+        self._pending_load_error = None
 
-            def on_response(dlg, response_id):
-                if response_id == "save":
-                    self.save_app_state()
-                    self.destroy()
-                elif response_id == "discard":
-                    self.has_unsaved_changes = False
-                    self.destroy()
-
-            dialog.connect("response", on_response)
-            dialog.present()
-            return True
+        backup_line = f"\n\nA copy was saved to:\n{backup}" if backup else ""
+        self._show_error_dialog(
+            "Could Not Read Project",
+            f"WebStudio could not read:\n{original}\n\n{detail}{backup_line}\n\n"
+            f"The original file was left untouched. New work will be saved to:\n{recovered}",
+        )
         return False
 
-    def rebuild_var_list(self):
+    def save_app_state(self):
+        """Persist the project. Returns ``True`` when the file was written.
+
+        ``has_unsaved_changes`` is only cleared after a successful write, so a
+        disk error can never make the close prompt skip the save.
+        """
+        path = getattr(self, "state_file_path", None)
+        if not path:
+            self.has_unsaved_changes = True
+            self._show_error_dialog(
+                "Cannot Save Project",
+                "No project file is selected. Open or create a project first.",
+            )
+            return False
+
+        if write_state_file(path, self.actions, self.variables, self.webdriver_config,
+                            locked=self.edits_locked()):
+            self.has_unsaved_changes = False
+            self._save_error_path = None
+            return True
+
+        self.has_unsaved_changes = True
+        if self._save_error_path != path:
+            self._save_error_path = path
+            self._show_error_dialog(
+                "Could Not Save Project",
+                f"WebStudio could not write to:\n{path}\n\n"
+                "Your changes are still in memory. Check that the folder exists and is "
+                "writable, then try again (Ctrl+S).",
+            )
+        return False
+
+    def guard_unsaved_changes(self, on_proceed, action="continue", transient_for=None):
+        """Run ``on_proceed`` after offering to save any unsaved changes.
+
+        Cancelling leaves the current project untouched.  If saving fails the
+        action is aborted rather than discarded.
+        """
+        if not self.has_unsaved_changes:
+            on_proceed()
+            return
+
+        dialog = Adw.MessageDialog(
+            transient_for=transient_for or self,
+            heading="Unsaved Changes",
+            body=f"You have unsaved changes in '{self._project_name()}'. "
+                 f"Save them before you {action}?",
+        )
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("discard", "Discard Changes")
+        dialog.add_response("save", "Save")
+        dialog.set_response_appearance("save", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_response_appearance("discard", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response("save")
+        dialog.set_close_response("cancel")
+
+        def on_response(dlg, response_id):
+            if response_id == "save":
+                if self.save_app_state():
+                    on_proceed()
+            elif response_id == "discard":
+                on_proceed()
+
+        dialog.connect("response", on_response)
+        dialog.present()
+
+    def on_close_request(self, window):
+        # Profiles may hold mutations from browsing or from a run that was
+        # interrupted; write every used profile back over its .wsp archive
+        # before anything else (also runs when the close is cancelled — the
+        # snapshot is idempotent, nothing is lost either way).
+        try:
+            from webstudio.browser import profiles
+            profiles.sync_dirty_profiles(include_builtin_sessions=True)
+        except Exception as exc:
+            print(f"Could not write browser profiles on close: {exc}")
+        if not self.has_unsaved_changes:
+            return False
+        if self._close_dialog_open:
+            return True
+        self._close_dialog_open = True
+
+        dialog = Adw.MessageDialog(
+            transient_for=self,
+            heading="Unsaved Changes",
+            body=f"You have unsaved changes in '{self._project_name()}'. "
+                 "Do you want to save before quitting?",
+        )
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("discard", "Discard")
+        dialog.add_response("save", "Save")
+        dialog.set_response_appearance("save", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_response_appearance("discard", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response("save")
+        dialog.set_close_response("cancel")
+
+        def on_response(dlg, response_id):
+            self._close_dialog_open = False
+            if response_id == "save":
+                if self.save_app_state():
+                    self.destroy()
+            elif response_id == "discard":
+                self.has_unsaved_changes = False
+                self.destroy()
+
+        dialog.connect("response", on_response)
+        dialog.present()
+        return True
+
+    def rebuild_var_list(self, animate=False):
         while child := self.var_list_box.get_first_child():
             self.var_list_box.remove(child)
 
-        source_vars = self.runtime_variables if self.is_running else self.variables
+        # While running, show the worker's private snapshot (never the dict the worker is mutating).
+        source_vars = self.runtime_snapshot if (self.is_running and self.runtime_snapshot is not None) else self.variables
         populate_var_level(self, source_vars, self.var_list_box, level=0, path_prefix="")
 
-    def toggle_var_collapse(self, path):
+        if animate:
+            flash(self.var_list_box, "ws-soft-flash")
+
+    def toggle_var_collapse(self, path, holder=None):
+        """Flip a container's collapsed flag.
+
+        For dict/list rows the caller passes the per-row ``holder`` so the change
+        animates through the row's revealer; folders have to rebuild because their
+        contents are listed lazily.
+        """
         if path in self.collapsed_vars:
             self.collapsed_vars.remove(path)
         else:
             self.collapsed_vars.add(path)
-        self.rebuild_var_list()
+        collapsed = path in self.collapsed_vars
+
+        revealer = (holder or {}).get("revealer")
+        if revealer is not None:
+            revealer.set_transition_duration(220)
+            revealer.set_reveal_child(not collapsed)
+            btn = (holder or {}).get("btn")
+            if btn is not None:
+                btn.set_icon_name("pan-end-symbolic" if collapsed else "pan-down-symbolic")
+        else:
+            self.rebuild_var_list(animate=True)
 
     def on_add_variable_clicked(self, button):
-        if self.is_running:
+        if self.is_running or self.refuse_edit():
             return
         t_idx = self.var_type_dropdown.get_selected()
         
@@ -952,11 +1601,14 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
                         var_name = "".join(c if c.isalnum() else "_" for c in base_name).lower()
                         if not var_name or var_name[0].isdigit():
                             var_name = f"var_{var_name}"
+                        # Never replace an existing variable just because two
+                        # dropped/selected files share a name.
+                        var_name = self._unique_var_name(var_name)
 
                         self.push_undo_state()
                         self.variables[var_name] = path
                         self.runtime_variables = dict(self.variables)
-                        self.rebuild_var_list()
+                        self.rebuild_var_list(animate=True)
                         self.save_app_state()
 
                         toast = Adw.Toast.new(f"Added variable '{var_name}'")
@@ -974,14 +1626,21 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
             self.push_undo_state()
             self.variables[new_name] = new_val
             self.runtime_variables = dict(self.variables)
-            self.rebuild_var_list()
+            self.rebuild_var_list(animate=True)
             self.save_app_state()
 
-        dialog = AddOrEditVariableDialog(parent=self, var_type_idx=t_idx, var_name="", var_val=None, on_saved=on_var_saved)
+        dialog = AddOrEditVariableDialog(
+            parent=self,
+            var_type_idx=t_idx,
+            var_name="",
+            var_val=None,
+            on_saved=on_var_saved,
+            name_exists=lambda n: n in self.variables,
+        )
         dialog.present()
 
     def open_add_child_variable_dialog(self, container):
-        if self.is_running:
+        if self.is_running or self.refuse_edit():
             return
 
         def on_type_chosen(t_idx):
@@ -1000,11 +1659,12 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
                                 key_name = "".join(c if c.isalnum() else "_" for c in base_name).lower()
                                 if not key_name or key_name[0].isdigit():
                                     key_name = f"item_{key_name}"
+                                key_name = self._unique_var_name(key_name, container)
                                 container[key_name] = path
                             elif isinstance(container, list):
                                 container.append(path)
                             self.runtime_variables = dict(self.variables)
-                            self.rebuild_var_list()
+                            self.rebuild_var_list(animate=True)
                             self.save_app_state()
                     except Exception as e:
                         print(f"Child file/folder selection failed: {e}")
@@ -1027,18 +1687,26 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
                     else:
                         container.append(val)
                 self.runtime_variables = dict(self.variables)
-                self.rebuild_var_list()
+                self.rebuild_var_list(animate=True)
                 self.save_app_state()
 
             default_val = [] if t_idx == 3 else ({} if t_idx == 4 else ("" if t_idx == 0 else (0 if t_idx == 1 else False)))
-            dialog = AddOrEditVariableDialog(parent=self, var_type_idx=t_idx, var_name="", var_val=default_val, on_saved=on_child_saved, is_container_item=True)
+            dialog = AddOrEditVariableDialog(
+                parent=self,
+                var_type_idx=t_idx,
+                var_name="",
+                var_val=default_val,
+                on_saved=on_child_saved,
+                is_container_item=True,
+                name_exists=(lambda n: n in container) if isinstance(container, dict) else None,
+            )
             dialog.present()
 
         picker = ChildTypePickerDialog(parent=self, container=container, on_type_chosen=on_type_chosen)
         picker.present()
 
     def open_edit_variable_dialog(self, key, val, parent_container=None):
-        if self.is_running:
+        if self.is_running or self.refuse_edit():
             return
         
         target_container = parent_container if parent_container is not None else self.variables
@@ -1068,15 +1736,23 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
                 target_container[old_k] = new_val
 
             self.runtime_variables = dict(self.variables)
-            self.rebuild_var_list()
+            self.rebuild_var_list(animate=True)
             self.save_app_state()
 
         is_container_item = parent_container is not None
-        dialog = AddOrEditVariableDialog(parent=self, var_type_idx=t_idx, var_name=str(key), var_val=val, on_saved=on_var_saved, is_container_item=is_container_item)
+        dialog = AddOrEditVariableDialog(
+            parent=self,
+            var_type_idx=t_idx,
+            var_name=str(key),
+            var_val=val,
+            on_saved=on_var_saved,
+            is_container_item=is_container_item,
+            name_exists=(lambda n: n in target_container and n != key) if isinstance(target_container, dict) else None,
+        )
         dialog.present()
 
     def delete_variable_item(self, container, key):
-        if self.is_running:
+        if self.is_running or self.refuse_edit():
             return
         self.push_undo_state()
         if isinstance(container, dict) and key in container:
@@ -1084,48 +1760,178 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         elif isinstance(container, list) and isinstance(key, int) and 0 <= key < len(container):
             container.pop(key)
         self.runtime_variables = dict(self.variables)
-        self.rebuild_var_list()
+        self.rebuild_var_list(animate=True)
         self.save_app_state()
 
     def delete_variable(self, name):
         self.delete_variable_item(self.variables, name)
 
     def on_open_webdriver_config(self, button):
+        """Open the application-wide settings new projects inherit from."""
         if self.is_running:
             return
+        # Writing app defaults is an edit; keep it behind the lock so a locked
+        # project cannot be reshaped through the template.
+        if self.refuse_edit():
+            return
         dialog = WebDriverConfigDialog(
-            parent=self, 
-            config_dict=self.webdriver_config, 
-            on_saved=self.save_app_state,
-            on_reset=self.reset_app_data
+            parent=self,
+            config_dict=self.default_webdriver_config,
+            on_saved=self.on_app_settings_saved,
+            on_reset=self.reset_app_data,
+            mode=WebDriverConfigDialog.MODE_APP,
+            title="Preferences",
         )
         dialog.present()
 
-    def on_open_add_dialog(self, button):
+    def on_app_settings_saved(self, new_config, _new_name=None):
+        """Persist the application-wide settings; leave the open project alone.
+
+        Editing *Preferences* changes what future projects start from.  The
+        project that is currently open keeps its own settings.
+        """
+        if isinstance(self.default_webdriver_config, dict) and isinstance(new_config, dict):
+            self.default_webdriver_config.clear()
+            self.default_webdriver_config.update(copy.deepcopy(new_config))
+        else:
+            self.default_webdriver_config = copy.deepcopy(new_config)
+        if not save_app_settings(self.default_webdriver_config):
+            self._show_error_dialog(
+                "Could Not Save Preferences",
+                "WebStudio could not write the application settings. "
+                "Your changes are still applied for this session.",
+            )
+        return True
+
+    def on_open_project_settings(self):
+        """Open this project's settings: browser/profile, name and lock."""
         if self.is_running:
+            return
+        if self.refuse_edit():
+            return
+        proj_name = self.project_name()
+        dialog = WebDriverConfigDialog(
+            parent=self,
+            config_dict=self.webdriver_config,
+            on_saved=self.on_project_settings_saved,
+            mode=WebDriverConfigDialog.MODE_PROJECT,
+            project_name=proj_name,
+            project_locked=self.edits_locked(),
+            on_rename=self.rename_current_project,
+            on_lock_toggle=self.on_toggle_project_lock_clicked,
+            title=f"Project Settings — {proj_name}",
+        )
+        dialog.present()
+        self._project_settings_dialog = dialog
+        return dialog
+
+    def project_name(self):
+        """The current project's bare name (file name without extension)."""
+        return os.path.basename(self.state_file_path).removesuffix(".webstudio")
+
+    def on_project_settings_saved(self, new_config, _new_name=None):
+        """Apply project settings to this project only (rename handled apart).
+
+        The config dict is updated *in place* so the dialog, which holds the
+        same object, keeps writing to the live project config on every edit.
+        """
+        if isinstance(self.webdriver_config, dict) and isinstance(new_config, dict):
+            self.webdriver_config.clear()
+            self.webdriver_config.update(copy.deepcopy(new_config))
+        else:
+            self.webdriver_config = copy.deepcopy(new_config)
+        new_profile = self.builtin_profile_name()
+        old_profile = getattr(self, "_applied_builtin_profile", None)
+        if old_profile != new_profile and not self.is_running:
+            self.apply_builtin_profile_change()
+        self._applied_builtin_profile = new_profile
+        return self.save_app_state()
+
+    def rename_current_project(self, new_name):
+        """Rename the open project's file, keeping the backup and open path in sync.
+
+        Returns ``True`` on success.  The old file is only replaced by an atomic
+        move, and the previous contents remain available as its ``.bak``.
+        """
+        if not _is_safe_project_name(new_name):
+            self._show_error_dialog(
+                "Invalid Project Name",
+                "Use a single file name without '/' or '\\' characters.",
+            )
+            return False
+        directory = os.path.dirname(self.state_file_path) or "."
+        new_path = os.path.join(directory, f"{new_name}.webstudio")
+        if os.path.abspath(new_path) == os.path.abspath(self.state_file_path):
+            return True
+        if os.path.exists(new_path):
+            self._show_error_dialog(
+                "Project Already Exists",
+                f"A project named '{new_name}' already exists:\n{new_path}\n\n"
+                "Choose a different name.",
+            )
+            return False
+        try:
+            backup_state_file(self.state_file_path, reason="before-rename")
+            import shutil
+            shutil.move(self.state_file_path, new_path)
+        except Exception as exc:
+            self._show_error_dialog(
+                "Could Not Rename Project",
+                f"The project could not be renamed:\n{exc}",
+            )
+            return False
+        # Move the rotating backup alongside, so the renamed project keeps its
+        # safety net instead of leaving it orphaned under the old name.
+        old_bak = self.state_file_path + ".bak"
+        if os.path.exists(old_bak):
+            try:
+                import shutil
+                shutil.move(old_bak, new_path + ".bak")
+            except Exception as exc:
+                print(f"Could not move project backup: {exc}")
+        self.state_file_path = new_path
+        return True
+
+    def open_profile_manager(self):
+        """Open the profile manager from the header bar menu."""
+        dialog = ProfileManagerDialog(self, on_changed=None)
+        self._profile_manager_dialog = dialog
+        dialog.present()
+        return dialog
+
+    def on_open_add_dialog(self, button):
+        if self.is_running or self.refuse_edit():
             return
         self.active_parent_list = self.actions
         dialog = AddActionDialog(parent=self, on_action_selected=lambda: None)
         dialog.present()
 
     def add_child_to_block(self, block_obj):
-        if self.is_running:
+        if self.is_running or self.refuse_edit():
             return
+        # Make sure the block is open so the child being added (and its highlight
+        # animation) is actually visible.
+        block_obj["collapsed"] = False
         self.active_parent_list = block_obj.setdefault("children", [])
         dialog = AddActionDialog(parent=self, on_action_selected=lambda: None)
         dialog.present()
 
     def on_new_action_configured(self, action_obj, is_new):
+        # Dialogs are blocked while locked, but a dialog could already be open
+        # when the lock flips; refuse the write rather than lose the guard.
+        if self.refuse_edit():
+            return
         self.push_undo_state()
         if is_new and self.active_parent_list is not None:
             self.active_parent_list.append(action_obj)
 
+        self.flash_action = action_obj
         self.rebuild_list_box()
         self.main_stack.set_visible_child_name("list")
         self.save_app_state()
 
     def remove_action(self, target_list, action_obj):
-        if self.is_running:
+        if self.is_running or self.refuse_edit():
             return
         self.push_undo_state()
         try:
@@ -1138,29 +1944,100 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
             self.main_stack.set_visible_child_name("empty")
 
     def open_edit_dialog(self, action_obj):
-        if self.is_running:
+        if self.is_running or self.refuse_edit():
             return
+        # Edit a copy so the live action is untouched if the dialog is cancelled
+        # (or raises mid-way).  The undo snapshot then captures the *pre-edit*
+        # action, and the copy replaces the original only after a successful save.
+        working_item = copy.deepcopy(action_obj)
+
         def on_saved_action(obj, is_new):
             self.push_undo_state()
+            self._replace_action_reference(action_obj, obj)
+            self.flash_action = obj
             self.rebuild_list_box()
             self.save_app_state()
-        dialog = EditActionDialog(parent=self, action_item=action_obj, on_saved=on_saved_action, is_new=False)
+
+        dialog = EditActionDialog(parent=self, action_item=working_item, on_saved=on_saved_action, is_new=False)
         dialog.present()
+
+    def _replace_action_reference(self, old_obj, new_obj):
+        """Swap ``old_obj`` for ``new_obj`` anywhere in the action tree."""
+        def walk(items):
+            for index, item in enumerate(items):
+                if item is old_obj:
+                    items[index] = new_obj
+                    return True
+                children = item.get("children") if isinstance(item, dict) else None
+                if isinstance(children, list) and walk(children):
+                    return True
+            return False
+
+        walk(self.actions)
+
+        if self.last_focused_action is old_obj:
+            self.last_focused_action = new_obj
+
+        parent_list = getattr(self, "active_parent_list", None)
+        if parent_list is not None:
+            for index, item in enumerate(parent_list):
+                if item is old_obj:
+                    parent_list[index] = new_obj
+                    break
+            old_children = old_obj.get("children") if isinstance(old_obj, dict) else None
+            if old_children is not None and parent_list is old_children:
+                self.active_parent_list = new_obj.get("children")
 
     def rebuild_list_box(self):
         while child := self.list_box.get_first_child():
             self.list_box.remove(child)
 
+        # While running, force the ancestors of the highlighted action open so the
+        # pulse animation is actually on screen.  The stored `collapsed` state is
+        # left untouched (this is a display-only override).
+        self.running_ancestors = self._compute_running_ancestors() if self.is_running else set()
+        self.current_running_widget = None
+
         populate_action_level(self, self.actions, self.list_box, level=0)
 
+    def _compute_running_ancestors(self):
+        ancestors = set()
+        target = self.current_running_action
+        if target is None:
+            return ancestors
+
+        def walk(lst):
+            for obj in lst:
+                if obj is target:
+                    return True
+                children = obj.get("children")
+                if children and walk(children):
+                    ancestors.add(id(obj))
+                    return True
+            return False
+
+        walk(self.actions)
+        return ancestors
+
+    def scroll_to_running_action(self):
+        """Smoothly bring the currently executing action into view."""
+        widget = self.current_running_widget
+        if widget is None:
+            return False
+        self._scroll_anim = scroll_child_into_view(self.list_scrolled, widget)
+        return False
+
     def handle_drag_prepare(self, obj, lst):
+        if self.edits_locked():
+            # No drag may start from a locked project.
+            return None
         self.dragged_item = obj
         self.dragged_origin_list = lst
         value = GObject.Value(GObject.TYPE_PYOBJECT, obj)
         return Gdk.ContentProvider.new_for_value(value)
 
     def handle_drop_above(self, target_list, target_obj, value):
-        if not self.dragged_item or self.dragged_item == target_obj:
+        if self.edits_locked() or not self.dragged_item or self.dragged_item == target_obj:
             return False
         self.push_undo_state()
         try:
@@ -1172,6 +2049,7 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
             target_list.insert(idx, self.dragged_item)
         except ValueError:
             target_list.append(self.dragged_item)
+        self.flash_action = self.dragged_item
         self.rebuild_list_box()
         self.save_app_state()
         toast = Adw.Toast.new("Action moved successfully!")
@@ -1179,7 +2057,7 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         return True
 
     def handle_drop_below(self, target_list, target_obj, value):
-        if not self.dragged_item or self.dragged_item == target_obj:
+        if self.edits_locked() or not self.dragged_item or self.dragged_item == target_obj:
             return False
         self.push_undo_state()
         try:
@@ -1191,6 +2069,7 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
             target_list.insert(idx, self.dragged_item)
         except ValueError:
             target_list.append(self.dragged_item)
+        self.flash_action = self.dragged_item
         self.rebuild_list_box()
         self.save_app_state()
         toast = Adw.Toast.new("Action moved successfully!")
@@ -1198,7 +2077,7 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         return True
 
     def handle_drop_center(self, target_obj, value):
-        if not self.dragged_item or self.dragged_item == target_obj:
+        if self.edits_locked() or not self.dragged_item or self.dragged_item == target_obj:
             return False
         self.push_undo_state()
         try:
@@ -1206,44 +2085,182 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         except ValueError:
             pass
         target_obj.setdefault("children", []).append(self.dragged_item)
+        target_obj["collapsed"] = False  # so the nested item is visible where it landed
+        self.flash_action = self.dragged_item
         self.rebuild_list_box()
         self.save_app_state()
         toast = Adw.Toast.new("Action nested successfully!")
         self.toast_overlay.add_toast(toast)
         return True
 
-    def toggle_collapse(self, action_obj):
-        action_obj["collapsed"] = not action_obj.get("collapsed", False)
-        self.rebuild_list_box()
+    def toggle_collapse(self, action_obj, holder=None):
+        """Flip a block's collapsed flag.
+
+        When the caller passes the per-row ``holder`` (with the ``revealer`` and
+        ``btn`` it built) the change animates instead of rebuilding the list.
+        """
+        collapsed = not action_obj.get("collapsed", False)
+        action_obj["collapsed"] = collapsed
+
+        holder = holder or {}
+        revealer = holder.get("revealer")
+        if revealer is not None:
+            revealer.set_transition_duration(220)
+            revealer.set_reveal_child(not collapsed)
+
+        btn = holder.get("btn")
+        if btn is not None:
+            btn.set_icon_name("pan-end-symbolic" if collapsed else "pan-down-symbolic")
+
         self.save_app_state()
 
     def set_app_interactive(self, interactive):
-        self.list_add_btn.set_sensitive(interactive)
+        # A locked project stays read-only even after an automation finishes.
+        editable = interactive and not self.edits_locked()
+        self.list_add_btn.set_sensitive(editable)
+        self.center_add_btn.set_sensitive(editable)
         self.menu_btn.set_sensitive(interactive)
-        self.var_type_dropdown.set_sensitive(interactive)
-        self.add_var_btn.set_sensitive(interactive)
+        self.var_type_dropdown.set_sensitive(editable)
+        self.add_var_btn.set_sensitive(editable)
         self.rebuild_var_list()
         self.rebuild_list_box()
 
+    def edits_locked(self):
+        """True while the open project is locked against edits."""
+        return bool(getattr(self, "project_locked", False))
+
+    def refuse_edit(self):
+        """Explain why an edit was blocked.  Returns True when locked.
+
+        Every mutating entry point funnels through this, so a locked project
+        can never be changed even if a code path misses the visual feedback.
+        """
+        if not self.edits_locked():
+            return False
+        toast = Adw.Toast.new("This project is locked. Unlock it to edit.")
+        self.toast_overlay.add_toast(toast)
+        return True
+
+    def apply_project_lock(self):
+        """Reflect the lock state on the header button and editing controls."""
+        locked = self.edits_locked()
+        self.lock_btn.set_icon_name("changes-prevent-symbolic" if locked else "changes-allow-symbolic")
+        self.lock_btn.set_tooltip_text(
+            "Unlock Editing on This Project" if locked else "Lock Editing on This Project"
+        )
+        self.lock_btn.remove_css_class("warning")
+        if locked:
+            self.lock_btn.add_css_class("warning")
+        # Keep an open Project Settings switch in step with the real state.
+        dlg = getattr(self, "_project_settings_dialog", None)
+        sync = getattr(dlg, "sync_lock_switch", None)
+        if sync is not None:
+            try:
+                sync(locked)
+            except Exception as exc:
+                print(f"Could not update the project settings lock switch: {exc}")
+        self.set_app_interactive(not self.is_running)
+
+    def on_toggle_project_lock_clicked(self, button):
+        locking = not self.edits_locked()
+        heading = "Lock This Project?" if locking else "Unlock This Project?"
+        body = (
+            "Actions and variables become read-only, so a working automation "
+            "cannot be damaged by a stray click, drag or delete. Running the "
+            "automation and the embedded browser keep working."
+            if locking else
+            "Editing becomes possible again. Any change you make is saved to "
+            "the project file like usual."
+        )
+        dialog = Adw.MessageDialog(
+            transient_for=self,
+            heading=heading,
+            body=body,
+        )
+        dialog.add_response("cancel", "Cancel")
+        # Only the chosen action is added, so only it gets an appearance.
+        confirm_id = "lock" if locking else "unlock"
+        dialog.add_response(confirm_id, "Lock" if locking else "Unlock")
+        dialog.set_response_appearance(
+            confirm_id,
+            Adw.ResponseAppearance.SUGGESTED if locking
+            else Adw.ResponseAppearance.DESTRUCTIVE,
+        )
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+
+        def on_response(dlg, response_id):
+            if response_id == "cancel":
+                # Snap an open Project Settings switch back to the real state.
+                self.apply_project_lock()
+                return
+            self.project_locked = locking
+            self.apply_project_lock()
+            # Persist right away: the whole point of locking is that it sticks
+            # across restarts, and a save failure must not silently drop it
+            # (save_app_state reports the failure and keeps the flag set).
+            self.save_app_state()
+            toast = Adw.Toast.new(
+                "Project locked. Editing is disabled." if locking
+                else "Project unlocked. Editing is enabled."
+            )
+            self.toast_overlay.add_toast(toast)
+
+        dialog.connect("response", on_response)
+        dialog.present()
+
     def reset_app_data(self):
+        # A locked project is protected from the nuclear option too: unlocking
+        # is an explicit, confirmed step, wiping is not.
+        if self.refuse_edit():
+            return
+        # Keep the pre-reset project instead of deleting it outright.  The
+        # timestamped copy is made before the reset is written, so it survives
+        # any number of subsequent saves.  If it cannot be made, do not reset:
+        # the user asked for a recoverable reset, not an irreversible wipe.
+        backup = None
+        try:
+            backup = backup_state_file(self.state_file_path, reason="before-reset")
+        except Exception as e:
+            self._show_error_dialog(
+                "Could Not Back Up Project",
+                f"The application was not reset because the current project could not "
+                f"be backed up first:\n\n{e}",
+            )
+            return
+
         self.push_undo_state()
         self.actions = []
-        self.variables = dict(self.default_variables)
-        self.runtime_variables = dict(self.variables)
-        self.webdriver_config = dict(self.default_webdriver_config)
+        self.variables = copy.deepcopy(self.default_variables)
+        self.runtime_variables = copy.deepcopy(self.variables)
+        self.webdriver_config = copy.deepcopy(self.default_webdriver_config)
 
-        if os.path.exists(self.state_file_path):
-            try:
-                os.remove(self.state_file_path)
-            except Exception as e:
-                print(f"Error deleting state file: {e}")
-
-        self.rebuild_var_list()
+        self.rebuild_var_list(animate=True)
         self.rebuild_list_box()
         self.main_stack.set_visible_child_name("empty")
 
-        toast = Adw.Toast.new("Application has been reset to defaults.")
+        # Also re-homes the browser panel if the reset changed the profile.
+        if not self.on_webdriver_config_saved():
+            return
+
+        if backup:
+            message = f"Application reset. Previous project backed up to {os.path.basename(backup)}."
+        else:
+            message = "Application has been reset to defaults."
+        toast = Adw.Toast.new(message)
         self.toast_overlay.add_toast(toast)
+
+    def _unique_var_name(self, base_name, container=None):
+        """Return a name that does not overwrite an existing variable/key."""
+        container = self.variables if container is None else container
+        if not isinstance(container, dict):
+            return base_name
+        candidate = base_name
+        counter = 1
+        while candidate in container:
+            candidate = f"{base_name}_{counter}"
+            counter += 1
+        return candidate
 
     def create_variables_content_widget(self):
         side_content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -1322,7 +2339,7 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
 
     def on_reset_runtime_variables(self, button):
         self.runtime_variables = dict(self.variables)
-        self.rebuild_var_list()
+        self.rebuild_var_list(animate=True)
         self.var_reset_btn.set_visible(False)
         toast = Adw.Toast.new("Runtime variables reset successfully.")
         self.toast_overlay.add_toast(toast)

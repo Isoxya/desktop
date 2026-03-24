@@ -3,6 +3,7 @@ import os
 import json
 import copy
 from gi.repository import Gtk, Adw, Gdk
+from webstudio.state import load_app_state as read_state_file, StateLoadError
 from webstudio.ui.dialogs import ProjectsDialog, KeyboardShortcutsDialog
 
 class WindowActionsMixin:
@@ -11,20 +12,92 @@ class WindowActionsMixin:
         dialog.present()
 
     def on_save_project_clicked(self, button):
-        self.save_app_state()
-        proj_name = os.path.basename(self.state_file_path)[:-11] if self.state_file_path.endswith(".webstudio") else os.path.basename(self.state_file_path)
+        if not self.save_app_state():
+            return
+        proj_name = os.path.basename(self.state_file_path).removesuffix(".webstudio")
         toast = Adw.Toast.new(f"Project '{proj_name}' saved successfully.")
         self.toast_overlay.add_toast(toast)
 
-    def load_project_from_path(self, filepath):
+    def _adopt_project(self, filepath, actions, variables, webdriver_config, locked=False):
+        """Switch the whole editor over to a project that has already loaded."""
         self.state_file_path = filepath
-        self.load_app_state()
+        self.actions = actions
+        self.variables = variables
+        self.webdriver_config = webdriver_config
+        self.project_locked = bool(locked)
+        self.runtime_variables = copy.deepcopy(variables)
+        self.runtime_snapshot = None
+        self.current_running_action = None
+        self.flash_action = None
+        self.last_focused_action = None
+        self.active_parent_list = None
+
+        # Undo history belongs to the project that was open, not this one.
+        self.undo_stack.clear()
+        self.redo_stack.clear()
+        self.clipboard_action = None
+        self._save_error_path = None
+
+        # Forget the previous project's expanded/collapsed rows so big folders start collapsed.
+        self.collapsed_vars = set()
+        self.seen_var_paths = set()
+        if hasattr(self, "_initialized_collapsed"):
+            del self._initialized_collapsed
+        self.var_filter_text = ""
+        if hasattr(self, "var_search_entry"):
+            self.var_search_entry.set_text("")
+
+        self.has_unsaved_changes = False
         self.rebuild_var_list()
         self.rebuild_list_box()
+        self.apply_project_lock()
         if self.actions:
             self.main_stack.set_visible_child_name("list")
         else:
             self.main_stack.set_visible_child_name("empty")
+
+    def load_project_from_path(self, filepath):
+        """Open ``filepath``.  Returns ``False`` and keeps the current project
+        untouched if the file cannot be read."""
+        try:
+            actions, variables, webdriver_config, locked = read_state_file(
+                filepath,
+                self.default_variables,
+                self.default_webdriver_config,
+            )
+        except StateLoadError as exc:
+            self._show_error_dialog(
+                "Could Not Open Project",
+                f"WebStudio could not read:\n{filepath}\n\n{exc}\n\n"
+                "The current project was left open and unchanged.",
+            )
+            return False
+
+        self._adopt_project(filepath, actions, variables, webdriver_config, locked=locked)
+        return True
+
+    def request_open_project(self, filepath, on_loaded=None, transient_for=None):
+        """Open a project from the projects dialog, first protecting unsaved work."""
+        active = getattr(self, "state_file_path", None)
+        if active and os.path.abspath(filepath) == os.path.abspath(active):
+            # Re-opening the active file would only throw away in-memory edits.
+            if on_loaded:
+                on_loaded()
+            return
+
+        if getattr(self, "is_running", False):
+            self._show_error_dialog(
+                "Automation Running",
+                "Stop the running automation before switching projects.",
+                transient_for=transient_for,
+            )
+            return
+
+        def proceed():
+            if self.load_project_from_path(filepath) and on_loaded:
+                on_loaded()
+
+        self.guard_unsaved_changes(proceed, "open another project", transient_for=transient_for)
 
     def push_undo_state(self):
         state = {
@@ -54,6 +127,8 @@ class WindowActionsMixin:
                 self.toast_overlay.add_toast(toast)
             return True
         elif is_ctrl and keyval in [ord('v'), ord('V')]:
+            if self.refuse_edit():
+                return True
             if self.clipboard_action:
                 self.push_undo_state()
                 target_list = self.active_parent_list if self.active_parent_list is not None else self.actions
@@ -65,14 +140,16 @@ class WindowActionsMixin:
                 self.toast_overlay.add_toast(toast)
             return True
         elif is_ctrl and keyval in [ord('s'), ord('S')]:
-            self.save_app_state()
-            toast = Adw.Toast.new("Workflow state saved successfully.")
-            self.toast_overlay.add_toast(toast)
+            if self.save_app_state():
+                toast = Adw.Toast.new("Workflow state saved successfully.")
+                self.toast_overlay.add_toast(toast)
             return True
 
         return False
 
     def perform_undo(self):
+        if self.refuse_edit():
+            return
         if not self.undo_stack:
             toast = Adw.Toast.new("Nothing to undo.")
             self.toast_overlay.add_toast(toast)
@@ -89,7 +166,7 @@ class WindowActionsMixin:
         self.variables = prev_state["variables"]
         self.runtime_variables = dict(self.variables)
 
-        self.rebuild_var_list()
+        self.rebuild_var_list(animate=True)
         self.rebuild_list_box()
         if self.actions:
             self.main_stack.set_visible_child_name("list")
@@ -101,6 +178,8 @@ class WindowActionsMixin:
         self.toast_overlay.add_toast(toast)
 
     def perform_redo(self):
+        if self.refuse_edit():
+            return
         if not self.redo_stack:
             toast = Adw.Toast.new("Nothing to redo.")
             self.toast_overlay.add_toast(toast)
@@ -117,7 +196,7 @@ class WindowActionsMixin:
         self.variables = next_state["variables"]
         self.runtime_variables = dict(self.variables)
 
-        self.rebuild_var_list()
+        self.rebuild_var_list(animate=True)
         self.rebuild_list_box()
         if self.actions:
             self.main_stack.set_visible_child_name("list")

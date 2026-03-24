@@ -60,7 +60,7 @@ ACTION_CATALOG = {
         ("Hover Over Element", "Simulate mouse hover"),
         ("Drag and Drop Element", "Drag source element onto target element"),
         ("Select Dropdown Option", "Pick dropdown choice"),
-        ("Check Box", "Toggle checkbox or radio element"),
+        ("Check Box", "Check a checkbox or select a radio element (skipped if already selected)"),
         ("Upload File", "Send local file path to file input"),
         ("Scroll to Element", "Smoothly scroll element into view"),
         ("Scroll by Pixels", "Scroll viewport by X, Y pixel offsets")
@@ -85,3 +85,14 @@ ACTION_CATALOG = {
         ("Assert Element Exists", "Validate element presence condition")
     ]
 }
+
+# Actions that target exactly one element (By + locator). Shared by the editor,
+# the actions list and the executor so they never drift apart.
+SINGLE_ELEMENT_ACTIONS = [
+    "Type Text", "Press Element", "Double Click Element", "Right Click Element",
+    "Hover Over Element", "Select Dropdown Option", "Check Box", "Upload File",
+    "Scroll to Element", "Get Element Text", "Get Element Attribute",
+    "Wait for Element Visible", "Wait for Element Clickable", "Wait for Element Invisible",
+    "Wait for Element Stale", "Press Key", "Save Element to Disk",
+    "Extract Table Data", "Assert Element Exists",
+]

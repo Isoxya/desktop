@@ -12,6 +12,32 @@ try:
 except ImportError:
     HAS_SELENIUM = False
 
+
+def _remove_profile_locks(root, profile_directory=None, include_root=True):
+    """Drop stale browser lock files so a profile copy can start cleanly.
+
+    Chrome locks live both in the user-data-dir root (Singleton*) and inside
+    the profile sub-directory; Firefox keeps them directly in the profile
+    directory, which is the root itself.
+    """
+    bases = []
+    if profile_directory:
+        if include_root:
+            bases.append(root)
+        bases.append(os.path.join(root, profile_directory))
+    else:
+        bases.append(root)
+    for base in bases:
+        for lock_name in ("lock", "parent.lock", ".parentlock", "lockfile",
+                          "SingletonLock", "SingletonSocket", "SingletonCookie"):
+            lock_path = os.path.join(base, lock_name)
+            if os.path.exists(lock_path) or os.path.islink(lock_path):
+                try:
+                    os.unlink(lock_path)
+                except Exception:
+                    pass
+
+
 def init_selenium_driver(webdriver_config):
     if not HAS_SELENIUM:
         print("Error: Selenium library is not installed.")
@@ -23,61 +49,31 @@ def init_selenium_driver(webdriver_config):
         app_id = webdriver_config.get("browser_app_id", "com.google.Chrome")
         profile = webdriver_config.get("profile", "Default")
 
-        real_home = os.environ.get("HOME", os.path.expanduser("~"))
-        user_name = os.environ.get("USER") or os.environ.get("LOGNAME") or "user"
-        candidate_homes = [real_home, f"/home/{user_name}", f"/var/home/{user_name}", f"/run/host/home/{user_name}"]
+        # Automations run on the managed .wsp copy of the profile, never on
+        # the browser's own directory.  The first run against a legacy
+        # configuration imports the browser's profile into the library once.
+        resolved = None
+        try:
+            from webstudio.browser import profiles as profile_lib
+            resolved = profile_lib.prepare_external_profile(
+                browser, browser_type, app_id, profile)
+        except Exception as exc:
+            print(f"Could not prepare the browser profile copy: {exc}")
 
-        target_profile_dir = None
-        if browser_type == "flatpak":
-            flatpak_home_rel = f".var/app/{app_id}"
-            for h_dir in candidate_homes:
-                base_app_dir = os.path.join(h_dir, flatpak_home_rel)
-                if browser in ["Chrome", "Chromium"]:
-                    conf_sub = "config/google-chrome" if browser == "Chrome" else "config/chromium"
-                    p_dir = os.path.join(base_app_dir, conf_sub, profile)
-                    if os.path.isdir(p_dir):
-                        target_profile_dir = p_dir
-                        break
-                elif browser == "Firefox":
-                    f_dir = os.path.join(base_app_dir, ".mozilla/firefox")
-                    p_dir = os.path.join(f_dir, profile)
-                    if os.path.isdir(p_dir):
-                        target_profile_dir = p_dir
-                        break
-        else:
-            if browser in ["Chrome", "Chromium"]:
-                sub = "google-chrome" if browser == "Chrome" else "chromium"
-                for h_dir in candidate_homes:
-                    p_dir = os.path.join(h_dir, f".config/{sub}", profile)
-                    if os.path.isdir(p_dir):
-                        target_profile_dir = p_dir
-                        break
-            elif browser == "Firefox":
-                for h_dir in candidate_homes:
-                    f_dir = os.path.join(h_dir, ".mozilla/firefox")
-                    p_dir = os.path.join(f_dir, profile)
-                    if os.path.isdir(p_dir):
-                        target_profile_dir = p_dir
-                        break
-
-        if target_profile_dir and os.path.isdir(target_profile_dir):
-            for lock_name in ["lock", "parent.lock", "lockfile", "SingletonLock", "SingletonSocket", "SingletonCookie"]:
-                lock_path = os.path.join(target_profile_dir, lock_name)
-                if os.path.exists(lock_path) or os.path.islink(lock_path):
-                    try:
-                        os.unlink(lock_path)
-                    except Exception:
-                        pass
+        if resolved and resolved.get("root"):
+            _remove_profile_locks(
+                resolved["root"], resolved.get("profile_directory"),
+                include_root=not resolved.get("legacy"))
 
         if browser in ["Chrome", "Chromium"]:
             options = webdriver.ChromeOptions()
             options.add_argument("--no-sandbox")
             options.add_argument("--disable-dev-shm-usage")
 
-            if target_profile_dir and os.path.isdir(target_profile_dir):
-                parent_data_dir = os.path.dirname(target_profile_dir)
-                options.add_argument(f"--user-data-dir={parent_data_dir}")
-                options.add_argument(f"--profile-directory={profile}")
+            if resolved and resolved.get("root") and os.path.isdir(resolved["root"]):
+                options.add_argument(f"--user-data-dir={resolved['root']}")
+                options.add_argument(
+                    f"--profile-directory={resolved.get('profile_directory') or profile}")
 
             if browser_type == "flatpak":
                 binary_loc = create_host_browser_wrapper(app_id, ["google-chrome", "chrome", "chromium", "chromium-browser"])
@@ -98,14 +94,18 @@ def init_selenium_driver(webdriver_config):
             options = webdriver.FirefoxOptions()
             options.set_preference("intl.accept_languages", "en-US,en")
 
-            if target_profile_dir and os.path.isdir(target_profile_dir):
-                final_profile_path = target_profile_dir
-                if browser_type == "flatpak":
-                    rel_suffix = target_profile_dir.split(f".var/app/{app_id}/")[-1]
+            if resolved and resolved.get("root") and os.path.isdir(resolved["root"]):
+                final_profile_path = resolved["root"]
+                # A legacy fallback can point inside .var/app; flatpak
+                # Firefox sees that tree at /var/app.  Managed copies live in
+                # the WebStudio config directory, which the sandbox can
+                # access directly.
+                if browser_type == "flatpak" and ".var/app/" in final_profile_path:
+                    rel_suffix = final_profile_path.split(f".var/app/{app_id}/")[-1]
                     container_base = f"/var/app/{app_id}"
                     if os.path.exists(container_base):
                         final_profile_path = os.path.join(container_base, rel_suffix)
-                
+
                 options.profile = final_profile_path
 
             if browser_type == "flatpak":
