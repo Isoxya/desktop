@@ -65,7 +65,8 @@ def _rotate_backup(state_file_path):
         print(f"Warning: could not refresh project backup: {exc}")
 
 
-def save_app_state(state_file_path, actions, variables, webdriver_config, locked=False):
+def save_app_state(state_file_path, actions, variables, webdriver_config, locked=False,
+                   chat=None):
     """Write the project file atomically.  Returns ``True`` on success.
 
     Serialization happens *before* the destination is touched, so a variable
@@ -73,6 +74,9 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
 
     ``locked`` records whether the project is protected against edits; it is
     part of the file so the protection survives a restart.
+
+    ``chat`` is the AI conversation; it belongs to the project, so it is
+    written next to the actions and the variables.
     """
     if not state_file_path:
         print("Error saving app state: no project file path is set")
@@ -83,6 +87,7 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
         "variables": variables,
         "webdriver_config": webdriver_config,
         "locked": bool(locked),
+        "chat": list(chat or []),
     }
 
     try:
@@ -118,6 +123,39 @@ def _validate_actions(actions, path="actions"):
             _validate_actions(children, f"{item_path}.children")
 
 
+def _validate_chat(chat):
+    """The AI conversation of a project.
+
+    The conversation is not worth refusing a project over, so anything that
+    does not look like a message is dropped instead of raising.
+    """
+    if not isinstance(chat, list):
+        return []
+    messages = []
+    for entry in chat:
+        if not isinstance(entry, dict):
+            continue
+        content = entry.get("content")
+        if content is None:
+            content = ""
+        elif not isinstance(content, str):
+            content = str(content)
+        if not content.strip():
+            continue
+        role = str(entry.get("role") or "user").strip().lower()
+        message = {
+            "role": "assistant" if role == "assistant" else "user",
+            "content": content,
+        }
+        # The time a message was said is shown beside it, but a message
+        # without one is still a message.
+        when = entry.get("time")
+        if isinstance(when, str) and when.strip():
+            message["time"] = when.strip()
+        messages.append(message)
+    return messages
+
+
 def load_app_state(state_file_path, default_variables, default_webdriver_config):
     """Read a project file.
 
@@ -126,7 +164,7 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config)
     may still be recoverable by hand.
     """
     if not state_file_path or not os.path.exists(state_file_path):
-        return [], copy.deepcopy(default_variables), copy.deepcopy(default_webdriver_config), False
+        return [], copy.deepcopy(default_variables), copy.deepcopy(default_webdriver_config), False, []
 
     try:
         with open(state_file_path, "r", encoding="utf-8") as f:
@@ -155,4 +193,7 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config)
     # Older project files have no "locked" key; they open unlocked.
     locked = bool(data.get("locked", False))
 
-    return actions, variables, webdriver_config, locked
+    # The AI conversation is only in newer project files.
+    chat = _validate_chat(data.get("chat", []))
+
+    return actions, variables, webdriver_config, locked, chat

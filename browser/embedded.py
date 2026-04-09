@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+import json
+
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -11,6 +13,62 @@ except (ValueError, ImportError):
     HAS_WEBKIT = False
 
 from gi.repository import Gtk, Adw
+
+from webstudio.browser.builtin import javascript_to_python
+
+
+def current_web_view(parent_window):
+    """The WebKit view of the page that is on screen, if there is one."""
+    tab_view = getattr(parent_window, "browser_tab_view", None)
+    if tab_view is None:
+        return None
+    try:
+        page = tab_view.get_selected_page()
+    except Exception:
+        return None
+    if page is None:
+        return None
+    child = page.get_child()
+    if child is None or not hasattr(child, "evaluate_javascript"):
+        return None
+    return child
+
+
+def read_current_page(parent_window, limit=60000, on_result=None):
+    """Read the title, the address and the visible text of the current page.
+
+    WebKit answers asynchronously, so the result is handed to ``on_result``
+    on the main loop.  It is called with a ``(title, url, text)`` tuple; the
+    strings are empty when there is no page to read.
+    """
+    view = current_web_view(parent_window)
+    if view is None:
+        if on_result is not None:
+            on_result(("", "", ""))
+        return False
+
+    script = (
+        "JSON.stringify({title: document.title || '', url: location.href || '',"
+        " text: (document.body ? document.body.innerText : '').slice(0, %d)})"
+        % int(limit)
+    )
+
+    def finished(source, result, data=None):
+        title = url = text = ""
+        try:
+            payload = javascript_to_python(view.evaluate_javascript_finish(result))
+            if isinstance(payload, dict):
+                title = str(payload.get("title") or "")
+                url = str(payload.get("url") or "")
+                text = str(payload.get("text") or "")
+        except Exception:
+            pass
+        if on_result is not None:
+            on_result((title, url, text))
+        return False
+
+    view.evaluate_javascript(script, -1, None, None, None, finished, None)
+    return True
 
 
 def create_browser_sidebar_widget(parent_window):

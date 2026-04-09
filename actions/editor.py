@@ -6,10 +6,14 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Pango", "1.0")
 
-from gi.repository import Gtk, Adw, Pango, Gdk
+from gi.repository import Gtk, Adw, Pango, Gdk, GLib
 
 from webstudio.actions.catalog import SINGLE_ELEMENT_ACTIONS
 from webstudio.utils.helpers import split_var_path, walk_path
+
+# Shown in the model dropdown when the AI settings do not know any model yet.
+NO_MODEL_LABEL = "No model yet — choose one in AI Settings"
+
 
 def _plain_row(title="", subtitle=""):
     """ActionRow whose title/subtitle are shown literally (values may contain < > &)."""
@@ -719,6 +723,272 @@ class EditActionDialog(Adw.Window):
             add_entry("selector", "Request Body (JSON string or form data):", action_item.get("selector", ""), str)
             add_variable_button("attr", "Save Response into Variable Name (str, dict, list):", allowed_types=(str, dict, list), current_val="" if is_new else action_item.get("attr", ""))
 
+        elif name == "Prompt AI":
+            from webstudio.ai import PROVIDERS
+
+            ai_cfg = dict(getattr(self.parent_window, "ai_config", None) or {})
+
+            # -- provider and model ----------------------------------------- #
+            ai_group = Adw.PreferencesGroup()
+            ai_group.set_title("AI")
+            ai_group.set_description(
+                "The provider and the model come from AI Settings. "
+                "Pick a different one here to override them for this action.")
+
+            self.ai_providers = list(PROVIDERS.keys())
+            provider_labels = [PROVIDERS[p]["label"] for p in self.ai_providers]
+            self.ai_provider_row = Adw.ComboRow(title="Provider")
+            self.ai_provider_row.set_model(Gtk.StringList.new(provider_labels))
+            saved_provider = str(action_item.get("by") or ai_cfg.get("provider")
+                                 or self.ai_providers[0])
+            try:
+                self.ai_provider_row.set_selected(
+                    self.ai_providers.index(saved_provider))
+            except ValueError:
+                self.ai_provider_row.set_selected(0)
+            ai_group.add(self.ai_provider_row)
+
+            self.ai_model_row = Adw.ComboRow(title="Model")
+            self._refresh_ai_models(action_item.get("extra") or ai_cfg.get("model") or "")
+            ai_group.add(self.ai_model_row)
+
+            settings_btn = Gtk.Button(label="AI Settings…")
+            settings_btn.set_valign(Gtk.Align.CENTER)
+            settings_btn.add_css_class("flat")
+            settings_btn.set_tooltip_text(
+                "Provider, model and the options sent with every request")
+            settings_btn.connect("clicked", self.on_open_ai_settings)
+            ai_group.set_header_suffix(settings_btn)
+
+            content_box.append(ai_group)
+
+            # -- prompt -------------------------------------------------------- #
+            prompt_group = Adw.PreferencesGroup()
+
+            self.ai_prompt_entry = Gtk.TextView()
+            self.ai_prompt_entry.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+            self.ai_prompt_entry.set_top_margin(8)
+            self.ai_prompt_entry.set_bottom_margin(8)
+            self.ai_prompt_entry.set_left_margin(8)
+            self.ai_prompt_entry.set_right_margin(8)
+            self.ai_prompt_entry.get_buffer().set_text(
+                "" if is_new else action_item.get("param", ""))
+
+            prompt_scrolled = Gtk.ScrolledWindow()
+            prompt_scrolled.set_child(self.ai_prompt_entry)
+            prompt_scrolled.set_size_request(-1, 150)
+            prompt_scrolled.add_css_class("code-editor-frame")
+
+            prompt_row = Adw.ExpanderRow(title="Prompt")
+            prompt_row.set_subtitle(
+                "Write @variable to insert the value of a variable into the prompt.")
+            prompt_row.set_expanded(True)
+            prompt_row.set_child(prompt_scrolled)
+            prompt_group.add(prompt_row)
+
+            content_box.append(prompt_group)
+
+            # -- attachments --------------------------------------------------- #
+            self.ai_content_box = content_box
+            self.ai_attachments = []
+            for attached in (action_item.get("files") or []):
+                clean = str(attached).lstrip("@")
+                if clean:
+                    self.ai_attachments.append(clean)
+            self._rebuild_attachment_rows()
+
+            # -- output -------------------------------------------------------- #
+            out_group = Adw.PreferencesGroup()
+            out_group.set_title("Output")
+            out_group.set_description("The variable the answer is written to.")
+
+            out_row = Adw.ActionRow(title="Save the answer into")
+            out_row.set_use_markup(False)
+
+            clean_attr = str(action_item.get("attr") or "").strip().lstrip("@")
+            var_btn = Gtk.Button(label=f"@{clean_attr}" if clean_attr else "Select variable…")
+            var_btn.set_valign(Gtk.Align.CENTER)
+            var_btn.add_css_class("flat")
+            var_btn.connect("clicked", lambda b: self.open_variable_selector("attr", (str,)))
+            out_row.add_suffix(var_btn)
+            out_group.add(out_row)
+
+            content_box.append(out_group)
+
+            # The variable picker is shared with the other actions: the save
+            # path and the type check both read it from ``variable_buttons``.
+            self.variable_buttons["attr"] = (var_btn, clean_attr or None, (str,))
+
+        elif name == "Extract Fields with AI":
+            from webstudio.ai import PROVIDERS, format_field_lines, parse_field_lines
+
+            ai_cfg = dict(getattr(self.parent_window, "ai_config", None) or {})
+
+            # -- provider and model ----------------------------------------- #
+            ai_group = Adw.PreferencesGroup()
+            ai_group.set_title("AI")
+            ai_group.set_description(
+                "The provider and the model come from AI Settings. "
+                "Pick a different one here to override them for this action.")
+
+            self.ai_providers = list(PROVIDERS.keys())
+            provider_labels = [PROVIDERS[p]["label"] for p in self.ai_providers]
+            self.ai_provider_row = Adw.ComboRow(title="Provider")
+            self.ai_provider_row.set_model(Gtk.StringList.new(provider_labels))
+            saved_provider = str(action_item.get("by") or ai_cfg.get("provider")
+                                 or self.ai_providers[0])
+            try:
+                self.ai_provider_row.set_selected(
+                    self.ai_providers.index(saved_provider))
+            except ValueError:
+                self.ai_provider_row.set_selected(0)
+            ai_group.add(self.ai_provider_row)
+
+            self.ai_model_row = Adw.ComboRow(title="Model")
+            self._refresh_ai_models(action_item.get("extra") or ai_cfg.get("model") or "")
+            ai_group.add(self.ai_model_row)
+
+            settings_btn = Gtk.Button(label="AI Settings…")
+            settings_btn.set_valign(Gtk.Align.CENTER)
+            settings_btn.add_css_class("flat")
+            settings_btn.set_tooltip_text(
+                "Provider, model and the options sent with every request")
+            settings_btn.connect("clicked", self.on_open_ai_settings)
+            ai_group.set_header_suffix(settings_btn)
+
+            content_box.append(ai_group)
+
+            # -- content ------------------------------------------------------- #
+            content_group = Adw.PreferencesGroup()
+            content_group.set_title("Content")
+            content_group.set_description("What the model should read.")
+
+            self.ex_sources = ["page", "html", "shot", "variable"]
+            self.ex_source_labels = ["Current page (visible text)",
+                                     "Current page (HTML)",
+                                     "Screenshot of the page",
+                                     "A variable"]
+            saved_source = str(action_item.get("param") or "page").strip() or "page"
+            self.ex_source_row = Adw.ComboRow(title="Read from")
+            self.ex_source_row.set_model(Gtk.StringList.new(self.ex_source_labels))
+            if saved_source in self.ex_sources:
+                self.ex_source_row.set_selected(self.ex_sources.index(saved_source))
+            else:
+                self.ex_source_row.set_selected(0)
+            content_group.add(self.ex_source_row)
+
+            self.ex_content_var = str(action_item.get("selector") or "").strip().lstrip("@")
+            var_row = Adw.ActionRow(title="Content variable")
+            var_row.set_subtitle("The variable the content is read from")
+            var_row.set_use_markup(False)
+            self.ex_var_btn = Gtk.Button(
+                label=f"@{self.ex_content_var}" if self.ex_content_var else "Select variable…")
+            self.ex_var_btn.set_valign(Gtk.Align.CENTER)
+            self.ex_var_btn.add_css_class("flat")
+            self.ex_var_btn.set_tooltip_text("Pick the variable that holds the content")
+            self.ex_var_btn.connect("clicked", lambda b: self._pick_content_variable())
+            var_row.add_suffix(self.ex_var_btn)
+            content_group.add(var_row)
+
+            def on_source_changed(row, *_args):
+                source = self.ex_sources[row.get_selected()] if 0 <= row.get_selected() < len(self.ex_sources) else "page"
+                var_row.set_sensitive(source == "variable")
+
+            self.ex_source_row.connect("notify::selected", on_source_changed)
+            on_source_changed(self.ex_source_row)
+
+            content_box.append(content_group)
+
+            # -- fields --------------------------------------------------------- #
+            fields_group = Adw.PreferencesGroup()
+            fields_group.set_title("Fields")
+            fields_group.set_description(
+                "One field per line. Add a description after a colon to tell the "
+                "model what to look for.")
+
+            self.ex_fields_entry = Gtk.TextView()
+            self.ex_fields_entry.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+            self.ex_fields_entry.set_top_margin(8)
+            self.ex_fields_entry.set_bottom_margin(8)
+            self.ex_fields_entry.set_left_margin(8)
+            self.ex_fields_entry.set_right_margin(8)
+            self.ex_fields_entry.get_buffer().set_text(
+                format_field_lines(action_item.get("fields") or []))
+
+            fields_scrolled = Gtk.ScrolledWindow()
+            fields_scrolled.set_child(self.ex_fields_entry)
+            fields_scrolled.set_size_request(-1, 140)
+            fields_scrolled.add_css_class("code-editor-frame")
+
+            # The example sits behind the text and steps aside as soon as
+            # the user writes something.
+            self.ex_fields_hint = Gtk.Label(
+                label="title: the product title\n"
+                      "price: the price with its currency\n"
+                      "availability: whether it is in stock")
+            self.ex_fields_hint.set_halign(Gtk.Align.START)
+            self.ex_fields_hint.set_valign(Gtk.Align.START)
+            self.ex_fields_hint.set_margin_start(14)
+            self.ex_fields_hint.set_margin_top(14)
+            self.ex_fields_hint.set_can_focus(False)
+            self.ex_fields_hint.set_selectable(False)
+            self.ex_fields_hint.add_css_class("dim-label")
+            self.ex_fields_hint.add_css_class("monospace")
+
+            fields_overlay = Gtk.Overlay()
+            fields_overlay.set_child(fields_scrolled)
+            fields_overlay.add_overlay(self.ex_fields_hint)
+
+            self.ex_fields_row = Adw.ExpanderRow(title="Field list")
+            self.ex_fields_row.set_expanded(True)
+            self.ex_fields_row.set_child(fields_overlay)
+            fields_group.add(self.ex_fields_row)
+
+            def on_fields_changed(buf):
+                names = [field["name"] for field in parse_field_lines(self._ex_fields_text())]
+                if names:
+                    self.ex_fields_row.set_subtitle(
+                        f"{len(names)} field(s): {', '.join(names)}")
+                else:
+                    self.ex_fields_row.set_subtitle("No fields yet")
+                self.ex_fields_hint.set_visible(buf.get_char_count() == 0)
+
+            fields_buf = self.ex_fields_entry.get_buffer()
+            fields_buf.connect("changed", on_fields_changed)
+            on_fields_changed(fields_buf)
+
+            content_box.append(fields_group)
+
+            # -- attachments --------------------------------------------------- #
+            self.ai_content_box = content_box
+            self.ai_attachments = []
+            for attached in (action_item.get("files") or []):
+                clean = str(attached).lstrip("@")
+                if clean:
+                    self.ai_attachments.append(clean)
+            self._rebuild_attachment_rows()
+
+            # -- output -------------------------------------------------------- #
+            out_group = Adw.PreferencesGroup()
+            out_group.set_title("Output")
+            out_group.set_description("The dictionary the fields are written to.")
+
+            out_row = Adw.ActionRow(title="Save the fields into")
+            out_row.set_use_markup(False)
+
+            clean_attr = str(action_item.get("attr") or "").strip().lstrip("@")
+            var_btn = Gtk.Button(label=f"@{clean_attr}" if clean_attr else "Select variable…")
+            var_btn.set_valign(Gtk.Align.CENTER)
+            var_btn.add_css_class("flat")
+            var_btn.set_tooltip_text("Pick the dictionary the fields are written to")
+            var_btn.connect("clicked", lambda b: self.open_variable_selector("attr", (dict,)))
+            out_row.add_suffix(var_btn)
+            out_group.add(out_row)
+
+            content_box.append(out_group)
+
+            self.variable_buttons["attr"] = (var_btn, clean_attr or None, (dict,))
+
         elif name == "Get List Item by Index":
             add_variable_button("param", "List Variable Name (list):", allowed_types=(list,), current_val="" if is_new else action_item.get("param", ""))
             add_entry("selector", "Index (Integer or @variable):", action_item.get("selector", ""), (int, str))
@@ -969,6 +1239,159 @@ class EditActionDialog(Adw.Window):
         popup = VariableSelectorPopup(parent_edit_dialog=self, allowed_types=allowed_types, on_variable_selected=on_selected, on_variable_created=on_created)
         popup.present()
 
+    # -- Prompt AI ----------------------------------------------------------- #
+    def _refresh_ai_models(self, selected=""):
+        """Fill the model dropdown from the models the AI settings know about.
+
+        The provider and the model are chosen once in *AI Settings*; the
+        action only mirrors them, so the list comes from there.
+        """
+        row = getattr(self, "ai_model_row", None)
+        if row is None:
+            return
+        cfg = getattr(self.parent_window, "ai_config", None) or {}
+        models = []
+        for name in (cfg.get("available_models") or []):
+            if str(name) not in models:
+                models.append(str(name))
+        current = str(selected or cfg.get("model") or "")
+        if current and current not in models:
+            models.insert(0, current)
+
+        self.ai_model_names = models if models else [NO_MODEL_LABEL]
+        row.set_model(Gtk.StringList.new(self.ai_model_names))
+        try:
+            row.set_selected(self.ai_model_names.index(current))
+        except ValueError:
+            row.set_selected(0)
+
+    # -- Extract Fields with AI ----------------------------------------------- #
+    def _ex_fields_text(self):
+        """The field list the user wrote, as text."""
+        buf = self.ex_fields_entry.get_buffer()
+        return buf.get_text(buf.get_start_iter(), buf.get_end_iter(), True)
+
+    def _pick_content_variable(self):
+        """Pick the variable the content is read from.
+
+        This one is not registered in ``variable_buttons``: it is only read
+        when the source is a variable, so it may be empty for the other
+        sources.
+        """
+        def on_selected(var_name):
+            clean = str(var_name).lstrip("@")
+            self.ex_content_var = clean
+            self.ex_var_btn.set_label(f"@{clean}")
+
+        popup = VariableSelectorPopup(
+            parent_edit_dialog=self, allowed_types=(str, list),
+            on_variable_selected=on_selected,
+            on_variable_created=lambda name, value: None)
+        popup.present()
+
+    def _rebuild_attachment_rows(self):
+        """Rebuild the group that lists the attached file variables.
+
+        An Adw group cannot take a row back out, so the whole group is
+        replaced and put back where it was.
+        """
+        old = getattr(self, "ai_attach_group", None)
+        parent = old.get_parent() if old is not None else None
+        previous = old.get_prev_sibling() if old is not None else None
+
+        group = Adw.PreferencesGroup()
+        group.set_title("Attachments")
+        group.set_description(
+            "Files that are sent to the model together with the prompt.")
+
+        attachments = getattr(self, "ai_attachments", [])
+        if not attachments:
+            empty_row = Adw.ActionRow(title="No files attached")
+            empty_row.set_subtitle("Use the button next to the title to attach one.")
+            group.add(empty_row)
+
+        for name in attachments:
+            row = Adw.ActionRow(title=f"@{name}")
+            row.set_use_markup(False)
+            remove_btn = Gtk.Button(icon_name="user-trash-symbolic")
+            remove_btn.add_css_class("flat")
+            remove_btn.set_valign(Gtk.Align.CENTER)
+            remove_btn.set_tooltip_text("Remove this attachment")
+            remove_btn.connect("clicked", lambda b, n=name: self.on_remove_attachment(n))
+            row.add_suffix(remove_btn)
+            group.add(row)
+
+        attach_btn = Gtk.Button(label="Attach…")
+        attach_btn.set_valign(Gtk.Align.CENTER)
+        attach_btn.add_css_class("flat")
+        attach_btn.set_tooltip_text("Attach a variable holding a file")
+        attach_btn.connect("clicked", self.on_attach_file_variable)
+        group.set_header_suffix(attach_btn)
+
+        if parent is not None:
+            parent.remove(old)
+            if previous is not None:
+                parent.insert_child_after(group, previous)
+            else:
+                parent.append(group)
+                parent.reorder_child(group, 0)
+        else:
+            box = getattr(self, "ai_content_box", None)
+            if box is not None:
+                box.append(group)
+        self.ai_attach_group = group
+
+    def on_remove_attachment(self, name):
+        if name in getattr(self, "ai_attachments", []):
+            self.ai_attachments.remove(name)
+        self._rebuild_attachment_rows()
+
+    def on_attach_file_variable(self, button):
+        """Attach a variable holding a file (or a list of files) to the prompt."""
+        def on_selected(var_name):
+            clean = str(var_name).lstrip("@")
+            if clean and clean not in getattr(self, "ai_attachments", []):
+                self.ai_attachments.append(clean)
+            self._rebuild_attachment_rows()
+
+        def on_created(var_name, var_val):
+            on_selected(var_name)
+
+        popup = VariableSelectorPopup(
+            parent_edit_dialog=self,
+            allowed_types=(str, list),
+            on_variable_selected=on_selected,
+            on_variable_created=on_created,
+        )
+        popup.present()
+
+    def on_open_ai_settings(self, button):
+        """Show *AI Settings* without throwing this dialog's work away.
+
+        The action editor is modal, so a settings window shown on top of it
+        would sit behind the grab and could not be used.  The editor is hidden
+        for the visit and brought back when the settings window closes.
+        """
+        parent = self.parent_window
+        if parent is None or not hasattr(parent, "open_settings_window"):
+            return
+        self.hide()
+        try:
+            window = parent.open_settings_window("ai_settings")
+        except Exception:
+            self.show()
+            return
+
+        def on_settings_closed(*_args):
+            def restore():
+                self._refresh_ai_models()
+                self.show()
+                return False
+            GLib.idle_add(restore)
+            return False
+
+        window.connect("close-request", on_settings_closed)
+
     def on_save_clicked(self, button):
         for key, (btn, vname, allowed_types) in self.variable_buttons.items():
             if not vname:
@@ -1068,6 +1491,67 @@ class EditActionDialog(Adw.Window):
                 _, vname, _ = self.variable_buttons["attr"]
                 self.action_item["attr"] = vname
 
+        elif self.action_item["name"] == "Prompt AI":
+            buf = self.ai_prompt_entry.get_buffer()
+            prompt_text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), True)
+            if not prompt_text.strip():
+                self.show_error("The prompt cannot be empty.")
+                return
+            self.action_item["param"] = prompt_text
+
+            providers = getattr(self, "ai_providers", [])
+            idx = self.ai_provider_row.get_selected()
+            if 0 <= idx < len(providers):
+                self.action_item["by"] = providers[idx]
+
+            names = getattr(self, "ai_model_names", [])
+            idx = self.ai_model_row.get_selected()
+            if 0 <= idx < len(names) and names[idx] != NO_MODEL_LABEL:
+                self.action_item["extra"] = names[idx]
+
+            self.action_item["files"] = list(getattr(self, "ai_attachments", []))
+
+            if "attr" in self.variable_buttons:
+                _, vname, _ = self.variable_buttons["attr"]
+                self.action_item["attr"] = vname
+
+        elif self.action_item["name"] == "Extract Fields with AI":
+            from webstudio.ai import parse_field_lines
+
+            fields = parse_field_lines(self._ex_fields_text())
+            if not fields:
+                self.show_error("Add at least one field to extract.")
+                return
+            self.action_item["fields"] = fields
+
+            idx = self.ex_source_row.get_selected()
+            if 0 <= idx < len(self.ex_sources):
+                self.action_item["param"] = self.ex_sources[idx]
+
+            if self.ex_sources[self.ex_source_row.get_selected()] == "variable":
+                if not self.ex_content_var:
+                    self.show_error("Select the variable the content is read from.")
+                    return
+                self.action_item["selector"] = self.ex_content_var
+            else:
+                self.action_item["selector"] = ""
+
+            providers = getattr(self, "ai_providers", [])
+            idx = self.ai_provider_row.get_selected()
+            if 0 <= idx < len(providers):
+                self.action_item["by"] = providers[idx]
+
+            names = getattr(self, "ai_model_names", [])
+            idx = self.ai_model_row.get_selected()
+            if 0 <= idx < len(names) and names[idx] != NO_MODEL_LABEL:
+                self.action_item["extra"] = names[idx]
+
+            self.action_item["files"] = list(getattr(self, "ai_attachments", []))
+
+            if "attr" in self.variable_buttons:
+                _, vname, _ = self.variable_buttons["attr"]
+                self.action_item["attr"] = vname
+
         elif self.action_item["name"] in ["Get List Item by Index", "Get Dictionary Item", "Get Folder Item by Index", "Update List Item by Index", "Update Dictionary Item", "Save Dictionary as JSON", "Delete Variable"]:
             if "param" in self.variable_buttons:
                 _, vname, _ = self.variable_buttons["param"]
@@ -1145,7 +1629,7 @@ class EditActionDialog(Adw.Window):
             self.action_item["by"] = self.strategies[self.by_dropdown.get_selected()]
         
         for k in ["selector", "extra", "attr", "param"]:
-            if k in self.entries and self.action_item["name"] not in ["Math Operation", "API Call", "Comment / Note", "Run Python Code", "Execute JavaScript", "Run Shell Command / Script", "RegEx Match / Extract", "User Prompt / Ask for User Input", "Get List Item by Index", "Get Dictionary Item", "Get Folder Item by Index", "Update List Item by Index", "Update Dictionary Item", "Save Dictionary as JSON", "Delete Variable", "Try / Catch", "Upload File", "Save Element to Disk"]:
+            if k in self.entries and self.action_item["name"] not in ["Math Operation", "API Call", "Comment / Note", "Run Python Code", "Execute JavaScript", "Run Shell Command / Script", "RegEx Match / Extract", "User Prompt / Ask for User Input", "Get List Item by Index", "Get Dictionary Item", "Get Folder Item by Index", "Update List Item by Index", "Update Dictionary Item", "Save Dictionary as JSON", "Delete Variable", "Try / Catch", "Upload File", "Save Element to Disk", "Prompt AI"]:
                 self.action_item[k] = self.entries[k][0].get_text()
 
         if "extra" in self.variable_buttons and self.action_item["name"] in ["Get Element Text", "Get Element Attribute", "Extract Table Data", "Get Page Title", "Get Current URL"]:
@@ -1259,6 +1743,27 @@ class AddActionDialog(Adw.Window):
             "children": [] if has_children else None,
             "collapsed": False
         }
+
+        if action_name == "Prompt AI":
+            # Start from the provider, model and answer variable the AI
+            # settings already hold, so the action is usable right away.
+            ai_cfg = getattr(self.parent_window, "ai_config", None) or {}
+            action_obj["by"] = str(ai_cfg.get("provider") or "ollama")
+            action_obj["extra"] = str(ai_cfg.get("model") or "")
+            action_obj["attr"] = "ai_response"
+            action_obj["files"] = []
+
+        if action_name == "Extract Fields with AI":
+            # The same defaults, plus the content source and an empty field
+            # list the user fills in.
+            ai_cfg = getattr(self.parent_window, "ai_config", None) or {}
+            action_obj["by"] = str(ai_cfg.get("provider") or "ollama")
+            action_obj["extra"] = str(ai_cfg.get("model") or "")
+            action_obj["attr"] = "ai_fields"
+            action_obj["param"] = "page"
+            action_obj["selector"] = ""
+            action_obj["files"] = []
+            action_obj["fields"] = []
 
         edit_dialog = EditActionDialog(parent=self.parent_window, action_item=action_obj, on_saved=self.parent_window.on_new_action_configured, is_new=True)
         edit_dialog.present()

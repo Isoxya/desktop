@@ -70,6 +70,26 @@ def log_verbose(parent_window, msg):
     if config.get("verbose_logging", False) or "ERROR" in msg:
         parent_window.log_message(msg)
 
+def log_ai(parent_window, msg):
+    """Always show an AI request and its answer in the log.
+
+    The answer of an AI action is the result of the run, not a debugging
+    detail, so it is shown even when verbose logging is off.
+    """
+    if parent_window is None:
+        return
+    try:
+        parent_window.log_message(f"[AI] {msg}")
+    except Exception:
+        pass
+
+def _preview(text, limit=300):
+    """A short, single-line excerpt of a text, for the log."""
+    flat = " ".join(str(text or "").split())
+    if len(flat) <= limit:
+        return flat
+    return flat[:limit] + f"… (+{len(flat) - limit} characters)"
+
 def get_timeout(parent_window):
     try:
         return float(getattr(parent_window, "webdriver_config", {}).get("wait_timeout", DEFAULT_TIMEOUT))
@@ -412,6 +432,166 @@ def run_api_call(action, runtime_vars, parent_window):
     except json.JSONDecodeError:
         runtime_vars[dest_var] = resp_body
     return dest_var
+
+
+# A variable reference written inside a longer text: "@name" in a prompt.
+_INLINE_VAR_RE = re.compile(r"@([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def _expand_inline_vars(text, runtime_vars, parent_window=None):
+    """Replace every "@name" in ``text`` with the value of that variable.
+
+    Unknown names are left as they are: the prompt may legitimately contain
+    an "@" that is not a variable at all.
+    """
+    def replace(match):
+        name = match.group(1)
+        if name in runtime_vars:
+            value = runtime_vars[name]
+            return "" if value is None else str(value)
+        return match.group(0)
+
+    return _INLINE_VAR_RE.sub(replace, str(text))
+
+
+def run_prompt_ai(action, runtime_vars, parent_window):
+    """Send the action's prompt to the AI provider and store the answer."""
+    from webstudio import ai as ai_module
+
+    config = dict(getattr(parent_window, "ai_config", None) or {})
+    provider = str(action.get("by") or "").strip()
+    if provider:
+        config["provider"] = provider
+    model = str(action.get("extra") or "").strip()
+    if model:
+        config["model"] = model
+
+    raw_prompt = action.get("param", "")
+    if isinstance(raw_prompt, str):
+        prompt = _expand_inline_vars(raw_prompt, runtime_vars, parent_window)
+    else:
+        prompt = str(resolve_val(raw_prompt, runtime_vars, parent_window))
+
+    # The attached variables hold paths to files; a variable holding a note is
+    # attached as text instead.
+    attachments = []
+    for name in (action.get("files") or []):
+        attachments.append(resolve_val(str(name), runtime_vars, parent_window))
+
+    dest_var = _dest(action, "attr", "ai_response")
+    log_ai(parent_window,
+           f"Prompt AI → {config.get('provider')}/{config.get('model')}"
+           + (f" · {len(attachments)} attachment(s)" if attachments else ""))
+    log_ai(parent_window, f"Prompt: {_preview(prompt)}")
+    answer = ai_module.run_prompt(config, prompt, attachments)
+    log_ai(parent_window, f"Answer: {_preview(answer, 1000)}")
+    log_ai(parent_window, f"Saved to @{dest_var}")
+    runtime_vars[dest_var] = answer
+    return dest_var
+
+
+# The content the "Extract Fields with AI" action can read.
+SOURCE_PAGE = "page"          # the visible text of the current page
+SOURCE_HTML = "html"          # the markup of the current page
+SOURCE_SCREENSHOT = "shot"    # a picture of the page, for a vision model
+SOURCE_VARIABLE = "variable"  # the content comes from a variable
+
+# A page can hold megabytes of text; the model never sees all of it, so the
+# content is cut before it is sent and the user is told about it.
+PAGE_TEXT_LIMIT = 60000
+PAGE_HTML_LIMIT = 120000
+
+
+def _page_text(driver):
+    """The visible text of the current page, and whether it was cut."""
+    text = str(driver.execute_script(
+        "return document.body ? document.body.innerText : '';") or "")
+    if len(text) > PAGE_TEXT_LIMIT:
+        return text[:PAGE_TEXT_LIMIT], True
+    return text, False
+
+
+def _capture_screenshot(driver):
+    """Save a picture of the current page and return its path."""
+    folder = tempfile.mkdtemp(prefix="webstudio_ai_")
+    path = os.path.join(folder, "page.png")
+    driver.save_screenshot(path)
+    return path
+
+
+def run_extract_fields(action, runtime_vars, parent_window, driver):
+    """Ask the model for the given fields and store them as a dictionary."""
+    from webstudio import ai as ai_module
+
+    config = dict(getattr(parent_window, "ai_config", None) or {})
+    provider = str(action.get("by") or "").strip()
+    if provider:
+        config["provider"] = provider
+    model = str(action.get("extra") or "").strip()
+    if model:
+        config["model"] = model
+
+    fields = action.get("fields") or []
+    if not fields:
+        raise RuntimeError("This action has no fields to extract.")
+
+    source = str(action.get("param") or SOURCE_PAGE).strip() or SOURCE_PAGE
+    content = ""
+    attachments = []
+    temp_folder = None
+    cut = False
+
+    # Files attached to the action are always sent along.
+    for name in (action.get("files") or []):
+        attachments.append(resolve_val(str(name), runtime_vars, parent_window))
+
+    try:
+        if source == SOURCE_VARIABLE:
+            var_name = str(action.get("selector") or "").strip().lstrip("@")
+            if not var_name:
+                raise RuntimeError("No content variable is selected for this action.")
+            if var_name not in runtime_vars:
+                raise RuntimeError(f"The variable '@{var_name}' does not exist.")
+            content = str(resolve_val(f"@{var_name}", runtime_vars, parent_window) or "")
+        elif source == SOURCE_SCREENSHOT:
+            d = require_driver(driver, "Extract Fields with AI")
+            shot = _capture_screenshot(d)
+            temp_folder = os.path.dirname(shot)
+            attachments.append(shot)
+            content = "The attached screenshot shows the page."
+        elif source == SOURCE_HTML:
+            d = require_driver(driver, "Extract Fields with AI")
+            content = str(d.page_source or "")
+            if len(content) > PAGE_HTML_LIMIT:
+                content = content[:PAGE_HTML_LIMIT]
+                cut = True
+        else:
+            d = require_driver(driver, "Extract Fields with AI")
+            content, cut = _page_text(d)
+
+        content = content.strip()
+        if not content and not attachments:
+            raise RuntimeError(
+                "There is no content to read. Open a page first, or pick a "
+                "variable that holds the content.")
+
+        dest_var = _dest(action, "attr", "ai_fields")
+        log_ai(parent_window,
+               f"Extract Fields → {config.get('provider')}/{config.get('model')}"
+               f" · {len(fields)} field(s) · source: {source}")
+        if cut:
+            log_ai(parent_window, "The content was cut before it was sent to the model.")
+        result = ai_module.extract_fields(
+            config, fields, content, attachments,
+            on_answer=lambda answer: log_ai(parent_window, f"Answer: {_preview(answer, 1000)}"))
+        for key, value in result.items():
+            log_ai(parent_window, f"  {key} = {_preview(value, 120)}")
+        log_ai(parent_window, f"Saved to @{dest_var}")
+        runtime_vars[dest_var] = result
+        return dest_var
+    finally:
+        if temp_folder:
+            shutil.rmtree(temp_folder, ignore_errors=True)
 
 
 # --------------------------------------------------------------------------- #
@@ -848,6 +1028,15 @@ def _execute_actions_impl(parent_window, actions_list, runtime_vars, driver=None
                 dest_var = run_api_call(action, runtime_vars, pw)
                 notify_vars(pw, runtime_vars)
                 log_verbose(pw, f"[VERBOSE] API response saved to @{dest_var}")
+
+            elif name == "Prompt AI":
+                dest_var = run_prompt_ai(action, runtime_vars, pw)
+                notify_vars(pw, runtime_vars)
+                log_verbose(pw, f"[VERBOSE] AI answer saved to @{dest_var}")
+
+            elif name == "Extract Fields with AI":
+                dest_var = run_extract_fields(action, runtime_vars, pw, driver)
+                notify_vars(pw, runtime_vars)
 
             elif name == "User Prompt / Ask for User Input":
                 title = action.get("param", "Input Required")

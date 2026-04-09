@@ -564,7 +564,7 @@ def _decode(result):
     return result
 
 
-def _jsc_to_py(value):
+def javascript_to_python(value):
     """Convert a finished ``JSC.Value`` into plain Python data."""
     if value is None:
         return None
@@ -1371,7 +1371,7 @@ class BuiltinBrowserDriver(object):
             err = state["error"]
             msg = getattr(err, "message", None) or str(err)
             raise WebDriverException("JavaScript error: %s" % msg)
-        return _decode(_jsc_to_py(state.get("value")))
+        return _decode(javascript_to_python(state.get("value")))
 
     def _js_on(self, handle, body, label="JavaScript", timeout=None, missing="window"):
         script = _wrap(body)

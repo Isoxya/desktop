@@ -4,12 +4,11 @@ import json
 import copy
 from gi.repository import Gtk, Adw, Gdk
 from webstudio.state import load_app_state as read_state_file, StateLoadError
-from webstudio.ui.dialogs import ProjectsDialog, KeyboardShortcutsDialog
 
 class WindowActionsMixin:
     def on_projects_clicked(self, button):
-        dialog = ProjectsDialog(parent=self)
-        dialog.present()
+        """Projects now live in the unified Settings window."""
+        return self.open_settings_window("project_manager")
 
     def on_save_project_clicked(self, button):
         if not self.save_app_state():
@@ -18,13 +17,17 @@ class WindowActionsMixin:
         toast = Adw.Toast.new(f"Project '{proj_name}' saved successfully.")
         self.toast_overlay.add_toast(toast)
 
-    def _adopt_project(self, filepath, actions, variables, webdriver_config, locked=False):
+    def _adopt_project(self, filepath, actions, variables, webdriver_config, locked=False,
+                       chat=None):
         """Switch the whole editor over to a project that has already loaded."""
         self.state_file_path = filepath
         self.actions = actions
         self.variables = variables
         self.webdriver_config = webdriver_config
         self.project_locked = bool(locked)
+        # The AI conversation belongs to the project, so it is replaced with
+        # the one that came with it.
+        self.set_ai_chat(chat)
         self.runtime_variables = copy.deepcopy(variables)
         self.runtime_snapshot = None
         self.current_running_action = None
@@ -51,6 +54,9 @@ class WindowActionsMixin:
         self.rebuild_var_list()
         self.rebuild_list_box()
         self.apply_project_lock()
+        # The project's own built-in profile must drive the browser panel and
+        # the header avatar, exactly as it does on a cold start.
+        self._sync_applied_builtin_profile()
         if self.actions:
             self.main_stack.set_visible_child_name("list")
         else:
@@ -60,7 +66,7 @@ class WindowActionsMixin:
         """Open ``filepath``.  Returns ``False`` and keeps the current project
         untouched if the file cannot be read."""
         try:
-            actions, variables, webdriver_config, locked = read_state_file(
+            actions, variables, webdriver_config, locked, chat = read_state_file(
                 filepath,
                 self.default_variables,
                 self.default_webdriver_config,
@@ -73,7 +79,8 @@ class WindowActionsMixin:
             )
             return False
 
-        self._adopt_project(filepath, actions, variables, webdriver_config, locked=locked)
+        self._adopt_project(filepath, actions, variables, webdriver_config,
+                            locked=locked, chat=chat)
         return True
 
     def request_open_project(self, filepath, on_loaded=None, transient_for=None):
@@ -208,5 +215,5 @@ class WindowActionsMixin:
         self.toast_overlay.add_toast(toast)
 
     def open_shortcuts_dialog(self, button):
-        dialog = KeyboardShortcutsDialog(parent=self)
-        dialog.present()
+        """Shortcuts now live in the unified Settings window."""
+        return self.open_settings_window("shortcuts")

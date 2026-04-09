@@ -18,6 +18,8 @@ from webstudio.config import (
     DEFAULT_STATE_FILE_PATH,
     load_app_settings,
     save_app_settings,
+    load_ai_settings,
+    save_ai_settings,
 )
 from webstudio.state import (
     save_app_state as write_state_file,
@@ -26,10 +28,10 @@ from webstudio.state import (
     StateLoadError,
 )
 from webstudio.browser.embedded import create_browser_sidebar_widget
+from webstudio.ui.ai_panel import AIPanelMixin
 from webstudio.ui.dialogs import (
-    WebDriverConfigDialog,
     ChildTypePickerDialog,
-    ProfileManagerDialog,
+    SettingsWindow,
     _is_safe_project_name,
 )
 from webstudio.actions.editor import AddActionDialog, EditActionDialog, AddOrEditVariableDialog
@@ -40,16 +42,26 @@ from webstudio.ui.animation import flash, scroll_child_into_view
 from webstudio.ui.window_runner import WindowRunnerMixin
 from webstudio.ui.window_sidebar import WindowSidebarMixin
 from webstudio.ui.window_actions import WindowActionsMixin
+from webstudio.ui.command_palette import CommandPaletteMixin
 
-class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, WindowActionsMixin):
+class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, WindowActionsMixin, AIPanelMixin, CommandPaletteMixin):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
-        self.set_default_size(1250, 750)
+        # The window never gets narrower than the actions editor needs, and it
+        # opens wide enough for the actions and the browser side by side.
+        self.set_default_size(self.ACTIONS_MIN_WIDTH + self.BROWSER_SIDEBAR_MIN_WIDTH, 750)
+        self.set_size_request(self.ACTIONS_MIN_WIDTH, 400)
+
         self.set_title("WebStudio")
 
         self.has_unsaved_changes = False
         self.connect("close-request", self.on_close_request)
+
+        # The AI conversation belongs to the project, so it is loaded and
+        # saved with the rest of it.  It is set up before the panel is built
+        # so the panel can show it right away.
+        self.ai_chat = []
 
         css_provider = Gtk.CssProvider()
         css_provider.load_from_data(b"""
@@ -59,16 +71,202 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
                 background-image: none;
                 color: inherit;
             }
+
+            /* The Settings sidebar is a real navigation list, so it keeps the
+               platform hover/selection treatment; the flat rule above must not
+               win there.  GNOME Settings selects with a neutral grey pill and
+               rounded corners, not the accent colour, so match that. */
+            .navigation-sidebar row {
+                border-radius: 9px;
+            }
+            .navigation-sidebar row:hover {
+                background-color: alpha(currentColor, 0.08);
+                color: inherit;
+            }
+            .navigation-sidebar row:selected {
+                background-color: alpha(currentColor, 0.10);
+                color: inherit;
+            }
+            .navigation-sidebar row:selected:hover {
+                background-color: alpha(currentColor, 0.13);
+                color: inherit;
+            }
+
+            /* The button that leaves an overlaying panel and returns to the
+               actions editor.  A light shade sets it apart from the flat
+               toolbar buttons around it, so it reads as the panel-level way
+               out rather than another browser control. */
+            .panel-exit {
+                background-color: alpha(currentColor, 0.10);
+                border-radius: 8px;
+                min-width: 24px;
+                min-height: 24px;
+                padding: 3px;
+            }
+            .panel-exit:hover {
+                background-color: alpha(currentColor, 0.16);
+            }
+            .panel-exit:active {
+                background-color: alpha(currentColor, 0.22);
+            }
             
             .code-editor-frame {
                 background-color: alpha(currentColor, 0.03);
                 border: 1px solid alpha(currentColor, 0.12);
                 border-radius: 8px;
                 padding: 6px;
-            }
-            .code-editor-frame textview {
+            }            .code-editor-frame textview {
                 background-color: transparent;
                 font-family: monospace;
+                font-size: 13px;
+            }
+
+            /* The AI chat.  It follows the look of a GNOME chat room: an
+               avatar beside every message, the name of the sender in bold
+               above the text, and the text itself plain and quiet. */
+            .ai-chat {
+                background-color: transparent;
+                padding: 8px 0;
+            }
+            .ai-row {
+                background-color: transparent;
+                border: none;
+            }
+            .ai-row:hover {
+                background-color: alpha(currentColor, 0.04);
+            }
+            .ai-time {
+                font-size: 11px;
+                opacity: 0.55;
+            }
+            .ai-text {
+                font-size: 13px;
+            }
+            .ai-bubble {
+                border-radius: 10px;
+                padding: 6px 10px;
+            }
+            /* What the user wrote, and what the model answered: two
+               bubbles, one on each side of the conversation. */
+            .ai-bubble-mine {
+                background-color: alpha(@accent_color, 0.22);
+            }
+            .ai-bubble-theirs {
+                background-color: alpha(currentColor, 0.08);
+            }
+            /* A message that is still being written has no bubble yet. */
+            .ai-bubble-empty {
+                background-color: transparent;
+                padding: 0;
+            }
+            /* The field a message is written again in.  While it is being
+               written the bubble gives up its own frame. */
+            .ai-bubble-editing {
+                background-color: transparent;
+                padding: 0;
+            }
+            .ai-editor {
+                background-color: alpha(currentColor, 0.06);
+                border: 1px solid alpha(@accent_color, 0.55);
+                border-radius: 10px;
+            }
+            .ai-editor textview {
+                background-color: transparent;
+            }
+            .ai-note {
+                font-size: 12px;
+                opacity: 0.65;
+            }
+            /* The ways out of a message: writing it again and taking it
+               back sit together under one button, and the button is only
+               there while the message is looked at. */
+            .ai-more {
+                background-color: transparent;
+                border: none;
+                box-shadow: none;
+                padding: 2px;
+                min-width: 24px;
+                min-height: 24px;
+                opacity: 0;
+            }
+            .ai-more-shown {
+                opacity: 0.75;
+            }
+            .ai-row:hover .ai-more {
+                opacity: 0.85;
+            }
+            .ai-more-shown:hover {
+                opacity: 1;
+                background-color: alpha(currentColor, 0.10);
+            }
+            .ai-delete, .ai-edit {
+                background-color: transparent;
+                border: none;
+                box-shadow: none;
+                padding: 2px;
+                min-width: 24px;
+                min-height: 24px;
+                opacity: 0.45;
+            }
+            .ai-row:hover .ai-delete,
+            .ai-row:hover .ai-edit {
+                opacity: 0.85;
+            }
+            .ai-delete:hover,
+            .ai-edit:hover {
+                opacity: 1;
+                background-color: alpha(currentColor, 0.10);
+            }
+            .ai-edit:disabled {
+                opacity: 0.2;
+            }
+
+            /* The command palette: a panel that lies over the window with
+               a field to write in.  The sheet under it takes the clicks
+               that are not meant for the palette. */
+            .command-sheet {
+                background-color: alpha(black, 0.22);
+            }
+            .command-palette {
+                background-color: @theme_bg_color;
+                border: 1px solid alpha(currentColor, 0.14);
+                border-radius: 12px;
+                box-shadow: 0 2px 14px alpha(black, 0.28);
+                padding: 6px;
+            }
+            .command-list {
+                background-color: transparent;
+            }
+            .command-row {
+                background-color: transparent;
+                border: none;
+                padding: 6px 8px;
+            }
+            .command-note {
+                font-size: 13px;
+                opacity: 0.6;
+                padding: 10px 8px;
+            }
+
+            /* The composer is a quiet card at the foot of the panel.  The
+               button that sends stands outside of it. */
+            .composer-bar {
+                padding: 4px;
+                border-radius: 15px;
+                background-color: alpha(currentColor, 0.05);
+                border: 1px solid alpha(currentColor, 0.08);
+            }
+            /* The hint lies over the field: it wears the cursor of the
+               field, so that where one writes, the cursor says so. */
+            .composer-hint {
+                background-color: transparent;
+            }
+            .composer-frame {
+                background-color: transparent;
+                border-radius: 10px;
+            }
+            .composer-frame textview {
+                background-color: transparent;
                 font-size: 13px;
             }
 
@@ -218,12 +416,21 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         )
 
         self.toast_overlay = Adw.ToastOverlay()
-        self.set_content(self.toast_overlay)
+        # The window may not be resized thinner than the actions editor needs.
+        # The request goes on the content, not the window: asking the window
+        # itself for a minimum height makes libadwaita warn about a missing
+        # height-request.
+        self.toast_overlay.set_size_request(self.ACTIONS_MIN_WIDTH, -1)
+        # The command palette lies over the whole window.
+        self.window_overlay = Gtk.Overlay()
+        self.window_overlay.set_child(self.toast_overlay)
+        self.set_content(self.window_overlay)
 
         self.overlay_split_view = Adw.OverlaySplitView()
         self.overlay_split_view.set_sidebar_position(Gtk.PackType.END)
-        self.overlay_split_view.set_min_sidebar_width(520)
-        self.overlay_split_view.set_max_sidebar_width(1100)
+        self.overlay_split_view.set_min_sidebar_width(self.BROWSER_SIDEBAR_MIN_WIDTH)
+        self.overlay_split_view.set_max_sidebar_width(self.BROWSER_SIDEBAR_MAX_WIDTH)
+        self.overlay_split_view.set_sidebar_width_fraction(0.5)
         self.overlay_split_view.set_show_sidebar(False)
         self.overlay_split_view.connect("notify::show-sidebar", self.on_browser_sidebar_notify_show)
         self.toast_overlay.set_child(self.overlay_split_view)
@@ -232,11 +439,30 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
 
         main_split_view = Adw.OverlaySplitView()
         main_split_view.set_sidebar_position(Gtk.PackType.START)
-        main_split_view.set_min_sidebar_width(320)
-        main_split_view.set_max_sidebar_width(500)
+        main_split_view.set_min_sidebar_width(self.VAR_SIDEBAR_MIN_WIDTH)
+        main_split_view.set_max_sidebar_width(self.VAR_SIDEBAR_MAX_WIDTH)
         main_split_view.set_show_sidebar(False)
         main_split_view.connect("notify::show-sidebar", self.on_var_sidebar_notify_show)
         self.overlay_split_view.set_content(main_split_view)
+        # Assigned here so the panel layout can tell the two split views
+        # apart from the moment the layout starts listening to them.
+        self.main_split_view = main_split_view
+
+        # A collapsed split view *hides* its sidebar unless the sidebar is
+        # pinned.  Pinning keeps the two decisions apart, and that is what
+        # makes an overlay possible at all: `collapsed` says how a panel is
+        # placed (beside the actions or on top of them) and `show-sidebar`
+        # says whether it is there at all.
+        self.overlay_split_view.set_pin_sidebar(True)
+        main_split_view.set_pin_sidebar(True)
+
+        # Which panels are open.  These only record what the user asked for;
+        # `_apply_panel_layout` is the only thing that decides where they go.
+        self._vars_shown = False
+        self._vars_overlay_requested = False
+        self._browser_shown = False
+        self._applying_panel_layout = False
+        self._setup_panel_layout(main_split_view)
 
         # Deep copies: the defaults contain nested lists/dicts, and a project
         # must never mutate the shared template (or another project).
@@ -244,6 +470,9 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         # New projects start from the application-wide settings, not from
         # whatever the currently open project happens to use.
         self.default_webdriver_config = load_app_settings(DEFAULT_WEBDRIVER_CONFIG)
+        # The AI settings are application-wide too: the provider and the model
+        # every project sends its prompts to.
+        self.ai_config = load_ai_settings()
 
         self.actions = []
         self.variables = copy.deepcopy(self.default_variables)
@@ -261,6 +490,8 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         self._close_dialog_open = False
         self._save_error_path = None
         self._load_initial_state()
+        # The conversation of the project is on screen before the window is.
+        self.render_ai_chat()
         # The profile the browser panel currently runs on; a settings change
         # compares against it to know when the tabs must be rebuilt.
         self._applied_builtin_profile = self.builtin_profile_name()
@@ -276,21 +507,15 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         self.header_bar = Adw.HeaderBar()
         content_toolbar.add_top_bar(self.header_bar)
 
-        self.var_sidebar_toggle_btn = Gtk.Button(icon_name="go-next-symbolic")
-        self.var_sidebar_toggle_btn.set_tooltip_text("Toggle Variables Sidebar")
+        self.var_sidebar_toggle_btn = Gtk.Button(icon_name="sidebar-show-symbolic")
+        self.var_sidebar_toggle_btn.set_tooltip_text("Show or Hide the Variables Sidebar")
         self.var_sidebar_toggle_btn.connect("clicked", self.on_toggle_var_sidebar)
         self.header_bar.pack_start(self.var_sidebar_toggle_btn)
 
-        self.projects_btn = Gtk.Button(label="Projects")
-        self.projects_btn.set_icon_name("folder-open-symbolic")
-        self.projects_btn.set_tooltip_text("Manage & Switch Projects")
-        self.projects_btn.connect("clicked", self.on_projects_clicked)
-        self.header_bar.pack_start(self.projects_btn)
-
-        self.save_proj_btn = Gtk.Button(icon_name="media-floppy-symbolic")
-        self.save_proj_btn.set_tooltip_text("Save Project to Disk")
-        self.save_proj_btn.connect("clicked", self.on_save_project_clicked)
-        self.header_bar.pack_start(self.save_proj_btn)
+        # Project Manager and Save moved: projects are switched from the
+        # Settings window, and every edit auto-saves, so no header buttons.
+        self.projects_btn = None
+        self.save_proj_btn = None
 
         # Editing lock.  A locked project stays fully runnable and browsable,
         # but actions and variables become read-only, so a working automation
@@ -302,44 +527,74 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         self.lock_btn.connect("clicked", self.on_toggle_project_lock_clicked)
         self.lock_btn.set_visible(False)
 
-        menu = Gio.Menu()
-        menu.append("Project Manager", "win.open_project_manager")
-        menu.append("Project Settings", "win.open_project_settings")
-        menu.append("Profile Manager", "win.open_profile_manager")
-        menu.append("Preferences", "win.open_webdriver_config")
-        menu.append("Keyboard Shortcuts", "win.open_shortcuts")
-        self._lock_menu = menu
+        # The cog is the single entry point to everything (Project Manager,
+        # Project Settings, Profile Manager, Preferences, Shortcuts); the
+        # actions below stay registered so shortcuts and tests can still drive
+        # them, they just no longer hang off a hamburger menu.
+        self.settings_btn = Gtk.Button(icon_name="preferences-other-symbolic")
+        self.settings_btn.set_tooltip_text("Settings")
+        self.settings_btn.add_css_class("flat")
+        self.settings_btn.connect("clicked", lambda b: self.open_settings_window())
+        self.header_bar.pack_start(self.settings_btn)
 
-        popover = Gtk.PopoverMenu.new_from_model(menu)
-        self.menu_btn = Gtk.MenuButton()
-        self.menu_btn.set_icon_name("open-menu-symbolic")
-        self.menu_btn.set_popover(popover)
-        self.header_bar.pack_start(self.menu_btn)
+        # The command palette: a field to write in, over the window.
+        self.search_btn = Gtk.Button(icon_name="system-search-symbolic")
+        self.search_btn.set_tooltip_text("Search Commands (Ctrl+K)")
+        self.search_btn.add_css_class("flat")
+        self.search_btn.connect("clicked", lambda b: self.toggle_command_palette())
+        self.header_bar.pack_start(self.search_btn)
+
+        action_palette = Gio.SimpleAction.new("open_command_palette", None)
+        action_palette.connect("activate",
+                               lambda a, p: self.toggle_command_palette())
+        self.add_action(action_palette)
+        application = self.get_application()
+        if application is not None:
+            application.set_accels_for_action(
+                "win.open_command_palette", ["<Ctrl>k"])
+
+        # The palette itself lies over the window, ready to be called up.
+        self.setup_command_palette(self.window_overlay)
 
         action_pm = Gio.SimpleAction.new("open_project_manager", None)
-        action_pm.connect("activate", lambda a, p: self.on_projects_clicked(None))
+        action_pm.connect("activate", lambda a, p: self.open_settings_window("project_manager"))
         self.add_action(action_pm)
 
         action_ps = Gio.SimpleAction.new("open_project_settings", None)
-        action_ps.connect("activate", lambda a, p: self.on_open_project_settings())
+        action_ps.connect("activate", lambda a, p: self.open_settings_window("project_settings"))
         self.add_action(action_ps)
 
         action_prm = Gio.SimpleAction.new("open_profile_manager", None)
-        action_prm.connect("activate", lambda a, p: self.open_profile_manager())
+        action_prm.connect("activate", lambda a, p: self.open_settings_window("profile_manager"))
         self.add_action(action_prm)
 
         action_cfg = Gio.SimpleAction.new("open_webdriver_config", None)
-        action_cfg.connect("activate", lambda a, p: self.on_open_webdriver_config(None))
+        action_cfg.connect("activate", lambda a, p: self.open_settings_window("preferences"))
         self.add_action(action_cfg)
 
         action_sc = Gio.SimpleAction.new("open_shortcuts", None)
-        action_sc.connect("activate", lambda a, p: self.open_shortcuts_dialog(None))
+        action_sc.connect("activate", lambda a, p: self.open_settings_window("shortcuts"))
         self.add_action(action_sc)
 
-        self.browser_sidebar_toggle_btn = Gtk.Button(icon_name="go-previous-symbolic")
-        self.browser_sidebar_toggle_btn.set_tooltip_text("Toggle Embedded Browser Sidebar")
+        action_ai = Gio.SimpleAction.new("open_ai_settings", None)
+        action_ai.connect("activate", lambda a, p: self.open_settings_window("ai_settings"))
+        self.add_action(action_ai)
+
+        action_settings = Gio.SimpleAction.new("open_settings", None)
+        action_settings.connect("activate", lambda a, p: self.open_settings_window())
+        self.add_action(action_settings)
+
+        self.browser_sidebar_toggle_btn = Gtk.Button(icon_name="web-browser-symbolic")
+        self.browser_sidebar_toggle_btn.set_tooltip_text("Show or Hide the Embedded Browser Sidebar")
         self.browser_sidebar_toggle_btn.connect("clicked", self.on_toggle_browser_sidebar)
         self.header_bar.pack_end(self.browser_sidebar_toggle_btn)
+
+        # The AI chat takes the same slot as the browser, so it gets a button
+        # of its own right next to the browser one.
+        self.ai_sidebar_toggle_btn = Gtk.Button(icon_name=self.AI_SIDEBAR_ICON)
+        self.ai_sidebar_toggle_btn.set_tooltip_text("Show or Hide the AI Chat Panel")
+        self.ai_sidebar_toggle_btn.connect("clicked", self.on_toggle_ai_sidebar)
+        self.header_bar.pack_end(self.ai_sidebar_toggle_btn)
 
         self.center_add_btn = Gtk.Button(label="Add Action")
         self.center_add_btn.set_tooltip_text("Add Action")
@@ -475,7 +730,9 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         content_toolbar.set_content(main_content_box)
         main_split_view.set_content(content_toolbar)
 
-        self.main_split_view = main_split_view
+        # Both sidebars and both close buttons exist now: put the buttons in
+        # step with the current (possibly already collapsed) state.
+        self._sync_sidebar_back_buttons()
         self.active_parent_list = None
         self.last_focused_action = None
         self.detached_browser_window = None
@@ -504,14 +761,256 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         # project file already records the user's choice).
         self.apply_project_lock()
 
+        # The browser panel header is built before the project is read, so the
+        # avatar starts on the fallback profile.  Re-sync it now that the real
+        # project config (and its built-in profile) is loaded.
+        self.refresh_browser_profile_button()
+
+        # Establish the panel layout for the state the window actually opens in.
+        self._apply_panel_layout()
+
         if self._pending_load_error:
             GLib.idle_add(self._show_pending_load_error)
 
         GLib.timeout_add(50, self.process_ui_queue)
 
+    # --- how the panels are arranged ----------------------------------------
+    #
+    # Three panels share the window: the actions editor in the middle, the
+    # variables list on the left and the browser on the right.  Each of them
+    # has a minimum width, and the width of the window decides which of them
+    # can sit side by side and which has to overlay the actions instead:
+    #
+    #   wide    (>= 1260)  all three side by side
+    #   medium  (>= 940)   the actions and the browser side by side; the
+    #                      variables list has no room and overlays the actions
+    #   narrow  (< 940)    the browser takes the window over and replaces the
+    #                      actions editor
+    #
+    # The thresholds are the sums of the minimum widths involved, so they
+    # follow the panels automatically.
+    WIDTH_ACTIONS_AND_VARS = 740        # 420 + 320
+    WIDTH_ACTIONS_AND_BROWSER = 940      # 420 + 520
+    WIDTH_ALL_THREE = 1260               # 420 + 320 + 520
+
+    # The browser panel is a full workspace: when it overlays, it takes the
+    # whole window so the actions editor is fully replaced rather than left as
+    # a sliver beside it.  An upper bound, not a requested width.
+    OVERLAY_FULL_WIDTH = 2000
+
+    # The variables list only ever needs its own narrow column.  When it
+    # overlays it keeps that width, so it covers just the part of the actions
+    # it needs to and the rest of the editor stays visible and usable.
+    VAR_SIDEBAR_MIN_WIDTH = 320
+    VAR_SIDEBAR_MAX_WIDTH = 320
+
+    BROWSER_SIDEBAR_MIN_WIDTH = 520
+    BROWSER_SIDEBAR_MAX_WIDTH = 1100
+    ACTIONS_MIN_WIDTH = 420
+
+    def _setup_panel_layout(self, main_split_view):
+        """Wire up the signals the panel layout listens to.
+
+        The layout is re-decided whenever the window is resized, whenever a
+        panel is toggled, and whenever libadwaita changes a panel's
+        visibility by itself -- clicking outside an overlay dismisses it.
+        """
+        # `notify::width` never fires on a Gtk.Window being resized, so the
+        # width comes from `default-width`, which does notify -- though it
+        # reports the *previous* width, so the decision is deferred to an
+        # idle callback where the new allocation is already in place.
+        self.connect("notify::default-width", self._on_window_width_changed)
+        for split in (main_split_view, self.overlay_split_view):
+            split.connect("notify::show-sidebar", self._on_panel_visibility_changed)
+
+    def _on_window_width_changed(self, *_args):
+        """Re-decide the panel layout once the new size has been allocated."""
+        GLib.idle_add(self._apply_panel_layout, "resize")
+
+    def _on_panel_visibility_changed(self, split, pspec):
+        """Follow a panel whose visibility libadwaita changed on its own.
+
+        Clicking outside an overlay dismisses it, so what the split view says
+        is the truth about what is on screen.
+        """
+        if self._applying_panel_layout:
+            return
+        if split is getattr(self, "main_split_view", None):
+            self._vars_shown = bool(split.get_show_sidebar())
+        elif split is getattr(self, "overlay_split_view", None):
+            self._browser_shown = bool(split.get_show_sidebar())
+        self._apply_panel_layout("sync")
+
+    def _apply_panel_layout(self, reason="sync"):
+        """Place the two side panels for the width the window has right now.
+
+        This is the only place that decides how the panels are arranged.  It
+        is driven by two things: what the user asked for (which panels are
+        open) and how much room the window has.
+
+        * The **browser panel** sits beside the actions while there is room
+          for both.  Below that it takes the window over and replaces the
+          actions editor, since a sliver of editor beside a browser is
+          useless to both.  A resize never closes it -- it only moves it, so
+          a browser that was opened stays open when the window grows.
+        * The **variables list** sits beside the actions while there is room
+          for both, and only while the browser is not there as well.  With
+          the browser open the list has to overlay the actions, and the user
+          has to ask for that: opening the browser closes the list, and the
+          list only comes back -- as an overlay -- when its own button is
+          pressed again.  A resize that leaves the list without room hides it
+          as well.
+        """
+        split = getattr(self, "main_split_view", None)
+        browser_split = getattr(self, "overlay_split_view", None)
+        if split is None or browser_split is None:
+            return
+        if self._applying_panel_layout:
+            return
+        self._applying_panel_layout = True
+        try:
+            self._place_panels(reason, split, browser_split)
+        finally:
+            self._applying_panel_layout = False
+
+    def _place_panels(self, reason, split, browser_split):
+        """Work out where each panel goes and put it there."""
+        width = self.get_width()
+        if width <= 0:
+            return
+
+        browser_shown = self._browser_shown
+        vars_shown = self._vars_shown
+
+        # The browser covers the actions when it cannot sit beside them.
+        browser_beside = width >= self.WIDTH_ACTIONS_AND_BROWSER
+        browser_overlays = browser_shown and not browser_beside
+
+        # The variables list needs the actions to itself: it sits beside them
+        # only while the browser is not taking that space as well.
+        vars_beside = width >= self.WIDTH_ACTIONS_AND_VARS
+        if browser_shown and browser_beside:
+            vars_beside = width >= self.WIDTH_ALL_THREE
+
+        # A resize that leaves the variables list without room hides it, so it
+        # only comes back -- as an overlay -- when it is opened again.
+        if reason == "resize" and vars_shown and not vars_beside:
+            vars_shown = False
+
+        # With the browser open only two panels fit side by side, so the
+        # variables list closes and the browser takes its place.  The list
+        # comes back as an overlay only when the user asks for it again.
+        if browser_shown and browser_beside and not vars_beside \
+                and not self._vars_overlay_requested:
+            vars_shown = False
+
+        # The browser has taken the whole window: the variables list would be
+        # hidden behind it, so it steps aside.
+        if browser_overlays and vars_shown:
+            vars_shown = False
+
+        if not vars_shown:
+            self._vars_overlay_requested = False
+
+        self._browser_shown = browser_shown
+        self._vars_shown = vars_shown
+
+        self._set_split_state(browser_split, browser_shown, browser_overlays)
+        self._set_split_state(split, vars_shown, vars_shown and not vars_beside)
+
+        self._sync_sidebar_back_buttons()
+
+    def _set_split_state(self, split, shown, overlays):
+        """Put a split view into the state the layout decided on.
+
+        `collapsed` says how the panel is placed -- beside the content or on
+        top of it -- and `show-sidebar` says whether it is there at all.
+        """
+        if bool(split.get_collapsed()) != bool(overlays):
+            split.set_collapsed(bool(overlays))
+        if bool(split.get_show_sidebar()) != bool(shown):
+            split.set_show_sidebar(bool(shown))
+
+    def _apply_panel_overlay_geometry(self):
+        """Give each panel the width that suits its role in the current layout.
+
+        Overlaying, the browser panel expands to the full window so it
+        *replaces* the actions editor, while the variables list keeps its narrow
+        width so it only covers the part of the editor it sits over.  Side by
+        side, both keep their normal limits again.
+
+        The browser also drops its minimum width while it overlays: it covers
+        the actions rather than sitting beside them, so it has no business
+        holding the window open at its own minimum.
+        """
+        browser = getattr(self, "overlay_split_view", None)
+        if browser is not None:
+            overlay = browser.get_collapsed()
+            shown = browser.get_show_sidebar()
+            if shown and not overlay:
+                # Side by side: the browser needs its own width.
+                browser.set_min_sidebar_width(self.BROWSER_SIDEBAR_MIN_WIDTH)
+                browser.set_max_sidebar_width(float(self.BROWSER_SIDEBAR_MAX_WIDTH))
+            else:
+                # Overlaying or hidden: the panel covers the actions instead of
+                # sitting beside them, so it has no business holding the
+                # window open at its own minimum.
+                browser.set_min_sidebar_width(0)
+                browser.set_max_sidebar_width(float(
+                    self.OVERLAY_FULL_WIDTH if overlay
+                    else self.BROWSER_SIDEBAR_MAX_WIDTH))
+
+        # The variables list is a narrow column either way: side by side it
+        # takes its own width, and as an overlay it covers just that much of
+        # the actions.
+        vars_split = getattr(self, "main_split_view", None)
+        if vars_split is not None:
+            vars_split.set_min_sidebar_width(self.VAR_SIDEBAR_MIN_WIDTH)
+            vars_split.set_max_sidebar_width(float(self.VAR_SIDEBAR_MAX_WIDTH))
+
+    def _sync_sidebar_back_buttons(self):
+        """Re-apply the per-panel overlay geometry and each panel-exit button.
+
+        Both panels get the shaded exit button while they overlay the editor,
+        and lose it again side by side, where the toolbar toggle already
+        dismisses them and the header should stay uncluttered.
+        """
+        self._apply_panel_overlay_geometry()
+        for split, button in (
+            (getattr(self, "overlay_split_view", None),
+             getattr(self, "browser_sidebar_back_btn", None)),
+            (getattr(self, "main_split_view", None),
+             getattr(self, "var_sidebar_back_btn", None)),
+        ):
+            if split is not None and button is not None:
+                button.set_visible(bool(split.get_collapsed()))
+
+        # The AI panel has a way out of its own, and it follows the same rule:
+        # it is only worth having while the panel covers the actions editor.
+        ai_button = getattr(self, "ai_panel_back_btn", None)
+        if ai_button is not None:
+            ai_button.set_visible(bool(self.overlay_split_view.get_collapsed()))
+
     def setup_browser_sidebar(self):
         self.sidebar_toolbar = Adw.ToolbarView()
         self.sidebar_header = Adw.HeaderBar()
+
+        # When the panel overlays the actions it replaces the editor, so it
+        # needs its own way back.  Deliberately NOT a back arrow: the browser
+        # toolbar already has web back/forward buttons pointing the same way,
+        # and a second identical glyph would read as the same control.  An undo
+        # arrow reads as "return to the previous view" without echoing web
+        # navigation, and the shaded pill marks it as the panel-level action.
+        #
+        # Built before `populate_browser_header` because that is what packs it,
+        # immediately left of the profile avatar.
+        self.browser_sidebar_back_btn = Gtk.Button(icon_name="edit-undo-symbolic")
+        self.browser_sidebar_back_btn.set_tooltip_text("Return to the Actions Editor")
+        self.browser_sidebar_back_btn.add_css_class("panel-exit")
+        self.browser_sidebar_back_btn.connect(
+            "clicked", lambda *_: self.overlay_split_view.set_show_sidebar(False)
+        )
+        self.browser_sidebar_back_btn.set_visible(False)
 
         # Navigation (back / forward / address bar) and the browser actions live
         # in the panel header bar; the tabbed browser itself sits below it.
@@ -520,46 +1019,24 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
 
         self.browser_content_widget = create_browser_sidebar_widget(self)
         self.sidebar_toolbar.set_content(self.browser_content_widget)
-        self.overlay_split_view.set_sidebar(self.sidebar_toolbar)
+
+        # The embedded browser panel lives in the right slot.
+        self.sidebar_stack = Gtk.Stack()
+        self.sidebar_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.sidebar_stack.set_transition_duration(150)
+        self.sidebar_stack.add_named(self.sidebar_toolbar, "browser")
+        self.overlay_split_view.set_sidebar(self.sidebar_stack)
+        # The AI button opens the chat in a dedicated window.
+        try:
+            if hasattr(self, "setup_ai_sidebar"):
+                self.setup_ai_sidebar()
+        except Exception as exc:
+            print(f"Failed to build AI chat: {exc}")
+
 
     def build_browser_nav(self):
         """Create the shared browser navigation/actions toolbar."""
         nav_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        nav_box.set_hexpand(True)
-
-        # Tabs are managed from the overview grid only; there is no tab strip
-        # or "new tab" button. It sits at the far left for visual balance.
-        self.browser_overview_btn = Gtk.Button(icon_name="view-grid-symbolic")
-        self.browser_overview_btn.set_tooltip_text("Manage Tabs (Overview)")
-        self.browser_overview_btn.connect("clicked", self.on_browser_overview_clicked)
-        nav_box.append(self.browser_overview_btn)
-
-        self.back_btn = Gtk.Button(icon_name="go-previous-symbolic")
-        self.back_btn.set_tooltip_text("Go Back")
-        self.back_btn.connect("clicked", self.on_browser_back)
-        nav_box.append(self.back_btn)
-
-        self.forward_btn = Gtk.Button(icon_name="go-next-symbolic")
-        self.forward_btn.set_tooltip_text("Go Forward")
-        self.forward_btn.connect("clicked", self.on_browser_forward)
-        nav_box.append(self.forward_btn)
-
-        self.url_entry = Gtk.Entry()
-        self.url_entry.set_placeholder_text("Enter URL and press Enter...")
-        self.url_entry.set_hexpand(True)
-        self.url_entry.connect("activate", self.on_url_activated)
-        nav_box.append(self.url_entry)
-
-        self.browser_devtools_btn = Gtk.Button(icon_name="utilities-terminal-symbolic")
-        self.browser_devtools_btn.set_tooltip_text("Toggle Developer Tools (Web Inspector)")
-        self.browser_devtools_btn.connect("clicked", self.on_browser_devtools_clicked)
-        nav_box.append(self.browser_devtools_btn)
-
-        self.detach_btn = Gtk.Button(icon_name="view-restore-symbolic")
-        self.detach_btn.set_tooltip_text("Detach Panel into Separate Window")
-        self.detach_btn.connect("clicked", self.on_detach_toggle_clicked)
-        nav_box.append(self.detach_btn)
-
         return nav_box
 
     def populate_browser_header(self, header_bar):
@@ -567,17 +1044,329 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
 
         The navigation is built once and moved between the attached sidebar
         header and the detached window header, so it is never duplicated.
+        The active built-in profile avatar sits at the start.
+
+        The navigation is packed as an ordinary expanding child rather than set
+        as the *title widget*.  A header bar reserves symmetrical space either
+        side of a centred title widget, which left a gap beyond the trailing
+        buttons; packed, the navigation simply runs to the edge.
         """
         if not hasattr(self, "browser_nav_box"):
             self.browser_nav_box = self.build_browser_nav()
         else:
             owner = getattr(self, "_browser_nav_owner", None)
             if owner is not None and owner is not header_bar:
+                # It was the previous header's title widget *and* a packed
+                # child at different times, so clear whichever holds it.
                 owner.set_title_widget(None)
+                parent = self.browser_nav_box.get_parent()
+                if parent is not None:
+                    parent.remove(self.browser_nav_box)
             elif self.browser_nav_box.get_parent() is not None and owner is not header_bar:
                 self.browser_nav_box.unparent()
-        header_bar.set_title_widget(self.browser_nav_box)
+
+        # The header keeps no centred title widget, so nothing reserves space
+        # beyond the trailing buttons.  Everything is packed from the start, in
+        # the order it should read: exit button, avatar, then the navigation
+        # expanding into the remaining width.
+        header_bar.set_title_widget(None)
+
+        if not hasattr(self, "browser_profile_btn"):
+            self.browser_profile_btn = self.build_browser_profile_button()
+        owner = getattr(self, "_browser_profile_owner", None)
+        if owner is not None and owner is not header_bar:
+            try:
+                owner.remove(self.browser_profile_btn)
+            except Exception:
+                parent = self.browser_profile_btn.get_parent()
+                if parent is not None:
+                    parent.remove(self.browser_profile_btn)
+        # The panel-exit button sits immediately left of the avatar, so it is
+        # repacked here rather than once at build time: this runs on every
+        # attach/detach, and the two must not drift apart.
+        #
+        # It belongs to the attached sidebar only.  A detached browser window
+        # is not overlaying anything -- there is no actions editor behind it to
+        # return to -- so the button is kept out of the detached header.
+        exit_btn = getattr(self, "browser_sidebar_back_btn", None)
+        if exit_btn is not None:
+            btn_owner = getattr(self, "_browser_exit_owner", None)
+            belongs_here = header_bar is getattr(self, "sidebar_header", None)
+            if btn_owner is not None and (btn_owner is not header_bar or not belongs_here):
+                try:
+                    btn_owner.remove(exit_btn)
+                except Exception:
+                    parent = exit_btn.get_parent()
+                    if parent is not None:
+                        try:
+                            parent.remove(exit_btn)
+                        except Exception:
+                            pass
+                if btn_owner is header_bar:
+                    self._browser_exit_owner = None
+            if belongs_here:
+                ep = exit_btn.get_parent()
+                if ep is header_bar:
+                    pass
+                elif ep is not None:
+                    try:
+                        ep.remove(exit_btn)
+                    except Exception:
+                        pass
+                else:
+                    try:
+                        header_bar.pack_start(exit_btn)
+                        self._browser_exit_owner = header_bar
+                    except Exception:
+                        pass
+        header_bar.set_title_widget(None)
+        if not hasattr(self, "browser_profile_btn"):
+            self.browser_profile_btn = self.build_browser_profile_button()
+        p = self.browser_profile_btn.get_parent()
+        if p is header_bar:
+            pass
+        elif p is not None:
+            try:
+                p.remove(self.browser_profile_btn)
+            except Exception:
+                pass
+        else:
+            try:
+                header_bar.pack_start(self.browser_profile_btn)
+            except Exception:
+                pass
+        self._browser_profile_owner = header_bar
+
+        for btn_name in ["back_btn", "forward_btn"]:
+            if not hasattr(self, btn_name):
+                if btn_name == "back_btn":
+                    self.back_btn = Gtk.Button(icon_name="go-previous-symbolic")
+                    self.back_btn.set_tooltip_text("Go Back")
+                    self.back_btn.connect("clicked", self.on_browser_back)
+                elif btn_name == "forward_btn":
+                    self.forward_btn = Gtk.Button(icon_name="go-next-symbolic")
+                    self.forward_btn.set_tooltip_text("Go Forward")
+                    self.forward_btn.connect("clicked", self.on_browser_forward)
+            btn = getattr(self, btn_name)
+            p = btn.get_parent()
+            if p is header_bar:
+                continue
+            if p is not None:
+                try:
+                    p.remove(btn)
+                except Exception:
+                    pass
+            try:
+                header_bar.pack_start(btn)
+            except Exception:
+                pass
+
+        if not hasattr(self, "url_entry"):
+            self.url_entry = Gtk.Entry()
+            self.url_entry.set_placeholder_text("Enter URL and press Enter...")
+            self.url_entry.connect("activate", self.on_url_activated)
+        else:
+            p = self.url_entry.get_parent()
+            if p is not None and p is not header_bar:
+                try:
+                    p.remove(self.url_entry)
+                except Exception:
+                    pass
+        self.url_entry.set_hexpand(True)
+        self.url_entry.set_halign(Gtk.Align.FILL)
+        try:
+            header_bar.set_title_widget(self.url_entry)
+        except Exception:
+            pass
+
+        for btn_name in ["detach_btn", "browser_devtools_btn", "browser_overview_btn"]:
+            if not hasattr(self, btn_name):
+                if btn_name == "detach_btn":
+                    self.detach_btn = Gtk.Button(icon_name="focus-top-bar-symbolic")
+                    self.detach_btn.set_tooltip_text("Detach Panel into Separate Window")
+                    self.detach_btn.connect("clicked", self.on_detach_toggle_clicked)
+                elif btn_name == "browser_devtools_btn":
+                    self.browser_devtools_btn = Gtk.Button(icon_name="utilities-terminal-symbolic")
+                    self.browser_devtools_btn.set_tooltip_text("Toggle Developer Tools (Web Inspector)")
+                    self.browser_devtools_btn.connect("clicked", self.on_browser_devtools_clicked)
+                elif btn_name == "browser_overview_btn":
+                    self.browser_overview_btn = Gtk.Button(icon_name="view-grid-symbolic")
+                    self.browser_overview_btn.set_tooltip_text("Manage Tabs (Overview)")
+                    self.browser_overview_btn.connect("clicked", self.on_browser_overview_clicked)
+            btn = getattr(self, btn_name)
+            p = btn.get_parent()
+            if p is header_bar:
+                continue
+            if p is not None:
+                try:
+                    p.remove(btn)
+                except Exception:
+                    pass
+            try:
+                header_bar.pack_end(btn)
+            except Exception:
+                pass
+
         self._browser_nav_owner = header_bar
+
+    def build_browser_profile_button(self):
+        """A header button showing the active built-in profile.
+
+        Pressing it drops a menu of the bundled profiles for a quick switch,
+        so the panel profile can be changed without opening Settings.  The
+        avatar mirrors the letters used in the profile manager.
+        """
+        button = Gtk.MenuButton()
+        button.set_tooltip_text("Switch Built-in Browser Profile")
+        button.add_css_class("flat")
+
+        avatar = Adw.Avatar()
+        avatar.set_size(24)
+        avatar.set_show_initials(True)
+        avatar.set_valign(Gtk.Align.CENTER)
+        button.set_child(avatar)
+        self.browser_profile_avatar = avatar
+
+        popover = Gtk.Popover()
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.set_margin_top(6)
+        box.set_margin_bottom(6)
+        box.set_margin_start(6)
+        box.set_margin_end(6)
+        self.browser_profile_menu_box = box
+        popover.set_child(box)
+        button.set_popover(popover)
+
+        # Build the menu lazily, on the way down: rebuilding it while it is
+        # open would tear down the very button the user is pressing, which
+        # swallowed the click and made the menu look broken.
+        popover.connect("show", lambda *_: self._rebuild_browser_profile_menu())
+        self._browser_profile_menu_stale = True
+
+        self.refresh_browser_profile_button()
+        return button
+
+    def refresh_browser_profile_button(self):
+        """Sync the avatar with the configured built-in profile.
+
+        Deliberately does *not* touch the menu rows; the menu is rebuilt when
+        the popover is next opened, so an open popover is never disturbed.
+        """
+        avatar = getattr(self, "browser_profile_avatar", None)
+        if avatar is None:
+            return
+        from webstudio.browser import profiles
+        current = self.builtin_profile_name()
+        avatar.set_text(current or profiles.DEFAULT_PROFILE)
+        self._browser_profile_menu_stale = True
+
+    def _rebuild_browser_profile_menu(self):
+        """Fill the popover with the current built-in profile list."""
+        box = getattr(self, "browser_profile_menu_box", None)
+        if box is None:
+            return
+        popover = None
+        btn = getattr(self, "browser_profile_btn", None)
+        if btn is not None:
+            popover = btn.get_popover()
+        if not self._browser_profile_menu_stale:
+            return
+        self._browser_profile_menu_stale = False
+
+        from webstudio.browser import profiles
+        current = self.builtin_profile_name()
+
+        # Drop the previous menu; it is rebuilt from the live library so a
+        # newly imported profile appears without reopening the app.
+        child = box.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            box.remove(child)
+            child = nxt
+
+        try:
+            names = [r["name"] for r in
+                     profiles.list_library_profiles(profiles.BUILTIN_TOKEN)]
+        except Exception as exc:
+            print(f"Could not list built-in profiles for the header menu: {exc}")
+            names = []
+        if not names:
+            names = [profiles.DEFAULT_PROFILE]
+        if current not in names and current:
+            names.insert(0, current)
+
+        header = Gtk.Label(label="Built-in Browser Profile")
+        header.add_css_class("dim-label")
+        header.set_halign(Gtk.Align.START)
+        header.set_margin_bottom(2)
+        box.append(header)
+
+        for name in names:
+            row = Gtk.Button()
+            row.add_css_class("flat")
+            row.set_halign(Gtk.Align.FILL)
+            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            av = Adw.Avatar()
+            av.set_size(24)
+            av.set_show_initials(True)
+            av.set_text(name)
+            inner.append(av)
+            label = Gtk.Label(label=name)
+            label.set_halign(Gtk.Align.START)
+            label.set_hexpand(True)
+            inner.append(label)
+            if name == current:
+                check = Gtk.Image.new_from_icon_name("object-select-symbolic")
+                inner.append(check)
+            row.set_child(inner)
+            # Close the popover first, so the switch never happens while the
+            # menu is mid-interaction.
+            row.connect("clicked",
+                        lambda b, n=name, p=popover: self._pick_browser_profile(n, p))
+            box.append(row)
+
+    def _pick_browser_profile(self, name, popover):
+        """Handle a menu click: close the menu, then switch the profile."""
+        if popover is not None:
+            popover.popdown()
+        self.on_browser_profile_selected(name)
+
+    def on_browser_profile_selected(self, name):
+        """Switch the built-in profile straight from the header menu."""
+        from webstudio.browser import profiles
+        if not name or name == self.builtin_profile_name():
+            return
+        if self.is_running:
+            self._show_browser_profile_busy()
+            return
+        if self.refuse_edit():
+            return
+        cfg = getattr(self, "webdriver_config", None)
+        if not isinstance(cfg, dict):
+            return
+        # Flush the profile we are leaving before its session is swapped out.
+        try:
+            profiles.sync_dirty_profiles(include_builtin_sessions=True)
+        except Exception as exc:
+            print(f"Could not snapshot the previous profile: {exc}")
+        cfg["builtin_profile"] = profiles.sanitize_profile_name(name)
+        # The button rebuilds its tabs when it notices the applied profile
+        # differs from the configured one.
+        self._applied_builtin_profile = None
+        self.on_webdriver_config_saved()
+
+    def _show_browser_profile_busy(self):
+        """Tell the user a profile cannot be swapped mid-run."""
+        dialog = Adw.MessageDialog(
+            transient_for=self,
+            heading="Automation Running",
+            body="Stop the running automation before switching the browser "
+                 "profile, so a run is never split across two profiles.",
+        )
+        dialog.add_response("ok", "OK")
+        dialog.set_default_response("ok")
+        dialog.set_close_response("ok")
+        dialog.present()
 
     def on_browser_expand_log_clicked(self, button):
         current_vis = self.browser_log_revealer.get_reveal_child()
@@ -1093,8 +1882,39 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
                     self.inject_recorder_script(enable=True, web_view=web_view)
                 if getattr(self, "eyedropper_active", False):
                     self.inject_eyedropper_script(enable=True, web_view=web_view)
+                # Manual browsing mutates the active built-in profile
+                # (cookies, logins, site storage).  Snapshot it back over its
+                # archive once the page settles, so those changes are kept
+                # even if the app is killed later.  Never during a run: the
+                # automation owns the profile until it finishes.
+                if not self.is_running:
+                    self._schedule_profile_autosave()
         except Exception as e:
             print(f"Error handling load-changed: {e}")
+
+    def _schedule_profile_autosave(self):
+        """Debounce a built-in profile snapshot after manual browsing."""
+        pending = getattr(self, "_profile_autosave_id", None)
+        if pending is not None:
+            try:
+                GLib.source_remove(pending)
+            except Exception:
+                pass
+        # A short quiet period lets a burst of redirects settle into one write.
+        self._profile_autosave_id = GLib.timeout_add(4000, self._run_profile_autosave)
+
+    def _run_profile_autosave(self):
+        self._profile_autosave_id = None
+        if self.is_running:
+            return False
+        try:
+            from webstudio.browser import profiles
+            name = self.builtin_profile_name()
+            profiles.mark_dirty(name, profiles.BUILTIN_TOKEN)
+            profiles.sync_dirty_profiles(include_builtin_sessions=True)
+        except Exception as exc:
+            print(f"Could not save the browser profile after browsing: {exc}")
+        return False
 
     def on_web_title_changed(self, web_view, pspec):
         tab_view = getattr(self, "browser_tab_view", None)
@@ -1189,13 +2009,25 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
             self.create_browser_tab(url, select=(i == selected))
         return True
 
-    def on_webdriver_config_saved(self):
-        """Persist browser settings; re-home the tabs on a profile change."""
+    def _sync_applied_builtin_profile(self):
+        """Re-home the tabs and refresh the header avatar after a profile change.
+
+        Every settings handler funnels through here, so the avatar can never
+        lag behind the profile the panel is actually running on.
+        """
         new_profile = self.builtin_profile_name()
         old_profile = getattr(self, "_applied_builtin_profile", None)
         if old_profile != new_profile and not self.is_running:
             self.apply_builtin_profile_change()
         self._applied_builtin_profile = new_profile
+        try:
+            self.refresh_browser_profile_button()
+        except Exception as exc:
+            print(f"Could not refresh the profile header button: {exc}")
+
+    def on_webdriver_config_saved(self):
+        """Persist browser settings; re-home the tabs on a profile change."""
+        self._sync_applied_builtin_profile()
         return self.save_app_state()
 
     def on_profile_library_change(self, token, old_name=None, new_name=None):
@@ -1233,9 +2065,7 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         if not changed:
             return
         if token == profiles.BUILTIN_TOKEN and not self.is_running:
-            if getattr(self, "_applied_builtin_profile", None) != cfg.get(key):
-                self.apply_builtin_profile_change()
-            self._applied_builtin_profile = cfg.get(key)
+            self._sync_applied_builtin_profile()
         try:
             self.save_app_state()
         except Exception as exc:
@@ -1404,7 +2234,8 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
 
     def _load_initial_state(self):
         try:
-            self.actions, self.variables, self.webdriver_config, self.project_locked = read_state_file(
+            (self.actions, self.variables, self.webdriver_config,
+             self.project_locked, self.ai_chat) = read_state_file(
                 self.state_file_path,
                 self.default_variables,
                 self.default_webdriver_config,
@@ -1456,7 +2287,7 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
             return False
 
         if write_state_file(path, self.actions, self.variables, self.webdriver_config,
-                            locked=self.edits_locked()):
+                            locked=self.edits_locked(), chat=self.ai_chat):
             self.has_unsaved_changes = False
             self._save_error_path = None
             return True
@@ -1774,15 +2605,7 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         # project cannot be reshaped through the template.
         if self.refuse_edit():
             return
-        dialog = WebDriverConfigDialog(
-            parent=self,
-            config_dict=self.default_webdriver_config,
-            on_saved=self.on_app_settings_saved,
-            on_reset=self.reset_app_data,
-            mode=WebDriverConfigDialog.MODE_APP,
-            title="Preferences",
-        )
-        dialog.present()
+        self.open_settings_window("preferences")
 
     def on_app_settings_saved(self, new_config, _new_name=None):
         """Persist the application-wide settings; leave the open project alone.
@@ -1801,6 +2624,28 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
                 "WebStudio could not write the application settings. "
                 "Your changes are still applied for this session.",
             )
+        # Preferences may have changed the built-in profile (the project does
+        # not follow, but the header avatar must not lag behind the setting).
+        self._sync_applied_builtin_profile()
+        return True
+
+    def on_ai_settings_saved(self, new_config, _new_name=None):
+        """Persist the AI settings; they are application-wide.
+
+        The config dict is updated *in place* so the dialog, which holds the
+        same object, keeps writing to the live config on every edit.
+        """
+        if isinstance(self.ai_config, dict) and isinstance(new_config, dict):
+            self.ai_config.clear()
+            self.ai_config.update(copy.deepcopy(new_config))
+        else:
+            self.ai_config = copy.deepcopy(new_config)
+        if not save_ai_settings(self.ai_config):
+            self._show_error_dialog(
+                "Could Not Save AI Settings",
+                "WebStudio could not write the AI settings. "
+                "Your changes are still applied for this session.",
+            )
         return True
 
     def on_open_project_settings(self):
@@ -1809,21 +2654,7 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
             return
         if self.refuse_edit():
             return
-        proj_name = self.project_name()
-        dialog = WebDriverConfigDialog(
-            parent=self,
-            config_dict=self.webdriver_config,
-            on_saved=self.on_project_settings_saved,
-            mode=WebDriverConfigDialog.MODE_PROJECT,
-            project_name=proj_name,
-            project_locked=self.edits_locked(),
-            on_rename=self.rename_current_project,
-            on_lock_toggle=self.on_toggle_project_lock_clicked,
-            title=f"Project Settings — {proj_name}",
-        )
-        dialog.present()
-        self._project_settings_dialog = dialog
-        return dialog
+        self.open_settings_window("project_settings")
 
     def project_name(self):
         """The current project's bare name (file name without extension)."""
@@ -1840,11 +2671,7 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
             self.webdriver_config.update(copy.deepcopy(new_config))
         else:
             self.webdriver_config = copy.deepcopy(new_config)
-        new_profile = self.builtin_profile_name()
-        old_profile = getattr(self, "_applied_builtin_profile", None)
-        if old_profile != new_profile and not self.is_running:
-            self.apply_builtin_profile_change()
-        self._applied_builtin_profile = new_profile
+        self._sync_applied_builtin_profile()
         return self.save_app_state()
 
     def rename_current_project(self, new_name):
@@ -1893,11 +2720,26 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         return True
 
     def open_profile_manager(self):
-        """Open the profile manager from the header bar menu."""
-        dialog = ProfileManagerDialog(self, on_changed=None)
-        self._profile_manager_dialog = dialog
-        dialog.present()
-        return dialog
+        """Compatibility shim: profiles now live in the Settings window."""
+        return self.open_settings_window("profile_manager")
+
+    def open_settings_window(self, initial="project_manager"):
+        """Open (or raise) the Settings window with its sidebar of pages."""
+        existing = getattr(self, "_settings_window", None)
+        if existing is not None:
+            try:
+                existing.present()
+                existing.select(initial)
+                return existing
+            except Exception:
+                # The window was closed/destroyed; fall through and rebuild.
+                self._settings_window = None
+        window = SettingsWindow(self, initial=initial)
+        self._settings_window = window
+        window.connect("close-request",
+                       lambda w: (setattr(self, "_settings_window", None), False)[1])
+        window.present()
+        return window
 
     def on_open_add_dialog(self, button):
         if self.is_running or self.refuse_edit():
@@ -2119,7 +2961,9 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         editable = interactive and not self.edits_locked()
         self.list_add_btn.set_sensitive(editable)
         self.center_add_btn.set_sensitive(editable)
-        self.menu_btn.set_sensitive(interactive)
+        settings_btn = getattr(self, "settings_btn", None)
+        if settings_btn is not None:
+            settings_btn.set_sensitive(interactive)
         self.var_type_dropdown.set_sensitive(editable)
         self.add_var_btn.set_sensitive(editable)
         self.rebuild_var_list()
@@ -2327,7 +3171,19 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         self.var_reset_btn.set_visible(False)
         self.var_sidebar_header.pack_start(self.var_reset_btn)
 
-        self.var_detach_btn = Gtk.Button(icon_name="view-restore-symbolic")
+        # The variables list overlays only part of the editor, but it can still
+        # hide the left edge of the actions, so it gets the same panel-exit
+        # affordance as the browser panel.  Shown only while overlaying.
+        self.var_sidebar_back_btn = Gtk.Button(icon_name="edit-undo-symbolic")
+        self.var_sidebar_back_btn.set_tooltip_text("Return to the Actions Editor")
+        self.var_sidebar_back_btn.add_css_class("panel-exit")
+        self.var_sidebar_back_btn.connect(
+            "clicked", lambda *_: self.main_split_view.set_show_sidebar(False)
+        )
+        self.var_sidebar_back_btn.set_visible(False)
+        self.var_sidebar_header.pack_start(self.var_sidebar_back_btn)
+
+        self.var_detach_btn = Gtk.Button(icon_name="focus-top-bar-symbolic")
         self.var_detach_btn.set_tooltip_text("Detach Variables Panel into Separate Window")
         self.var_detach_btn.connect("clicked", self.on_var_detach_toggle_clicked)
         self.var_sidebar_header.pack_end(self.var_detach_btn)

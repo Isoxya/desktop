@@ -19,6 +19,10 @@ ACTION_CATALOG = {
         ("User Prompt / Ask for User Input", "Pause execution and prompt user for input value"),
         ("Comment / Note", "Add a non-executable documentation note")
     ],
+    "AI": [
+        ("Prompt AI", "Send a prompt to an AI provider and save the answer in a variable"),
+        ("Extract Fields with AI", "Read a page and pull the fields you name into a dictionary")
+    ],
     "Logic & Control Flow": [
         ("Wait", "Pause workflow execution for a duration"),
         ("If Condition", "Conditional branch evaluation block"),

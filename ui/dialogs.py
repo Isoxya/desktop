@@ -3,6 +3,7 @@ import os
 import glob
 import json
 import copy
+import threading
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -210,20 +211,7 @@ class ProjectsDialog(Adw.Window):
         header_bar = Adw.HeaderBar()
         toolbar_view.add_top_bar(header_bar)
 
-        page = Adw.PreferencesPage()
-        self.page = page
-
-        group = Adw.PreferencesGroup()
-        group.set_title("Saved Projects")
-        group.set_description("Projects stored on disk in your WebStudio config")
-        page.add(group)
-
-        self.list_box = Gtk.ListBox()
-        self.list_box.add_css_class("boxed-list")
-        self.list_box.set_valign(Gtk.Align.START)
-        group.add(_scroll_boxed_list(self.list_box))
-
-        toolbar_view.set_content(page)
+        toolbar_view.set_content(self._build_body())
 
         # Create/Import live in a bottom bar, matching the Profile Manager.
         self.btn_new_project = Gtk.Button(label="Create New Project")
@@ -239,26 +227,60 @@ class ProjectsDialog(Adw.Window):
         self.btn_import_project.set_tooltip_text("Open an existing project file")
         self.btn_import_project.connect("clicked", self.on_import_project_clicked)
 
-        project_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        project_bar.set_halign(Gtk.Align.CENTER)
-        project_bar.append(self.btn_new_project)
-        project_bar.append(self.btn_import_project)
-
-        # `set_center_widget` ignores the widget's own margins, so the padding
-        # goes on a wrapper the bar actually lays out.
-        project_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
-        project_wrap.set_halign(Gtk.Align.CENTER)
-        project_wrap.set_margin_top(10)
-        project_wrap.set_margin_bottom(10)
-        project_wrap.set_margin_start(12)
-        project_wrap.set_margin_end(12)
-        project_wrap.append(project_bar)
-
-        bottom_bar = Gtk.ActionBar()
-        bottom_bar.set_center_widget(project_wrap)
-        toolbar_view.add_bottom_bar(bottom_bar)
+        # One action bar, built once: the Settings window reuses this very bar
+        # rather than building a second one (a widget can only have one parent).
+        toolbar_view.add_bottom_bar(self.build_bottom_bar())
 
         self.refresh_projects_list()
+
+    def build_page(self):
+        """The dialog's content, reusable by the Settings window.
+
+        The page already exists (``__init__`` built it); reusing it keeps the
+        list and its live handlers intact rather than building a second set.
+        """
+        return getattr(self, "page", None) or self._build_body()
+
+    def build_bottom_bar(self):
+        """The Create/Import action bar, reusable by the Settings window.
+
+        Built once and cached: the buttons can only live in one place, so a
+        second call hands back the same bar instead of re-parenting them.
+        """
+        existing = getattr(self, "_bottom_bar", None)
+        if existing is not None:
+            return existing
+
+        bar = Gtk.ActionBar()
+        wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        wrap.set_halign(Gtk.Align.CENTER)
+        wrap.set_margin_top(10)
+        wrap.set_margin_bottom(10)
+        wrap.set_margin_start(12)
+        wrap.set_margin_end(12)
+        inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        inner.set_halign(Gtk.Align.CENTER)
+        inner.append(self.btn_new_project)
+        inner.append(self.btn_import_project)
+        wrap.append(inner)
+        bar.set_center_widget(wrap)
+        self._bottom_bar = bar
+        return bar
+
+    def _build_body(self):
+        page = Adw.PreferencesPage()
+        self.page = page
+
+        group = Adw.PreferencesGroup()
+        group.set_title("Saved Projects")
+        group.set_description("Projects stored on disk in your WebStudio config")
+        page.add(group)
+
+        self.list_box = Gtk.ListBox()
+        self.list_box.add_css_class("boxed-list")
+        self.list_box.set_valign(Gtk.Align.START)
+        group.add(_scroll_boxed_list(self.list_box))
+        return page
 
     def refresh_projects_list(self):
         while child := self.list_box.get_first_child():
@@ -841,6 +863,15 @@ class UserPromptDialog(Adw.Window):
 
 
 class KeyboardShortcutsDialog(Adw.Window):
+    SHORTCUTS = [
+        ("Ctrl + Z", "Undo last workflow or variable modification"),
+        ("Ctrl + Y", "Redo last undone action"),
+        ("Ctrl + C", "Copy currently focused action"),
+        ("Ctrl + V", "Paste copied action into active workflow"),
+        ("Ctrl + S", "Save workflow state to disk"),
+        ("Ctrl + K", "Open the command palette"),
+    ]
+
     def __init__(self, parent):
         super().__init__(transient_for=parent, modal=True)
         self.set_default_size(420, 500)
@@ -852,33 +883,25 @@ class KeyboardShortcutsDialog(Adw.Window):
         header_bar = Adw.HeaderBar()
         toolbar_view.add_top_bar(header_bar)
 
-        content_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
-        content_box.set_margin_top(20)
-        content_box.set_margin_bottom(20)
-        content_box.set_margin_start(20)
-        content_box.set_margin_end(20)
+        toolbar_view.set_content(self.build_page())
 
-        scrolled = Gtk.ScrolledWindow()
-        scrolled.set_vexpand(True)
+    def build_page(self):
+        """The shortcuts list, reusable by the Settings window."""
+        page = Adw.PreferencesPage()
+
+        group = Adw.PreferencesGroup()
+        group.set_title("Keyboard Shortcuts")
+        page.add(group)
 
         list_box = Gtk.ListBox()
         list_box.add_css_class("boxed-list")
+        list_box.set_valign(Gtk.Align.START)
 
-        shortcuts = [
-            ("Ctrl + Z", "Undo last workflow or variable modification"),
-            ("Ctrl + Y", "Redo last undone action"),
-            ("Ctrl + C", "Copy currently focused action"),
-            ("Ctrl + V", "Paste copied action into active workflow"),
-            ("Ctrl + S", "Save workflow state to disk"),
-        ]
+        for keys, desc in self.SHORTCUTS:
+            list_box.append(_plain_row(title=keys, subtitle=desc))
 
-        for keys, desc in shortcuts:
-            row = _plain_row(title=keys, subtitle=desc)
-            list_box.append(row)
-
-        scrolled.set_child(list_box)
-        content_box.append(scrolled)
-        toolbar_view.set_content(content_box)
+        group.add(_scroll_boxed_list(list_box))
+        return page
 
 
 class WebDriverConfigDialog(Adw.Window):
@@ -888,9 +911,8 @@ class WebDriverConfigDialog(Adw.Window):
     NEW_PROFILE_ITEM = "New Profile…"
     IMPORT_BROWSER_ITEM = "Import from Browser…"
     IMPORT_FILE_ITEM = "Import from File…"
-    MANAGE_ITEM = "Manage Profiles…"
     SENTINEL_ITEMS = (NEW_PROFILE_ITEM, IMPORT_BROWSER_ITEM,
-                      IMPORT_FILE_ITEM, MANAGE_ITEM)
+                      IMPORT_FILE_ITEM)
 
     # The dialog serves two jobs.  In "app" mode it edits the application-wide
     # defaults new projects inherit from; in "project" mode it edits only the
@@ -1124,6 +1146,10 @@ class WebDriverConfigDialog(Adw.Window):
         self.populate_profile_list()
         self._sync_flatpak_helper()
 
+    def build_page(self):
+        """The settings page, reusable by the Settings window."""
+        return self.page
+
     def _on_setting_changed(self, *_args):
         if getattr(self, "_loading", False):
             return
@@ -1180,9 +1206,14 @@ class WebDriverConfigDialog(Adw.Window):
         self.flatpak_group.set_visible(show)
 
     def on_browser_row_changed(self, *_args):
-        """Reflect the new browser's options, then apply."""
+        """Reflect the new browser's options, then persist the change."""
+        if getattr(self, "_loading", False):
+            return
         self._sync_flatpak_helper()
         self.on_browser_selection_changed()
+        # Changing the browser is a real setting edit, so it must auto-save
+        # like every other control (the selector's own handler already does).
+        self._on_setting_changed()
 
     def _on_name_changed(self, row):
         """Debounce typing in the name row, then rename."""
@@ -1312,11 +1343,9 @@ class WebDriverConfigDialog(Adw.Window):
         records = browser_profiles.list_library_profiles(token)
         names = [r["name"] for r in records]
         if token == browser_profiles.BUILTIN_TOKEN:
-            sentinels = [self.NEW_PROFILE_ITEM, self.IMPORT_FILE_ITEM,
-                         self.MANAGE_ITEM]
+            sentinels = [self.NEW_PROFILE_ITEM, self.IMPORT_FILE_ITEM]
         else:
-            sentinels = [self.IMPORT_BROWSER_ITEM, self.IMPORT_FILE_ITEM,
-                         self.MANAGE_ITEM]
+            sentinels = [self.IMPORT_BROWSER_ITEM, self.IMPORT_FILE_ITEM]
         all_names = names + sentinels
         self._profile_names = all_names
         self._profile_records = records
@@ -1412,13 +1441,6 @@ class WebDriverConfigDialog(Adw.Window):
         _toast(self, "Imported profile '%s' (%s)"
                % (record["name"], browser_profiles.token_to_label(record["token"])))
 
-    def open_profile_manager(self):
-        """Open the profile manager (rename, duplicate, export, delete...)."""
-        dlg = ProfileManagerDialog(self, on_changed=self.populate_profile_list)
-        self._profile_manager = dlg
-        dlg.present()
-        return dlg
-
     def _show_profile_error(self, heading, body):
         dialog = Adw.MessageDialog(
             transient_for=self, heading=heading, body=body)
@@ -1452,8 +1474,6 @@ class WebDriverConfigDialog(Adw.Window):
             self.open_import_from_browser()
         elif item == self.IMPORT_FILE_ITEM:
             self.import_profile_from_file()
-        elif item == self.MANAGE_ITEM:
-            self.open_profile_manager()
 
     def prompt_new_builtin_profile(self):
         """Ask for a name and create a persistent built-in profile."""
@@ -1747,6 +1767,36 @@ class ProfileManagerDialog(Adw.Window):
         self.btn_delete = Gtk.Button(label="Delete")
         self.btn_delete.connect("clicked", self.on_delete_clicked)
 
+        # The two import actions sit in a quiet bar at the bottom, big and
+        # centred so they read as the one obvious thing to do next.
+        self.btn_import_browser = Gtk.Button(label="Import from Browser")
+        self.btn_import_browser.add_css_class("suggested-action")
+        self.btn_import_browser.add_css_class("pill")
+        self.btn_import_browser.add_css_class("large-pill-btn")
+        self.btn_import_browser.set_tooltip_text("Copy a profile away from a browser")
+        self.btn_import_browser.connect("clicked", self.on_import_browser_clicked)
+
+        self.btn_import_file = Gtk.Button(label="Import from File…")
+        self.btn_import_file.add_css_class("pill")
+        self.btn_import_file.add_css_class("large-pill-btn")
+        self.btn_import_file.set_tooltip_text("Open a .wsp profile archive")
+        self.btn_import_file.connect("clicked", self.on_import_file_clicked)
+
+        toolbar_view.set_content(self.build_page())
+        toolbar_view.add_bottom_bar(self.build_bottom_bar())
+
+        self.refresh()
+
+    def build_page(self):
+        """The profile list, reusable by the Settings window.
+
+        Built once and cached, so a second call returns the same widget tree
+        instead of re-parenting the labels and list into a fresh box.
+        """
+        existing = getattr(self, "_page", None)
+        if existing is not None:
+            return existing
+
         content_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         content_box.set_margin_top(18)
         content_box.set_margin_bottom(18)
@@ -1786,26 +1836,22 @@ class ProfileManagerDialog(Adw.Window):
         self.empty_state.set_visible(False)
         content_box.append(self.empty_state)
 
-        toolbar_view.set_content(content_box)
+        self._page = content_box
+        return content_box
 
-        # The two import actions sit in a quiet bar at the bottom, big and
-        # centred so they read as the one obvious thing to do next.
+    def build_bottom_bar(self):
+        """The import action bar, reusable by the Settings window.
+
+        Built once and cached: the buttons can only live in one place, so a
+        second call hands back the same bar instead of re-parenting them.
+        """
+        existing = getattr(self, "_bottom_bar", None)
+        if existing is not None:
+            return existing
+
         import_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         import_bar.set_halign(Gtk.Align.CENTER)
-
-        self.btn_import_browser = Gtk.Button(label="Import from Browser")
-        self.btn_import_browser.add_css_class("suggested-action")
-        self.btn_import_browser.add_css_class("pill")
-        self.btn_import_browser.add_css_class("large-pill-btn")
-        self.btn_import_browser.set_tooltip_text("Copy a profile away from a browser")
-        self.btn_import_browser.connect("clicked", self.on_import_browser_clicked)
         import_bar.append(self.btn_import_browser)
-
-        self.btn_import_file = Gtk.Button(label="Import from File…")
-        self.btn_import_file.add_css_class("pill")
-        self.btn_import_file.add_css_class("large-pill-btn")
-        self.btn_import_file.set_tooltip_text("Open a .wsp profile archive")
-        self.btn_import_file.connect("clicked", self.on_import_file_clicked)
         import_bar.append(self.btn_import_file)
 
         # `set_center_widget` ignores the widget's own margins, so the padding
@@ -1820,9 +1866,8 @@ class ProfileManagerDialog(Adw.Window):
 
         bottom_bar = Gtk.ActionBar()
         bottom_bar.set_center_widget(import_wrap)
-        toolbar_view.add_bottom_bar(bottom_bar)
-
-        self.refresh()
+        self._bottom_bar = bottom_bar
+        return bottom_bar
 
     def _build_profile_row(self, rec):
         """One profile as a row: identity on the left, a menu on the right."""
@@ -2160,3 +2205,700 @@ class ProfileManagerDialog(Adw.Window):
         dialog.present()
         self._delete_dialog = dialog
         return dialog
+
+
+class AISettingsDialog(Adw.Window):
+    """Provider, model and request options for the AI actions.
+
+    The settings are application-wide: every project uses the provider that
+    is configured here.  Changes are applied the moment they are made, the
+    same way the other settings pages behave.
+    """
+
+    # Shown in the model dropdown when the provider has not been asked yet.
+    NO_MODELS_LABEL = "No models yet — press Fetch Models"
+
+    def __init__(self, parent, config_dict, on_saved, host=None):
+        super().__init__(transient_for=parent, modal=True)
+        self.parent_window = parent
+        # The window the page is actually shown in.  The dialog itself is
+        # never presented, so anything that has to appear on top (an error
+        # message) belongs to the host, not to this window.
+        self.host = host
+        self.config_dict = config_dict
+        self.on_saved = on_saved
+        self._loading = False
+        self._model_names = []
+
+        self.set_default_size(560, 680)
+        self.set_title("AI Settings")
+
+        toolbar_view = Adw.ToolbarView()
+        self.set_content(toolbar_view)
+
+        header_bar = Adw.HeaderBar()
+        toolbar_view.add_top_bar(header_bar)
+
+        page = Adw.PreferencesPage()
+        self.page = page
+        toolbar_view.set_content(page)
+
+        self._build_provider_group(page)
+        self._build_options_group(page)
+        self._build_prompt_group(page)
+
+        self._apply_to_widgets()
+
+    # -- layout ---------------------------------------------------------------- #
+    def _spin_row(self, title, lower, upper, step, digits=0):
+        """A spin row for one numeric request option."""
+        adjustment = Gtk.Adjustment(
+            value=lower, lower=lower, upper=upper,
+            step_increment=step, page_increment=step * 10,
+        )
+        row = Adw.SpinRow(adjustment=adjustment, digits=digits, numeric=True,
+                          valign=Gtk.Align.CENTER)
+        row.set_title(title)
+        row.set_snap_to_ticks(digits == 0)
+        return row
+
+    def _build_provider_group(self, page):
+        from webstudio.ai import PROVIDERS, provider_ids
+
+        group = Adw.PreferencesGroup()
+        group.set_title("Provider")
+        group.set_description(
+            "Where the prompts are sent. Ollama runs the models on this machine.")
+
+        self.provider_ids = provider_ids()
+        labels = [PROVIDERS[p]["label"] for p in self.provider_ids]
+        self.provider_row = Adw.ComboRow()
+        self.provider_row.set_title("Provider")
+        self.provider_row.set_model(Gtk.StringList.new(labels))
+        self.provider_row.connect("notify::selected", self._on_setting_changed)
+        group.add(self.provider_row)
+
+        self.url_row = Adw.EntryRow()
+        self.url_row.set_title("Server URL")
+        self.url_row.set_tooltip_text("The address of the AI server")
+        self.url_row.connect("changed", lambda *_: self._on_setting_changed())
+        group.add(self.url_row)
+
+        self.model_row = Adw.ComboRow()
+        self.model_row.set_title("Model")
+        self.model_row.connect("notify::selected", self._on_setting_changed)
+        group.add(self.model_row)
+
+        self.fetch_btn = Gtk.Button(label="Fetch Models")
+        self.fetch_btn.set_valign(Gtk.Align.CENTER)
+        self.fetch_btn.add_css_class("flat")
+        self.fetch_btn.set_tooltip_text("Ask the provider which models it has")
+        self.fetch_btn.connect("clicked", self.on_fetch_models)
+        self.model_row.add_suffix(self.fetch_btn)
+
+        page.add(group)
+
+    def _build_options_group(self, page):
+        group = Adw.PreferencesGroup()
+        group.set_title("Request Options")
+        group.set_description("Sent to the provider with every request.")
+
+        self.temperature_row = self._spin_row("Temperature", 0.0, 2.0, 0.05, digits=2)
+        self.top_p_row = self._spin_row("Top P", 0.0, 1.0, 0.05, digits=2)
+        self.top_k_row = self._spin_row("Top K", 1, 1000, 1, digits=0)
+        self.num_ctx_row = self._spin_row("Context Size", 256, 1048576, 256, digits=0)
+        self.num_predict_row = self._spin_row("Max Tokens", -1, 1048576, 128, digits=0)
+        self.repeat_penalty_row = self._spin_row("Repeat Penalty", 0.0, 2.0, 0.05, digits=2)
+        self.seed_row = self._spin_row("Seed", -1, 2147483647, 1, digits=0)
+        self.timeout_row = self._spin_row("Timeout (seconds)", 5, 3600, 5, digits=0)
+
+        for row in (self.temperature_row, self.top_p_row, self.top_k_row,
+                    self.num_ctx_row, self.num_predict_row,
+                    self.repeat_penalty_row, self.seed_row, self.timeout_row):
+            row.connect("notify::value", lambda *_: self._on_setting_changed())
+            group.add(row)
+
+        self.format_row = Adw.ComboRow()
+        self.format_row.set_title("Response Format")
+        self.format_row.set_model(Gtk.StringList.new(["Text", "JSON"]))
+        self.format_row.connect("notify::selected", self._on_setting_changed)
+        group.add(self.format_row)
+
+        self.keep_alive_row = Adw.EntryRow()
+        self.keep_alive_row.set_title("Keep Alive")
+        self.keep_alive_row.set_tooltip_text(
+            "How long the model stays loaded, e.g. 5m. Empty uses the provider's own default.")
+        self.keep_alive_row.connect("changed", lambda *_: self._on_setting_changed())
+        group.add(self.keep_alive_row)
+
+        page.add(group)
+
+    def _build_prompt_group(self, page):
+        group = Adw.PreferencesGroup()
+        group.set_title("Prompt")
+        group.set_description("Sent along with every prompt.")
+
+        self.system_prompt_row = Adw.EntryRow()
+        self.system_prompt_row.set_title("System Prompt")
+        self.system_prompt_row.set_tooltip_text(
+            "Instructions that frame every prompt, e.g. 'Answer in one sentence.'")
+        self.system_prompt_row.connect("changed", lambda *_: self._on_setting_changed())
+        group.add(self.system_prompt_row)
+
+        page.add(group)
+
+    def build_page(self):
+        """The settings page, reusable by the Settings window."""
+        return self.page
+
+    # -- values ---------------------------------------------------------------- #
+    def _apply_to_widgets(self):
+        """Show the stored config in the widgets."""
+        cfg = self.config_dict or {}
+        self._loading = True
+        try:
+            provider = str(cfg.get("provider") or "")
+            if provider in self.provider_ids:
+                self.provider_row.set_selected(self.provider_ids.index(provider))
+            self.url_row.set_text(str(cfg.get("url") or ""))
+            self.format_row.set_selected(
+                1 if str(cfg.get("format") or "").lower() == "json" else 0)
+            self.keep_alive_row.set_text(str(cfg.get("keep_alive") or ""))
+            self.system_prompt_row.set_text(str(cfg.get("system_prompt") or ""))
+
+            for row, key in ((self.temperature_row, "temperature"),
+                             (self.top_p_row, "top_p"),
+                             (self.top_k_row, "top_k"),
+                             (self.num_ctx_row, "num_ctx"),
+                             (self.num_predict_row, "num_predict"),
+                             (self.repeat_penalty_row, "repeat_penalty"),
+                             (self.seed_row, "seed"),
+                             (self.timeout_row, "timeout")):
+                try:
+                    row.set_value(float(cfg.get(key) or 0))
+                except (TypeError, ValueError):
+                    pass
+
+            self._set_model_choices(cfg.get("available_models") or [],
+                                    str(cfg.get("model") or ""))
+        finally:
+            self._loading = False
+
+    def _set_model_choices(self, names, selected=""):
+        """Fill the model dropdown, keeping the current choice selected."""
+        models = []
+        for name in names or []:
+            text = str(name)
+            if text and text not in models:
+                models.append(text)
+        current = str(selected or "")
+        if current and current not in models:
+            models.insert(0, current)
+
+        was_loading = self._loading
+        self._loading = True
+        try:
+            self._model_names = models
+            self.model_row.set_model(
+                Gtk.StringList.new(models if models else [self.NO_MODELS_LABEL]))
+            try:
+                self.model_row.set_selected(models.index(current))
+            except ValueError:
+                self.model_row.set_selected(0)
+        finally:
+            self._loading = was_loading
+        # Rebuilding the list silences the dropdown's own notification, so the
+        # new choice is stored here instead.
+        if not was_loading:
+            self._apply_config()
+
+    def _selected_model(self):
+        idx = self.model_row.get_selected()
+        if 0 <= idx < len(self._model_names):
+            return self._model_names[idx]
+        return ""
+
+    def _collect_config(self):
+        """Write the widget choices back into the config dict and return it."""
+        cfg = self.config_dict
+        if self.provider_ids:
+            idx = self.provider_row.get_selected()
+            if 0 <= idx < len(self.provider_ids):
+                cfg["provider"] = self.provider_ids[idx]
+        cfg["url"] = self.url_row.get_text().strip()
+        cfg["model"] = self._selected_model()
+        cfg["available_models"] = list(self._model_names)
+        cfg["system_prompt"] = self.system_prompt_row.get_text()
+        cfg["format"] = "json" if self.format_row.get_selected() == 1 else ""
+        cfg["keep_alive"] = self.keep_alive_row.get_text().strip()
+        cfg["temperature"] = round(self.temperature_row.get_value(), 3)
+        cfg["top_p"] = round(self.top_p_row.get_value(), 3)
+        cfg["top_k"] = int(self.top_k_row.get_value())
+        cfg["num_ctx"] = int(self.num_ctx_row.get_value())
+        cfg["num_predict"] = int(self.num_predict_row.get_value())
+        cfg["repeat_penalty"] = round(self.repeat_penalty_row.get_value(), 3)
+        cfg["seed"] = int(self.seed_row.get_value())
+        cfg["timeout"] = int(self.timeout_row.get_value())
+        # Return a snapshot, never the live dict: the save handler owns the
+        # live one and must not have it mutated out from under it mid-write.
+        return copy.deepcopy(cfg)
+
+    # -- saving ---------------------------------------------------------------- #
+    def _live_config(self):
+        """The window's current AI config for this dialog, if reachable."""
+        parent = self.parent_window
+        if parent is None:
+            return None
+        return getattr(parent, "ai_config", None)
+
+    def _apply_config(self):
+        """Persist the current widget values; returns True on success."""
+        new_config = self._collect_config()
+        ok = _call_on_saved(self.on_saved, new_config, None) is not False
+        live = self._live_config()
+        if live is not None and live is not self.config_dict:
+            self.config_dict = live
+        return ok
+
+    def _on_setting_changed(self, *_args):
+        if getattr(self, "_loading", False):
+            return
+        self._apply_config()
+
+    # -- models ---------------------------------------------------------------- #
+    def on_fetch_models(self, button):
+        """Ask the provider which models it has, without freezing the window."""
+        from webstudio.ai import list_models
+
+        if not self.url_row.get_text().strip():
+            self._show_error("No Server URL",
+                             "Enter the address of the AI server first.")
+            return
+
+        config = self._collect_config()
+        button.set_sensitive(False)
+        button.set_label("Fetching…")
+
+        def work():
+            try:
+                models = list_models(config)
+                error = None
+            except Exception as exc:
+                models, error = [], str(exc)
+            GLib.idle_add(self._finish_fetch, models, error, button)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _finish_fetch(self, models, error, button):
+        button.set_sensitive(True)
+        button.set_label("Fetch Models")
+        if error:
+            self._show_error("Could Not Fetch Models", error)
+            return False
+        if not models:
+            self._show_error(
+                "No Models Found",
+                f"{self.url_row.get_text().strip()} did not report any models.")
+            return False
+        current = self._selected_model()
+        self._set_model_choices(models, current or models[0])
+        return False
+
+    def _show_error(self, heading, body):
+        dialog = Adw.MessageDialog(transient_for=self._transient_for(),
+                                   heading=heading, body=body)
+        dialog.add_response("ok", "OK")
+        dialog.set_default_response("ok")
+        dialog.set_close_response("ok")
+        dialog.present()
+        self._error_dialog = dialog
+        return dialog
+
+    def _transient_for(self):
+        """The window an error dialog should belong to.
+
+        The AI settings page lives inside the Settings window, which is the
+        one on screen; this window is never presented itself.
+        """
+        host = getattr(self, "host", None)
+        return host if host is not None else self
+
+
+class SettingsWindow(Adw.Window):
+    """A GNOME Settings-style window: sidebar on the left, page on the right.
+
+    Each sidebar entry mirrors a header-menu item and shows the *same* content
+    the corresponding dialog would show, by reusing that dialog's page builder
+    rather than duplicating the widgets.  The host dialog instance is kept
+    alive on ``self._dialogs`` so its live handlers and state stay connected.
+    """
+
+    # (id, sidebar title, subtitle, icon name)
+    DESTINATIONS = [
+        ("project_manager", "Project Manager", "Create, import and open projects",
+         "folder-symbolic"),
+        ("project_settings", "Project Settings", "Settings for the open project",
+         "document-properties-symbolic"),
+        ("profile_manager", "Profile Manager", "Imported browser profiles",
+         "avatar-default-symbolic"),
+        ("preferences", "Preferences", "Defaults new projects inherit",
+         "preferences-system-symbolic"),
+        ("ai_settings", "AI Settings", "Provider, model and request options",
+         "chat-message-new-symbolic"),
+        ("shortcuts", "Keyboard Shortcuts", "Keys for common actions",
+         "input-keyboard-symbolic"),
+    ]
+
+    def __init__(self, parent, initial="project_manager"):
+        super().__init__(transient_for=parent, modal=False)
+        self.parent_window = parent
+        self.set_default_size(940, 680)
+        self.set_title("Settings")
+        self._dialogs = {}
+        self._pages = {}
+        self._rows = {}
+        self._stack_pages = {}
+
+        # GNOME Settings has no title bar: just a sidebar on the left and the
+        # selected pane on the right, each with its own inline heading.
+        split = Adw.NavigationSplitView()
+        split.set_min_sidebar_width(230)
+        split.set_max_sidebar_width(300)
+        # show-content decides both which pane is on screen and which header
+        # bar owns the window controls, so it is part of the split view's
+        # identity here, not a late adjustment.
+        split.set_show_content(False)
+        self.split_view = split
+
+        split.set_sidebar(self._build_sidebar())
+        split.set_content(self._build_content())
+        self.set_content(split)
+
+        self._setup_convergence()
+        self.select(initial)
+
+    # -- convergence ----------------------------------------------------------- #
+    # Width (px) below which the two panes stop sharing the window.  Sized from
+    # the panes themselves: the sidebar wants up to 300 px and a settings page
+    # needs roughly 400 px to stay usable, so below this the sidebar overlays.
+    CONVERGENCE_BREAKPOINT = 700
+
+    def _setup_convergence(self):
+        """Overlay the sidebar on a narrow window instead of squeezing the pane.
+
+        Side by side, a narrow window leaves the settings page an unusable
+        sliver beside the list.  Collapsing turns the sidebar into the whole
+        window, exactly like GNOME Settings on a phone.
+        """
+        try:
+            condition = Adw.BreakpointCondition.parse(
+                f"max-width: {self.CONVERGENCE_BREAKPOINT}px"
+            )
+            breakpoint = Adw.Breakpoint.new(condition)
+            breakpoint.add_setter(self.split_view, "collapsed", True)
+            self.add_breakpoint(breakpoint)
+            self._convergence_breakpoint = breakpoint
+        except Exception as exc:
+            # Convergence is a nicety: never let it stop the window from opening.
+            print(f"Could not install the settings convergence breakpoint: {exc}")
+            return
+
+        self.split_view.connect("notify::collapsed", self._on_collapsed_changed)
+        # show-content flips whenever a destination is chosen or backed out of,
+        # and both the duplicate-back-button and window-control decisions hang
+        # off it, so watch it too.
+        self.split_view.connect("notify::show-content", lambda *_: self._sync_back_button())
+        self._sync_back_button()
+
+    def _on_collapsed_changed(self, split_view, _pspec):
+        """Return to the list when the window widens back out.
+
+        Collapsed, the content replaces the list, so widening should leave the
+        list showing again rather than a pane with no visible way back.
+        """
+        if not split_view.get_collapsed():
+            split_view.set_show_content(False)
+        self._sync_back_button()
+
+    def _sync_back_button(self):
+        """Keep a single back button, and always offer a way to close.
+
+        Collapsed, ``Adw.NavigationSplitView`` already draws its own back
+        button over the content pane, so packing a second one there would show
+        two identical arrows -- ours is only for the case libadwaita leaves
+        bare, and is removed the moment theirs appears.  Widened back out there
+        is no back step at all, so neither is shown.
+        """
+        button = getattr(self, "back_btn", None)
+        split = getattr(self, "split_view", None)
+        if button is None or split is None:
+            return
+        collapsed = bool(split.get_collapsed())
+        # libadwaita shows its own back button when collapsed *and* the content
+        # pane is up, which is exactly when ours would be a duplicate.
+        libadwaita_has_one = collapsed and bool(split.get_show_content())
+        button.set_visible(collapsed and not libadwaita_has_one)
+        self._sync_sidebar_title_buttons()
+
+    def _sync_sidebar_title_buttons(self):
+        """Draw the close button on whichever header bar is currently on screen.
+
+        Only one pane is visible at a time when collapsed, so the sidebar
+        header owns the window controls exactly when the sidebar is showing.
+        Side by side the content pane owns them, as it always did.
+        """
+        header = getattr(self, "sidebar_header", None)
+        split = getattr(self, "split_view", None)
+        if header is None or split is None:
+            return
+        sidebar_is_showing = not (
+            split.get_collapsed() and split.get_show_content()
+        )
+        header.set_show_end_title_buttons(sidebar_is_showing)
+
+    # -- layout ---------------------------------------------------------------- #
+    def _build_sidebar(self):
+        nav_page = Adw.NavigationPage()
+        nav_page.set_title("Settings")
+
+        toolbar = Adw.ToolbarView()
+        self.sidebar_header = Adw.HeaderBar()
+        # No start buttons (no back target), but the close button must live
+        # here as well as on the content pane: while collapsed with no
+        # destination chosen this pane is the whole window, so it is the only
+        # title bar on screen and hiding the controls would leave no way out.
+        self.sidebar_header.set_show_start_title_buttons(False)
+        self.sidebar_header.set_show_end_title_buttons(True)
+        self.sidebar_header.set_title_widget(
+            Adw.WindowTitle(title="Settings", subtitle="")
+        )
+        self._sync_sidebar_title_buttons()
+        toolbar.add_top_bar(self.sidebar_header)
+
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+
+        # A search field, like GNOME Settings, to filter the sidebar entries.
+        self.search_entry = Gtk.SearchEntry()
+        self.search_entry.set_placeholder_text("Search")
+        self.search_entry.set_margin_top(6)
+        self.search_entry.set_margin_bottom(6)
+        self.search_entry.set_margin_start(12)
+        self.search_entry.set_margin_end(12)
+        self.search_entry.connect("search-changed", self._on_search_changed)
+        body.append(self.search_entry)
+
+        self.sidebar_list = Gtk.ListBox()
+        self.sidebar_list.add_css_class("navigation-sidebar")
+        self.sidebar_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.sidebar_list.set_filter_func(self._sidebar_filter)
+        self.sidebar_list.connect("row-selected", self._on_row_selected)
+
+        for dest_id, title, subtitle, icon in self.DESTINATIONS:
+            row = Adw.ActionRow()
+            row.set_title(title)
+            # The description lives in a tooltip, keeping the sidebar compact
+            # and the header free of a subtitle line.
+            row.set_tooltip_text(subtitle)
+            row.set_activatable(True)
+            icon_widget = Gtk.Image.new_from_icon_name(icon)
+            row.add_prefix(icon_widget)
+            row._dest_id = dest_id
+            self._rows[dest_id] = row
+            self.sidebar_list.append(row)
+
+        scrolled = Gtk.ScrolledWindow()
+        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scrolled.set_vexpand(True)
+        scrolled.set_child(self.sidebar_list)
+        body.append(scrolled)
+
+        toolbar.set_content(body)
+        nav_page.set_child(toolbar)
+        return nav_page
+
+    def _build_content(self):
+        self.content_stack = Gtk.Stack()
+        self.content_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+
+        toolbar = Adw.ToolbarView()
+        self.content_header = Adw.HeaderBar()
+        # The window's only title bar, so keep the window controls here.
+        self.content_header.set_show_start_title_buttons(False)
+        self.content_header.set_show_end_title_buttons(True)
+
+        # While the sidebar overlays, this is the way back to the destination
+        # list.  Hidden side by side, where the list is always on screen.
+        self.back_btn = Gtk.Button(icon_name="go-previous-symbolic")
+        self.back_btn.set_tooltip_text("Back to Settings")
+        self.back_btn.add_css_class("flat")
+        self.back_btn.connect(
+            "clicked", lambda *_: self.split_view.set_show_content(False)
+        )
+        self.back_btn.set_visible(False)
+        self.content_header.pack_start(self.back_btn)
+
+        self.window_title = Adw.WindowTitle(title="Settings", subtitle="")
+        self.content_header.set_title_widget(self.window_title)
+        toolbar.add_top_bar(self.content_header)
+        toolbar.set_content(self.content_stack)
+
+        nav_page = Adw.NavigationPage()
+        nav_page.set_title("Settings")
+        nav_page.set_child(toolbar)
+        return nav_page
+
+    def _on_search_changed(self, entry):
+        self.sidebar_list.invalidate_filter()
+
+    def _sidebar_filter(self, row):
+        text = getattr(self, "search_entry", None)
+        query = (text.get_text() if text is not None else "").strip().lower()
+        if not query:
+            return True
+        # Subtitles now live in tooltips, so search those too.
+        haystack = "%s %s" % (row.get_title() or "",
+                              row.get_tooltip_text() or "")
+        return query in haystack.lower()
+
+    # -- navigation ------------------------------------------------------------ #
+    def select(self, dest_id):
+        """Show ``dest_id`` in the content pane, building it on first use."""
+        if dest_id not in self._rows:
+            dest_id = self.DESTINATIONS[0][0]
+
+        page = self._pages.get(dest_id)
+        if page is None:
+            page = self._build_destination(dest_id)
+            self._pages[dest_id] = page
+            self.content_stack.add_named(page, dest_id)
+
+        row = self._rows[dest_id]
+        self.sidebar_list.select_row(row)
+        self.window_title.set_title(row.get_title())
+        self.window_title.set_subtitle("")
+        self.content_stack.set_visible_child_name(dest_id)
+        # Collapsed, the sidebar overlays the pane, so choosing a destination
+        # has to move the content into view.
+        if self.split_view.get_collapsed():
+            self.split_view.set_show_content(True)
+        return page
+
+    def _on_row_selected(self, listbox, row):
+        if row is None:
+            return
+        dest_id = getattr(row, "_dest_id", None)
+        if dest_id is None:
+            return
+        page = self._pages.get(dest_id)
+        if page is None:
+            self.select(dest_id)
+            return
+        self.window_title.set_title(row.get_title())
+        self.window_title.set_subtitle("")
+        self.content_stack.set_visible_child_name(dest_id)
+        # Collapsed, selecting a row on the overlay list should reveal the pane.
+        if self.split_view.get_collapsed():
+            self.split_view.set_show_content(True)
+
+    # -- destination builders --------------------------------------------------- #
+    def _build_destination(self, dest_id):
+        """Wrap the matching dialog's page in a toolbar view."""
+        builder = getattr(self, f"_dest_{dest_id}", None)
+        if builder is None:
+            return self._error_page("This section is unavailable.")
+        return builder()
+
+    def _wrap(self, page, bottom_bar=None):
+        # The source dialog already put the page inside its own window; detach
+        # it so this ToolbarView can adopt it (GTK widgets have one parent).
+        parent = page.get_parent()
+        if parent is not None:
+            if isinstance(parent, Adw.ToolbarView):
+                parent.set_content(None)
+            elif isinstance(parent, Gtk.ScrolledWindow):
+                parent.set_child(None)
+            else:
+                parent.remove(page)
+
+        box = Adw.ToolbarView()
+        box.set_content(page)
+        if bottom_bar is not None:
+            bar_parent = bottom_bar.get_parent()
+            if bar_parent is not None:
+                bar_parent.remove(bottom_bar)
+            box.add_bottom_bar(bottom_bar)
+        return box
+
+    def _error_page(self, message):
+        status = Adw.StatusPage()
+        status.set_icon_name("dialog-error-symbolic")
+        status.set_title("Unavailable")
+        status.set_description(message)
+        return self._wrap(status)
+
+    def _dest_project_manager(self):
+        dlg = ProjectsDialog(self.parent_window)
+        self._dialogs["project_manager"] = dlg
+        return self._wrap(dlg.build_page(), dlg.build_bottom_bar())
+
+    def _dest_profile_manager(self):
+        dlg = ProfileManagerDialog(self.parent_window)
+        dlg.set_transient_for(self)
+        self._dialogs["profile_manager"] = dlg
+        return self._wrap(dlg.build_page(), dlg.build_bottom_bar())
+
+    def _dest_shortcuts(self):
+        dlg = KeyboardShortcutsDialog(self.parent_window)
+        self._dialogs["shortcuts"] = dlg
+        return self._wrap(dlg.build_page())
+
+    def _dest_preferences(self):
+        win = self.parent_window
+        dlg = WebDriverConfigDialog(
+            parent=win,
+            config_dict=win.default_webdriver_config,
+            on_saved=win.on_app_settings_saved,
+            on_reset=win.reset_app_data,
+            mode=WebDriverConfigDialog.MODE_APP,
+            title="Preferences",
+        )
+        self._dialogs["preferences"] = dlg
+        return self._wrap(dlg.build_page())
+
+    def _dest_ai_settings(self):
+        win = self.parent_window
+        dlg = AISettingsDialog(
+            parent=win,
+            config_dict=win.ai_config,
+            on_saved=win.on_ai_settings_saved,
+            host=self,
+        )
+        self._dialogs["ai_settings"] = dlg
+        return self._wrap(dlg.build_page())
+
+    def _dest_project_settings(self):
+        win = self.parent_window
+        proj_name = win.project_name()
+        dlg = WebDriverConfigDialog(
+            parent=win,
+            config_dict=win.webdriver_config,
+            on_saved=win.on_project_settings_saved,
+            mode=WebDriverConfigDialog.MODE_PROJECT,
+            project_name=proj_name,
+            project_locked=win.edits_locked(),
+            on_rename=win.rename_current_project,
+            on_lock_toggle=win.on_toggle_project_lock_clicked,
+            title=f"Project Settings — {proj_name}",
+        )
+        self._dialogs["project_settings"] = dlg
+        win._project_settings_dialog = dlg
+        return self._wrap(dlg.build_page())
+
+    def refresh_project_settings(self):
+        """Rebuild the Project Settings page (e.g. after a rename)."""
+        old = self._pages.pop("project_settings", None)
+        if old is not None:
+            self.content_stack.remove(old)
+        self._dialogs.pop("project_settings", None)
+        if self.content_stack.get_visible_child_name() == "project_settings":
+            self.select("project_settings")

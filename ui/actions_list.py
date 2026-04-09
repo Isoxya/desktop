@@ -185,6 +185,33 @@ def populate_action_level(window_self, action_list, container, level):
             chips_box.append(create_chip(method, "string"))
             chips_box.append(create_chip(url, get_val_type(url)))
             chips_box.append(create_chip(f"Save: @{dest_var}", "variable"))
+        elif name == "Prompt AI":
+            provider = action_obj.get("by", "")
+            model = action_obj.get("extra", "")
+            dest_var = action_obj.get("attr", "ai_response")
+            files = action_obj.get("files") or []
+            chips_box.append(create_chip(provider or "AI", "string"))
+            if model:
+                chips_box.append(create_chip(model, "string"))
+            if files:
+                chips_box.append(create_chip(f"{len(files)} attached", "string"))
+            chips_box.append(create_chip(f"Save: @{dest_var}", "variable"))
+        elif name == "Extract Fields with AI":
+            provider = action_obj.get("by", "")
+            model = action_obj.get("extra", "")
+            dest_var = action_obj.get("attr", "ai_fields")
+            fields = action_obj.get("fields") or []
+            source = action_obj.get("param", "page")
+            source_labels = {
+                "page": "Page text", "html": "Page HTML",
+                "shot": "Screenshot", "variable": "Variable",
+            }
+            chips_box.append(create_chip(provider or "AI", "string"))
+            if model:
+                chips_box.append(create_chip(model, "string"))
+            chips_box.append(create_chip(source_labels.get(source, source), "string"))
+            chips_box.append(create_chip(f"{len(fields)} fields", "string"))
+            chips_box.append(create_chip(f"Save: @{dest_var}", "variable"))
         elif name == "Get List Item by Index":
             lst_var = action_obj.get("param", "")
             idx_val = action_obj.get("selector", "")
