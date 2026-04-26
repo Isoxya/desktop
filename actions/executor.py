@@ -182,6 +182,9 @@ def classify_expr(expr, runtime_vars):
         return "var"
     if _is_quoted(s):
         return "quoted"
+    # A legacy name may itself hold a dot; an exact match wins over a path.
+    if s in runtime_vars:
+        return "var"
     base, _ = split_var_path(s)
     return "var" if base in runtime_vars else "bare"
 
@@ -207,19 +210,7 @@ def resolve_val(val_str, runtime_vars, parent_window=None):
     clean_val = val_str.strip()
     var_expr = clean_val.lstrip("@")
 
-    # list / dict subscripts: tags[1], user_profile['role'], @a['b'][0]
-    if "[" in var_expr and var_expr.endswith("]"):
-        base, keys = split_var_path(var_expr)
-        if base in runtime_vars and keys:
-            try:
-                resolved = walk_path(runtime_vars[base], keys)
-            except (KeyError, IndexError, TypeError) as e:
-                raise ValueError(f"Cannot resolve '{val_str}': {e!r}") from e
-            if parent_window:
-                log_verbose(parent_window, f"[VERBOSE RESOLVE] Lookup subscript '{val_str}' -> {repr(resolved)} [Type: {type(resolved).__name__}]")
-            return resolved
-
-    # direct variable lookup (@count or count)
+    # A legacy name may itself hold a dot; an exact match wins over a path.
     if var_expr in runtime_vars:
         resolved = runtime_vars[var_expr]
         if parent_window:
@@ -233,9 +224,38 @@ def resolve_val(val_str, runtime_vars, parent_window=None):
             log_verbose(parent_window, f"[VERBOSE RESOLVE] Literal string '{val_str}' -> {repr(lit_val)}")
         return lit_val
 
+    # paths through dictionaries and lists: cfg.key, items[0],
+    # items[0].name, @data['a'][0]
+    if not _is_quoted(clean_val):
+        base, keys = split_var_path(var_expr)
+        if base in runtime_vars and keys:
+            try:
+                resolved = walk_path(runtime_vars[base], keys)
+            except (KeyError, IndexError, TypeError) as e:
+                raise ValueError(f"Cannot resolve '{val_str}': {e!r}") from e
+            if parent_window:
+                log_verbose(parent_window, f"[VERBOSE RESOLVE] Lookup path '{val_str}' -> {repr(resolved)} [Type: {type(resolved).__name__}]")
+            return resolved
+
     if parent_window:
         log_verbose(parent_window, f"[VERBOSE RESOLVE] Unresolved literal/value '{val_str}'")
     return val_str
+
+def resolve_path(value, runtime_vars, parent_window=None):
+    """A file or folder setting, resolving only an explicit ``@variable``.
+
+    Paths are literals.  A bare name may happen to match a variable (a
+    folder called ``data``, say), and brackets in a filename are not list
+    subscripts, so passing a path through :func:`resolve_val` would silently
+    turn it into something else.
+    """
+    if not isinstance(value, str):
+        return value
+    text = value.strip()
+    if not text.startswith("@"):
+        return text
+    return resolve_val(text, runtime_vars, parent_window)
+
 
 def resolve_typed(expr, runtime_vars, parent_window=None):
     """Like resolve_val, but unquoted literals get their natural type (5 -> int, true -> bool)."""
@@ -284,10 +304,10 @@ def coerce_operands(left, right, right_kind):
         left = left.lower() == "true"
     return left, right
 
-def evaluate_condition(param, runtime_vars, parent_window):
-    m = COMPARISON_RE.match(param or "")
+def evaluate_condition(condition, runtime_vars, parent_window):
+    m = COMPARISON_RE.match(condition or "")
     if not m:
-        raise ValueError(f"Invalid condition '{param}'. Expected: <value> <==|!=|>|<|>=|<=> <value>")
+        raise ValueError(f"Invalid condition '{condition}'. Expected: <value> <==|!=|>|<|>=|<=> <value>")
     left_expr, op, right_expr = m.groups()
 
     left = resolve_val(left_expr, runtime_vars, parent_window)
@@ -329,10 +349,10 @@ def _to_num(x):
         return x
     return str(x)
 
-def run_math(param, runtime_vars, parent_window):
-    if "=" not in param:
-        raise ValueError(f"Invalid math expression '{param}'. Expected: target = a + b")
-    target, expr = [p.strip() for p in param.split("=", 1)]
+def run_math(expression, runtime_vars, parent_window):
+    if "=" not in expression:
+        raise ValueError(f"Invalid math expression '{expression}'. Expected: target = a + b")
+    target, expr = [p.strip() for p in expression.split("=", 1)]
     target = target.lstrip("@")
 
     for op in ("+", "-", "*"):
@@ -340,7 +360,7 @@ def run_math(param, runtime_vars, parent_window):
             left, right = [x.strip() for x in expr.split(f" {op} ", 1)]
             break
     else:
-        raise ValueError(f"Invalid math expression '{param}'. Use '+', '-' or '*' with spaces around it.")
+        raise ValueError(f"Invalid math expression '{expression}'. Use '+', '-' or '*' with spaces around it.")
 
     v1 = _to_num(resolve_val(left, runtime_vars, parent_window))
     v2 = _to_num(resolve_val(right, runtime_vars, parent_window))
@@ -401,12 +421,12 @@ def _build_body(raw, headers):
     return data.encode("utf-8")
 
 def run_api_call(action, runtime_vars, parent_window):
-    method = str(action.get("by", "GET")).upper()
-    url = str(resolve_val(action.get("param", ""), runtime_vars, parent_window))
-    dest_var = _dest(action, "attr", "api_response")
+    method = str(action.get("method", "GET")).upper()
+    url = str(resolve_val(action.get("url", ""), runtime_vars, parent_window))
+    dest_var = _dest(action, "save_to", "api_response")
 
-    headers = _parse_headers(resolve_val(action.get("extra", ""), runtime_vars, parent_window))
-    body_raw = resolve_val(action.get("selector", ""), runtime_vars, parent_window)
+    headers = _parse_headers(resolve_val(action.get("headers", ""), runtime_vars, parent_window))
+    body_raw = resolve_val(action.get("body", ""), runtime_vars, parent_window)
     body = None
     if method in ("POST", "PUT", "DELETE", "PATCH"):
         body = _build_body(body_raw, headers)
@@ -459,14 +479,14 @@ def run_prompt_ai(action, runtime_vars, parent_window):
     from webstudio import ai as ai_module
 
     config = dict(getattr(parent_window, "ai_config", None) or {})
-    provider = str(action.get("by") or "").strip()
+    provider = str(action.get("provider") or "").strip()
     if provider:
         config["provider"] = provider
-    model = str(action.get("extra") or "").strip()
+    model = str(action.get("model") or "").strip()
     if model:
         config["model"] = model
 
-    raw_prompt = action.get("param", "")
+    raw_prompt = action.get("prompt", "")
     if isinstance(raw_prompt, str):
         prompt = _expand_inline_vars(raw_prompt, runtime_vars, parent_window)
     else:
@@ -478,7 +498,7 @@ def run_prompt_ai(action, runtime_vars, parent_window):
     for name in (action.get("files") or []):
         attachments.append(resolve_val(str(name), runtime_vars, parent_window))
 
-    dest_var = _dest(action, "attr", "ai_response")
+    dest_var = _dest(action, "save_to", "ai_response")
     log_ai(parent_window,
            f"Prompt AI → {config.get('provider')}/{config.get('model')}"
            + (f" · {len(attachments)} attachment(s)" if attachments else ""))
@@ -524,10 +544,10 @@ def run_extract_fields(action, runtime_vars, parent_window, driver):
     from webstudio import ai as ai_module
 
     config = dict(getattr(parent_window, "ai_config", None) or {})
-    provider = str(action.get("by") or "").strip()
+    provider = str(action.get("provider") or "").strip()
     if provider:
         config["provider"] = provider
-    model = str(action.get("extra") or "").strip()
+    model = str(action.get("model") or "").strip()
     if model:
         config["model"] = model
 
@@ -535,7 +555,7 @@ def run_extract_fields(action, runtime_vars, parent_window, driver):
     if not fields:
         raise RuntimeError("This action has no fields to extract.")
 
-    source = str(action.get("param") or SOURCE_PAGE).strip() or SOURCE_PAGE
+    source = str(action.get("source") or SOURCE_PAGE).strip() or SOURCE_PAGE
     content = ""
     attachments = []
     temp_folder = None
@@ -547,26 +567,26 @@ def run_extract_fields(action, runtime_vars, parent_window, driver):
 
     try:
         if source == SOURCE_VARIABLE:
-            var_name = str(action.get("selector") or "").strip().lstrip("@")
+            var_name = str(action.get("content") or "").strip().lstrip("@")
             if not var_name:
                 raise RuntimeError("No content variable is selected for this action.")
             if var_name not in runtime_vars:
                 raise RuntimeError(f"The variable '@{var_name}' does not exist.")
             content = str(resolve_val(f"@{var_name}", runtime_vars, parent_window) or "")
         elif source == SOURCE_SCREENSHOT:
-            d = require_driver(driver, "Extract Fields with AI")
+            d = require_driver(driver, "Extract_Fields_with_AI")
             shot = _capture_screenshot(d)
             temp_folder = os.path.dirname(shot)
             attachments.append(shot)
             content = "The attached screenshot shows the page."
         elif source == SOURCE_HTML:
-            d = require_driver(driver, "Extract Fields with AI")
+            d = require_driver(driver, "Extract_Fields_with_AI")
             content = str(d.page_source or "")
             if len(content) > PAGE_HTML_LIMIT:
                 content = content[:PAGE_HTML_LIMIT]
                 cut = True
         else:
-            d = require_driver(driver, "Extract Fields with AI")
+            d = require_driver(driver, "Extract_Fields_with_AI")
             content, cut = _page_text(d)
 
         content = content.strip()
@@ -575,7 +595,7 @@ def run_extract_fields(action, runtime_vars, parent_window, driver):
                 "There is no content to read. Open a page first, or pick a "
                 "variable that holds the content.")
 
-        dest_var = _dest(action, "attr", "ai_fields")
+        dest_var = _dest(action, "save_to", "ai_fields")
         log_ai(parent_window,
                f"Extract Fields → {config.get('provider')}/{config.get('model')}"
                f" · {len(fields)} field(s) · source: {source}")
@@ -637,63 +657,64 @@ def _download(url, dest_path):
 
 def _run_element_action(pw, name, action, runtime_vars, driver, timeout):
     d = require_driver(driver, name)
-    by_str = action.get("by", "XPath")
-    sel = resolve_val(action.get("selector", ""), runtime_vars, pw)
+    by_str = action.get("locator_strategy", "XPath")
+    sel = resolve_val(action.get("locator_value", ""), runtime_vars, pw)
     loc = get_selenium_locator(by_str, sel)
     res = lambda key, default="": resolve_val(action.get(key, default), runtime_vars, pw)
     wait = lambda cond: WebDriverWait(d, timeout).until(cond(loc))
     log_verbose(pw, f"[VERBOSE] {name} on element by {by_str}: '{sel}'")
 
-    if name == "Type Text":
-        wait(EC.element_to_be_clickable).send_keys(str(res("extra")))
-    elif name == "Press Key":
-        wait(EC.element_to_be_clickable).send_keys(_resolve_key(res("extra", "ENTER")))
-    elif name == "Press Element":
+    if name == "Type_Text":
+        wait(EC.element_to_be_clickable).send_keys(str(res("text")))
+    elif name == "Press_Key":
+        wait(EC.element_to_be_clickable).send_keys(_resolve_key(res("key", "ENTER")))
+    elif name == "Press_Element":
         wait(EC.element_to_be_clickable).click()
-    elif name == "Double Click Element":
+    elif name == "Double_Click_Element":
         el = wait(EC.element_to_be_clickable)
         if getattr(d, "IS_BUILTIN", False):
             d.double_click(el)
         else:
             ActionChains(d).double_click(el).perform()
-    elif name == "Right Click Element":
+    elif name == "Right_Click_Element":
         el = wait(EC.element_to_be_clickable)
         if getattr(d, "IS_BUILTIN", False):
             d.context_click(el)
         else:
             ActionChains(d).context_click(el).perform()
-    elif name == "Hover Over Element":
+    elif name == "Hover_Over_Element":
         el = wait(EC.visibility_of_element_located)
         if getattr(d, "IS_BUILTIN", False):
             d.move_to(el)
         else:
             ActionChains(d).move_to_element(el).perform()
-    elif name == "Select Dropdown Option":
+    elif name == "Select_Dropdown_Option":
         dropdown = Select(wait(EC.presence_of_element_located))
-        option = str(res("extra"))
+        option = str(res("option"))
         try:
             dropdown.select_by_visible_text(option)
         except NoSuchElementException:
             dropdown.select_by_value(option)
-    elif name == "Check Box":
+    elif name == "Check_Box":
         el = wait(EC.element_to_be_clickable)
         if not el.is_selected():
             el.click()
-    elif name == "Upload File":
-        wait(EC.presence_of_element_located).send_keys(str(res("extra")))
-    elif name == "Scroll to Element":
+    elif name == "Upload_File":
+        wait(EC.presence_of_element_located).send_keys(
+            str(resolve_path(action.get("file", ""), runtime_vars, pw)))
+    elif name == "Scroll_to_Element":
         el = wait(EC.presence_of_element_located)
         d.execute_script("arguments[0].scrollIntoView({behavior: 'smooth', block: 'center'});", el)
-    elif name == "Get Element Text":
-        dest = _dest(action, "extra", "scraped_text")
+    elif name == "Get_Element_Text":
+        dest = _dest(action, "save_to", "scraped_text")
         runtime_vars[dest] = wait(EC.presence_of_element_located).text
         notify_vars(pw, runtime_vars)
-    elif name == "Get Element Attribute":
-        dest = _dest(action, "extra", "scraped_attr")
-        runtime_vars[dest] = wait(EC.presence_of_element_located).get_attribute(action.get("attr", "href"))
+    elif name == "Get_Element_Attribute":
+        dest = _dest(action, "save_to", "scraped_attr")
+        runtime_vars[dest] = wait(EC.presence_of_element_located).get_attribute(action.get("attribute", "href"))
         notify_vars(pw, runtime_vars)
-    elif name == "Extract Table Data":
-        dest = _dest(action, "extra", "table_data")
+    elif name == "Extract_Table_Data":
+        dest = _dest(action, "save_to", "table_data")
         table = wait(EC.presence_of_element_located)
         rows = []
         for tr in table.find_elements(By.XPATH, ".//tr"):
@@ -701,31 +722,32 @@ def _run_element_action(pw, name, action, runtime_vars, driver, timeout):
         runtime_vars[dest] = rows
         notify_vars(pw, runtime_vars)
         log_verbose(pw, f"[VERBOSE] Extracted {len(rows)} table rows into @{dest}")
-    elif name == "Wait for Element Visible":
+    elif name == "Wait_for_Element_Visible":
         wait(EC.visibility_of_element_located)
-    elif name == "Wait for Element Clickable":
+    elif name == "Wait_for_Element_Clickable":
         wait(EC.element_to_be_clickable)
-    elif name == "Wait for Element Invisible":
+    elif name == "Wait_for_Element_Invisible":
         wait(EC.invisibility_of_element_located)
-    elif name == "Wait for Element Stale":
+    elif name == "Wait_for_Element_Stale":
         try:
             el = WebDriverWait(d, 2).until(EC.presence_of_element_located(loc))
         except TimeoutException:
             log_verbose(pw, "[VERBOSE] Element is already gone; nothing to wait for.")
             return
         WebDriverWait(d, timeout).until(EC.staleness_of(el))
-    elif name == "Assert Element Exists":
+    elif name == "Assert_Element_Exists":
         try:
             wait(EC.presence_of_element_located)
         except TimeoutException:
             raise AssertionError(f"Element not found ({by_str}: {sel})")
-    elif name == "Save Element to Disk":
+    elif name == "Save_Element_to_Disk":
         el = wait(EC.presence_of_element_located)
-        file_url = el.get_attribute(action.get("attr", "src"))
+        file_url = el.get_attribute(action.get("attribute", "src"))
         if not file_url:
-            raise ValueError(f"Element has no '{action.get('attr', 'src')}' attribute to download.")
+            raise ValueError(f"Element has no '{action.get('attribute', 'src')}' attribute to download.")
         file_url = urllib.parse.urljoin(d.current_url, file_url)
-        dest_path = os.path.expanduser(str(res("extra", "downloaded_file.jpg")))
+        dest_path = os.path.expanduser(str(resolve_path(
+            action.get("folder") or "downloaded_file.jpg", runtime_vars, pw)))
         if os.path.isdir(dest_path):
             base = os.path.basename(urllib.parse.urlparse(file_url).path) or "downloaded_file.jpg"
             dest_path = os.path.join(dest_path, base)
@@ -744,10 +766,10 @@ def run_browser_action(pw, name, action, runtime_vars, driver):
         _run_element_action(pw, name, action, runtime_vars, driver, timeout)
         return True
 
-    if name == "Drag and Drop Element":
+    if name == "Drag_and_Drop_Element":
         d = require_driver(driver, name)
-        src_loc = get_selenium_locator(action.get("src_by", "XPath"), res("src_selector"))
-        tgt_loc = get_selenium_locator(action.get("tgt_by", "XPath"), res("tgt_selector"))
+        src_loc = get_selenium_locator(action.get("source_strategy", "XPath"), res("source_value"))
+        tgt_loc = get_selenium_locator(action.get("target_strategy", "XPath"), res("target_value"))
         src = WebDriverWait(d, timeout).until(EC.presence_of_element_located(src_loc))
         tgt = WebDriverWait(d, timeout).until(EC.presence_of_element_located(tgt_loc))
         if getattr(d, "IS_BUILTIN", False):
@@ -757,85 +779,86 @@ def run_browser_action(pw, name, action, runtime_vars, driver):
         return True
 
     handled = {
-        "Go Back", "Go Forward", "Refresh Page", "Switch Tab", "Switch to Frame", "Switch to Parent Frame",
-        "Maximize Window", "Minimize Window", "Fullscreen Window", "Set Window Size",
-        "Add Cookie", "Delete Cookie", "Delete All Cookies", "Take Screenshot",
-        "Get Page Title", "Get Current URL", "Wait for Page to Load", "Wait for URL to Contain",
-        "Wait for Page Title", "Execute JavaScript", "Accept Alert", "Dismiss Alert", "Scroll by Pixels",
+        "Go_Back", "Go_Forward", "Refresh_Page", "Switch_Tab", "Switch_to_Frame", "Switch_to_Parent_Frame",
+        "Maximize_Window", "Minimize_Window", "Fullscreen_Window", "Set_Window_Size",
+        "Add_Cookie", "Delete_Cookie", "Delete_All_Cookies", "Take_Screenshot",
+        "Get_Page_Title", "Get_Current_URL", "Wait_for_Page_to_Load", "Wait_for_URL_to_Contain",
+        "Wait_for_Page_Title", "Execute_JavaScript", "Accept_Alert", "Dismiss_Alert", "Scroll_by_Pixels",
     }
     if name not in handled:
         return False
 
     d = require_driver(driver, name)
 
-    if name == "Go Back":
+    if name == "Go_Back":
         d.back()
-    elif name == "Go Forward":
+    elif name == "Go_Forward":
         d.forward()
-    elif name == "Refresh Page":
+    elif name == "Refresh_Page":
         d.refresh()
-    elif name == "Switch Tab":
-        idx = _to_int(res("param", "0"))
+    elif name == "Switch_Tab":
+        idx = _to_int(res("index", "0"))
         handles = d.window_handles
         if not -len(handles) <= idx < len(handles):
             raise IndexError(f"Tab index {idx} out of range ({len(handles)} tabs open)")
         d.switch_to.window(handles[idx])
-    elif name == "Switch to Frame":
-        target = res("param")
+    elif name == "Switch_to_Frame":
+        target = res("frame")
         if isinstance(target, str) and re.fullmatch(r"-?\d+", target.strip()):
             target = int(target.strip())
         d.switch_to.frame(target)
-    elif name == "Switch to Parent Frame":
+    elif name == "Switch_to_Parent_Frame":
         d.switch_to.parent_frame()
-    elif name == "Maximize Window":
+    elif name == "Maximize_Window":
         d.maximize_window()
-    elif name == "Minimize Window":
+    elif name == "Minimize_Window":
         d.minimize_window()
-    elif name == "Fullscreen Window":
+    elif name == "Fullscreen_Window":
         d.fullscreen_window()
-    elif name == "Set Window Size":
-        w, h = _parse_pair(res("param"))
+    elif name == "Set_Window_Size":
+        w, h = _parse_pair(res("size"))
         d.set_window_size(int(w), int(h))
-    elif name == "Scroll by Pixels":
-        x, y = _parse_pair(res("param"))
+    elif name == "Scroll_by_Pixels":
+        x, y = _parse_pair(res("offset"))
         d.execute_script("window.scrollBy(arguments[0], arguments[1]);", x, y)
-    elif name == "Add Cookie":
-        cookie = res("param")
+    elif name == "Add_Cookie":
+        cookie = res("cookie")
         if not isinstance(cookie, dict):
             if "=" not in str(cookie):
                 raise ValueError(f"Cookie must look like Name=Value, got '{cookie}'")
             k, v = str(cookie).split("=", 1)
             cookie = {"name": k.strip(), "value": v.strip()}
         d.add_cookie(cookie)
-    elif name == "Delete Cookie":
-        d.delete_cookie(str(res("param")))
-    elif name == "Delete All Cookies":
+    elif name == "Delete_Cookie":
+        d.delete_cookie(str(res("cookie")))
+    elif name == "Delete_All_Cookies":
         d.delete_all_cookies()
-    elif name == "Take Screenshot":
-        path = os.path.expanduser(str(res("param", "screenshot.png")))
+    elif name == "Take_Screenshot":
+        path = os.path.expanduser(str(resolve_path(
+            action.get("path") or "screenshot.png", runtime_vars, pw)))
         if os.path.isdir(path):
             path = os.path.join(path, time.strftime("screenshot_%Y%m%d_%H%M%S.png"))
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         if not d.save_screenshot(path):
             raise RuntimeError(f"Could not save screenshot to {path}")
         log_verbose(pw, f"[VERBOSE] Screenshot saved to {path}")
-    elif name in ("Get Page Title", "Get Current URL"):
-        dest = _dest(action, "extra", "page_title" if name == "Get Page Title" else "current_url")
-        runtime_vars[dest] = d.title if name == "Get Page Title" else d.current_url
+    elif name in ("Get_Page_Title", "Get_Current_URL"):
+        dest = _dest(action, "save_to", "page_title" if name == "Get_Page_Title" else "current_url")
+        runtime_vars[dest] = d.title if name == "Get_Page_Title" else d.current_url
         notify_vars(pw, runtime_vars)
-    elif name == "Wait for Page to Load":
-        t = float(res("param", timeout))
+    elif name == "Wait_for_Page_to_Load":
+        t = float(res("timeout", timeout))
         WebDriverWait(d, t).until(lambda drv: drv.execute_script("return document.readyState") == "complete")
-    elif name == "Wait for URL to Contain":
-        WebDriverWait(d, timeout).until(EC.url_contains(str(res("param"))))
-    elif name == "Wait for Page Title":
-        WebDriverWait(d, timeout).until(EC.title_contains(str(res("param"))))
-    elif name == "Execute JavaScript":
-        result = d.execute_script(action.get("param", ""))
+    elif name == "Wait_for_URL_to_Contain":
+        WebDriverWait(d, timeout).until(EC.url_contains(str(res("url_part"))))
+    elif name == "Wait_for_Page_Title":
+        WebDriverWait(d, timeout).until(EC.title_contains(str(res("title"))))
+    elif name == "Execute_JavaScript":
+        result = d.execute_script(action.get("code", ""))
         log_verbose(pw, f"[VERBOSE] JS execution result: {result}")
-    elif name in ("Accept Alert", "Dismiss Alert"):
+    elif name in ("Accept_Alert", "Dismiss_Alert"):
         alert = _wait_for_alert(d, timeout)
-        alert.accept() if name == "Accept Alert" else alert.dismiss()
+        alert.accept() if name == "Accept_Alert" else alert.dismiss()
     return True
 
 
@@ -889,9 +912,9 @@ def _execute_actions_impl(parent_window, actions_list, runtime_vars, driver=None
             return driver, False
 
         name = action["name"]
-        if name not in ("If Condition", "Else Block", "Comment / Note"):
+        if name not in ("If_Condition", "Else_Block", "Comment_Note"):
             prev_if = None
-        if name not in ("Try / Catch", "Catch Block", "Finally Block", "Comment / Note"):
+        if name not in ("Try_Catch", "Catch_Block", "Finally_Block", "Comment_Note"):
             prev_try = None
 
         pw.ui_queue.put(("highlight", action))
@@ -899,11 +922,11 @@ def _execute_actions_impl(parent_window, actions_list, runtime_vars, driver=None
 
         try:
             # ---------------- variables & data ----------------
-            if name == "Comment / Note":
-                log_verbose(pw, f"[VERBOSE] Comment: {action.get('param', '')}")
+            if name == "Comment_Note":
+                log_verbose(pw, f"[VERBOSE] Comment: {action.get('note', '')}")
 
-            elif name == "Set Variable":
-                param = action.get("param", "")
+            elif name == "Set_Variable":
+                param = action.get("assignment", "")
                 if "=" not in param:
                     raise ValueError(f"Set Variable needs 'name = value', got '{param}'")
                 vname, vexpr = [p.strip() for p in param.split("=", 1)]
@@ -912,8 +935,8 @@ def _execute_actions_impl(parent_window, actions_list, runtime_vars, driver=None
                 notify_vars(pw, runtime_vars)
                 log_verbose(pw, f"[VERBOSE] @{vname} = {runtime_vars[vname]!r}")
 
-            elif name == "Delete Variable":
-                base, keys = split_var_path(action.get("param", ""))
+            elif name == "Delete_Variable":
+                base, keys = split_var_path(action.get("variable", ""))
                 if not keys:
                     if base not in runtime_vars:
                         raise KeyError(f"Variable '@{base}' does not exist")
@@ -923,16 +946,16 @@ def _execute_actions_impl(parent_window, actions_list, runtime_vars, driver=None
                 notify_vars(pw, runtime_vars)
                 log_verbose(pw, f"[VERBOSE] Deleted '@{base}{''.join(f'[{k!r}]' for k in keys)}'")
 
-            elif name == "Math Operation":
-                target, result = run_math(action.get("param", ""), runtime_vars, pw)
+            elif name == "Math_Operation":
+                target, result = run_math(action.get("assignment", ""), runtime_vars, pw)
                 notify_vars(pw, runtime_vars)
                 log_verbose(pw, f"[VERBOSE] Math result -> @{target} = {result}")
 
-            elif name == "RegEx Match / Extract":
-                pattern = str(res(action.get("param", "")))
-                text_input = str(res(action.get("selector", "")))
-                dest_var = _dest(action, "attr", "regex_match")
-                group_idx = _to_int(res(action.get("extra") or "1"))
+            elif name == "RegEx_Match_Extract":
+                pattern = str(res(action.get("pattern", "")))
+                text_input = str(res(action.get("text", "")))
+                dest_var = _dest(action, "save_to", "regex_match")
+                group_idx = _to_int(res(action.get("group") or "1"))
                 match = re.search(pattern, text_input)
                 if match and group_idx <= len(match.groups()):
                     out = match.group(group_idx) or ""
@@ -942,51 +965,52 @@ def _execute_actions_impl(parent_window, actions_list, runtime_vars, driver=None
                 notify_vars(pw, runtime_vars)
                 log_verbose(pw, f"[VERBOSE] RegEx extracted -> @{dest_var} = {out!r}")
 
-            elif name == "Get List Item by Index":
-                lst = _get_container(action, "param", runtime_vars, pw, list, "list")
-                idx = _to_int(res(action.get("selector", "0")))
+            elif name == "Get_List_Item_by_Index":
+                lst = _get_container(action, "list", runtime_vars, pw, list, "list")
+                idx = _to_int(res(action.get("index", "0")))
                 if not -len(lst) <= idx < len(lst):
                     raise IndexError(f"Index {idx} out of range (list has {len(lst)} items)")
-                dest_var = _dest(action, "attr", "list_item")
+                dest_var = _dest(action, "save_to", "list_item")
                 runtime_vars[dest_var] = _detach(lst[idx])
                 notify_vars(pw, runtime_vars)
 
-            elif name == "Update List Item by Index":
-                lst = _get_container(action, "param", runtime_vars, pw, list, "list")
-                idx = _to_int(res(action.get("selector", "0")))
+            elif name == "Update_List_Item_by_Index":
+                lst = _get_container(action, "list", runtime_vars, pw, list, "list")
+                idx = _to_int(res(action.get("index", "0")))
                 if not -len(lst) <= idx < len(lst):
                     raise IndexError(f"Index {idx} out of range (list has {len(lst)} items)")
-                lst[idx] = _detach(resolve_typed(action.get("extra", ""), runtime_vars, pw))
+                lst[idx] = _detach(resolve_typed(action.get("value", ""), runtime_vars, pw))
                 notify_vars(pw, runtime_vars)
 
-            elif name == "Get Dictionary Item":
-                dct = _get_container(action, "param", runtime_vars, pw, dict, "dictionary")
-                key = str(res(action.get("selector", "")))
+            elif name == "Get_Dictionary_Item":
+                dct = _get_container(action, "dictionary", runtime_vars, pw, dict, "dictionary")
+                key = str(res(action.get("key", "")))
                 if key not in dct:
-                    raise KeyError(f"Key '{key}' not found in {action.get('param')}")
-                dest_var = _dest(action, "attr", "dict_val")
+                    raise KeyError(f"Key '{key}' not found in {action.get('dictionary')}")
+                dest_var = _dest(action, "save_to", "dict_val")
                 runtime_vars[dest_var] = _detach(dct[key])
                 notify_vars(pw, runtime_vars)
 
-            elif name == "Update Dictionary Item":
-                dct = _get_container(action, "param", runtime_vars, pw, dict, "dictionary")
-                key = str(res(action.get("selector", "")))
-                dct[key] = _detach(resolve_typed(action.get("extra", ""), runtime_vars, pw))
+            elif name == "Update_Dictionary_Item":
+                dct = _get_container(action, "dictionary", runtime_vars, pw, dict, "dictionary")
+                key = str(res(action.get("key", "")))
+                dct[key] = _detach(resolve_typed(action.get("value", ""), runtime_vars, pw))
                 notify_vars(pw, runtime_vars)
 
-            elif name == "Save Dictionary as JSON":
-                obj = _get_container(action, "param", runtime_vars, pw, (dict, list), "dictionary or list")
-                file_path = os.path.expanduser(str(res(action.get("extra") or "data.json")))
+            elif name == "Save_Dictionary_as_JSON":
+                obj = _get_container(action, "dictionary", runtime_vars, pw, (dict, list), "dictionary or list")
+                file_path = os.path.expanduser(str(resolve_path(
+                    action.get("path") or "data.json", runtime_vars, pw)))
                 payload = json.dumps(obj, indent=4, ensure_ascii=False, default=str)
                 atomic_write_text(file_path, payload)
                 log_verbose(pw, f"[VERBOSE] Saved JSON to {file_path}")
 
-            elif name == "Get Folder Item by Index":
-                folder = res(action.get("param", ""))
+            elif name == "Get_Folder_Item_by_Index":
+                folder = resolve_path(action.get("folder", ""), runtime_vars, pw)
                 if not isinstance(folder, str) or not os.path.isdir(folder):
                     raise NotADirectoryError(f"'{folder}' is not a valid directory")
-                sort_by = action.get("by", "Name")
-                reverse = "Descending" in action.get("extra", "")
+                sort_by = action.get("sort_by", "Name")
+                reverse = "Descending" in action.get("sort_order", "")
                 paths = [os.path.join(folder, e) for e in os.listdir(folder)]
                 if sort_by == "Size":
                     paths.sort(key=lambda p: os.path.getsize(p) if os.path.isfile(p) else 0, reverse=reverse)
@@ -994,16 +1018,16 @@ def _execute_actions_impl(parent_window, actions_list, runtime_vars, driver=None
                     paths.sort(key=os.path.getmtime, reverse=reverse)
                 else:
                     paths.sort(key=lambda p: os.path.basename(p).lower(), reverse=reverse)
-                idx = _to_int(res(action.get("selector", "0")))
+                idx = _to_int(res(action.get("index", "0")))
                 if not -len(paths) <= idx < len(paths):
                     raise IndexError(f"Index {idx} out of range (folder has {len(paths)} items)")
-                dest_var = _dest(action, "attr", "folder_item")
+                dest_var = _dest(action, "save_to", "folder_item")
                 runtime_vars[dest_var] = paths[idx]
                 notify_vars(pw, runtime_vars)
 
             # ---------------- scripting ----------------
-            elif name == "Run Python Code":
-                code_snippet = action.get("param", "")
+            elif name == "Run_Python_Code":
+                code_snippet = action.get("code", "")
                 log_verbose(pw, f"[VERBOSE] Running Python Code Snippet:\n{code_snippet}")
                 # One shared namespace so functions/imports defined in the snippet can see each other.
                 scope = {
@@ -1014,9 +1038,9 @@ def _execute_actions_impl(parent_window, actions_list, runtime_vars, driver=None
                 exec(code_snippet, scope)
                 notify_vars(pw, runtime_vars)
 
-            elif name == "Run Shell Command / Script":
-                cmd = str(res(action.get("param", "")))
-                dest_var = _dest(action, "attr", "shell_output")
+            elif name == "Run_Shell_Command_Script":
+                cmd = str(res(action.get("command", "")))
+                dest_var = _dest(action, "save_to", "shell_output")
                 log_verbose(pw, f"[VERBOSE] Running shell command: {cmd}")
                 proc = subprocess.run(cmd, shell=True, capture_output=True, text=True)
                 runtime_vars[dest_var] = proc.stdout.strip()
@@ -1024,23 +1048,23 @@ def _execute_actions_impl(parent_window, actions_list, runtime_vars, driver=None
                 if proc.returncode != 0:
                     pw.log_message(f"WARNING: shell command exited with code {proc.returncode}: {proc.stderr.strip()}")
 
-            elif name == "API Call":
+            elif name == "API_Call":
                 dest_var = run_api_call(action, runtime_vars, pw)
                 notify_vars(pw, runtime_vars)
                 log_verbose(pw, f"[VERBOSE] API response saved to @{dest_var}")
 
-            elif name == "Prompt AI":
+            elif name == "Prompt_AI":
                 dest_var = run_prompt_ai(action, runtime_vars, pw)
                 notify_vars(pw, runtime_vars)
                 log_verbose(pw, f"[VERBOSE] AI answer saved to @{dest_var}")
 
-            elif name == "Extract Fields with AI":
+            elif name == "Extract_Fields_with_AI":
                 dest_var = run_extract_fields(action, runtime_vars, pw, driver)
                 notify_vars(pw, runtime_vars)
 
-            elif name == "User Prompt / Ask for User Input":
-                title = action.get("param", "Input Required")
-                dest_var = _dest(action, "attr", "user_input")
+            elif name == "User_Prompt_Ask_for_User_Input":
+                title = action.get("question", "Input Required")
+                dest_var = _dest(action, "save_to", "user_input")
                 prompt_q = queue.Queue()
                 pw.ui_queue.put(("user_prompt", (title, title, prompt_q.put)))
                 while True:
@@ -1055,24 +1079,24 @@ def _execute_actions_impl(parent_window, actions_list, runtime_vars, driver=None
 
             # ---------------- control flow ----------------
             elif name == "Wait":
-                dur = float(res(action.get("param", "1")))
+                dur = float(res(action.get("seconds", "1")))
                 log_verbose(pw, f"[VERBOSE] Waiting for {dur} seconds...")
                 interruptible_sleep(pw, dur)
 
-            elif name == "If Condition":
-                prev_if = evaluate_condition(action.get("param", ""), runtime_vars, pw)
+            elif name == "If_Condition":
+                prev_if = evaluate_condition(action.get("condition", ""), runtime_vars, pw)
                 if prev_if and run_block(action):
                     return driver, True
 
-            elif name == "Else Block":
+            elif name == "Else_Block":
                 if prev_if is None:
                     pw.log_message("WARNING: 'Else Block' has no preceding 'If Condition'; skipped.")
                 elif prev_if is False and run_block(action):
                     return driver, True
                 prev_if = None
 
-            elif name == "Repeat Loop":
-                count = _to_int(res(action.get("param", "1")))
+            elif name == "Repeat_Loop":
+                count = _to_int(res(action.get("count", "1")))
                 for iteration in range(count):
                     log_verbose(pw, f"[VERBOSE] Repeat Loop iteration {iteration + 1}/{count}")
                     if pw.check_pause_and_stop():
@@ -1080,16 +1104,16 @@ def _execute_actions_impl(parent_window, actions_list, runtime_vars, driver=None
                     if run_block(action):
                         break
 
-            elif name == "While Loop":
+            elif name == "While_Loop":
                 while True:
                     if pw.check_pause_and_stop():
                         return driver, True
-                    if not evaluate_condition(action.get("param", ""), runtime_vars, pw):
+                    if not evaluate_condition(action.get("condition", ""), runtime_vars, pw):
                         break
                     if run_block(action):
                         break
 
-            elif name == "Try / Catch":
+            elif name == "Try_Catch":
                 state = {"error": None}
                 try:
                     if run_block(action):
@@ -1097,18 +1121,18 @@ def _execute_actions_impl(parent_window, actions_list, runtime_vars, driver=None
                 except Exception as ex:
                     driver = getattr(pw, "active_driver", None) or driver
                     state["error"] = ex
-                    runtime_vars[_dest(action, "attr", "error_message")] = str(ex)
+                    runtime_vars[_dest(action, "save_to", "error_message")] = str(ex)
                     notify_vars(pw, runtime_vars)
                     log_verbose(pw, f"[VERBOSE] Caught exception in Try/Catch: {ex}")
                 prev_try = state
 
-            elif name == "Catch Block":
+            elif name == "Catch_Block":
                 if prev_try is None:
                     pw.log_message("WARNING: 'Catch Block' has no preceding 'Try / Catch'; skipped.")
                 elif prev_try["error"] is not None and run_block(action):
                     return driver, True
 
-            elif name == "Finally Block":
+            elif name == "Finally_Block":
                 if prev_try is None:
                     pw.log_message("WARNING: 'Finally Block' has no preceding 'Try / Catch'; skipped.")
                 elif run_block(action):
@@ -1119,24 +1143,24 @@ def _execute_actions_impl(parent_window, actions_list, runtime_vars, driver=None
                 return driver, True
 
             # ---------------- browser session ----------------
-            elif name == "Open URL":
-                url = res(action.get("param", ""))
+            elif name == "Open_URL":
+                url = res(action.get("url", ""))
                 driver = start_driver(pw, driver)
                 driver.get(str(url))
                 log_verbose(pw, f"[VERBOSE] Opened URL: {url}")
 
-            elif name in ("Open New Tab", "Open New Window"):
+            elif name in ("Open_New_Tab", "Open_New_Window"):
                 driver = start_driver(pw, driver)
-                driver.switch_to.new_window("tab" if name == "Open New Tab" else "window")
+                driver.switch_to.new_window("tab" if name == "Open_New_Tab" else "window")
 
-            elif name == "Close Tab":
+            elif name == "Close_Tab":
                 if driver:
                     driver.close()
                     handles = driver.window_handles
                     if handles:
                         driver.switch_to.window(handles[-1])
 
-            elif name == "Close Browser":
+            elif name == "Close_Browser":
                 if driver:
                     driver.quit()
                 driver = None

@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 import os
-import copy
 import json
 import gi
 
@@ -9,6 +8,8 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Gtk, Adw, GdkPixbuf, Gio, GObject, Gdk
 
+from webstudio import commands
+from webstudio import variables as variable_module
 from webstudio.ui.actions_list import create_chip
 from webstudio.ui.animation import enable_revealer_animation
 
@@ -77,24 +78,41 @@ def add_type_chip(row, val, is_folder):
     row.add_suffix(chip)
 
 
-def resolve_path(root, segments):
-    curr = root
-    parent = None
-    last_seg = None
-    for seg in segments:
-        parent = curr
-        last_seg = seg
-        if isinstance(curr, dict):
-            curr = curr[seg]
-        elif isinstance(curr, list):
-            curr = curr[int(seg)]
-        else:
-            raise KeyError(f"Cannot traverse through non-container {curr}")
-    return parent, last_seg, curr
+DROP_ZONES = ("above", "under", "inside")
 
-def handle_drop_action(window, source_payload, target_segments, insert_below=False):
-    # A locked project refuses moves; the guard lives here so no caller
-    # (row drag, nested drag, future toolbar) can bypass it.
+
+def variable_drop_place(value, y, height):
+    """Where a pointer at ``y`` falls in a variable row.
+
+    The outer edges mean "above" and "under" the row, just like the lines in
+    the actions list.  The middle means "inside" for a dictionary or list;
+    a plain value has nothing to hold, so it only has the two move zones.
+    """
+    if height <= 0:
+        return "inside" if isinstance(value, (dict, list)) else "above"
+    if not isinstance(value, (dict, list)):
+        # A plain value cannot hold anything, so its row is split in half:
+        # the upper half moves above it and the lower half moves under it.
+        return "above" if y < height / 2 else "under"
+    edge = min(max(float(height) * 0.28, 8.0), 24.0)
+    if y < edge:
+        return "above"
+    if y > height - edge:
+        return "under"
+    return "inside"
+
+
+def set_variable_drop_zone(row, place):
+    """Show the line or highlight that matches the current drop zone."""
+    for zone in DROP_ZONES:
+        row.remove_css_class(f"drop-{zone}")
+    if place in DROP_ZONES:
+        row.add_css_class(f"drop-{place}")
+
+
+def handle_drop_action(window, source_payload, target_segments, place="above"):
+    # A locked project refuses moves; the command engine repeats the guard so
+    # no caller can bypass it.
     if window.refuse_edit():
         return False
     try:
@@ -105,96 +123,23 @@ def handle_drop_action(window, source_payload, target_segments, insert_below=Fal
     if source_segments == target_segments:
         return False
 
-    # Dropping a container inside itself (or one of its descendants) would
-    # detach the whole subtree; refuse before touching anything.
-    source_prefix = [str(s) for s in source_segments]
-    if (len(source_prefix) < len(target_segments)
-            and source_prefix == [str(s) for s in target_segments[:len(source_prefix)]]):
-        return False
+    source_ref = variable_module.format_path(source_segments)
+    target_ref = variable_module.format_path(target_segments)
+    place = str(place or "above").lower()
+    if place in ("inside", "parent"):
+        line = commands.variable_parent_command(source_ref, target_ref)
+    elif place in ("under", "below"):
+        line = commands.variable_move_command(source_ref, target_ref, "under")
+    else:
+        line = commands.variable_move_command(source_ref, target_ref, "above")
+    return window.run_variable_command(line)
 
-    # Work on a copy: a failed move must leave every variable exactly as it was.
-    staged = copy.deepcopy(window.variables)
-
-    try:
-        src_parent, src_key, src_val = resolve_path(staged, source_segments)
-        tgt_parent, tgt_key, tgt_val = resolve_path(staged, target_segments)
-    except Exception as e:
-        print(f"Drop path resolution failed: {e}")
-        return False
-
-    if not isinstance(src_parent, (dict, list)) or not isinstance(tgt_parent, (dict, list)):
-        return False
-
-    if isinstance(src_parent, dict):
-        if src_key not in src_parent:
-            return False
-        del src_parent[src_key]
-    elif isinstance(src_parent, list):
-        try:
-            src_parent.pop(int(src_key))
-        except (IndexError, ValueError):
-            return False
-        if src_parent is tgt_parent:
-            if isinstance(src_key, int) and isinstance(tgt_key, int) and src_key < tgt_key:
-                tgt_key = max(0, tgt_key - 1)
-
-    if isinstance(tgt_parent, dict):
-        items = list(tgt_parent.items())
-        new_items = []
-        inserted = False
-        for k, v in items:
-            if k == tgt_key:
-                if insert_below:
-                    new_items.append((k, v))
-                    final_key = str(src_key) if str(src_key) not in tgt_parent else "moved_item"
-                    counter = 1
-                    while final_key in tgt_parent:
-                        final_key = f"moved_item_{counter}"
-                        counter += 1
-                    new_items.append((final_key, src_val))
-                    inserted = True
-                else:
-                    final_key = str(src_key) if str(src_key) not in tgt_parent else "moved_item"
-                    counter = 1
-                    while final_key in tgt_parent:
-                        final_key = f"moved_item_{counter}"
-                        counter += 1
-                    new_items.append((final_key, src_val))
-                    new_items.append((k, v))
-                    inserted = True
-            else:
-                new_items.append((k, v))
-        if not inserted:
-            final_key = str(src_key) if str(src_key) not in tgt_parent else "moved_item"
-            counter = 1
-            while final_key in tgt_parent:
-                final_key = f"moved_item_{counter}"
-                counter += 1
-            new_items.append((final_key, src_val))
-
-        tgt_parent.clear()
-        for k, v in new_items:
-            tgt_parent[k] = v
-
-    elif isinstance(tgt_parent, list):
-        idx = int(tgt_key)
-        if insert_below:
-            idx += 1
-        idx = max(0, min(idx, len(tgt_parent)))
-        tgt_parent.insert(idx, src_val)
-
-    window.push_undo_state()
-    window.variables = staged
-    window.runtime_variables = copy.deepcopy(window.variables)
-    window.rebuild_var_list(animate=True)
-    window.save_app_state()
-    return True
 
 def handle_external_drop(window, files):
     if window.refuse_edit():
         return False
-    pending = []
     reserved = set(window.variables.keys()) if isinstance(window.variables, dict) else set()
+    added = False
 
     for gfile in files:
         path = None
@@ -218,19 +163,13 @@ def handle_external_drop(window, files):
             counter += 1
         reserved.add(var_name)
 
-        pending.append((var_name, path))
+        added = window.run_variable_command(
+            commands.variable_add_command(
+                var_name,
+                "folder" if os.path.isdir(path) else "file",
+                path, path=var_name)) or added
+    return added
 
-    if not pending:
-        return False
-
-    window.push_undo_state()
-    for var_name, path in pending:
-        window.variables[var_name] = path
-
-    window.runtime_variables = copy.deepcopy(window.variables)
-    window.rebuild_var_list(animate=True)
-    window.save_app_state()
-    return True
 
 def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path_segments=None):
     if path_segments is None:
@@ -345,17 +284,35 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path
         drag_handle.add_controller(drag_source)
 
         # Invisible Drop Target on top of the row for internal reordering/moving.
-        # The `:drop(active)` CSS state drives the animated highlight.
+        # Its top and bottom edges behave like the drop lines in the actions
+        # list; its middle nests a variable in a dictionary or list.  The
+        # `:drop(active)` CSS state and the drop-* classes drive the feedback.
         row_drop_target = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
-        row_drop_target.connect("drop", lambda target, value, x, y, segs=current_segments: handle_drop_action(window, value, segs, insert_below=False))
-        row_drop_target.connect("enter", lambda t, x, y: Gdk.DragAction.MOVE)
+
+        def on_row_drop(target, value, x, y, r=row, segs=current_segments,
+                        item_value=val):
+            place = variable_drop_place(item_value, y, r.get_height())
+            set_variable_drop_zone(r, None)
+            return handle_drop_action(window, value, segs, place)
+
+        def on_row_motion(target, x, y, r=row, item_value=val):
+            set_variable_drop_zone(
+                r, variable_drop_place(item_value, y, r.get_height()))
+            return Gdk.DragAction.MOVE
+
+        def on_row_leave(target, *args, r=row):
+            set_variable_drop_zone(r, None)
+
+        row_drop_target.connect("drop", on_row_drop)
+        row_drop_target.connect("motion", on_row_motion)
+        row_drop_target.connect("leave", on_row_leave)
+        row_drop_target.connect("enter", on_row_motion)
         row.add_controller(row_drop_target)
 
         subtitle_text = ""
         preview_widget = None
 
         if is_folder:
-            folder_name = os.path.basename(val) or val
             is_collapsed = full_path_str in window.collapsed_vars
             try:
                 item_count = len(os.listdir(val))
@@ -367,7 +324,7 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path
             preview_widget.set_pixel_size(24)
 
             row.set_activatable(True)
-            row.connect("activated", lambda r, k=key, v=val, c=var_dict: window.open_edit_variable_dialog(k, v, c))
+            row.connect("activated", lambda r, k=key, v=val, c=var_dict, s=path_segments: window.open_edit_variable_dialog(k, v, c, s))
 
             collapse_btn = Gtk.Button(icon_name="pan-down-symbolic" if not is_collapsed else "pan-end-symbolic")
             collapse_btn.add_css_class("flat")
@@ -418,7 +375,7 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path
                 preview_widget.set_pixel_size(24)
 
             row.set_activatable(True)
-            row.connect("activated", lambda r, k=key, v=val, c=var_dict: window.open_edit_variable_dialog(k, v, c))
+            row.connect("activated", lambda r, k=key, v=val, c=var_dict, s=path_segments: window.open_edit_variable_dialog(k, v, c, s))
 
         elif isinstance(val, (dict, list)):
             is_collapsed = full_path_str in window.collapsed_vars
@@ -426,7 +383,7 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path
             subtitle_text = f"{'Dictionary' if isinstance(val, dict) else 'List'} ({count_str})"
 
             row.set_activatable(True)
-            row.connect("activated", lambda r, k=key, v=val, c=var_dict: window.open_edit_variable_dialog(k, v, c))
+            row.connect("activated", lambda r, k=key, v=val, c=var_dict, s=path_segments: window.open_edit_variable_dialog(k, v, c, s))
 
             collapse_btn = Gtk.Button(icon_name="pan-down-symbolic" if not is_collapsed else "pan-end-symbolic")
             collapse_btn.add_css_class("flat")
@@ -441,7 +398,7 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path
             add_child_btn.set_tooltip_text("Add child item")
             if locked:
                 add_child_btn.set_sensitive(False)
-            add_child_btn.connect("clicked", lambda b, container=val: window.open_add_child_variable_dialog(container))
+            add_child_btn.connect("clicked", lambda b, container=val, s=current_segments: window.open_add_child_variable_dialog(container, s))
             row.add_suffix(add_child_btn)
 
         else:
@@ -450,7 +407,7 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path
                 val_repr = val_repr[:57] + "..."
             subtitle_text = val_repr
             row.set_activatable(True)
-            row.connect("activated", lambda r, k=key, v=val, c=var_dict: window.open_edit_variable_dialog(k, v, c))
+            row.connect("activated", lambda r, k=key, v=val, c=var_dict, s=path_segments: window.open_edit_variable_dialog(k, v, c, s))
 
         row.set_subtitle(subtitle_text)
 
@@ -474,7 +431,7 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path
         if locked:
             del_btn.set_sensitive(False)
             del_btn.set_tooltip_text("Unlock the project to delete variables")
-        del_btn.connect("clicked", lambda b, k=key, c=var_dict: window.delete_variable_item(c, k))
+        del_btn.connect("clicked", lambda b, k=key, c=var_dict, s=path_segments: window.delete_variable_item(c, k, s))
         row.add_suffix(del_btn)
 
         list_box.append(row)

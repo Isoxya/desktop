@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 import os
 import re
-import ast
 import shutil
 import subprocess
 import tempfile
@@ -139,23 +138,62 @@ fi
     return wrapper_path
 
 
-_SUBSCRIPT_RE = re.compile(r"\[([^\[\]]+)\]")
-
 def split_var_path(expr):
-    """"@data['a'][0]" -> ("data", ["a", 0]);  "@x" -> ("x", [])."""
+    """"@data['a'][0]", "@data.a" and "@items[0].name" -> (base, keys).
+
+    The path is read the same way the variable list and the command palette
+    read it, so a selected container item can also be resolved at run time.
+    """
+    from webstudio import variables as variable_module
+
     expr = str(expr).strip().lstrip("@")
-    base = expr.split("[", 1)[0].strip()
-    keys = []
-    for raw in _SUBSCRIPT_RE.findall(expr[len(base):]):
-        raw = raw.strip()
-        try:
-            keys.append(ast.literal_eval(raw))
-        except (ValueError, SyntaxError):
-            keys.append(raw)
-    return base, keys
+    parts = variable_module.path_parts(expr)
+    if not parts:
+        return "", []
+    return str(parts[0]), list(parts[1:])
 
 def walk_path(obj, keys):
     """Follow a list of dict keys / list indexes without using eval()."""
     for key in keys:
         obj = obj[key]
     return obj
+
+
+_ACTION_ID_RE = re.compile(r"^a(\d+)$")
+
+
+def iter_actions(actions):
+    """Every action of a workflow, parents before their children."""
+    for action in actions or []:
+        yield action
+        children = action.get("children")
+        if isinstance(children, list):
+            yield from iter_actions(children)
+
+
+def ensure_action_ids(actions):
+    """Give every action a unique id; missing or duplicate ids get a new one.
+
+    Ids are short and typeable (``a1``, ``a2``...).  New ones count up from
+    the highest id already in use, so existing ids never change.
+    """
+    everything = list(iter_actions(actions))
+    top = 0
+    for action in everything:
+        match = _ACTION_ID_RE.match(str(action.get("id") or ""))
+        if match:
+            top = max(top, int(match.group(1)))
+    seen = set()
+    for action in everything:
+        action_id = action.get("id")
+        if not isinstance(action_id, str) or not action_id or action_id in seen:
+            top += 1
+            action_id = f"a{top}"
+            action["id"] = action_id
+        seen.add(action_id)
+
+
+def strip_action_ids(action):
+    """Forget the ids of an action and everything inside it (before pasting a copy)."""
+    for item in iter_actions([action]):
+        item.pop("id", None)

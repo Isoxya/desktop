@@ -1,5 +1,4 @@
 # -*- coding: utf-8 -*-
-import copy
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -7,7 +6,8 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Gtk, Adw, Gdk, GObject
 
-from webstudio.actions.catalog import SINGLE_ELEMENT_ACTIONS
+from webstudio import commands
+from webstudio.actions.catalog import SINGLE_ELEMENT_ACTIONS, action_parameters
 from webstudio.ui.animation import enable_revealer_animation
 
 def create_chip(text, val_type):
@@ -136,59 +136,71 @@ def populate_action_level(window_self, action_list, container, level):
         title_lbl = Gtk.Label(label=title_text)
         title_lbl.set_halign(Gtk.Align.START)
         title_lbl.add_css_class("heading")
-        info_box.append(title_lbl)
+        title_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        title_row.set_halign(Gtk.Align.START)
+        action_id = str(action_obj.get("id") or "")
+        if action_id:
+            id_btn = Gtk.Button(label=action_id)
+            id_btn.add_css_class("flat")
+            id_btn.add_css_class("action-id")
+            id_btn.set_valign(Gtk.Align.CENTER)
+            id_btn.set_tooltip_text("Action id. Click to copy it for the command palette")
+            id_btn.connect("clicked", lambda b, i=action_id: window_self.copy_action_id(i))
+            title_row.append(id_btn)
+        title_row.append(title_lbl)
+        info_box.append(title_row)
 
         chips_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         chips_box.set_halign(Gtk.Align.START)
 
         name = action_obj["name"]
         
-        if name == "Comment / Note":
-            txt = action_obj.get("param", "")
+        if name == "Comment_Note":
+            txt = action_obj.get("note", "")
             if len(txt) > 35:
                 txt = txt[:32] + "..."
             chips_box.append(create_chip(f"Note: {txt}", "string"))
-        elif name == "Run Python Code":
-            code_text = action_obj.get("param", "")
+        elif name == "Run_Python_Code":
+            code_text = action_obj.get("code", "")
             first_line = code_text.splitlines()[0] if code_text else "pass"
             if len(first_line) > 35:
                 first_line = first_line[:32] + "..."
             chips_box.append(create_chip(f"Code: {first_line}", "string"))
-        elif name == "Execute JavaScript":
-            js_text = action_obj.get("param", "")
+        elif name == "Execute_JavaScript":
+            js_text = action_obj.get("code", "")
             first_line = js_text.splitlines()[0] if js_text else "console.log();"
             if len(first_line) > 35:
                 first_line = first_line[:32] + "..."
             chips_box.append(create_chip(f"JS: {first_line}", "string"))
-        elif name == "Run Shell Command / Script":
-            cmd = action_obj.get("param", "")
-            dest = action_obj.get("attr", "shell_output")
+        elif name == "Run_Shell_Command_Script":
+            cmd = action_obj.get("command", "")
+            dest = action_obj.get("save_to", "shell_output")
             chips_box.append(create_chip(cmd, "string"))
             chips_box.append(create_chip(f"Save: @{dest}", "variable"))
-        elif name == "RegEx Match / Extract":
-            pat = action_obj.get("param", "")
-            dest = action_obj.get("attr", "regex_match")
+        elif name == "RegEx_Match_Extract":
+            pat = action_obj.get("pattern", "")
+            dest = action_obj.get("save_to", "regex_match")
             chips_box.append(create_chip(f"Pattern: {pat}", "string"))
             chips_box.append(create_chip(f"Save: @{dest}", "variable"))
-        elif name == "User Prompt / Ask for User Input":
-            prompt_q = action_obj.get("param", "")
-            dest = action_obj.get("attr", "user_input")
+        elif name == "User_Prompt_Ask_for_User_Input":
+            prompt_q = action_obj.get("question", "")
+            dest = action_obj.get("save_to", "user_input")
             chips_box.append(create_chip(f"Prompt: {prompt_q}", "string"))
             chips_box.append(create_chip(f"Save: @{dest}", "variable"))
-        elif name == "Try / Catch":
-            dest = action_obj.get("attr", "error_message")
+        elif name == "Try_Catch":
+            dest = action_obj.get("save_to", "error_message")
             chips_box.append(create_chip(f"Catch Save: @{dest}", "variable"))
-        elif name == "API Call":
-            method = action_obj.get("by", "GET")
-            url = action_obj.get("param", "")
-            dest_var = action_obj.get("attr", "api_response")
+        elif name == "API_Call":
+            method = action_obj.get("method", "GET")
+            url = action_obj.get("url", "")
+            dest_var = action_obj.get("save_to", "api_response")
             chips_box.append(create_chip(method, "string"))
             chips_box.append(create_chip(url, get_val_type(url)))
             chips_box.append(create_chip(f"Save: @{dest_var}", "variable"))
-        elif name == "Prompt AI":
-            provider = action_obj.get("by", "")
-            model = action_obj.get("extra", "")
-            dest_var = action_obj.get("attr", "ai_response")
+        elif name == "Prompt_AI":
+            provider = action_obj.get("provider", "")
+            model = action_obj.get("model", "")
+            dest_var = action_obj.get("save_to", "ai_response")
             files = action_obj.get("files") or []
             chips_box.append(create_chip(provider or "AI", "string"))
             if model:
@@ -196,12 +208,12 @@ def populate_action_level(window_self, action_list, container, level):
             if files:
                 chips_box.append(create_chip(f"{len(files)} attached", "string"))
             chips_box.append(create_chip(f"Save: @{dest_var}", "variable"))
-        elif name == "Extract Fields with AI":
-            provider = action_obj.get("by", "")
-            model = action_obj.get("extra", "")
-            dest_var = action_obj.get("attr", "ai_fields")
+        elif name == "Extract_Fields_with_AI":
+            provider = action_obj.get("provider", "")
+            model = action_obj.get("model", "")
+            dest_var = action_obj.get("save_to", "ai_fields")
             fields = action_obj.get("fields") or []
-            source = action_obj.get("param", "page")
+            source = action_obj.get("source", "page")
             source_labels = {
                 "page": "Page text", "html": "Page HTML",
                 "shot": "Screenshot", "variable": "Variable",
@@ -212,44 +224,44 @@ def populate_action_level(window_self, action_list, container, level):
             chips_box.append(create_chip(source_labels.get(source, source), "string"))
             chips_box.append(create_chip(f"{len(fields)} fields", "string"))
             chips_box.append(create_chip(f"Save: @{dest_var}", "variable"))
-        elif name == "Get List Item by Index":
-            lst_var = action_obj.get("param", "")
-            idx_val = action_obj.get("selector", "")
-            dest_var = action_obj.get("attr", "")
+        elif name == "Get_List_Item_by_Index":
+            lst_var = action_obj.get("list", "")
+            idx_val = action_obj.get("index", "")
+            dest_var = action_obj.get("save_to", "")
             chips_box.append(create_chip(f"List: {lst_var}", get_val_type(lst_var)))
             chips_box.append(create_chip(f"Index: {idx_val}", get_val_type(idx_val)))
             chips_box.append(create_chip(f"Save: @{dest_var}", "variable"))
-        elif name == "Get Dictionary Item":
-            dict_var = action_obj.get("param", "")
-            key_val = action_obj.get("selector", "")
-            dest_var = action_obj.get("attr", "")
+        elif name == "Get_Dictionary_Item":
+            dict_var = action_obj.get("dictionary", "")
+            key_val = action_obj.get("key", "")
+            dest_var = action_obj.get("save_to", "")
             chips_box.append(create_chip(f"Dict: {dict_var}", get_val_type(dict_var)))
             chips_box.append(create_chip(f"Key: {key_val}", get_val_type(key_val)))
             chips_box.append(create_chip(f"Save: @{dest_var}", "variable"))
-        elif name == "Update List Item by Index":
-            lst_var = action_obj.get("param", "")
-            idx_val = action_obj.get("selector", "")
-            new_val = action_obj.get("extra", "")
+        elif name == "Update_List_Item_by_Index":
+            lst_var = action_obj.get("list", "")
+            idx_val = action_obj.get("index", "")
+            new_val = action_obj.get("value", "")
             chips_box.append(create_chip(f"List: {lst_var}", get_val_type(lst_var)))
             chips_box.append(create_chip(f"Index: {idx_val}", get_val_type(idx_val)))
             chips_box.append(create_chip(f"New: {new_val}", get_val_type(new_val)))
-        elif name == "Update Dictionary Item":
-            dict_var = action_obj.get("param", "")
-            key_val = action_obj.get("selector", "")
-            new_val = action_obj.get("extra", "")
+        elif name == "Update_Dictionary_Item":
+            dict_var = action_obj.get("dictionary", "")
+            key_val = action_obj.get("key", "")
+            new_val = action_obj.get("value", "")
             chips_box.append(create_chip(f"Dict: {dict_var}", get_val_type(dict_var)))
             chips_box.append(create_chip(f"Key: {key_val}", get_val_type(key_val)))
             chips_box.append(create_chip(f"New: {new_val}", get_val_type(new_val)))
-        elif name == "Save Dictionary as JSON":
-            dict_var = action_obj.get("param", "")
-            file_path = action_obj.get("extra", "")
+        elif name == "Save_Dictionary_as_JSON":
+            dict_var = action_obj.get("dictionary", "")
+            file_path = action_obj.get("path", "")
             chips_box.append(create_chip(f"Dict: {dict_var}", get_val_type(dict_var)))
             chips_box.append(create_chip(f"File: {file_path}", "string"))
-        elif name == "Delete Variable":
-            var_name = action_obj.get("param", "")
+        elif name == "Delete_Variable":
+            var_name = action_obj.get("variable", "")
             chips_box.append(create_chip(f"Delete: @{var_name.lstrip('@')}", "variable"))
-        elif name == "Math Operation":
-            param = action_obj.get("param", "")
+        elif name == "Math_Operation":
+            param = action_obj.get("assignment", "")
             if "=" in param:
                 parts = [p.strip() for p in param.split("=", 1)]
                 tvar = parts[0]
@@ -262,8 +274,8 @@ def populate_action_level(window_self, action_list, container, level):
                         chips_box.append(create_chip(op, "string"))
                         chips_box.append(create_chip(sub[1], get_val_type(sub[1])))
                         break
-        elif name in ["If Condition", "While Loop"]:
-            param = action_obj.get("param", "")
+        elif name in ["If_Condition", "While_Loop"]:
+            param = action_obj.get("condition", "")
             for op in ["==", "!=", ">=", "<=", ">", "<"]:
                 if op in param:
                     parts = [p.strip() for p in param.split(op, 1)]
@@ -272,40 +284,42 @@ def populate_action_level(window_self, action_list, container, level):
                     val_clean = parts[1].strip("'\"")
                     chips_box.append(create_chip(val_clean, get_val_type(val_clean)))
                     break
-        elif name == "Repeat Loop":
-            p = action_obj.get("param", "5")
+        elif name == "Repeat_Loop":
+            p = action_obj.get("count", "5")
             chips_box.append(create_chip(p, get_val_type(p)))
         elif name == "Break":
             chips_box.append(create_chip("Exit Loop / Block", "string"))
-        elif name == "Drag and Drop Element":
-            src = action_obj.get("src_selector", "")
-            tgt = action_obj.get("tgt_selector", "")
+        elif name == "Drag_and_Drop_Element":
+            src = action_obj.get("source_value", "")
+            tgt = action_obj.get("target_value", "")
             chips_box.append(create_chip(f"From: {src}", get_val_type(src)))
             chips_box.append(create_chip(f"To: {tgt}", get_val_type(tgt)))
         elif name in single_element_actions:
-            sel = action_obj.get("selector", "")
-            chips_box.append(create_chip(f"{action_obj.get('by', 'XPath')}: {sel}", get_val_type(sel)))
+            sel = action_obj.get("locator_value", "")
+            chips_box.append(create_chip(f"{action_obj.get('locator_strategy', 'XPath')}: {sel}", get_val_type(sel)))
             
-            if name in ["Type Text", "Press Key", "Select Dropdown Option", "Upload File"]:
-                ext = action_obj.get("extra", "")
+            if name in ["Type_Text", "Press_Key", "Select_Dropdown_Option", "Upload_File"]:
+                ext = action_obj.get("text", "")
                 chips_box.append(create_chip(ext, get_val_type(ext)))
-            elif name in ("Get Element Text", "Extract Table Data"):
-                ext = action_obj.get("extra", "scraped_text")
+            elif name in ("Get_Element_Text", "Extract_Table_Data"):
+                ext = action_obj.get("save_to", "scraped_text")
                 chips_box.append(create_chip(f"Save: @{ext}", "variable"))
-            elif name == "Get Element Attribute":
-                attr = action_obj.get("attr", "href")
-                ext = action_obj.get("extra", "scraped_attr")
+            elif name == "Get_Element_Attribute":
+                attr = action_obj.get("attribute", "href")
+                ext = action_obj.get("save_to", "scraped_attr")
                 chips_box.append(create_chip(f"Attr: {attr}", "string"))
                 chips_box.append(create_chip(f"Save: @{ext}", "variable"))
-            elif name == "Save Element to Disk":
-                attr = action_obj.get("attr", "src")
-                filename = action_obj.get("extra", "file.jpg")
+            elif name == "Save_Element_to_Disk":
+                attr = action_obj.get("attribute", "src")
+                filename = action_obj.get("folder", "file.jpg")
                 chips_box.append(create_chip(f"Attr: {attr}", "string"))
                 chips_box.append(create_chip(f"File: {filename}", "string"))
-        elif name in ("Get Page Title", "Get Current URL"):
-            chips_box.append(create_chip(f"Save: @{str(action_obj.get('extra', '')).lstrip('@')}", "variable"))
+        elif name in ("Get_Page_Title", "Get_Current_URL"):
+            chips_box.append(create_chip(f"Save: @{str(action_obj.get('save_to', '')).lstrip('@')}", "variable"))
         else:
-            p = action_obj.get("param", "")
+            # Whatever the action takes first is what is shown.
+            settings = action_parameters(name)
+            p = action_obj.get(settings[0][0], "") if settings else ""
             if p:
                 chips_box.append(create_chip(p, get_val_type(p)))
 
@@ -342,31 +356,33 @@ def populate_action_level(window_self, action_list, container, level):
             copy_btn = Gtk.Button(icon_name="edit-copy-symbolic")
             copy_btn.add_css_class("flat")
             copy_btn.set_tooltip_text("Copy Action")
-            copy_btn.connect("clicked", lambda b, obj=action_obj: (setattr(window_self, 'clipboard_action', copy.deepcopy(obj)), setattr(window_self, 'last_focused_action', obj), window_self.toast_overlay.add_toast(Adw.Toast.new("Action copied to clipboard."))))
+            def copy_action(button, obj=action_obj):
+                window_self.last_focused_action = obj
+                action_id = str(obj.get("id") or "")
+                if not action_id:
+                    return
+                line = commands.SEPARATOR.join(
+                    ("edit", "copy_to_clipboard", action_id))
+                window_self.run_edit_command(line)
+            copy_btn.connect("clicked", copy_action)
             btn_box.append(copy_btn)
 
             paste_btn = Gtk.Button(icon_name="edit-paste-symbolic")
             paste_btn.add_css_class("flat")
             paste_btn.set_tooltip_text("Paste Action")
-            def make_direct_paste(obj, lst):
+            def make_paste_handler(obj, lst):
                 def _paste(b):
-                    if window_self.refuse_edit():
-                        return
-                    if not window_self.clipboard_action:
-                        return
-                    window_self.push_undo_state()
-                    pasted = copy.deepcopy(window_self.clipboard_action)
+                    window_self.last_focused_action = obj
+                    target_list = obj.get("children")
+                    if not isinstance(target_list, list):
+                        target_list = lst
+                    context = {"target_list": target_list}
                     if obj.get("children") is not None:
-                        obj["children"].append(pasted)
-                        obj["collapsed"] = False  # reveal where the paste landed
-                    else:
-                        lst.append(pasted)
-                    window_self.flash_action = pasted
-                    window_self.rebuild_list_box()
-                    window_self.save_app_state()
-                    window_self.toast_overlay.add_toast(Adw.Toast.new("Action pasted successfully!"))
+                        context["expand"] = obj
+                    window_self.run_edit_command(
+                        "edit\\paste", context=context)
                 return _paste
-            paste_btn.connect("clicked", make_direct_paste(action_obj, action_list))
+            paste_btn.connect("clicked", make_paste_handler(action_obj, action_list))
             if locked:
                 paste_btn.set_sensitive(False)
                 paste_btn.set_tooltip_text("Unlock the project to paste")

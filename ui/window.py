@@ -27,6 +27,9 @@ from webstudio.state import (
     backup_state_file,
     StateLoadError,
 )
+from webstudio import command_handlers
+from webstudio import commands
+from webstudio import variables as variable_module
 from webstudio.browser.embedded import create_browser_sidebar_widget
 from webstudio.ui.ai_panel import AIPanelMixin
 from webstudio.ui.dialogs import (
@@ -38,6 +41,7 @@ from webstudio.actions.editor import AddActionDialog, EditActionDialog, AddOrEdi
 from webstudio.ui.actions_list import populate_action_level
 from webstudio.ui.variables_list import populate_var_level
 from webstudio.ui.animation import flash, scroll_child_into_view
+from webstudio.utils.helpers import ensure_action_ids
 
 from webstudio.ui.window_runner import WindowRunnerMixin
 from webstudio.ui.window_sidebar import WindowSidebarMixin
@@ -110,6 +114,19 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
                 background-color: alpha(currentColor, 0.22);
             }
             
+            button.action-id {
+                font-family: monospace;
+                font-size: 11px;
+                font-weight: bold;
+                min-height: 0;
+                min-width: 0;
+                padding: 1px 7px;
+                border-radius: 6px;
+                color: @accent_color;
+                background-color: alpha(@accent_color, 0.14);
+            }
+            button.action-id:hover { background-color: alpha(@accent_color, 0.24); }
+
             .code-editor-frame {
                 background-color: alpha(currentColor, 0.03);
                 border: 1px solid alpha(currentColor, 0.12);
@@ -242,6 +259,18 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
                 border: none;
                 padding: 6px 8px;
             }
+            .command-row:hover {
+                background-color: alpha(currentColor, 0.06);
+            }
+            .command-row-run {
+                background-color: alpha(@accent_color, 0.12);
+                border-radius: 8px;
+            }
+            .command-syntax {
+                font-size: 12px;
+                font-family: monospace;
+                opacity: 0.75;
+            }
             .command-note {
                 font-size: 13px;
                 opacity: 0.6;
@@ -330,6 +359,37 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
                 border-right: 1px solid rgba(0, 0, 0, 0.12);
                 padding: 6px;
             }
+            /* The schema-built action editor: a quiet description card at
+               the top, and one large primary button that stays in reach at
+               the bottom of the window. */
+            .action-dialog-description {
+                background-color: alpha(@accent_color, 0.08);
+                border: 1px solid alpha(@accent_color, 0.22);
+                border-radius: 12px;
+                padding: 14px 16px;
+            }
+            .action-dialog-group {
+                color: @accent_color;
+                font-size: 11px;
+                font-weight: bold;
+            }
+            .action-dialog-summary {
+                font-size: 14px;
+            }
+            .action-dialog-warning {
+                background-color: alpha(@warning_color, 0.12);
+                border: 1px solid alpha(@warning_color, 0.38);
+                border-radius: 10px;
+                padding: 12px 14px;
+            }
+            .action-dialog-primary {
+                min-height: 48px;
+                padding: 0 24px;
+                font-size: 15px;
+                font-weight: bold;
+                border-radius: 24px;
+            }
+
             .large-pill-btn {
                 padding: 12px 28px;
                 font-size: 15px;
@@ -368,6 +428,21 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
                 opacity: 0.40;
             }
             .action-row:drop(active), .var-row:drop(active) {
+                background-color: alpha(@accent_color, 0.18);
+                box-shadow: inset 0 0 0 2px alpha(@accent_color, 0.65);
+            }
+            /* Variable rows carry the above/below lines themselves, so the
+               boxed-list rows keep their direct-child styling.  The middle
+               zone keeps the normal full-row highlight for nesting. */
+            .var-row.drop-above {
+                background-color: transparent;
+                box-shadow: inset 0 3px 0 @accent_color;
+            }
+            .var-row.drop-under {
+                background-color: transparent;
+                box-shadow: inset 0 -3px 0 @accent_color;
+            }
+            .var-row.drop-inside {
                 background-color: alpha(@accent_color, 0.18);
                 box-shadow: inset 0 0 0 2px alpha(@accent_color, 0.65);
             }
@@ -466,7 +541,8 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
 
         # Deep copies: the defaults contain nested lists/dicts, and a project
         # must never mutate the shared template (or another project).
-        self.default_variables = copy.deepcopy(DEFAULT_VARIABLES)
+        self.default_variables = variable_module.as_variable_lists(
+            copy.deepcopy(DEFAULT_VARIABLES))
         # New projects start from the application-wide settings, not from
         # whatever the currently open project happens to use.
         self.default_webdriver_config = load_app_settings(DEFAULT_WEBDRIVER_CONFIG)
@@ -1553,16 +1629,9 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
 
             if ev_type == "click":
                 action_obj = {
-                    "name": "Press Element",
-                    "by": by_method,
-                    "selector": selector,
-                    "src_by": default_by,
-                    "src_selector": "",
-                    "tgt_by": default_by,
-                    "tgt_selector": "",
-                    "extra": "",
-                    "attr": "src",
-                    "param": "",
+                    "name": "Press_Element",
+                    "locator_strategy": by_method,
+                    "locator_value": selector,
                     "children": None,
                     "collapsed": False
                 }
@@ -1572,16 +1641,10 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
             elif ev_type == "type":
                 val = data.get("value", "")
                 action_obj = {
-                    "name": "Type Text",
-                    "by": by_method,
-                    "selector": selector,
-                    "src_by": default_by,
-                    "src_selector": "",
-                    "tgt_by": default_by,
-                    "tgt_selector": "",
-                    "extra": val,
-                    "attr": "src",
-                    "param": "",
+                    "name": "Type_Text",
+                    "locator_strategy": by_method,
+                    "locator_value": selector,
+                    "text": val,
                     "children": None,
                     "collapsed": False
                 }
@@ -1591,16 +1654,10 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
             elif ev_type == "keypress":
                 key_name = data.get("key", "ENTER")
                 action_obj = {
-                    "name": "Press Key",
-                    "by": by_method,
-                    "selector": selector,
-                    "src_by": default_by,
-                    "src_selector": "",
-                    "tgt_by": default_by,
-                    "tgt_selector": "",
-                    "extra": key_name,
-                    "attr": "src",
-                    "param": "",
+                    "name": "Press_Key",
+                    "locator_strategy": by_method,
+                    "locator_value": selector,
+                    "key": key_name,
                     "children": None,
                     "collapsed": False
                 }
@@ -1610,16 +1667,10 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
             elif ev_type == "select":
                 val = data.get("value", "")
                 action_obj = {
-                    "name": "Select Dropdown Option",
-                    "by": by_method,
-                    "selector": selector,
-                    "src_by": default_by,
-                    "src_selector": "",
-                    "tgt_by": default_by,
-                    "tgt_selector": "",
-                    "extra": val,
-                    "attr": "src",
-                    "param": "",
+                    "name": "Select_Dropdown_Option",
+                    "locator_strategy": by_method,
+                    "locator_value": selector,
+                    "option": val,
                     "children": None,
                     "collapsed": False
                 }
@@ -1628,16 +1679,9 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
 
             elif ev_type == "check":
                 action_obj = {
-                    "name": "Check Box",
-                    "by": by_method,
-                    "selector": selector,
-                    "src_by": default_by,
-                    "src_selector": "",
-                    "tgt_by": default_by,
-                    "tgt_selector": "",
-                    "extra": "",
-                    "attr": "src",
-                    "param": "",
+                    "name": "Check_Box",
+                    "locator_strategy": by_method,
+                    "locator_value": selector,
                     "children": None,
                     "collapsed": False
                 }
@@ -1648,16 +1692,8 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
                 sx = int(data.get("dx", 0))
                 sy = int(data.get("dy", 0))
                 action_obj = {
-                    "name": "Scroll by Pixels",
-                    "by": default_by,
-                    "selector": "",
-                    "src_by": default_by,
-                    "src_selector": "",
-                    "tgt_by": default_by,
-                    "tgt_selector": "",
-                    "extra": "",
-                    "attr": "src",
-                    "param": f"{sx}, {sy}",
+                    "name": "Scroll_by_Pixels",
+                    "offset": f"{sx}, {sy}",
                     "children": None,
                     "collapsed": False
                 }
@@ -1838,16 +1874,8 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
                     self.push_undo_state()
                     default_by = self.webdriver_config.get("default_selector", "XPath")
                     action_obj = {
-                        "name": "Open URL",
-                        "by": default_by,
-                        "selector": "",
-                        "src_by": default_by,
-                        "src_selector": "",
-                        "tgt_by": default_by,
-                        "tgt_selector": "",
-                        "extra": "",
-                        "attr": "src",
-                        "param": url,
+                        "name": "Open_URL",
+                        "url": url,
                         "children": None,
                         "collapsed": False
                     }
@@ -2414,6 +2442,17 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         else:
             self.rebuild_var_list(animate=True)
 
+    def run_variable_command(self, line):
+        """Carry out a variable change through the command engine."""
+        try:
+            message = command_handlers.carry_out(self, line)
+        except commands.CommandError as exc:
+            self.toast_overlay.add_toast(Adw.Toast.new(str(exc)))
+            return False
+        if message:
+            self.toast_overlay.add_toast(Adw.Toast.new(message))
+        return True
+
     def on_add_variable_clicked(self, button):
         if self.is_running or self.refuse_edit():
             return
@@ -2435,15 +2474,11 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
                         # Never replace an existing variable just because two
                         # dropped/selected files share a name.
                         var_name = self._unique_var_name(var_name)
-
-                        self.push_undo_state()
-                        self.variables[var_name] = path
-                        self.runtime_variables = dict(self.variables)
-                        self.rebuild_var_list(animate=True)
-                        self.save_app_state()
-
-                        toast = Adw.Toast.new(f"Added variable '{var_name}'")
-                        self.toast_overlay.add_toast(toast)
+                        self.run_variable_command(
+                            commands.variable_add_command(
+                                var_name,
+                                variable_module.type_from_menu(t_idx),
+                                path, path=var_name))
                 except Exception as e:
                     print(f"Selection cancelled or failed: {e}")
 
@@ -2454,11 +2489,10 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
             return
 
         def on_var_saved(old_name, new_name, new_val):
-            self.push_undo_state()
-            self.variables[new_name] = new_val
-            self.runtime_variables = dict(self.variables)
-            self.rebuild_var_list(animate=True)
-            self.save_app_state()
+            self.run_variable_command(
+                commands.variable_add_command(
+                    new_name, variable_module.type_from_menu(t_idx), new_val,
+                    path=new_name))
 
         dialog = AddOrEditVariableDialog(
             parent=self,
@@ -2470,9 +2504,12 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         )
         dialog.present()
 
-    def open_add_child_variable_dialog(self, container):
+    def open_add_child_variable_dialog(self, container, segments=None):
         if self.is_running or self.refuse_edit():
             return
+        if segments is None:
+            segments = variable_module.path_to(self.variables, container) or []
+        parent_ref = variable_module.format_path(segments)
 
         def on_type_chosen(t_idx):
             if t_idx in [5, 6]:
@@ -2484,19 +2521,23 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
                         file_or_dir = dlg.open_finish(res) if t_idx == 5 else dlg.select_folder_finish(res)
                         if file_or_dir:
                             path = file_or_dir.get_path()
-                            self.push_undo_state()
+                            key_name = "item"
                             if isinstance(container, dict):
                                 base_name = os.path.basename(path)
                                 key_name = "".join(c if c.isalnum() else "_" for c in base_name).lower()
                                 if not key_name or key_name[0].isdigit():
                                     key_name = f"item_{key_name}"
                                 key_name = self._unique_var_name(key_name, container)
-                                container[key_name] = path
-                            elif isinstance(container, list):
-                                container.append(path)
-                            self.runtime_variables = dict(self.variables)
-                            self.rebuild_var_list(animate=True)
-                            self.save_app_state()
+                            if isinstance(container, dict):
+                                target_ref = variable_module.format_path(
+                                    list(segments) + [key_name])
+                            else:
+                                target_ref = f"{parent_ref}[]"
+                            self.run_variable_command(
+                                commands.variable_add_command(
+                                    key_name,
+                                    variable_module.type_from_menu(t_idx),
+                                    path, path=target_ref))
                     except Exception as e:
                         print(f"Child file/folder selection failed: {e}")
 
@@ -2507,21 +2548,23 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
                 return
 
             def on_child_saved(old_key, new_key, val):
-                self.push_undo_state()
-                if isinstance(container, dict):
-                    if old_key is not None and old_key in container and old_key != new_key:
-                        del container[old_key]
-                    container[new_key] = val
-                elif isinstance(container, list):
-                    if isinstance(old_key, int) and 0 <= old_key < len(container):
-                        container[old_key] = val
-                    else:
-                        container.append(val)
-                self.runtime_variables = dict(self.variables)
-                self.rebuild_var_list(animate=True)
-                self.save_app_state()
+                if isinstance(container, list):
+                    key_name = "item"
+                    target_ref = f"{parent_ref}[]"
+                else:
+                    key_name = new_key
+                    target_ref = variable_module.format_path(
+                        list(segments) + [key_name])
+                self.run_variable_command(
+                    commands.variable_add_command(
+                        key_name, variable_module.type_from_menu(t_idx),
+                        val, path=target_ref))
 
-            default_val = [] if t_idx == 3 else ({} if t_idx == 4 else ("" if t_idx == 0 else (0 if t_idx == 1 else False)))
+            default_val = ([] if t_idx == 3 else
+                           ({} if t_idx == 4 else
+                            ("" if t_idx == 0 else
+                             (0 if t_idx == 1 else
+                              (0.0 if t_idx == 7 else False)))))
             dialog = AddOrEditVariableDialog(
                 parent=self,
                 var_type_idx=t_idx,
@@ -2536,16 +2579,24 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         picker = ChildTypePickerDialog(parent=self, container=container, on_type_chosen=on_type_chosen)
         picker.present()
 
-    def open_edit_variable_dialog(self, key, val, parent_container=None):
+    def open_edit_variable_dialog(self, key, val, parent_container=None,
+                                  segments=None):
         if self.is_running or self.refuse_edit():
             return
         
         target_container = parent_container if parent_container is not None else self.variables
+        if segments is None:
+            segments = variable_module.path_to(self.variables, target_container)
+            if segments is None:
+                segments = []
+        target_segments = segments + [key]
         t_idx = 0
         if isinstance(val, bool):
             t_idx = 2
         elif isinstance(val, int) and not isinstance(val, bool):
             t_idx = 1
+        elif isinstance(val, float):
+            t_idx = 7
         elif isinstance(val, list):
             t_idx = 3
         elif isinstance(val, dict):
@@ -2558,17 +2609,12 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
             t_idx = 0
 
         def on_var_saved(old_k, new_k, new_val):
-            self.push_undo_state()
-            if isinstance(target_container, dict):
-                if old_k is not None and old_k in target_container and old_k != new_k:
-                    del target_container[old_k]
-                target_container[new_k] = new_val
-            elif isinstance(target_container, list) and isinstance(old_k, int):
-                target_container[old_k] = new_val
-
-            self.runtime_variables = dict(self.variables)
-            self.rebuild_var_list(animate=True)
-            self.save_app_state()
+            reference = variable_module.format_path(target_segments)
+            rename = None
+            if isinstance(target_container, dict) and str(new_k) != str(old_k):
+                rename = new_k
+            self.run_variable_command(
+                commands.variable_edit_command(reference, new_val, rename))
 
         is_container_item = parent_container is not None
         dialog = AddOrEditVariableDialog(
@@ -2582,17 +2628,15 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         )
         dialog.present()
 
-    def delete_variable_item(self, container, key):
+    def delete_variable_item(self, container, key, segments=None):
         if self.is_running or self.refuse_edit():
             return
-        self.push_undo_state()
-        if isinstance(container, dict) and key in container:
-            del container[key]
-        elif isinstance(container, list) and isinstance(key, int) and 0 <= key < len(container):
-            container.pop(key)
-        self.runtime_variables = dict(self.variables)
-        self.rebuild_var_list(animate=True)
-        self.save_app_state()
+        if segments is None:
+            segments = variable_module.path_to(self.variables, container)
+        if segments is None:
+            return
+        reference = variable_module.format_path(list(segments) + [key])
+        self.run_variable_command(commands.variable_delete_command(reference))
 
     def delete_variable(self, name):
         self.delete_variable_item(self.variables, name)
@@ -2719,10 +2763,6 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         self.state_file_path = new_path
         return True
 
-    def open_profile_manager(self):
-        """Compatibility shim: profiles now live in the Settings window."""
-        return self.open_settings_window("profile_manager")
-
     def open_settings_window(self, initial="project_manager"):
         """Open (or raise) the Settings window with its sidebar of pages."""
         existing = getattr(self, "_settings_window", None)
@@ -2758,20 +2798,6 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         dialog = AddActionDialog(parent=self, on_action_selected=lambda: None)
         dialog.present()
 
-    def on_new_action_configured(self, action_obj, is_new):
-        # Dialogs are blocked while locked, but a dialog could already be open
-        # when the lock flips; refuse the write rather than lose the guard.
-        if self.refuse_edit():
-            return
-        self.push_undo_state()
-        if is_new and self.active_parent_list is not None:
-            self.active_parent_list.append(action_obj)
-
-        self.flash_action = action_obj
-        self.rebuild_list_box()
-        self.main_stack.set_visible_child_name("list")
-        self.save_app_state()
-
     def remove_action(self, target_list, action_obj):
         if self.is_running or self.refuse_edit():
             return
@@ -2788,49 +2814,15 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
     def open_edit_dialog(self, action_obj):
         if self.is_running or self.refuse_edit():
             return
-        # Edit a copy so the live action is untouched if the dialog is cancelled
-        # (or raises mid-way).  The undo snapshot then captures the *pre-edit*
-        # action, and the copy replaces the original only after a successful save.
-        working_item = copy.deepcopy(action_obj)
-
-        def on_saved_action(obj, is_new):
-            self.push_undo_state()
-            self._replace_action_reference(action_obj, obj)
-            self.flash_action = obj
-            self.rebuild_list_box()
-            self.save_app_state()
-
-        dialog = EditActionDialog(parent=self, action_item=working_item, on_saved=on_saved_action, is_new=False)
+        # The dialog works on its own copy.  Saving writes a command line
+        # for the command engine, which changes the live action in place;
+        # cancelling therefore leaves it untouched.
+        dialog = EditActionDialog(
+            parent=self, action_item=action_obj, is_new=False)
         dialog.present()
 
-    def _replace_action_reference(self, old_obj, new_obj):
-        """Swap ``old_obj`` for ``new_obj`` anywhere in the action tree."""
-        def walk(items):
-            for index, item in enumerate(items):
-                if item is old_obj:
-                    items[index] = new_obj
-                    return True
-                children = item.get("children") if isinstance(item, dict) else None
-                if isinstance(children, list) and walk(children):
-                    return True
-            return False
-
-        walk(self.actions)
-
-        if self.last_focused_action is old_obj:
-            self.last_focused_action = new_obj
-
-        parent_list = getattr(self, "active_parent_list", None)
-        if parent_list is not None:
-            for index, item in enumerate(parent_list):
-                if item is old_obj:
-                    parent_list[index] = new_obj
-                    break
-            old_children = old_obj.get("children") if isinstance(old_obj, dict) else None
-            if old_children is not None and parent_list is old_children:
-                self.active_parent_list = new_obj.get("children")
-
     def rebuild_list_box(self):
+        ensure_action_ids(self.actions)
         while child := self.list_box.get_first_child():
             self.list_box.remove(child)
 
@@ -2874,66 +2866,63 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
             # No drag may start from a locked project.
             return None
         self.dragged_item = obj
-        self.dragged_origin_list = lst
         value = GObject.Value(GObject.TYPE_PYOBJECT, obj)
         return Gdk.ContentProvider.new_for_value(value)
 
-    def handle_drop_above(self, target_list, target_obj, value):
-        if self.edits_locked() or not self.dragged_item or self.dragged_item == target_obj:
+    def _drop_would_cycle(self, target_obj):
+        """Whether dropping the dragged action on ``target_obj`` makes a loop.
+
+        A block may not be put inside itself or one of its own descendants:
+        the first drop would detach the subtree from the root and then make
+        every later walk of the workflow recurse forever.
+        """
+        item = getattr(self, "dragged_item", None)
+        return bool(
+            item is not None
+            and (item is target_obj or commands.holds(item, target_obj))
+        )
+
+    def _drop_by_command(self, target_obj, place):
+        """Put the dragged action where it was dropped, through a command.
+
+        A drop and a palette line mean the same thing, so both go through the
+        command engine: it validates the move, records one undo step, saves the
+        project and repaints the list.
+        """
+        item = getattr(self, "dragged_item", None)
+        if self.edits_locked() or item is None or self._drop_would_cycle(target_obj):
             return False
-        self.push_undo_state()
+        item_id = str(item.get("id") or "")
+        target_id = str(target_obj.get("id") or "")
+        if not item_id or not target_id:
+            return False
+
+        if place == "inside":
+            pieces = ("actions", "parent", item_id, target_id)
+        else:
+            pieces = ("actions", f"move_{place}", item_id, target_id)
+        line = commands.SEPARATOR.join(
+            commands.escape_piece(piece) for piece in pieces)
+
+        self.flash_action = item
         try:
-            self.dragged_origin_list.remove(self.dragged_item)
-        except ValueError:
-            pass
-        try:
-            idx = target_list.index(target_obj)
-            target_list.insert(idx, self.dragged_item)
-        except ValueError:
-            target_list.append(self.dragged_item)
-        self.flash_action = self.dragged_item
-        self.rebuild_list_box()
-        self.save_app_state()
-        toast = Adw.Toast.new("Action moved successfully!")
-        self.toast_overlay.add_toast(toast)
+            message = command_handlers.carry_out(self, line)
+        except commands.CommandError as exc:
+            self.flash_action = None
+            self.toast_overlay.add_toast(Adw.Toast.new(str(exc)))
+            return False
+        if message:
+            self.toast_overlay.add_toast(Adw.Toast.new(message))
         return True
+
+    def handle_drop_above(self, target_list, target_obj, value):
+        return self._drop_by_command(target_obj, "above")
 
     def handle_drop_below(self, target_list, target_obj, value):
-        if self.edits_locked() or not self.dragged_item or self.dragged_item == target_obj:
-            return False
-        self.push_undo_state()
-        try:
-            self.dragged_origin_list.remove(self.dragged_item)
-        except ValueError:
-            pass
-        try:
-            idx = target_list.index(target_obj) + 1
-            target_list.insert(idx, self.dragged_item)
-        except ValueError:
-            target_list.append(self.dragged_item)
-        self.flash_action = self.dragged_item
-        self.rebuild_list_box()
-        self.save_app_state()
-        toast = Adw.Toast.new("Action moved successfully!")
-        self.toast_overlay.add_toast(toast)
-        return True
+        return self._drop_by_command(target_obj, "under")
 
     def handle_drop_center(self, target_obj, value):
-        if self.edits_locked() or not self.dragged_item or self.dragged_item == target_obj:
-            return False
-        self.push_undo_state()
-        try:
-            self.dragged_origin_list.remove(self.dragged_item)
-        except ValueError:
-            pass
-        target_obj.setdefault("children", []).append(self.dragged_item)
-        target_obj["collapsed"] = False  # so the nested item is visible where it landed
-        self.flash_action = self.dragged_item
-        self.rebuild_list_box()
-        self.save_app_state()
-        toast = Adw.Toast.new("Action nested successfully!")
-        self.toast_overlay.add_toast(toast)
-        return True
+        return self._drop_by_command(target_obj, "inside")
 
     def toggle_collapse(self, action_obj, holder=None):
         """Flip a block's collapsed flag.
@@ -3005,7 +2994,7 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
                 print(f"Could not update the project settings lock switch: {exc}")
         self.set_app_interactive(not self.is_running)
 
-    def on_toggle_project_lock_clicked(self, button):
+    def on_toggle_project_lock_clicked(self, button, use_command=False):
         locking = not self.edits_locked()
         heading = "Lock This Project?" if locking else "Unlock This Project?"
         body = (
@@ -3038,6 +3027,16 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
                 # Snap an open Project Settings switch back to the real state.
                 self.apply_project_lock()
                 return
+            if use_command:
+                # The Project Settings switch goes through the same command
+                # as the palette; the header button keeps its direct path.
+                line = commands.settings_command([
+                    ("lock", "true" if locking else "false"),
+                ])
+                if not self.run_edit_command(
+                        line, context={"from_settings_dialog": True}):
+                    self.apply_project_lock()
+                return
             self.project_locked = locking
             self.apply_project_lock()
             # Persist right away: the whole point of locking is that it sticks
@@ -3057,6 +3056,13 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         # A locked project is protected from the nuclear option too: unlocking
         # is an explicit, confirmed step, wiping is not.
         if self.refuse_edit():
+            return
+        # The runner holds references to the live action list and variables.
+        # Replacing them underneath a run would make the next step read a
+        # half-reset project, so the reset waits for the run to stop.
+        if self.is_running:
+            self.toast_overlay.add_toast(Adw.Toast.new(
+                "Stop the automation before resetting the application."))
             return
         # Keep the pre-reset project instead of deleting it outright.  The
         # timestamped copy is made before the reset is written, so it survives
@@ -3117,7 +3123,7 @@ class MyAppWindow(Adw.ApplicationWindow, WindowRunnerMixin, WindowSidebarMixin, 
         add_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         
         self.var_type_dropdown = Gtk.DropDown.new(
-            Gtk.StringList.new(["String", "Int", "Boolean", "List", "Dictionary", "File", "Folder"]), 
+            Gtk.StringList.new(list(variable_module.TYPE_MENU_LABELS)),
             None
         )
         self.var_type_dropdown.set_selected(0)

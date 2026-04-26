@@ -14,11 +14,14 @@ from gi.repository import Gtk, Adw, Gdk, Gio, GLib
 from webstudio.state import (
     save_app_state as write_state_file,
     backup_state_file,
+    is_safe_project_name,
+    strip_project_extension,
 )
+from webstudio.config import DEFAULT_SELECTORS
+from webstudio import commands
+from webstudio import variables as variable_module
 from webstudio.utils.helpers import atomic_copy_file
 from webstudio.browser.builtin import (
-    BROWSER_LABEL as BUILTIN_BROWSER_LABEL,
-    BROWSER_NAME as BUILTIN_BROWSER_NAME,
     BROWSER_TYPE as BUILTIN_BROWSER_TYPE,
 )
 
@@ -77,22 +80,11 @@ def _call_on_saved(handler, config, new_name):
 
 
 def _is_safe_project_name(name):
-    """Reject names that would escape the projects directory or be ambiguous."""
-    if not name or name.strip() != name or name in (".", ".."):
-        return False
-    if name.startswith("."):
-        return False
-    if os.sep in name or "/" in name or "\\" in name:
-        return False
-    if os.altsep and os.altsep in name:
-        return False
-    return True
+    return is_safe_project_name(name)
 
 
 def _strip_project_extension(name):
-    if name.endswith(".webstudio"):
-        return name[: -len(".webstudio")]
-    return name
+    return strip_project_extension(name)
 
 
 # --------------------------------------------------------------------------- #
@@ -792,7 +784,7 @@ class ChildTypePickerDialog(Adw.Window):
         box.append(lbl)
 
         self.dropdown = Gtk.DropDown.new(
-            Gtk.StringList.new(["String", "Int", "Boolean", "List", "Dictionary", "File", "Folder"]), 
+            Gtk.StringList.new(list(variable_module.TYPE_MENU_LABELS)),
             None
         )
         self.dropdown.set_selected(0)
@@ -933,6 +925,10 @@ class WebDriverConfigDialog(Adw.Window):
         self._project_locked = bool(project_locked)
         self.on_rename = on_rename
         self.on_lock_toggle = on_lock_toggle
+        # Building the page selects widgets, which emits "changed" signals.
+        # Keep those from looking like user edits; construction turns this
+        # off once every control and its model exists.
+        self._loading = True
 
         self.set_default_size(560, 640)
         self.set_title(title or (
@@ -992,16 +988,9 @@ class WebDriverConfigDialog(Adw.Window):
         page.add(browser_group)
         self.browser_group = browser_group
 
-        self.available_browsers = self.scan_installed_browsers()
         # The built-in browser ships with WebStudio and needs no driver, so it
         # is always the first choice in the dropdown.
-        self.available_browsers.insert(0, {
-            "label": BUILTIN_BROWSER_LABEL,
-            "name": BUILTIN_BROWSER_NAME,
-            "type": BUILTIN_BROWSER_TYPE,
-            "app_id": "",
-            "exec": "",
-        })
+        self.available_browsers = self.scan_installed_browsers()
         browser_labels = [b["label"] for b in self.available_browsers]
 
         if not browser_labels:
@@ -1038,13 +1027,11 @@ class WebDriverConfigDialog(Adw.Window):
         self.profile_dropdown.set_model(self.profile_model)
         self.profile_dropdown.connect("notify::selected", self._on_profile_row_changed)
         self.browser_group.add(self.profile_dropdown)
-        # Kept for callers/tests that toggled the old label's visibility.
-        self.lbl_profile = self.profile_dropdown
 
         selector_row = Adw.ComboRow()
         selector_row.set_title("Default Selector")
         selector_row.set_subtitle("How elements are located by default")
-        self.selectors_list = ["XPath", "CSS Selector", "ID", "Class Name", "Name", "Tag Name"]
+        self.selectors_list = list(DEFAULT_SELECTORS)
         self.selector_model = Gtk.StringList.new(self.selectors_list)
         self.selector_dropdown = selector_row
         selector_row.set_model(self.selector_model)
@@ -1145,6 +1132,7 @@ class WebDriverConfigDialog(Adw.Window):
 
         self.populate_profile_list()
         self._sync_flatpak_helper()
+        self._loading = False
 
     def build_page(self):
         """The settings page, reusable by the Settings window."""
@@ -1157,6 +1145,8 @@ class WebDriverConfigDialog(Adw.Window):
 
     def _on_profile_row_changed(self, dropdown, pspec):
         """Handle a profile choice, then persist it live."""
+        if getattr(self, "_loading", False):
+            return
         self.on_profile_selection_changed(dropdown, pspec)
         if getattr(self, "_ignore_profile_select", False):
             return
@@ -1169,11 +1159,11 @@ class WebDriverConfigDialog(Adw.Window):
     def _apply_config(self):
         """Persist the current widget values; returns True on success.
 
-        The dialog's ``config_dict`` is re-synced to the window's live dict
-        afterwards, because the save handler may rebind its config.  Without
-        this the dialog would keep writing into an orphaned copy and later
-        edits would silently miss the real one.
+        Project Settings is command-backed.  Preferences is application-wide
+        and keeps its direct save path.
         """
+        if self.mode == self.MODE_PROJECT:
+            return self._apply_project_config()
         new_config = self._collect_config()
         ok = _call_on_saved(self.on_saved, new_config, None) is not False
         live = self._live_config()
@@ -1189,6 +1179,144 @@ class WebDriverConfigDialog(Adw.Window):
         if self.mode == self.MODE_PROJECT:
             return getattr(parent, "webdriver_config", None)
         return getattr(parent, "default_webdriver_config", None)
+
+    def _selected_browser(self):
+        idx = self.browser_dropdown.get_selected()
+        if 0 <= idx < len(self.available_browsers):
+            return self.available_browsers[idx]
+        return None
+
+    def _selected_profile_name(self):
+        names = getattr(self, "_profile_names", [])
+        idx = self.profile_dropdown.get_selected()
+        if 0 <= idx < len(names) and names[idx] not in self.SENTINEL_ITEMS:
+            return names[idx]
+        return None
+
+    @staticmethod
+    def _same_browser(choice, config):
+        """Whether a browser dropdown entry is the one in the live config."""
+        if not isinstance(choice, dict) or not isinstance(config, dict):
+            return False
+        if (str(choice.get("name") or "") != str(config.get("browser") or "")
+                or str(choice.get("type") or "")
+                != str(config.get("browser_type") or "")):
+            return False
+        configured_app_id = str(config.get("browser_app_id") or "")
+        return (not configured_app_id
+                or str(choice.get("app_id") or "") == configured_app_id)
+
+    @staticmethod
+    def _live_profile_name(config):
+        from webstudio.browser import profiles as browser_profiles
+        config = config if isinstance(config, dict) else {}
+        token = browser_profiles.browser_token(
+            config.get("browser"), config.get("browser_type"))
+        key = ("builtin_profile"
+               if token == browser_profiles.BUILTIN_TOKEN else "profile")
+        return str(config.get(key) or browser_profiles.DEFAULT_PROFILE)
+
+    def _run_project_settings(self, settings):
+        """Apply project settings through ``settings\\set`` and re-sync."""
+        runner = getattr(self.parent_window, "run_edit_command", None)
+        if not callable(runner):
+            return False
+        line = commands.settings_command(settings)
+        ok = runner(line, context={"from_settings_dialog": True})
+        self._sync_from_window()
+        return bool(ok)
+
+    def _apply_project_config(self):
+        """Turn the changed project widgets into one ``settings\\set`` line."""
+        if getattr(self, "_loading", False):
+            return True
+        live = self._live_config()
+        live = live if isinstance(live, dict) else {}
+        settings = []
+
+        browser = self._selected_browser()
+        browser_changed = (browser is not None
+                           and not self._same_browser(browser, live))
+        if browser_changed:
+            label = str(browser.get("label") or browser.get("name") or "")
+            if label:
+                settings.append(("browser", label))
+        else:
+            profile = self._selected_profile_name()
+            if (profile is not None
+                    and profile != self._live_profile_name(live)):
+                settings.append(("profile", profile))
+
+        selector_index = self.selector_dropdown.get_selected()
+        selector = (self.selectors_list[selector_index]
+                    if 0 <= selector_index < len(self.selectors_list)
+                    else self.selectors_list[0])
+        live_selector = (commands.canonical_selector(
+            live.get("default_selector")) or self.selectors_list[0])
+        if selector != live_selector:
+            settings.append(("default_selector", selector))
+
+        verbose = bool(self.verbose_switch.get_active())
+        if verbose != bool(live.get("verbose_logging", False)):
+            settings.append(("verbose_logging",
+                             "true" if verbose else "false"))
+
+        if not settings:
+            return True
+        return self._run_project_settings(settings)
+
+    def _sync_from_window(self):
+        """Show the live project values after a command (or a refusal)."""
+        parent = self.parent_window
+        live = self._live_config()
+        if isinstance(live, dict) and self.config_dict is not live:
+            self.config_dict.clear()
+            self.config_dict.update(copy.deepcopy(live))
+
+        if self.mode == self.MODE_PROJECT:
+            name_getter = getattr(parent, "project_name", None)
+            if callable(name_getter):
+                self.project_name = str(name_getter() or "")
+                self._set_name_text(self.project_name)
+                self.set_title(f"Project Settings — {self.project_name}")
+            locked_getter = getattr(parent, "edits_locked", None)
+            locked = (bool(locked_getter()) if callable(locked_getter)
+                      else bool(getattr(parent, "project_locked", False)))
+            self._project_locked = locked
+            self.sync_lock_switch(locked)
+
+        self._loading = True
+        try:
+            if isinstance(live, dict):
+                index = 0
+                for position, browser in enumerate(self.available_browsers):
+                    if self._same_browser(browser, live):
+                        index = position
+                        break
+                else:
+                    for position, browser in enumerate(self.available_browsers):
+                        if (str(browser.get("name") or "")
+                                == str(live.get("browser") or "")
+                                and str(browser.get("type") or "")
+                                == str(live.get("browser_type") or "")):
+                            index = position
+                            break
+                if self.browser_dropdown.get_selected() != index:
+                    self.browser_dropdown.set_selected(index)
+            self.populate_profile_list()
+            selector = (commands.canonical_selector(
+                (live or {}).get("default_selector"))
+                or self.selectors_list[0])
+            try:
+                self.selector_dropdown.set_selected(
+                    self.selectors_list.index(selector))
+            except ValueError:
+                self.selector_dropdown.set_selected(0)
+            self.verbose_switch.set_active(
+                bool((live or {}).get("verbose_logging", False)))
+        finally:
+            self._loading = False
+        self._sync_flatpak_helper()
 
     def _sync_flatpak_helper(self):
         """Show the Flatpak helper only for a flatpak Firefox.
@@ -1217,7 +1345,8 @@ class WebDriverConfigDialog(Adw.Window):
 
     def _on_name_changed(self, row):
         """Debounce typing in the name row, then rename."""
-        if getattr(self, "_ignore_name_change", False):
+        if getattr(self, "_ignore_name_change", False) \
+                or getattr(self, "_loading", False):
             return
         source = getattr(self, "_name_debounce_id", None)
         if source is not None:
@@ -1237,6 +1366,8 @@ class WebDriverConfigDialog(Adw.Window):
 
     def on_name_applied(self, row):
         """Rename the project from the name row (or restore it if invalid)."""
+        if getattr(self, "_loading", False):
+            return
         candidate = _strip_project_extension((row.get_text() or "").strip())
         if not candidate or candidate == self.project_name:
             return
@@ -1252,6 +1383,9 @@ class WebDriverConfigDialog(Adw.Window):
             error.set_close_response("ok")
             error.present()
             self._name_error_dialog = error
+            return
+        if self.mode == self.MODE_PROJECT:
+            self._run_project_settings([("project_name", candidate)])
             return
         if self.on_rename is not None and self.on_rename(candidate) is False:
             self._set_name_text(self.project_name or "")
@@ -1318,7 +1452,7 @@ class WebDriverConfigDialog(Adw.Window):
 
     def scan_installed_browsers(self):
         from webstudio.browser import profiles as browser_profiles
-        return browser_profiles.installed_browsers()
+        return browser_profiles.selectable_browsers()
 
     def current_browser_token(self):
         """Library token (``webstudio``/``chrome``/...) of the chosen browser."""
@@ -1374,7 +1508,7 @@ class WebDriverConfigDialog(Adw.Window):
         idx = self.browser_dropdown.get_selected()
         browser_obj = (self.available_browsers[idx]
                        if 0 <= idx < len(self.available_browsers) else None)
-        self.lbl_profile.set_visible(True)
+        self.profile_dropdown.set_visible(True)
         self.profile_dropdown.set_visible(True)
         self._sync_flatpak_helper()
 
@@ -1388,21 +1522,22 @@ class WebDriverConfigDialog(Adw.Window):
         finally:
             self._ignore_profile_select = False
 
+    def _select_profile_and_apply(self, name):
+        """Select a just-created/imported profile and save that choice."""
+        self.select_profile_by_name(name)
+        if not name or name in self.SENTINEL_ITEMS:
+            return
+        if self.mode == self.MODE_PROJECT:
+            live = self._live_config()
+            if name == self._live_profile_name(live):
+                return
+            self._run_project_settings([("profile", name)])
+        else:
+            self._apply_config()
+
     def on_browser_selection_changed(self):
         self.populate_profile_list()
 
-    def scan_available_profiles(self, browser_obj):
-        """Names of the browser's own profiles (kept for compatibility)."""
-        from webstudio.browser import profiles as browser_profiles
-        records = browser_profiles.discover_browser_profiles(
-            browser_obj["name"], browser_obj["type"], browser_obj["app_id"])
-        names = ["Default"]
-        for rec in records:
-            if rec["name"] not in names:
-                names.append(rec["name"])
-        return names
-
-    # -- importing profiles ---------------------------------------------------- #
     def import_profile_from_file(self):
         """Pick a .wsp file and add it to the profile library."""
         _open_wsp_file(self, self._do_import_profile_file)
@@ -1417,7 +1552,7 @@ class WebDriverConfigDialog(Adw.Window):
             token = self.current_browser_token()
             self.populate_profile_list()
             if record["token"] == token:
-                self.select_profile_by_name(record["name"])
+                self._select_profile_and_apply(record["name"])
                 _toast(self, "Imported profile '%s'" % record["name"])
             else:
                 _toast(self, "Imported '%s' for %s"
@@ -1437,7 +1572,7 @@ class WebDriverConfigDialog(Adw.Window):
         token = self.current_browser_token()
         self.populate_profile_list()
         if record["token"] == token:
-            self.select_profile_by_name(record["name"])
+            self._select_profile_and_apply(record["name"])
         _toast(self, "Imported profile '%s' (%s)"
                % (record["name"], browser_profiles.token_to_label(record["token"])))
 
@@ -1503,7 +1638,7 @@ class WebDriverConfigDialog(Adw.Window):
                                  if self.current_browser_token()
                                  == browser_profiles.BUILTIN_TOKEN else None) \
                 or browser_profiles.DEFAULT_PROFILE
-            self.select_profile_by_name(target)
+            self._select_profile_and_apply(target)
 
         dialog.connect("response", on_response)
         dialog.present()
@@ -1544,10 +1679,6 @@ class WebDriverConfigDialog(Adw.Window):
         # one and must not have it mutated out from under it mid-write.
         import copy as _copy
         return _copy.deepcopy(cfg)
-
-    def on_save_clicked(self, button=None):
-        """Legacy hook: settings now apply on edit, so this just re-applies."""
-        self._apply_config()
 
     def on_reset_clicked(self, button):
         confirm_dialog = Adw.MessageDialog(
@@ -2881,13 +3012,15 @@ class SettingsWindow(Adw.Window):
         proj_name = win.project_name()
         dlg = WebDriverConfigDialog(
             parent=win,
-            config_dict=win.webdriver_config,
+            # A copy: the dialog must not change the live project until its
+            # command has gone through the command engine.
+            config_dict=copy.deepcopy(win.webdriver_config),
             on_saved=win.on_project_settings_saved,
             mode=WebDriverConfigDialog.MODE_PROJECT,
             project_name=proj_name,
             project_locked=win.edits_locked(),
-            on_rename=win.rename_current_project,
-            on_lock_toggle=win.on_toggle_project_lock_clicked,
+            on_lock_toggle=lambda button: win.on_toggle_project_lock_clicked(
+                button, use_command=True),
             title=f"Project Settings — {proj_name}",
         )
         self._dialogs["project_settings"] = dlg

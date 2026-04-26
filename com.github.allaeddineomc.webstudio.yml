@@ -49,7 +49,7 @@ modules:
     build-commands:
       # Copy files into a nested 'webstudio' package directory under /app/share/webstudio/
       - mkdir -p /app/share/webstudio/webstudio
-      - cp -r actions browser ui utils config.py state.py __init__.py main.py /app/share/webstudio/webstudio/
+      - cp -r actions browser ui utils ai.py commands.py config.py state.py __init__.py main.py /app/share/webstudio/webstudio/
       # Stale bytecode would shadow the source that was just copied in.
       - find /app/share/webstudio -name '__pycache__' -type d -prune -exec rm -rf {} +
       - find /app/share/webstudio -name '*.pyc' -delete

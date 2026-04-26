@@ -73,8 +73,7 @@ def provider_label(provider_id):
 def normalize_config(config):
     """A complete config: every known key present, unknown ones kept.
 
-    Anything missing falls back to the default, so a settings file written by
-    an older version still works.
+    Anything missing falls back to the default.
     """
     merged = dict(DEFAULT_AI_CONFIG)
     if isinstance(config, dict):

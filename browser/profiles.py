@@ -37,9 +37,12 @@ A profile archive contains::
 import json
 import os
 import shutil
+import sqlite3
+import tempfile
 import threading
 import time
 import zipfile
+from urllib.parse import quote
 
 DEFAULT_PROFILE = "Default"
 
@@ -81,6 +84,20 @@ _LOCK = threading.Lock()          # guards _SESSIONS
 _DIRTY = set()                    # (name, token) pairs with unsaved mutations
 _DIRTY_LOCK = threading.Lock()    # guards _DIRTY
 _SYNC_LOCK = threading.Lock()     # serializes zip/unpack/delete file work
+
+
+def _fsync_dir(directory):
+    """Best-effort fsync of a directory so a rename survives a power loss."""
+    try:
+        fd = os.open(directory, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 def sanitize_profile_name(name):
@@ -236,6 +253,46 @@ def _base_manifest(dest_wsp, token):
     return man
 
 
+def _is_sqlite(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read(16) == b"SQLite format 3\x00"
+    except OSError:
+        return False
+
+
+def _zip_sqlite(zf, path, arcname):
+    """Write a consistent copy of a live SQLite database into ``zf``.
+
+    Copying the main file while the browser writes it can capture a torn
+    database, especially when the committed pages are still in ``-wal``.
+    SQLite's backup API reads a stable snapshot even while the database is
+    open and writes it as one self-contained file.
+    """
+    fd, tmp = tempfile.mkstemp(prefix=".wsp-sqlite-", suffix=".db")
+    os.close(fd)
+    try:
+        uri = "file:%s?mode=ro" % quote(path, safe="/:")
+        source = sqlite3.connect(uri, uri=True, timeout=2)
+        try:
+            target = sqlite3.connect(tmp)
+            try:
+                source.backup(target)
+            finally:
+                target.close()
+        finally:
+            source.close()
+        zf.write(tmp, arcname)
+        return True
+    except (OSError, sqlite3.Error):
+        return False
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
 def _zip_tree(zf, src_dir, prefix):
     """Zip ``src_dir`` under ``prefix``; returns True when anything was added."""
     wrote = False
@@ -248,6 +305,7 @@ def _zip_tree(zf, src_dir, prefix):
             if not _should_skip_arcname(rel + "/"):
                 keep.append(entry)
         dirnames[:] = keep
+        backed_up = set()
         for fname in sorted(filenames):
             rel = f"{rel_dir}/{fname}" if rel_dir else fname
             if _should_skip_arcname(rel):
@@ -255,6 +313,21 @@ def _zip_tree(zf, src_dir, prefix):
             full = os.path.join(dirpath, fname)
             if not os.path.isfile(full):
                 continue
+            # The backup of a SQLite database already contains the committed
+            # WAL pages, so its sidecar files must not be added again.  A hot
+            # rollback journal would otherwise undo those pages on unpack.
+            sidecar = next(
+                (suffix for suffix in ("-wal", "-shm", "-journal")
+                 if fname.endswith(suffix)), None)
+            if sidecar is not None:
+                base = full[:-len(sidecar)]
+                if base in backed_up:
+                    continue
+            if _is_sqlite(full):
+                if _zip_sqlite(zf, full, prefix + rel):
+                    backed_up.add(full)
+                    wrote = True
+                    continue
             try:
                 zf.write(full, prefix + rel)
             except FileNotFoundError:
@@ -272,23 +345,35 @@ def zip_working_dir(src_dir, dest_wsp, token, attempts=3):
     if not os.path.isdir(src_dir):
         raise ValueError(f"No profile directory at {src_dir}")
     manifest = _base_manifest(dest_wsp, token)
+    directory = os.path.dirname(os.path.abspath(dest_wsp))
+    os.makedirs(directory, exist_ok=True)
     last_exc = None
     for attempt in range(max(1, attempts)):
-        tmp = f"{dest_wsp}.tmp-{os.getpid()}-{attempt}"
+        tmp = None
         try:
             with _SYNC_LOCK:
-                with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
-                    zf.writestr("manifest.json", json.dumps(manifest))
-                    if not _zip_tree(zf, src_dir, "profile/"):
-                        zf.writestr(zipfile.ZipInfo("profile/"), "")
+                # A unique name in the destination directory so the replace
+                # below is atomic and two writers never share a temporary.
+                fd, tmp = tempfile.mkstemp(
+                    prefix=".wsp-", suffix=".tmp", dir=directory)
+                with os.fdopen(fd, "wb") as raw:
+                    with zipfile.ZipFile(raw, "w", zipfile.ZIP_DEFLATED) as zf:
+                        zf.writestr("manifest.json", json.dumps(manifest))
+                        if not _zip_tree(zf, src_dir, "profile/"):
+                            zf.writestr(zipfile.ZipInfo("profile/"), "")
+                    raw.flush()
+                    os.fsync(raw.fileno())
                 os.replace(tmp, dest_wsp)
+                tmp = None
+                _fsync_dir(directory)
             return True
         except (OSError, RuntimeError, zipfile.BadZipFile) as exc:
             last_exc = exc
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
+            if tmp is not None:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
             if attempt + 1 < attempts:
                 time.sleep(0.35)
     raise last_exc if last_exc else OSError("could not write profile archive")
@@ -388,14 +473,28 @@ def list_library_profiles(token=None, adopt=True):
     return out
 
 
-def _library_names():
+def _library_names(token=None):
+    """Names already present in the library, optionally for one browser.
+
+    Adoption is about built-in working directories, so it must not let an
+    imported profile from another browser with the same name hide one of
+    them.  ``token`` narrows the answer to the browser that matters.
+    """
     names = set()
     for fn in _library_filenames():
         if not fn.lower().endswith(".wsp"):
             continue
         name, tok = parse_wsp_filename(fn)
-        if name:
-            names.add(name)
+        if not name:
+            continue
+        if token is not None and tok is None:
+            # A renamed archive without a known token; its manifest is the
+            # only place that still says which browser it belongs to.
+            man = read_manifest(os.path.join(library_root(), fn)) or {}
+            tok = man.get("browser")
+        if token is not None and tok != token:
+            continue
+        names.add(name)
     return names
 
 
@@ -407,7 +506,7 @@ def adopt_working_dirs():
     empty because it is the application's built-in profile; other empty
     directories are skipped as leftovers.
     """
-    known = _library_names()
+    known = _library_names(BUILTIN_TOKEN)
     try:
         entries = sorted(os.listdir(DATA_ROOT))
     except OSError:
@@ -628,17 +727,37 @@ def import_from_browser_source(browser_name, browser_type, app_id,
     }
     if family == "chrome":
         manifest["profile_directory"] = os.path.basename(source_dir)
-    tmp = f"{dest}.tmp-import-{os.getpid()}"
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("manifest.json", json.dumps(manifest))
-        if family == "chrome":
-            local_state = os.path.join(os.path.dirname(source_dir), "Local State")
-            if os.path.isfile(local_state):
-                zf.write(local_state, "profile/Local State")
-            _zip_tree(zf, source_dir, f"profile/{os.path.basename(source_dir)}/")
-        else:
-            _zip_tree(zf, source_dir, "profile/")
-    os.replace(tmp, dest)
+    directory = os.path.dirname(os.path.abspath(dest))
+    os.makedirs(directory, exist_ok=True)
+    tmp = None
+    try:
+        with _SYNC_LOCK:
+            fd, tmp = tempfile.mkstemp(
+                prefix=".wsp-import-", suffix=".tmp", dir=directory)
+            with os.fdopen(fd, "wb") as raw:
+                with zipfile.ZipFile(raw, "w", zipfile.ZIP_DEFLATED) as zf:
+                    zf.writestr("manifest.json", json.dumps(manifest))
+                    if family == "chrome":
+                        local_state = os.path.join(
+                            os.path.dirname(source_dir), "Local State")
+                        if os.path.isfile(local_state):
+                            zf.write(local_state, "profile/Local State")
+                        _zip_tree(
+                            zf, source_dir,
+                            f"profile/{os.path.basename(source_dir)}/")
+                    else:
+                        _zip_tree(zf, source_dir, "profile/")
+                raw.flush()
+                os.fsync(raw.fileno())
+            os.replace(tmp, dest)
+            tmp = None
+            _fsync_dir(directory)
+    finally:
+        if tmp is not None:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
     return {"name": name, "token": token, "path": dest}
 
 
@@ -653,6 +772,22 @@ def _browser_family(browser_name):
     if name.startswith("Firefox"):
         return "firefox"
     return None
+
+
+def selectable_browsers():
+    """Every browser a project can choose, with the built-in one first."""
+    from webstudio.browser.builtin import (
+        BROWSER_LABEL, BROWSER_NAME, BROWSER_TYPE,
+    )
+    browsers = [{
+        "label": BROWSER_LABEL,
+        "name": BROWSER_NAME,
+        "type": BROWSER_TYPE,
+        "app_id": "",
+        "exec": "",
+    }]
+    browsers.extend(installed_browsers())
+    return browsers
 
 
 def installed_browsers():
@@ -895,8 +1030,8 @@ def prepare_external_profile(browser_name, browser_type, app_id, profile_name):
         if family == "chrome":
             pdir = man.get("profile_directory") or chrome_profile_directory(root, None)
         return {"root": root, "profile_directory": pdir, "legacy": False}
-    # Legacy configuration: the profile lives in the browser's own directory.
-    # Import it into the library once, then keep running on the copy.
+    # The profile is not in the library yet: it is imported from the
+    # browser's own directory once, and the copy is used from then on.
     source = discover_profile_dir(browser_name, browser_type, app_id, name)
     if source and os.path.isdir(source):
         try:

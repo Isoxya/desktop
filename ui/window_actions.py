@@ -4,18 +4,60 @@ import json
 import copy
 from gi.repository import Gtk, Adw, Gdk
 from webstudio.state import load_app_state as read_state_file, StateLoadError
+from webstudio import command_handlers
+from webstudio import commands
+
+
+def _collapsed_by_id(actions):
+    """The current collapsed flag of every action that can hold children."""
+    states = {}
+    for action, _parent, _depth in commands.walk_actions(actions):
+        action_id = str(action.get("id") or "")
+        if action_id and isinstance(action.get("children"), list):
+            states[action_id] = bool(action.get("collapsed", False))
+    return states
+
+
+def _history_actions(actions):
+    """A copy of the workflow for undo/redo, without cosmetic collapse state."""
+    snapshot = copy.deepcopy(actions)
+    for action, _parent, _depth in commands.walk_actions(snapshot):
+        action.pop("collapsed", None)
+    return snapshot
+
+
+def _restore_collapsed(actions, states):
+    """Keep the user's current open/closed rows through undo or redo.
+
+    A block that comes back from history did not exist a moment ago, so it
+    starts open.  Blocks that are still on screen keep exactly the state they
+    have now.
+    """
+    for action, _parent, _depth in commands.walk_actions(actions):
+        if not isinstance(action.get("children"), list):
+            continue
+        action_id = str(action.get("id") or "")
+        action["collapsed"] = bool(states.get(action_id, False))
+
 
 class WindowActionsMixin:
+    def run_edit_command(self, line, context=None):
+        """Carry out an edit command and tell the user what happened."""
+        try:
+            message = command_handlers.carry_out(self, line, context=context)
+        except commands.CommandError as exc:
+            self.toast_overlay.add_toast(Adw.Toast.new(str(exc)))
+            return False
+        if message:
+            self.toast_overlay.add_toast(Adw.Toast.new(message))
+        return True
+
     def on_projects_clicked(self, button):
         """Projects now live in the unified Settings window."""
         return self.open_settings_window("project_manager")
 
     def on_save_project_clicked(self, button):
-        if not self.save_app_state():
-            return
-        proj_name = os.path.basename(self.state_file_path).removesuffix(".webstudio")
-        toast = Adw.Toast.new(f"Project '{proj_name}' saved successfully.")
-        self.toast_overlay.add_toast(toast)
+        return self.run_edit_command("edit\\save")
 
     def _adopt_project(self, filepath, actions, variables, webdriver_config, locked=False,
                        chat=None):
@@ -106,9 +148,14 @@ class WindowActionsMixin:
 
         self.guard_unsaved_changes(proceed, "open another project", transient_for=transient_for)
 
+    def copy_action_id(self, action_id):
+        """Put an action id on the clipboard, for the command palette."""
+        Gdk.Display.get_default().get_clipboard().set(action_id)
+        self.toast_overlay.add_toast(Adw.Toast.new(f"Copied id {action_id}"))
+
     def push_undo_state(self):
         state = {
-            "actions": copy.deepcopy(self.actions),
+            "actions": _history_actions(self.actions),
             "variables": copy.deepcopy(self.variables)
         }
         self.undo_stack.append(state)
@@ -122,54 +169,51 @@ class WindowActionsMixin:
         is_ctrl = (state & Gdk.ModifierType.CONTROL_MASK) != 0
 
         if is_ctrl and keyval in [ord('z'), ord('Z')]:
-            self.perform_undo()
+            self.run_edit_command("edit\\undo")
             return True
         elif is_ctrl and keyval in [ord('y'), ord('Y')]:
-            self.perform_redo()
+            self.run_edit_command("edit\\redo")
             return True
         elif is_ctrl and keyval in [ord('c'), ord('C')]:
-            if self.last_focused_action:
-                self.clipboard_action = copy.deepcopy(self.last_focused_action)
-                toast = Adw.Toast.new("Action copied to clipboard.")
-                self.toast_overlay.add_toast(toast)
+            action = self.last_focused_action
+            action_id = str(action.get("id") or "") if action else ""
+            if action_id:
+                line = commands.SEPARATOR.join(
+                    ("edit", "copy_to_clipboard", action_id))
+                self.run_edit_command(line)
             return True
         elif is_ctrl and keyval in [ord('v'), ord('V')]:
-            if self.refuse_edit():
-                return True
-            if self.clipboard_action:
-                self.push_undo_state()
-                target_list = self.active_parent_list if self.active_parent_list is not None else self.actions
-                target_list.append(copy.deepcopy(self.clipboard_action))
-                self.rebuild_list_box()
-                self.main_stack.set_visible_child_name("list")
-                self.save_app_state()
-                toast = Adw.Toast.new("Action pasted successfully!")
-                self.toast_overlay.add_toast(toast)
+            target_list = (self.active_parent_list
+                           if self.active_parent_list is not None
+                           else self.actions)
+            self.run_edit_command(
+                "edit\\paste", context={"target_list": target_list})
             return True
         elif is_ctrl and keyval in [ord('s'), ord('S')]:
-            if self.save_app_state():
-                toast = Adw.Toast.new("Workflow state saved successfully.")
-                self.toast_overlay.add_toast(toast)
+            self.run_edit_command("edit\\save")
             return True
 
         return False
 
-    def perform_undo(self):
+    def perform_undo(self, announce=True):
         if self.refuse_edit():
-            return
+            return False
         if not self.undo_stack:
-            toast = Adw.Toast.new("Nothing to undo.")
-            self.toast_overlay.add_toast(toast)
-            return
+            if announce:
+                toast = Adw.Toast.new("Nothing to undo.")
+                self.toast_overlay.add_toast(toast)
+            return False
 
+        collapsed = _collapsed_by_id(self.actions)
         current_state = {
-            "actions": copy.deepcopy(self.actions),
+            "actions": _history_actions(self.actions),
             "variables": copy.deepcopy(self.variables)
         }
         self.redo_stack.append(current_state)
 
         prev_state = self.undo_stack.pop()
         self.actions = prev_state["actions"]
+        _restore_collapsed(self.actions, collapsed)
         self.variables = prev_state["variables"]
         self.runtime_variables = dict(self.variables)
 
@@ -181,25 +225,30 @@ class WindowActionsMixin:
             self.main_stack.set_visible_child_name("empty")
         self.save_app_state()
 
-        toast = Adw.Toast.new("Undo performed.")
-        self.toast_overlay.add_toast(toast)
-
-    def perform_redo(self):
-        if self.refuse_edit():
-            return
-        if not self.redo_stack:
-            toast = Adw.Toast.new("Nothing to redo.")
+        if announce:
+            toast = Adw.Toast.new("Undo performed.")
             self.toast_overlay.add_toast(toast)
-            return
+        return True
 
+    def perform_redo(self, announce=True):
+        if self.refuse_edit():
+            return False
+        if not self.redo_stack:
+            if announce:
+                toast = Adw.Toast.new("Nothing to redo.")
+                self.toast_overlay.add_toast(toast)
+            return False
+
+        collapsed = _collapsed_by_id(self.actions)
         current_state = {
-            "actions": copy.deepcopy(self.actions),
+            "actions": _history_actions(self.actions),
             "variables": copy.deepcopy(self.variables)
         }
         self.undo_stack.append(current_state)
 
         next_state = self.redo_stack.pop()
         self.actions = next_state["actions"]
+        _restore_collapsed(self.actions, collapsed)
         self.variables = next_state["variables"]
         self.runtime_variables = dict(self.variables)
 
@@ -211,8 +260,10 @@ class WindowActionsMixin:
             self.main_stack.set_visible_child_name("empty")
         self.save_app_state()
 
-        toast = Adw.Toast.new("Redo performed.")
-        self.toast_overlay.add_toast(toast)
+        if announce:
+            toast = Adw.Toast.new("Redo performed.")
+            self.toast_overlay.add_toast(toast)
+        return True
 
     def open_shortcuts_dialog(self, button):
         """Shortcuts now live in the unified Settings window."""

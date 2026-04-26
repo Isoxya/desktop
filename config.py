@@ -19,6 +19,12 @@ DEFAULT_WEBDRIVER_CONFIG = {
     "default_selector": "XPath"
 }
 
+# The selectors a project may use by default.  The action catalog offers more
+# locator strategies, but the project setting deliberately keeps this short.
+DEFAULT_SELECTORS = (
+    "XPath", "CSS Selector", "ID", "Class Name", "Name", "Tag Name",
+)
+
 DEFAULT_STATE_FILE_PATH = os.path.expanduser("~/.config/webstudio/projects/default_project.webstudio")
 
 # Application-wide settings live next to the projects.  They are the template a

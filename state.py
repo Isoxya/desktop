@@ -10,13 +10,35 @@ import json
 import os
 import time
 
-from webstudio.utils.helpers import atomic_copy_file, atomic_write_text
+from webstudio import variables as variable_module
+from webstudio.utils.helpers import atomic_copy_file, atomic_write_text, ensure_action_ids
 
 BACKUP_SUFFIX = ".bak"
 
 
 class StateLoadError(Exception):
     """Raised when an existing project file cannot be decoded safely."""
+
+
+def is_safe_project_name(name):
+    """Reject names that would escape the projects directory or be ambiguous."""
+    if not name or name.strip() != name or name in (".", ".."):
+        return False
+    if name.startswith("."):
+        return False
+    if os.sep in name or "/" in name or "\\" in name:
+        return False
+    if os.altsep and os.altsep in name:
+        return False
+    return True
+
+
+def strip_project_extension(name):
+    """The bare project name, with a trailing ``.webstudio`` removed."""
+    name = str(name or "")
+    if name.endswith(".webstudio"):
+        return name[: -len(".webstudio")]
+    return name
 
 
 def _timestamp():
@@ -89,6 +111,11 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
         "locked": bool(locked),
         "chat": list(chat or []),
     }
+    # Lists are stored as plain JSON arrays.  The original names of items
+    # moved into a list live beside them, keyed by the list's path.
+    remembered_names = variable_module.list_names(variables)
+    if remembered_names:
+        state_data["variable_names"] = remembered_names
 
     try:
         # Encode first: never truncate the project if this raises.
@@ -156,6 +183,7 @@ def _validate_chat(chat):
     return messages
 
 
+
 def load_app_state(state_file_path, default_variables, default_webdriver_config):
     """Read a project file.
 
@@ -164,7 +192,9 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config)
     may still be recoverable by hand.
     """
     if not state_file_path or not os.path.exists(state_file_path):
-        return [], copy.deepcopy(default_variables), copy.deepcopy(default_webdriver_config), False, []
+        variables = variable_module.as_variable_lists(
+            copy.deepcopy(default_variables))
+        return [], variables, copy.deepcopy(default_webdriver_config), False, []
 
     try:
         with open(state_file_path, "r", encoding="utf-8") as f:
@@ -181,17 +211,21 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config)
     if actions is None:
         actions = []
     _validate_actions(actions)
+    ensure_action_ids(actions)
 
     variables = data.get("variables", copy.deepcopy(default_variables))
     if not isinstance(variables, dict):
         raise StateLoadError("'variables' is not a dictionary.")
+    remembered_names = data.get("variable_names", {})
+    if not isinstance(remembered_names, dict):
+        remembered_names = {}
+    variables = variable_module.as_variable_lists(variables, remembered_names)
 
     webdriver_config = data.get("webdriver_config", copy.deepcopy(default_webdriver_config))
     if not isinstance(webdriver_config, dict):
         raise StateLoadError("'webdriver_config' is not a dictionary.")
 
-    # Older project files have no "locked" key; they open unlocked.
-    locked = bool(data.get("locked", False))
+    locked = bool(data.get("locked"))
 
     # The AI conversation is only in newer project files.
     chat = _validate_chat(data.get("chat", []))
