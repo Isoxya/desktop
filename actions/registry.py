@@ -1,0 +1,492 @@
+# -*- coding: utf-8 -*-
+"""The actions that exist, in catalog order.
+
+Each action module registers itself with :func:`action`; this module imports
+the manifest once and derives every table the rest of the app uses.  There is
+no second hand-maintained catalog list.
+"""
+
+import copy
+import importlib
+from dataclasses import dataclass
+
+from webstudio.actions.constants import ACTION_NAME_ALIASES
+from webstudio.actions.spec import (
+    DIALOG_WIDGETS, ActionSpec, Param, ParamType,
+)
+from webstudio.variables.references import split_var_path
+from webstudio.variables.tree import walk_path
+
+SINGLE_ELEMENT_ACTIONS = [
+    "Type_Text", "Press_Element", "Double_Click_Element",
+    "Right_Click_Element", "Hover_Over_Element", "Select_Dropdown_Option",
+    "Check_Box", "Upload_File", "Scroll_to_Element", "Get_Element_Text",
+    "Get_Element_Attribute", "Wait_for_Element_Visible",
+    "Wait_for_Element_Clickable", "Wait_for_Element_Invisible",
+    "Wait_for_Element_Stale", "Press_Key", "Save_Element_to_Disk",
+    "Extract_Table_Data", "Assert_Element_Exists",
+]
+
+# Catalog order.  Modules may register in any order; this tuple decides what
+# the editor and the command palette show.
+ORDER = (
+    "Set_Variable", "Delete_Variable", "Get_Folder_Item_by_Index",
+    "Save_Variable", "Open_File",
+    "Run_Python_Code", "Run_Shell_Command_Script", "API_Call",
+    "RegEx_Match_Extract", "Math_Operation", "User_Prompt_Ask_for_User_Input",
+    "Action_Group", "Comment",
+    "Prompt_AI", "Extract_Fields_with_AI",
+    "Wait", "If_Condition", "Else_Block", "Repeat_Loop", "While_Loop",
+    "Try_Catch", "Catch_Block", "Finally_Block", "Break",
+    "Open_URL", "Go_Back", "Go_Forward", "Refresh_Page", "Open_New_Tab",
+    "Open_New_Window", "Switch_Tab", "Close_Tab", "Close_Browser",
+    "Switch_to_Frame", "Switch_to_Parent_Frame", "Maximize_Window",
+    "Minimize_Window", "Fullscreen_Window", "Set_Window_Size", "Add_Cookie",
+    "Delete_Cookie", "Delete_All_Cookies", "Take_Screenshot",
+    "Type_Text", "Press_Key", "Press_Element", "Double_Click_Element",
+    "Right_Click_Element", "Hover_Over_Element", "Drag_and_Drop_Element",
+    "Select_Dropdown_Option", "Check_Box", "Upload_File",
+    "Scroll_to_Element", "Scroll_by_Pixels",
+    "Get_Element_Text", "Get_Element_Attribute", "Save_Element_to_Disk",
+    "Get_Page_Title", "Get_Current_URL", "Extract_Table_Data",
+    "Wait_for_Page_to_Load", "Wait_for_URL_to_Contain", "Wait_for_Page_Title",
+    "Wait_for_Element_Visible", "Wait_for_Element_Clickable",
+    "Wait_for_Element_Invisible", "Wait_for_Element_Stale",
+    "Execute_JavaScript", "Accept_Alert", "Dismiss_Alert",
+    "Assert_Element_Exists",
+)
+
+# The modules that declare the actions above, plus runtime-only legacy actions.
+_MODULES = (
+    "webstudio.actions.core_actions",
+    "webstudio.actions.variables_data.get_folder_item",
+    "webstudio.actions.variables_data.save_variable",
+    "webstudio.actions.variables_data.open_file",
+    "webstudio.actions.variables_data.legacy_get_list_item",
+    "webstudio.actions.variables_data.legacy_update_list_item",
+    "webstudio.actions.variables_data.legacy_get_dict_item",
+    "webstudio.actions.variables_data.legacy_update_dict_item",
+    "webstudio.actions.scripting.run_python_code",
+    "webstudio.actions.scripting.run_shell_command",
+    "webstudio.actions.scripting.api_call",
+    "webstudio.actions.scripting.regex_match_extract",
+    "webstudio.actions.scripting.user_prompt",
+    "webstudio.actions.ai.prompt_ai",
+    "webstudio.actions.ai.extract_fields",
+    "webstudio.actions.logic.wait",
+    "webstudio.actions.web.navigation.open_url",
+    "webstudio.actions.web.navigation.go_back",
+    "webstudio.actions.web.navigation.go_forward",
+    "webstudio.actions.web.navigation.refresh_page",
+    "webstudio.actions.web.navigation.open_new_tab",
+    "webstudio.actions.web.navigation.open_new_window",
+    "webstudio.actions.web.navigation.switch_tab",
+    "webstudio.actions.web.navigation.close_tab",
+    "webstudio.actions.web.navigation.close_browser",
+    "webstudio.actions.web.navigation.switch_to_frame",
+    "webstudio.actions.web.navigation.switch_to_parent_frame",
+    "webstudio.actions.web.navigation.maximize_window",
+    "webstudio.actions.web.navigation.minimize_window",
+    "webstudio.actions.web.navigation.fullscreen_window",
+    "webstudio.actions.web.navigation.set_window_size",
+    "webstudio.actions.web.navigation.add_cookie",
+    "webstudio.actions.web.navigation.delete_cookie",
+    "webstudio.actions.web.navigation.delete_all_cookies",
+    "webstudio.actions.web.navigation.take_screenshot",
+    "webstudio.actions.web.interactions.type_text",
+    "webstudio.actions.web.interactions.press_key",
+    "webstudio.actions.web.interactions.press_element",
+    "webstudio.actions.web.interactions.double_click_element",
+    "webstudio.actions.web.interactions.right_click_element",
+    "webstudio.actions.web.interactions.hover_over_element",
+    "webstudio.actions.web.interactions.drag_and_drop_element",
+    "webstudio.actions.web.interactions.select_dropdown_option",
+    "webstudio.actions.web.interactions.check_box",
+    "webstudio.actions.web.interactions.upload_file",
+    "webstudio.actions.web.interactions.scroll_to_element",
+    "webstudio.actions.web.interactions.scroll_by_pixels",
+    "webstudio.actions.web.extraction.get_element_text",
+    "webstudio.actions.web.extraction.get_element_attribute",
+    "webstudio.actions.web.extraction.save_element_to_disk",
+    "webstudio.actions.web.extraction.get_page_title",
+    "webstudio.actions.web.extraction.get_current_url",
+    "webstudio.actions.web.extraction.extract_table_data",
+    "webstudio.actions.web.extraction.wait_for_page_to_load",
+    "webstudio.actions.web.extraction.wait_for_url_to_contain",
+    "webstudio.actions.web.extraction.wait_for_page_title",
+    "webstudio.actions.web.extraction.wait_for_element_visible",
+    "webstudio.actions.web.extraction.wait_for_element_clickable",
+    "webstudio.actions.web.extraction.wait_for_element_invisible",
+    "webstudio.actions.web.extraction.wait_for_element_stale",
+    "webstudio.actions.web.extraction.execute_javascript",
+    "webstudio.actions.web.extraction.accept_alert",
+    "webstudio.actions.web.extraction.dismiss_alert",
+    "webstudio.actions.web.extraction.assert_element_exists",
+)
+
+
+@dataclass(frozen=True)
+class ActionDefinition:
+    """One action module's contribution to the registry."""
+
+    spec: ActionSpec
+    run: object = None
+    on_create: object = None
+    validate: object = None
+    normalize: object = None
+    legacy: bool = False
+
+
+_REGISTERED = {}
+
+
+def action(spec, run=None, on_create=None, validate=None, normalize=None,
+           legacy=False):
+    """Register one action.
+
+    Called at the bottom of every action module.  The returned definition is
+    also what ``ACTION`` names in that module.
+    """
+    definition = ActionDefinition(
+        spec=spec, run=run, on_create=on_create, validate=validate,
+        normalize=normalize, legacy=legacy)
+    _REGISTERED[spec.name] = definition
+    return definition
+
+
+def get_definition(name):
+    """The definition for a name or alias, or None."""
+    text = str(name or "")
+    return _REGISTERED.get(ACTION_NAME_ALIASES.get(text, text))
+
+
+def _load():
+    missing = []
+    for module_name in _MODULES:
+        try:
+            importlib.import_module(module_name)
+        except ModuleNotFoundError as exc:
+            if exc.name != module_name:
+                raise
+            missing.append(module_name)
+    if missing:
+        raise RuntimeError("Action modules are missing: " + ", ".join(missing))
+    absent = [name for name in ORDER if name not in _REGISTERED]
+    if absent:
+        raise RuntimeError("Actions with no module: " + ", ".join(absent))
+    extras = [name for name, definition in _REGISTERED.items()
+              if not definition.legacy and name not in ORDER]
+    if extras:
+        raise RuntimeError("Actions not in catalog order: " + ", ".join(extras))
+
+
+_load()
+
+ACTION_SPECS = tuple(_REGISTERED[name].spec for name in ORDER)
+ACTION_SCHEMA = {spec.name: spec for spec in ACTION_SPECS}
+
+ACTION_CATALOG = {}
+for _spec in ACTION_SPECS:
+    ACTION_CATALOG.setdefault(_spec.group, []).append(
+        (_spec.name, _spec.catalog_summary or _spec.summary))
+
+ACTION_GROUPS = {spec.name: spec.group for spec in ACTION_SPECS}
+BLOCK_ACTIONS = [spec.name for spec in ACTION_SPECS if spec.is_block]
+
+
+def _param_triple(param: Param) -> tuple:
+    """The (key, label, options) shape the palette already consumes."""
+    options = param.options
+    if callable(options):
+        try:
+            options = options()
+        except Exception:
+            options = None
+    return (param.key, param.label, list(options) if options else None)
+
+
+def action_parameters(name):
+    """The settings an action takes, with what each one is for.
+
+    Returns a list of tuples: (key, label, options) where options is a list of
+    valid values or None if the parameter accepts free-form input.
+    """
+    spec = get_spec(name)
+    if spec is None:
+        return []
+    return [_param_triple(param) for param in spec.params]
+
+
+def get_spec(name) -> ActionSpec | None:
+    """Everything known about one action, or None."""
+    text = str(name or "")
+    return ACTION_SCHEMA.get(ACTION_NAME_ALIASES.get(text, text))
+
+
+def get_run(name):
+    definition = get_definition(name)
+    return definition.run if definition else None
+
+
+def new_action(name, parent_window=None):
+    """A fresh action dictionary with every default and its create hook."""
+    definition = get_definition(name)
+    if definition is None:
+        raise KeyError(f"Unknown action: {name}")
+    spec = definition.spec
+    action = {
+        "name": spec.name,
+        "children": [] if spec.is_block else None,
+        "collapsed": False,
+    }
+    config = getattr(parent_window, "webdriver_config", None) or {}
+    for param in spec.params:
+        project_value = (config.get(param.project_default)
+                         if param.project_default else None)
+        action[param.key] = (
+            copy.deepcopy(project_value)
+            if project_value not in (None, "")
+            else copy.deepcopy(param.default))
+    if definition.on_create is not None:
+        definition.on_create(action, parent_window)
+    return action
+
+
+def param_options(param: Param) -> list:
+    """The list of accepted words for a setting, resolving dynamic lists."""
+    options = param.options
+    if callable(options):
+        try:
+            options = options()
+        except Exception:
+            options = None
+    return list(options) if options else []
+
+
+def normalize_action(action: dict) -> dict:
+    """Fill in defaults and translate the spellings of older projects.
+
+    Returns a new dictionary; the action passed in is not changed.
+    """
+    if not isinstance(action, dict):
+        return action
+    raw_name = str(action.get("name") or "")
+    name = ACTION_NAME_ALIASES.get(raw_name, raw_name)
+    definition = _REGISTERED.get(name)
+    spec = ACTION_SCHEMA.get(name)
+    if definition is None or spec is None:
+        # Legacy runtime-only actions are read exactly as they were saved.
+        return dict(action)
+
+    normalized = dict(action)
+    if name != raw_name:
+        normalized["name"] = name
+    for param in spec.params:
+        for alias in param.aliases:
+            if alias in normalized and param.key not in normalized:
+                normalized[param.key] = normalized.pop(alias)
+        if param.upgrade is not None and param.key in normalized:
+            normalized[param.key] = param.upgrade(normalized[param.key])
+        if param.key not in normalized or normalized[param.key] in (None, ""):
+            if param.default not in (None, ""):
+                normalized[param.key] = (
+                    list(param.default) if isinstance(param.default, list)
+                    else param.default)
+        value = normalized.get(param.key)
+        if param.type is ParamType.VARIABLE and isinstance(value, str):
+            clean = value.strip().lstrip("@")
+            normalized[param.key] = (
+                "@" + clean if clean and param.ref_prefix == "@" else clean)
+
+    if spec.is_block and not isinstance(normalized.get("children"), list):
+        normalized["children"] = []
+
+    if definition.normalize is not None:
+        normalized = definition.normalize(normalized)
+    return normalized
+
+
+def _blank(value) -> bool:
+    """Whether a setting holds nothing, including an empty list or dict."""
+    if value is None:
+        return True
+    if isinstance(value, (list, dict)):
+        return not value
+    return not str(value).strip()
+
+
+def validate_action(action: dict, only=None, variables=None) -> list:
+    """What is missing or wrong with an action, as readable sentences.
+
+    An empty list means it can run.  When ``only`` names some settings, only
+    those are looked at: that is how an edit of one field is checked without
+    holding an older action to rules it never knew.
+
+    When ``variables`` is given, a picked variable is checked against the
+    types the setting accepts.  A destination that does not exist yet is
+    allowed: the action may be what creates it.
+    """
+    if not isinstance(action, dict):
+        return ["An action must be a dictionary."]
+    name = str(action.get("name") or "")
+    definition = get_definition(name)
+    if definition is None:
+        return [f'There is no action called "{name}".']
+    spec = definition.spec
+
+    wanted = None if only is None else set(only)
+
+    def wanted_key(key):
+        return wanted is None or key in wanted
+
+    problems = []
+    for param in spec.params:
+        if not wanted_key(param.key):
+            continue
+        raw = action.get(param.key, "")
+        if _blank(raw):
+            if param.required:
+                problems.append(f'"{param.label}" is required.')
+            continue
+        if isinstance(raw, list):
+            if param.type is ParamType.FIELD_LIST:
+                if any(not isinstance(item, dict)
+                       or not str(item.get("name") or "").strip()
+                       for item in raw):
+                    problems.append(
+                        f'"{param.label}" needs a name for every field.')
+            elif param.type is ParamType.FILE_LIST:
+                if any(not str(item).strip() for item in raw):
+                    problems.append(
+                        f'"{param.label}" has an empty attachment.')
+            continue
+        if isinstance(raw, dict):
+            continue
+
+        text = str(raw).strip()
+        if param.type is ParamType.VARIABLE:
+            reference = text.lstrip("@")
+            if not reference:
+                problems.append(
+                    f'"{param.label}" is not a variable name.')
+                continue
+            if variables is not None and param.accepts:
+                base, path = split_var_path(reference)
+                if base in variables:
+                    try:
+                        value = (walk_path(variables[base], path)
+                                 if path else variables[base])
+                    except (KeyError, IndexError, TypeError, OSError):
+                        value = None
+                    if value is not None \
+                            and not isinstance(value, param.accepts):
+                        wanted_types = " / ".join(
+                            item.__name__ for item in param.accepts)
+                        problems.append(
+                            f'"{param.label}" needs a {wanted_types} '
+                            f'variable, but "@{reference}" is '
+                            f'{type(value).__name__}.')
+            continue
+
+        if text.startswith("@"):
+            if not param.allows_variable and param.type in (
+                    ParamType.SELECT, ParamType.KEY, ParamType.BOOLEAN):
+                problems.append(
+                    f'"{param.label}" does not take a variable.')
+            continue
+        options = param_options(param)
+        if param.type in (ParamType.SELECT, ParamType.KEY) and options:
+            if text not in options:
+                problems.append(
+                    f'"{param.label}" must be one of: '
+                    + ", ".join(str(option) for option in options) + ".")
+        elif param.type == ParamType.INTEGER:
+            try:
+                int(text)
+            except ValueError:
+                problems.append(f'"{param.label}" must be a whole number.')
+        elif param.type == ParamType.NUMBER:
+            try:
+                float(text)
+            except ValueError:
+                problems.append(f'"{param.label}" must be a number.')
+
+    if definition.validate is not None:
+        problems.extend(definition.validate(action, wanted, variables) or [])
+    return problems
+
+
+def check_schema() -> list:
+    """The schema's own consistency, as a list of problems."""
+    problems = []
+    for spec in ACTION_SPECS:
+        if not spec.summary:
+            problems.append(f"{spec.name}: no summary.")
+        if spec.kind not in ("leaf", "block"):
+            problems.append(f"{spec.name}: unknown kind {spec.kind!r}.")
+        if spec.is_block and not spec.block_role:
+            problems.append(f"{spec.name}: a block needs a block_role.")
+        if not spec.is_block and spec.block_role:
+            problems.append(f"{spec.name}: a leaf cannot have a block_role.")
+
+        seen = set()
+        for param in spec.params:
+            if param.key in seen:
+                problems.append(f"{spec.name}: duplicate key {param.key!r}.")
+            seen.add(param.key)
+            if not param.label:
+                problems.append(f"{spec.name}.{param.key}: no label.")
+            if param.type in (ParamType.SELECT, ParamType.KEY) \
+                    and param.options is None and not param.options_from:
+                problems.append(
+                    f"{spec.name}.{param.key}: {param.type.value} needs options.")
+            options = param_options(param)
+            if options and param.default not in (None, "") \
+                    and str(param.default) not in [str(o) for o in options]:
+                problems.append(
+                    f"{spec.name}.{param.key}: default {param.default!r} "
+                    "is not one of its options.")
+            if param.widget and param.widget not in DIALOG_WIDGETS:
+                problems.append(
+                    f"{spec.name}.{param.key}: unknown dialog widget "
+                    f"{param.widget!r}.")
+
+        for param in spec.params:
+            for condition in param.visible_when:
+                if not isinstance(condition, (tuple, list)) \
+                        or len(condition) != 2:
+                    problems.append(
+                        f"{spec.name}.{param.key}: visible_when needs "
+                        "(key, values) pairs.")
+                    continue
+                key, allowed = condition
+                if key not in seen:
+                    problems.append(
+                        f"{spec.name}.{param.key}: visible_when names "
+                        f"{key!r}, which is not a setting here.")
+                if isinstance(allowed, str):
+                    allowed = (allowed,)
+                if not allowed:
+                    problems.append(
+                        f"{spec.name}.{param.key}: visible_when needs at "
+                        "least one value.")
+
+    for name in SINGLE_ELEMENT_ACTIONS:
+        spec = ACTION_SCHEMA.get(name)
+        if spec is None:
+            problems.append(f"Element action with no spec: {name}")
+            continue
+        if spec.param("locator_strategy") is None:
+            problems.append(f"{name}: element action without locator_strategy.")
+
+    for name in BLOCK_ACTIONS:
+        if not ACTION_SCHEMA[name].is_block:
+            problems.append(f"{name}: listed as a block but is not one.")
+    return problems
+
+
+_SCHEMA_PROBLEMS = check_schema()
+if _SCHEMA_PROBLEMS:
+    raise RuntimeError(
+        "The action schema is inconsistent:\n  - "
+        + "\n  - ".join(_SCHEMA_PROBLEMS))

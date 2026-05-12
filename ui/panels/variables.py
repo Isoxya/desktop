@@ -1,0 +1,401 @@
+# -*- coding: utf-8 -*-
+"""The variables panel, its rows and its add/edit/delete dialogs."""
+
+import os
+
+from gi.repository import Gtk, Adw, GLib
+
+from webstudio import variables as variable_module
+from webstudio.actions.ui.variable_dialog import AddOrEditVariableDialog
+from webstudio.app.session import command_target
+from webstudio.command_engine.builders import (
+    variable_add_command, variable_delete_command, variable_edit_command,
+)
+from webstudio.command_engine.engine import carry_out
+from webstudio.command_engine.language import CommandError
+from webstudio.ui.animation import flash
+from webstudio.variables.ui.child_type_picker import ChildTypePickerDialog
+from webstudio.ui.editor.variables import populate_var_level
+
+
+class VariablePanelMixin:
+    def _sync_var_empty_state(self, source_vars):
+        """Show the list, or the friendly placeholder when it has no rows."""
+        if self.var_list_box.get_first_child() is not None:
+            self.var_stack.set_visible_child_name("list")
+            return
+
+        filter_text = str(getattr(self, "var_filter_text", "") or "").strip()
+        if source_vars and filter_text:
+            icon_name = "system-search-symbolic"
+            title = "No Variables Found"
+            description = "Nothing matches your search."
+        else:
+            icon_name = "view-list-symbolic"
+            title = "No Variables Yet"
+            description = "Add a variable above to use it in your automation."
+        self.var_empty_page.set_icon_name(icon_name)
+        self.var_empty_page.set_title(title)
+        self.var_empty_page.set_description(description)
+        self.var_stack.set_visible_child_name("empty")
+
+    def rebuild_var_list(self, animate=False):
+        while child := self.var_list_box.get_first_child():
+            self.var_list_box.remove(child)
+
+        # While running, show the worker's private snapshot (never the dict the worker is mutating).
+        source_vars = self.runtime_snapshot if (self.is_running and self.runtime_snapshot is not None) else self.variables
+        populate_var_level(self, source_vars, self.var_list_box, level=0, path_prefix="")
+        self._sync_var_empty_state(source_vars)
+
+        if animate:
+            flash(self.var_list_box, "ws-soft-flash")
+
+    def toggle_var_collapse(self, path, holder=None):
+        """Flip a container's collapsed flag.
+
+        For dict/list rows the caller passes the per-row ``holder`` so the change
+        animates through the row's revealer; folders have to rebuild because their
+        contents are listed lazily.
+        """
+        if path in self.collapsed_vars:
+            self.collapsed_vars.remove(path)
+        else:
+            self.collapsed_vars.add(path)
+        collapsed = path in self.collapsed_vars
+
+        revealer = (holder or {}).get("revealer")
+        if revealer is not None:
+            revealer.set_transition_duration(220)
+            revealer.set_reveal_child(not collapsed)
+            btn = (holder or {}).get("btn")
+            if btn is not None:
+                btn.set_icon_name("pan-end-symbolic" if collapsed else "pan-down-symbolic")
+        else:
+            self.rebuild_var_list(animate=True)
+
+    def run_variable_command(self, line):
+        """Carry out a variable change through the command engine."""
+        try:
+            message = carry_out(command_target(self), line)
+        except CommandError as exc:
+            self.toast_overlay.add_toast(Adw.Toast.new(str(exc)))
+            return False
+        if message:
+            self.toast_overlay.add_toast(Adw.Toast.new(message))
+        return True
+
+    def on_add_variable_clicked(self, button):
+        if self.is_running or self.refuse_edit():
+            return
+        t_idx = self.var_type_dropdown.get_selected()
+        
+        if t_idx in [5, 6]:
+            dialog = Gtk.FileDialog.new()
+            dialog.set_title("Select File" if t_idx == 5 else "Select Folder")
+
+            def on_dialog_finished(dlg, res):
+                try:
+                    file_or_dir = dlg.open_finish(res) if t_idx == 5 else dlg.select_folder_finish(res)
+                    if file_or_dir:
+                        path = file_or_dir.get_path()
+                        base_name = os.path.basename(path)
+                        var_name = "".join(c if c.isalnum() else "_" for c in base_name).lower()
+                        if not var_name or var_name[0].isdigit():
+                            var_name = f"var_{var_name}"
+                        # Never replace an existing variable just because two
+                        # dropped/selected files share a name.
+                        var_name = self._unique_var_name(var_name)
+                        self.run_variable_command(
+                            variable_add_command(
+                                var_name,
+                                variable_module.type_from_menu(t_idx),
+                                path, path=var_name))
+                except Exception as e:
+                    print(f"Selection cancelled or failed: {e}")
+
+            if t_idx == 5:
+                dialog.open(self, None, on_dialog_finished)
+            else:
+                dialog.select_folder(self, None, on_dialog_finished)
+            return
+
+        def on_var_saved(old_name, new_name, new_val):
+            self.run_variable_command(
+                variable_add_command(
+                    new_name, variable_module.type_from_menu(t_idx), new_val,
+                    path=new_name))
+
+        dialog = AddOrEditVariableDialog(
+            parent=self,
+            var_type_idx=t_idx,
+            var_name="",
+            var_val=None,
+            on_saved=on_var_saved,
+            name_exists=lambda n: n in self.variables,
+        )
+        dialog.present()
+
+    def open_add_child_variable_dialog(self, container, segments=None):
+        if self.is_running or self.refuse_edit():
+            return
+        if segments is None:
+            segments = variable_module.path_to(self.variables, container) or []
+        parent_ref = variable_module.format_path(segments)
+
+        def on_type_chosen(t_idx):
+            if t_idx in [5, 6]:
+                dialog = Gtk.FileDialog.new()
+                dialog.set_title("Select File" if t_idx == 5 else "Select Folder")
+
+                def on_dialog_finished(dlg, res):
+                    try:
+                        file_or_dir = dlg.open_finish(res) if t_idx == 5 else dlg.select_folder_finish(res)
+                        if file_or_dir:
+                            path = file_or_dir.get_path()
+                            key_name = "item"
+                            if isinstance(container, dict):
+                                base_name = os.path.basename(path)
+                                key_name = "".join(c if c.isalnum() else "_" for c in base_name).lower()
+                                if not key_name or key_name[0].isdigit():
+                                    key_name = f"item_{key_name}"
+                                key_name = self._unique_var_name(key_name, container)
+                            if isinstance(container, dict):
+                                target_ref = variable_module.format_path(
+                                    list(segments) + [key_name])
+                            else:
+                                target_ref = f"{parent_ref}[]"
+                            self.run_variable_command(
+                                variable_add_command(
+                                    key_name,
+                                    variable_module.type_from_menu(t_idx),
+                                    path, path=target_ref))
+                    except Exception as e:
+                        print(f"Child file/folder selection failed: {e}")
+
+                if t_idx == 5:
+                    dialog.open(self, None, on_dialog_finished)
+                else:
+                    dialog.select_folder(self, None, on_dialog_finished)
+                return
+
+            def on_child_saved(_old_key, new_key, val):
+                if isinstance(container, list):
+                    key_name = "item"
+                    target_ref = f"{parent_ref}[]"
+                else:
+                    key_name = new_key
+                    target_ref = variable_module.format_path(
+                        list(segments) + [key_name])
+                self.run_variable_command(
+                    variable_add_command(
+                        key_name, variable_module.type_from_menu(t_idx),
+                        val, path=target_ref))
+
+            default_val = ([] if t_idx == 3 else
+                           ({} if t_idx == 4 else
+                            ("" if t_idx == 0 else
+                             (0 if t_idx == 1 else
+                              (0.0 if t_idx == 7 else False)))))
+            dialog = AddOrEditVariableDialog(
+                parent=self,
+                var_type_idx=t_idx,
+                var_name="",
+                var_val=default_val,
+                on_saved=on_child_saved,
+                is_container_item=True,
+                name_exists=(lambda n: n in container) if isinstance(container, dict) else None,
+            )
+            dialog.present()
+
+        picker = ChildTypePickerDialog(parent=self, container=container, on_type_chosen=on_type_chosen)
+        picker.present()
+
+    def open_edit_variable_dialog(self, key, val, parent_container=None,
+                                  segments=None):
+        if self.is_running or self.refuse_edit():
+            return
+        
+        target_container = parent_container if parent_container is not None else self.variables
+        if segments is None:
+            segments = variable_module.path_to(self.variables, target_container)
+            if segments is None:
+                segments = []
+        target_segments = segments + [key]
+        t_idx = 0
+        if isinstance(val, bool):
+            t_idx = 2
+        elif isinstance(val, int) and not isinstance(val, bool):
+            t_idx = 1
+        elif isinstance(val, float):
+            t_idx = 7
+        elif isinstance(val, list):
+            t_idx = 3
+        elif isinstance(val, dict):
+            t_idx = 4
+        elif isinstance(val, str) and (os.path.isfile(val) or (os.path.exists(val) and not os.path.isdir(val))):
+            t_idx = 5
+        elif isinstance(val, str) and os.path.isdir(val):
+            t_idx = 6
+        else:
+            t_idx = 0
+
+        def on_var_saved(old_k, new_k, new_val):
+            reference = variable_module.format_path(target_segments)
+            rename = None
+            if isinstance(target_container, dict) and str(new_k) != str(old_k):
+                rename = new_k
+            self.run_variable_command(
+                variable_edit_command(reference, new_val, rename))
+
+        is_container_item = parent_container is not None
+        dialog = AddOrEditVariableDialog(
+            parent=self,
+            var_type_idx=t_idx,
+            var_name=str(key),
+            var_val=val,
+            on_saved=on_var_saved,
+            is_container_item=is_container_item,
+            name_exists=(lambda n: n in target_container and n != key) if isinstance(target_container, dict) else None,
+        )
+        dialog.present()
+
+    def delete_variable_item(self, container, key, segments=None):
+        if self.is_running or self.refuse_edit():
+            return
+        if segments is None:
+            segments = variable_module.path_to(self.variables, container)
+        if segments is None:
+            return
+        reference = variable_module.format_path(list(segments) + [key])
+        self.run_variable_command(variable_delete_command(reference))
+
+    def delete_variable(self, name):
+        self.delete_variable_item(self.variables, name)
+
+    def _unique_var_name(self, base_name, container=None):
+        """Return a name that does not overwrite an existing variable/key."""
+        container = self.variables if container is None else container
+        if not isinstance(container, dict):
+            return base_name
+        candidate = base_name
+        counter = 1
+        while candidate in container:
+            candidate = f"{base_name}_{counter}"
+            counter += 1
+        return candidate
+
+    def create_variables_content_widget(self):
+        side_content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        side_content.add_css_class("variables-sidebar")
+        side_content.set_margin_top(10)
+        side_content.set_margin_bottom(10)
+        side_content.set_margin_start(10)
+        side_content.set_margin_end(10)
+
+        add_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        
+        self.var_type_dropdown = Gtk.DropDown.new(
+            Gtk.StringList.new(list(variable_module.TYPE_MENU_LABELS)),
+            None
+        )
+        self.var_type_dropdown.set_selected(0)
+        self.var_type_dropdown.set_hexpand(True)
+        
+        self.add_var_btn = Gtk.Button(icon_name="list-add-symbolic")
+        self.add_var_btn.set_tooltip_text("Add Variable")
+        self.add_var_btn.add_css_class("suggested-action")
+        self.add_var_btn.connect("clicked", self.on_add_variable_clicked)
+
+        add_box.append(self.var_type_dropdown)
+        add_box.append(self.add_var_btn)
+        side_content.append(add_box)
+
+        self.var_search_entry = Gtk.SearchEntry()
+        self.var_search_entry.set_placeholder_text("Search variables...")
+        self.var_search_entry.connect("search-changed", self.on_var_search_changed)
+        side_content.append(self.var_search_entry)
+
+        self.var_list_box = Gtk.ListBox()
+        self.var_list_box.add_css_class("boxed-list")
+        self.var_list_box.set_margin_top(6)
+        self.var_list_box.set_margin_bottom(6)
+        self.var_list_box.set_margin_start(4)
+        self.var_list_box.set_margin_end(4)
+
+        var_list_wrapper = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        var_list_wrapper.set_valign(Gtk.Align.START)
+        var_list_wrapper.append(self.var_list_box)
+
+        var_scrolled = Gtk.ScrolledWindow()
+        var_scrolled.set_child(var_list_wrapper)
+        var_scrolled.set_vexpand(True)
+        self.var_scrolled = var_scrolled
+
+        # The sidebar keeps its add controls visible, and swaps the list for a
+        # friendly empty state when there is nothing to show.
+        self.var_empty_page = Adw.StatusPage(
+            icon_name="view-list-symbolic",
+            title="No Variables Yet",
+            description="Add a variable above to use it in your automation.",
+        )
+        self.var_empty_page.set_vexpand(True)
+        self.var_empty_page.set_margin_top(12)
+        self.var_empty_page.set_margin_bottom(12)
+        self.var_empty_page.set_margin_start(8)
+        self.var_empty_page.set_margin_end(8)
+
+        self.var_stack = Gtk.Stack()
+        self.var_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.var_stack.set_transition_duration(180)
+        self.var_stack.set_vexpand(True)
+        self.var_stack.add_named(self.var_empty_page, "empty")
+        self.var_stack.add_named(var_scrolled, "list")
+        side_content.append(self.var_stack)
+
+        return side_content
+
+    def on_var_search_changed(self, entry):
+        self.var_filter_text = entry.get_text()
+        self.rebuild_var_list()
+
+    def setup_variables_sidebar(self):
+        self.var_sidebar_toolbar = Adw.ToolbarView()
+        self.var_sidebar_header = Adw.HeaderBar()
+        self.var_sidebar_header.set_show_title(True)
+        self.var_sidebar_header.set_title_widget(Gtk.Label(label="Variables"))
+
+        self.var_reset_btn = Gtk.Button(icon_name="view-refresh-symbolic")
+        self.var_reset_btn.set_tooltip_text("Reset runtime variables to initial state")
+        self.var_reset_btn.connect("clicked", self.on_reset_runtime_variables)
+        self.var_reset_btn.set_visible(False)
+        self.var_sidebar_header.pack_start(self.var_reset_btn)
+
+        # The variables list overlays only part of the editor, but it can still
+        # hide the left edge of the actions, so it gets the same panel-exit
+        # affordance as the browser panel.  Shown only while overlaying.
+        self.var_sidebar_back_btn = Gtk.Button(icon_name="edit-undo-symbolic")
+        self.var_sidebar_back_btn.set_tooltip_text("Return to the Actions Editor")
+        self.var_sidebar_back_btn.add_css_class("panel-exit")
+        self.var_sidebar_back_btn.connect(
+            "clicked", lambda *_: self.main_split_view.set_show_sidebar(False)
+        )
+        self.var_sidebar_back_btn.set_visible(False)
+        self.var_sidebar_header.pack_start(self.var_sidebar_back_btn)
+
+        self.var_detach_btn = Gtk.Button(icon_name="focus-top-bar-symbolic")
+        self.var_detach_btn.set_tooltip_text("Detach Variables Panel into Separate Window")
+        self.var_detach_btn.connect("clicked", self.on_var_detach_toggle_clicked)
+        self.var_sidebar_header.pack_end(self.var_detach_btn)
+
+        self.var_sidebar_toolbar.add_top_bar(self.var_sidebar_header)
+
+        self.var_content_widget = self.create_variables_content_widget()
+        self.var_sidebar_toolbar.set_content(self.var_content_widget)
+
+    def on_reset_runtime_variables(self, button):
+        self.runtime_variables = dict(self.variables)
+        self.rebuild_var_list(animate=True)
+        self.var_reset_btn.set_visible(False)
+        toast = Adw.Toast.new("Runtime variables reset successfully.")
+        self.toast_overlay.add_toast(toast)

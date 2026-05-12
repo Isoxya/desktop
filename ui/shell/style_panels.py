@@ -1,0 +1,356 @@
+# -*- coding: utf-8 -*-
+"""Command palette, action list and variable nesting styles."""
+
+WINDOW_CSS_PANELS = """
+            /* The command palette: a panel that lies over the window with
+               a field to write in.  The sheet under it takes the clicks
+               that are not meant for the palette. */
+            .command-sheet {
+                background-color: alpha(black, 0.22);
+            }
+            .command-palette {
+                background-color: @theme_bg_color;
+                border: 1px solid alpha(currentColor, 0.14);
+                border-radius: 12px;
+                box-shadow: 0 2px 14px alpha(black, 0.28);
+                padding: 6px;
+            }
+            .command-list {
+                background-color: transparent;
+            }
+            .command-row {
+                background-color: transparent;
+                border: none;
+                padding: 6px 8px;
+            }
+            .command-row:hover {
+                background-color: alpha(currentColor, 0.06);
+            }
+            .command-row-run {
+                background-color: alpha(@accent_color, 0.12);
+                border-radius: 8px;
+            }
+            .command-syntax {
+                font-size: 12px;
+                font-family: monospace;
+                opacity: 0.75;
+            }
+            .command-note {
+                font-size: 13px;
+                opacity: 0.6;
+                padding: 10px 8px;
+            }
+
+            /* The composer is a normal text field at the foot of the panel.
+               The button that sends stands outside of it. */
+            .composer-field {
+                background-color: alpha(currentColor, 0.05);
+                border: 1px solid alpha(currentColor, 0.12);
+                border-radius: 10px;
+                min-height: 38px;
+            }
+            /* The hint lies over the field: it wears the cursor of the
+               field, so that where one writes, the cursor says so. */
+            .composer-hint {
+                background-color: transparent;
+            }
+            .composer-field textview {
+                background-color: transparent;
+                font-size: 13px;
+            }
+            /* The mode control is a square icon button beside the prompt. */
+            .ai-mode-button {
+                background-color: alpha(currentColor, 0.08);
+                border: 1px solid alpha(currentColor, 0.16);
+                border-radius: 10px;
+                min-width: 38px;
+                min-height: 38px;
+                padding: 0;
+            }
+            .ai-mode-button:hover {
+                background-color: alpha(currentColor, 0.12);
+            }
+            .ai-mode-option {
+                border-radius: 8px;
+                min-width: 220px;
+                padding: 7px 9px;
+            }
+            .ai-mode-option-title {
+                font-weight: 600;
+            }
+
+            .chip-blue {
+                background-color: alpha(@accent_color, 0.18);
+                color: @accent_color;
+                border: 1px solid alpha(@accent_color, 0.4);
+                border-radius: 6px;
+                padding: 4px 10px;
+                font-size: 11px;
+                font-weight: bold;
+                box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+            }
+            .chip-green {
+                background-color: alpha(@success_color, 0.18);
+                color: @success_color;
+                border: 1px solid alpha(@success_color, 0.4);
+                border-radius: 6px;
+                padding: 4px 10px;
+                font-size: 11px;
+                font-weight: bold;
+                box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+            }
+            .chip-red {
+                background-color: alpha(@error_color, 0.18);
+                color: @error_color;
+                border: 1px solid alpha(@error_color, 0.4);
+                border-radius: 6px;
+                padding: 4px 10px;
+                font-size: 11px;
+                font-weight: bold;
+                box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+            }
+            .chip-yellow {
+                background-color: alpha(@warning_color, 0.18);
+                color: @warning_color;
+                border: 1px solid alpha(@warning_color, 0.4);
+                border-radius: 6px;
+                padding: 4px 10px;
+                font-size: 11px;
+                font-weight: bold;
+                box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+            }
+            .status-bar {
+                background-color: rgba(0, 0, 0, 0.06);
+                border-top: 1px solid rgba(0, 0, 0, 0.12);
+                padding: 10px 16px;
+                font-size: 12px;
+            }
+            .command-status {
+                font-family: monospace;
+                font-size: 11px;
+            }
+            .log-console {
+                background-color: rgba(0, 0, 0, 0.04);
+                border-top: 1px solid rgba(0, 0, 0, 0.1);
+                padding: 0px;
+                font-family: monospace;
+            }
+            .browser-sidebar {
+                border-left: 1px solid rgba(0, 0, 0, 0.12);
+                padding: 0px;
+            }
+            .variables-sidebar {
+                padding: 6px;
+            }
+            /* The boxed list's drop shadow reads as a stray vertical line at
+               the left of the list in the narrow variables sidebar. */
+            .variables-sidebar .boxed-list {
+                box-shadow: none;
+            }
+            /* The schema-built action editor: a quiet description card at
+               the top, and one large primary button that stays in reach at
+               the bottom of the window. */
+            .action-dialog-description {
+                background-color: alpha(@accent_color, 0.08);
+                border: 1px solid alpha(@accent_color, 0.22);
+                border-radius: 12px;
+                padding: 14px 16px;
+            }
+            .action-dialog-group {
+                color: @accent_color;
+                font-size: 11px;
+                font-weight: bold;
+            }
+            .action-dialog-summary {
+                font-size: 14px;
+            }
+            .action-dialog-warning {
+                background-color: alpha(@warning_color, 0.12);
+                border: 1px solid alpha(@warning_color, 0.38);
+                border-radius: 10px;
+                padding: 12px 14px;
+            }
+            .action-dialog-primary {
+                min-height: 48px;
+                padding: 0 24px;
+                font-size: 15px;
+                font-weight: bold;
+                border-radius: 24px;
+            }
+
+            .large-pill-btn {
+                padding: 12px 28px;
+                font-size: 15px;
+                font-weight: bold;
+                border-radius: 24px;
+            }
+
+            /* ---------------- Motion design ---------------- */
+            @keyframes ws-pulse {
+                0%   { background-color: alpha(@accent_color, 0.12); box-shadow: 0 0 0 0 alpha(@accent_color, 0.00); }
+                50%  { background-color: alpha(@accent_color, 0.34); box-shadow: 0 0 0 3px alpha(@accent_color, 0.16); }
+                100% { background-color: alpha(@accent_color, 0.12); box-shadow: 0 0 0 0 alpha(@accent_color, 0.00); }
+            }
+            @keyframes ws-flash {
+                0%   { opacity: 0.0; background-color: alpha(@accent_color, 0.32); }
+                35%  { opacity: 1.0; background-color: alpha(@accent_color, 0.32); }
+                100% { opacity: 1.0; background-color: transparent; }
+            }
+            @keyframes ws-soft-flash {
+                0%   { background-color: alpha(@accent_color, 0.22); }
+                100% { background-color: transparent; }
+            }
+
+            .action-row, .var-row {
+                transition: background-color 160ms ease, box-shadow 160ms ease,
+                            opacity 160ms ease, border-color 160ms ease;
+                border-radius: 10px;
+            }
+            /* Keep the row content inset without shrinking the row itself, so
+               the hover and drop feedback fills the list row instead of
+               looking like a smaller box inside it. */
+            .action-row {
+                padding: 8px 10px;
+            }
+            .action-row:hover {
+                background-color: alpha(currentColor, 0.05);
+            }
+            /* Action groups look like an oversized version of the small
+               value chips, with the same tint, border and shadow recipe. */
+            .action-row.action-group-row {
+                padding: 10px 14px;
+                border-radius: 12px;
+                border: 1px solid alpha(currentColor, 0.4);
+                background-color: alpha(currentColor, 0.18);
+                box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+            }
+            .action-row.action-group-row:hover {
+                background-color: alpha(currentColor, 0.24);
+            }
+            .action-row.action-group-row .heading {
+                font-size: 13px;
+                font-weight: bold;
+            }
+            .action-row.action-group-row button.action-id {
+                color: inherit;
+                background-color: alpha(currentColor, 0.14);
+            }
+            .action-row.action-group-row button.action-id:hover {
+                background-color: alpha(currentColor, 0.24);
+            }
+            .action-row.action-group-row.action-group-blue {
+                color: @accent_color;
+            }
+            .action-row.action-group-row.action-group-green {
+                color: @success_color;
+            }
+            .action-row.action-group-row.action-group-red {
+                color: @error_color;
+            }
+            .action-row.action-group-row.action-group-yellow {
+                color: @warning_color;
+            }
+            .action-row.action-group-row.action-group-purple {
+                color: @purple_3;
+            }
+            .action-row.action-group-row.action-group-orange {
+                color: @orange_3;
+            }
+            .action-row.action-group-row.action-group-pink {
+                color: #d56199;
+            }
+            .action-row.action-group-row.action-group-teal {
+                color: #2190a4;
+            }
+            @media (prefers-color-scheme: dark) {
+                .action-row.action-group-row.action-group-purple {
+                    color: @purple_2;
+                }
+                .action-row.action-group-row.action-group-orange {
+                    color: @orange_2;
+                }
+                .action-row.action-group-row.action-group-pink {
+                    color: #f0a6c8;
+                }
+                .action-row.action-group-row.action-group-teal {
+                    color: #6fd3e5;
+                }
+            }
+            list row.var-row:hover, .boxed-list row.var-row:hover {
+                background-color: alpha(currentColor, 0.05);
+            }
+            .action-row.dragging, .var-row.dragging {
+                opacity: 0.40;
+            }
+            .action-row:drop(active), .var-row:drop(active) {
+                background-color: alpha(@accent_color, 0.18);
+                box-shadow: inset 0 0 0 2px alpha(@accent_color, 0.65);
+            }
+            /* Both lists carry the above/below lines on the row itself.  The
+               middle zone keeps the normal full-row highlight for nesting.
+               The lines are border-box background bands, so they follow the
+               row's rounded corners instead of sitting inside its padding. */
+            .boxed-list .action-row.drop-above,
+            .boxed-list .var-row.drop-above {
+                background-color: transparent;
+                background-image: linear-gradient(@accent_color, @accent_color);
+                background-size: 100% 3px;
+                background-repeat: no-repeat;
+                background-position: top;
+                background-origin: border-box;
+                background-clip: border-box;
+                box-shadow: none;
+            }
+            .boxed-list .action-row.drop-under,
+            .boxed-list .var-row.drop-under {
+                background-color: transparent;
+                background-image: linear-gradient(@accent_color, @accent_color);
+                background-size: 100% 3px;
+                background-repeat: no-repeat;
+                background-position: bottom;
+                background-origin: border-box;
+                background-clip: border-box;
+                box-shadow: none;
+            }
+            .boxed-list .action-row.drop-inside,
+            .boxed-list .var-row.drop-inside {
+                background-color: alpha(@accent_color, 0.18);
+                box-shadow: inset 0 0 0 2px alpha(@accent_color, 0.65);
+            }
+            /* The action row sits inside the boxed-list row, so match the
+               card's larger first/last corner radius as well. */
+            list.boxed-list > row:first-child > box > box > .action-row {
+                border-top-left-radius: 12px;
+                border-top-right-radius: 12px;
+            }
+            list.boxed-list > row:last-child > box > box > .action-row {
+                border-bottom-left-radius: 12px;
+                border-bottom-right-radius: 12px;
+            }
+
+            .running-action {
+                animation: ws-pulse 1.25s ease-in-out infinite;
+            }
+            .ws-flash { animation: ws-flash 620ms ease-out 1; }
+            .ws-soft-flash { animation: ws-soft-flash 640ms ease-out 1; }
+
+            .drag-handle {
+                opacity: 0.5;
+                transition: opacity 160ms ease;
+            }
+            .action-row:hover .drag-handle,
+            list row.var-row:hover .drag-handle {
+                opacity: 1.0;
+            }
+
+            /* Variable nesting mirrors the accent-tinted nesting of the actions
+               list.  Each level uses its own class so an outer provider never
+               bleeds its border/tint onto deeper levels. */
+            .var-nested { border-radius: 8px; }
+            .var-nested-l1 { border-left: 4px solid alpha(@accent_color, 0.45); background-color: alpha(@accent_color, 0.05); }
+            .var-nested-l2 { border-left: 5px solid alpha(@accent_color, 0.55); background-color: alpha(@accent_color, 0.09); }
+            .var-nested-l3 { border-left: 6px solid alpha(@accent_color, 0.65); background-color: alpha(@accent_color, 0.13); }
+            .var-nested-l4 { border-left: 7px solid alpha(@accent_color, 0.75); background-color: alpha(@accent_color, 0.17); }
+            .var-nested-l5 { border-left: 7px solid alpha(@accent_color, 0.85); background-color: alpha(@accent_color, 0.21); }
+            .var-nested-l6 { border-left: 7px solid alpha(@accent_color, 0.95); background-color: alpha(@accent_color, 0.25); }
+"""

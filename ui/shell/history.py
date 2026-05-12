@@ -1,0 +1,327 @@
+# -*- coding: utf-8 -*-
+"""Command history, undo, redo, clipboard and keyboard shortcuts."""
+
+import copy
+
+from gi.repository import Adw, Gdk
+
+from webstudio.actions.tree import walk_actions
+from webstudio.app.logging import command_timestamp
+from webstudio.app.shortcuts import edit_command_for_key
+from webstudio.app.session import command_target
+from webstudio.command_engine.engine import carry_out
+from webstudio.command_engine.language import (
+    SEPARATOR, CommandError, escape_piece,
+)
+
+
+def _collapsed_by_id(actions):
+    """The current collapsed flag of every action that can hold children."""
+    states = {}
+    for action, _parent, _depth in walk_actions(actions):
+        action_id = str(action.get("id") or "")
+        if action_id and isinstance(action.get("children"), list):
+            states[action_id] = bool(action.get("collapsed", False))
+    return states
+
+
+def _history_actions(actions):
+    """A copy of the workflow for undo/redo, without cosmetic collapse state."""
+    snapshot = copy.deepcopy(actions)
+    for action, _parent, _depth in walk_actions(snapshot):
+        action.pop("collapsed", None)
+    return snapshot
+
+
+def _restore_collapsed(actions, states):
+    """Keep the user's current open/closed rows through undo or redo."""
+    for action, _parent, _depth in walk_actions(actions):
+        if not isinstance(action.get("children"), list):
+            continue
+        action_id = str(action.get("id") or "")
+        action["collapsed"] = bool(states.get(action_id, False))
+
+
+class WindowHistoryMixin:
+    def run_edit_command(self, line, context=None):
+        """Carry out an edit command and tell the user what happened."""
+        try:
+            message = carry_out(command_target(self), line, context=context)
+        except CommandError as exc:
+            self.toast_overlay.add_toast(Adw.Toast.new(str(exc)))
+            return False
+        if message:
+            self.toast_overlay.add_toast(Adw.Toast.new(message))
+        return True
+
+    def record_command_history(self, command, text, message, undo_before):
+        """Keep a shared log of every successful command.
+
+        The command engine calls this for the palette, the AI and every
+        dialog, so all three appear in the same console.  A command that took
+        an undo snapshot is tied to that snapshot: undoing or redoing the
+        change removes or restores the matching line in the history.
+        """
+        command_id = str((command or {}).get("id") or "")
+        if command_id in ("edit/undo", "edit/redo"):
+            # Undo and redo move through history instead of becoming entries
+            # in it; otherwise the next undo would only undo the undo command.
+            return
+
+        entries = getattr(self, "command_history", None)
+        if entries is None:
+            entries = []
+            self.command_history = entries
+        sequence = getattr(self, "_command_history_seq", 0) + 1
+        self._command_history_seq = sequence
+
+        entry = {
+            "id": sequence,
+            "command_id": command_id,
+            "text": str(text or ""),
+            "message": str(message or ""),
+            "time": command_timestamp(),
+            "undoable": False,
+        }
+
+        undo_stack = getattr(self, "undo_stack", None) or []
+        try:
+            first_new = max(0, int(undo_before))
+        except (TypeError, ValueError):
+            first_new = len(undo_stack)
+        new_states = undo_stack[first_new:] if first_new <= len(undo_stack) else []
+        if new_states:
+            entry["undoable"] = True
+            for state in new_states:
+                if isinstance(state, dict):
+                    state["command_history_id"] = sequence
+
+        entries.append(entry)
+        self._update_command_status(entry)
+        self._refresh_command_history_console()
+
+    def _command_history_index(self, entry_id):
+        if entry_id is None:
+            return None
+        for index, entry in enumerate(
+                getattr(self, "command_history", None) or []):
+            if entry.get("id") == entry_id:
+                return index
+        return None
+
+    def _update_command_status(self, entry=None):
+        """Show the newest command in the status bar, with its full text in a tooltip."""
+        label = getattr(self, "command_status_label", None)
+        if label is None:
+            return
+        if entry is None:
+            entries = getattr(self, "command_history", None) or []
+            entry = entries[-1] if entries else None
+        if entry is None:
+            label.set_text("No commands in session")
+            label.set_tooltip_text(
+                "Commands run by you, the AI, or a dialog appear here.")
+            label.add_css_class("dim-label")
+            return
+        text = str(entry.get("text") or "")
+        label.set_text("Command: " + text)
+        message = str(entry.get("message") or "")
+        label.set_tooltip_text(text + (f"\n{message}" if message else ""))
+        label.remove_css_class("dim-label")
+
+    def _refresh_command_history_console(self):
+        """Redraw the history console after a command, undo or redo."""
+        buffer = getattr(self, "command_history_buffer", None)
+        view = getattr(self, "command_history_text_view", None)
+        if buffer is None or view is None:
+            return
+
+        entries = list(getattr(self, "command_history", None) or [])
+        if not entries:
+            buffer.set_text("No commands in session.\n")
+        else:
+            lines = []
+            for entry in entries:
+                stamp = f"[{entry.get('time') or '--:--:--'}] "
+                line = stamp + str(entry.get("text") or "")
+                message = str(entry.get("message") or "")
+                if message:
+                    line += "  ->  " + message
+                lines.append(line + "\n")
+            buffer.set_text("".join(lines))
+
+        # Keep the newest line in view, exactly as a console would.
+        end_iter = buffer.get_end_iter()
+        buffer.place_cursor(end_iter)
+        view.scroll_to_mark(buffer.get_insert(), 0.0, False, 0.0, 0.0)
+
+    def on_command_history_clicked(self, button):
+        """Show or hide the command history console below the action list."""
+        self.show_center_view("actions")
+        revealer = getattr(self, "command_history_revealer", None)
+        if revealer is None:
+            return
+        showing = not revealer.get_reveal_child()
+        revealer.set_reveal_child(showing)
+        if showing:
+            self._refresh_command_history_console()
+            button.set_tooltip_text("Hide Command History")
+        else:
+            button.set_tooltip_text("Show Command History")
+
+    def _clear_command_history(self):
+        """Forget the previous project's commands when another one opens."""
+        entries = getattr(self, "command_history", None)
+        if entries is not None:
+            entries.clear()
+        self._command_history_seq = 0
+        revealer = getattr(self, "command_history_revealer", None)
+        if revealer is not None:
+            revealer.set_reveal_child(False)
+        button = getattr(self, "history_btn", None)
+        if button is not None:
+            button.set_tooltip_text("Show Command History")
+        self._update_command_status()
+        self._refresh_command_history_console()
+
+    def copy_action_id(self, action_id):
+        """Put an action id on the clipboard, for the command palette."""
+        Gdk.Display.get_default().get_clipboard().set(action_id)
+        self.toast_overlay.add_toast(Adw.Toast.new(f"Copied id {action_id}"))
+
+    def push_undo_state(self):
+        state = {
+            "actions": _history_actions(self.actions),
+            "variables": copy.deepcopy(self.variables)
+        }
+        self.undo_stack.append(state)
+        self.redo_stack.clear()
+        self.has_unsaved_changes = True
+
+    def on_key_pressed(self, controller, keyval, _keycode, state):
+        if self.is_running:
+            return False
+
+        is_ctrl = (state & Gdk.ModifierType.CONTROL_MASK) != 0
+
+        command = edit_command_for_key(keyval, is_ctrl)
+        if command is not None:
+            self.run_edit_command(command)
+            return True
+        if is_ctrl and keyval in [ord('c'), ord('C')]:
+            action = self.last_focused_action
+            action_id = str(action.get("id") or "") if action else ""
+            if action_id:
+                line = SEPARATOR.join(
+                    ("edit", "copy_to_clipboard", action_id))
+                self.run_edit_command(line)
+            return True
+        elif is_ctrl and keyval in [ord('v'), ord('V')]:
+            target_list = (self.active_parent_list
+                           if self.active_parent_list is not None
+                           else self.actions)
+            self.run_edit_command(
+                "edit\\paste", context={"target_list": target_list})
+            return True
+        return False
+
+    def perform_undo(self, announce=True):
+        if self.refuse_edit():
+            return False
+        if not self.undo_stack:
+            if announce:
+                toast = Adw.Toast.new("Nothing to undo.")
+                self.toast_overlay.add_toast(toast)
+            return False
+
+        collapsed = _collapsed_by_id(self.actions)
+        current_state = {
+            "actions": _history_actions(self.actions),
+            "variables": copy.deepcopy(self.variables)
+        }
+
+        prev_state = self.undo_stack.pop()
+        history_id = prev_state.get("command_history_id")
+        history_index = self._command_history_index(history_id)
+        history_entry = None
+        if history_index is not None:
+            history_entry = self.command_history.pop(history_index)
+        # The redo state is the state after the change, plus the row that was
+        # taken out of the history.  Redoing can therefore put the row back at
+        # its old place, even when save/copy rows follow it.
+        current_state["command_history_id"] = history_id
+        current_state["command_history_entry"] = history_entry
+        current_state["command_history_index"] = history_index
+        self.redo_stack.append(current_state)
+
+        self.actions = prev_state["actions"]
+        _restore_collapsed(self.actions, collapsed)
+        self.variables = prev_state["variables"]
+        self.runtime_variables = dict(self.variables)
+
+        self.rebuild_var_list(animate=True)
+        self.rebuild_list_box()
+        if self.actions:
+            self.main_stack.set_visible_child_name("list")
+        else:
+            self.main_stack.set_visible_child_name("empty")
+        self.save_app_state()
+        self._update_command_status()
+        self._refresh_command_history_console()
+
+        if announce:
+            toast = Adw.Toast.new("Undo performed.")
+            self.toast_overlay.add_toast(toast)
+        return True
+
+    def perform_redo(self, announce=True):
+        if self.refuse_edit():
+            return False
+        if not self.redo_stack:
+            if announce:
+                toast = Adw.Toast.new("Nothing to redo.")
+                self.toast_overlay.add_toast(toast)
+            return False
+
+        collapsed = _collapsed_by_id(self.actions)
+        current_state = {
+            "actions": _history_actions(self.actions),
+            "variables": copy.deepcopy(self.variables)
+        }
+
+        next_state = self.redo_stack.pop()
+        history_id = next_state.get("command_history_id")
+        history_entry = next_state.get("command_history_entry")
+        history_index = next_state.get("command_history_index")
+        current_state["command_history_id"] = history_id
+        self.undo_stack.append(current_state)
+
+        self.actions = next_state["actions"]
+        _restore_collapsed(self.actions, collapsed)
+        self.variables = next_state["variables"]
+        self.runtime_variables = dict(self.variables)
+
+        if history_entry is not None and self._command_history_index(history_id) is None:
+            entries = getattr(self, "command_history", None)
+            if entries is None:
+                entries = []
+                self.command_history = entries
+            if not isinstance(history_index, int):
+                history_index = len(entries)
+            history_index = max(0, min(history_index, len(entries)))
+            entries.insert(history_index, history_entry)
+
+        self.rebuild_var_list(animate=True)
+        self.rebuild_list_box()
+        if self.actions:
+            self.main_stack.set_visible_child_name("list")
+        else:
+            self.main_stack.set_visible_child_name("empty")
+        self.save_app_state()
+        self._update_command_status()
+        self._refresh_command_history_console()
+
+        if announce:
+            toast = Adw.Toast.new("Redo performed.")
+            self.toast_overlay.add_toast(toast)
+        return True
