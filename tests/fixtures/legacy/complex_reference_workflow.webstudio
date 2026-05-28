@@ -1,0 +1,54 @@
+{
+    "schema_version": 1,
+    "actions": [
+        {"name": "Comment", "note": "Reference target: login, paginate, parse, recover, resume, headless"},
+        {"name": "Comment", "note": "Future: Secret_Get password from the OS keyring"},
+        {"name": "Comment", "note": "Future: Call_Subflow Login with @username and @password"},
+        {"name": "Comment", "note": "Future: Retry API_Call up to 3 times with backoff"},
+        {"name": "Comment", "note": "Future: resume from the durable journal after a crash"},
+        {"name": "Comment", "note": "Future: run this same project with the headless CLI"},
+        {"name": "Open_URL", "url": "https://example.test/login"},
+        {"name": "Type_Text", "locator_strategy": "CSS Selector", "locator_value": "#user", "text": "@username"},
+        {"name": "Type_Text", "locator_strategy": "CSS Selector", "locator_value": "#password", "text": "@password"},
+        {"name": "Press_Element", "locator_strategy": "CSS Selector", "locator_value": "#login"},
+        {"name": "Set_Variable", "assignment": "page = 1"},
+        {
+            "name": "While_Loop",
+            "condition": "@page <= 3",
+            "children": [
+                {"name": "API_Call", "url": "https://example.test/items?page=@page", "method": "GET", "save_to": "response"},
+                {"name": "Run_Python_Code", "code": "import json\nvariables['rows'] = json.loads(variables['response'])"},
+                {"name": "Math_Operation", "assignment": "page = @page + 1"}
+            ]
+        },
+        {
+            "name": "Try_Catch",
+            "save_to": "problem",
+            "children": [
+                {"name": "Get_List_Item_by_Index", "list": "@rows", "index": "0", "save_to": "first_row"}
+            ]
+        },
+        {
+            "name": "Catch_Block",
+            "children": [
+                {"name": "Set_Variable", "assignment": "recovered = yes"}
+            ]
+        },
+        {
+            "name": "Finally_Block",
+            "children": [
+                {"name": "Set_Variable", "assignment": "finished = yes"}
+            ]
+        }
+    ],
+    "variables": {
+        "username": "demo",
+        "password": "secret-from-keyring",
+        "response": "[]",
+        "rows": []
+    },
+    "webdriver_config": {
+        "max_loop_iterations": 100,
+        "run_timeout": 300
+    }
+}

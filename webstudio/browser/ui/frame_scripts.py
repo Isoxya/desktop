@@ -1,0 +1,392 @@
+# -*- coding: utf-8 -*-
+"""Page-side recorder and eyedropper code for every frame.
+
+The embedded browser injects this script through a WebKit user script with
+``ALL_FRAMES`` so elements inside iframes are reachable too.  A small message
+bridge lets the top frame hand the current recorder/eyedropper state down to
+frames that load later.
+"""
+
+import json
+
+DEFAULT_SELECTOR = "XPath"
+
+FRAME_SCRIPT = r"""
+(function() {
+    if (window.__webstudioFrameBridge) return;
+    window.__webstudioFrameBridge = true;
+
+    var DEFAULT_METHOD = 'XPath';
+    var currentMode = {recorder: false, eyedropper: false, method: DEFAULT_METHOD};
+    window.__webstudioMode = currentMode;
+    window.__recorderActive = false;
+    window.__recorderBy = DEFAULT_METHOD;
+    window.__eyedropperEnabled = false;
+
+    function getFramePath() {
+        var path = [];
+        var win = window;
+        var depth = 0;
+        while (win && win !== win.parent && depth < 20) {
+            var parent = win.parent;
+            var index = -1;
+            var name = '';
+            // Prefer the document's iframe/frame order, which is what the
+            // automation drivers use.  Cross-origin parents fall back to the
+            // window.frames collection.
+            try {
+                var frameNodes = parent.document.querySelectorAll('iframe, frame');
+                for (var j = 0; j < frameNodes.length; j++) {
+                    var frameNode = frameNodes[j];
+                    var matches = false;
+                    try { matches = frameNode.contentWindow === win; }
+                    catch (e) { matches = false; }
+                    if (matches) {
+                        index = j;
+                        name = frameNode.name || frameNode.id || '';
+                        break;
+                    }
+                }
+            } catch (e) {}
+            if (index < 0) {
+                try {
+                    for (var k = 0; k < parent.frames.length; k++) {
+                        if (parent.frames[k] === win) { index = k; break; }
+                    }
+                } catch (e) { index = -1; }
+            }
+            if (index < 0) break;
+            if (!name) {
+                try {
+                    var frameElement = win.frameElement;
+                    if (frameElement) name = frameElement.name || frameElement.id || '';
+                } catch (e) { name = ''; }
+            }
+            path.unshift({index: index, name: String(name || '')});
+            win = parent;
+            depth++;
+        }
+        return path;
+    }
+
+    function postNative(handler, payload) {
+        var text = typeof payload === 'string' ? payload : JSON.stringify(payload);
+        try {
+            if (window.webkit && window.webkit.messageHandlers &&
+                window.webkit.messageHandlers[handler]) {
+                window.webkit.messageHandlers[handler].postMessage(text);
+                return true;
+            }
+        } catch (e) {}
+        if (window.top && window.top !== window) {
+            try {
+                window.top.postMessage(
+                    {__webstudioNative: {handler: handler, payload: text}}, '*');
+            } catch (e) {}
+        }
+        return false;
+    }
+
+    function broadcast(mode) {
+        try {
+            for (var i = 0; i < window.frames.length; i++) {
+                try { window.frames[i].postMessage({__webstudioMode: mode}, '*'); }
+                catch (e) {}
+            }
+        } catch (e) {}
+    }
+
+    function clearHighlight() {
+        if (window.__webstudioLastHovered) {
+            try {
+                window.__webstudioLastHovered.classList.remove('webstudio-highlight');
+            } catch (e) {}
+            window.__webstudioLastHovered = null;
+        }
+        try {
+            var marked = document.querySelectorAll('.webstudio-highlight');
+            for (var i = 0; i < marked.length; i++) {
+                try { marked[i].classList.remove('webstudio-highlight'); } catch (e) {}
+            }
+        } catch (e) {}
+    }
+
+    function applyMode(mode) {
+        mode = mode || {};
+        var wasRecorder = !!window.__recorderActive;
+        var wasEyedropper = !!window.__eyedropperEnabled;
+        var flushBeforeSwitch = wasRecorder &&
+            (!mode.recorder || (mode.eyedropper && !wasEyedropper));
+        if (flushBeforeSwitch) {
+            if (mode.flush === false) {
+                if (window.__webstudioRecorderDiscardPending) {
+                    try { window.__webstudioRecorderDiscardPending(); } catch (e) {}
+                }
+            } else if (window.__recorderFlush) {
+                try { window.__recorderFlush(); } catch (e) {}
+            }
+        }
+        currentMode = {
+            recorder: !!mode.recorder,
+            eyedropper: !!mode.eyedropper,
+            method: mode.method || currentMode.method || DEFAULT_METHOD
+        };
+        window.__webstudioMode = currentMode;
+        window.__recorderActive = currentMode.recorder;
+        window.__recorderBy = currentMode.method;
+        window.__eyedropperEnabled = currentMode.eyedropper;
+        if (!currentMode.eyedropper) {
+            clearHighlight();
+        } else if (window.__webstudioEnsureEyedropperStyle) {
+            try { window.__webstudioEnsureEyedropperStyle(); } catch (e) {}
+        }
+        if (currentMode.recorder && !wasRecorder &&
+            window.__webstudioRecorderResetScroll) {
+            try { window.__webstudioRecorderResetScroll(); } catch (e) {}
+        }
+        broadcast(currentMode);
+    }
+    window.__webstudioApplyMode = applyMode;
+
+    function getLocator(node, method) {
+        if (!node || node.nodeType !== 1) return '';
+        var classText = '';
+        try {
+            classText = node.getAttribute ? (node.getAttribute('class') || '')
+                                          : String(node.className || '');
+        } catch (e) { classText = ''; }
+        if (method === 'ID' && node.id) return node.id;
+        if (method === 'Class Name' && classText) return classText.split(' ')[0];
+        if (method === 'Name' && node.name) return node.name;
+        if (method === 'Tag Name') return node.tagName.toLowerCase();
+        if (method === 'CSS Selector') {
+            if (node.id) return '#' + node.id;
+            var cssPath = node.tagName.toLowerCase();
+            if (classText) {
+                var cls = classText.trim().replace(/\s+/g, '.');
+                if (cls) cssPath += '.' + cls;
+            }
+            return cssPath;
+        }
+        if (node.id !== '') return '//*[@id="' + node.id + '"]';
+        if (node === document.body) return '/html/body';
+        var siblings = node.parentNode ? node.parentNode.childNodes : [];
+        var sameTagCount = 0, sameTagIndex = 1;
+        var tagName = node.tagName.toLowerCase();
+        for (var j = 0; j < siblings.length; j++) {
+            var sibling = siblings[j];
+            if (sibling.nodeType === 1 && sibling.tagName.toLowerCase() === tagName) {
+                sameTagCount++;
+                if (sibling === node) sameTagIndex = sameTagCount;
+            }
+        }
+        var path = getLocator(node.parentNode, 'XPath') + '/' + tagName;
+        return sameTagCount > 1 ? path + '[' + sameTagIndex + ']' : path;
+    }
+    window.__webstudioGetLocator = getLocator;
+
+    if (!window.__webstudioRecorderInjected) {
+        window.__webstudioRecorderInjected = true;
+
+        var pending = null;
+        var lastX = window.scrollX, lastY = window.scrollY, scrollTimer = null;
+
+        function recorderActive() {
+            return !!window.__recorderActive && !window.__eyedropperEnabled;
+        }
+
+        function flushPending() {
+            if (!pending) return;
+            var target = pending;
+            pending = null;
+            if (!recorderActive()) return;
+            var locator = getLocator(target, window.__recorderBy);
+            if (locator) {
+                postNative('recorderHandler', {
+                    type: 'type', by: window.__recorderBy, selector: locator,
+                    value: target.value || '', flush: true,
+                    frame_path: getFramePath()
+                });
+            }
+        }
+        window.__recorderFlush = flushPending;
+        window.__webstudioRecorderDiscardPending = function() {
+            pending = null;
+        };
+        window.__webstudioRecorderResetScroll = function() {
+            lastX = window.scrollX;
+            lastY = window.scrollY;
+        };
+
+        function isToggle(target) {
+            return target.type === 'checkbox' || target.type === 'radio';
+        }
+
+        document.addEventListener('input', function(e) {
+            if (!recorderActive()) return;
+            var target = e.target;
+            if (!target || !target.tagName) return;
+            if (target.tagName.toLowerCase() === 'select' || isToggle(target)) return;
+            if (pending && pending !== target) flushPending();
+            pending = target;
+        }, true);
+
+        document.addEventListener('change', function(e) {
+            if (!recorderActive()) return;
+            var target = e.target;
+            if (!target || !target.tagName) return;
+            var locator = getLocator(target, window.__recorderBy);
+            if (!locator) return;
+            if (target.tagName.toLowerCase() === 'select') {
+                flushPending();
+                postNative('recorderHandler', {
+                    type: 'select', by: window.__recorderBy, selector: locator,
+                    value: target.value || '', frame_path: getFramePath()
+                });
+            } else if (isToggle(target)) {
+                if (target.checked) {
+                    postNative('recorderHandler', {
+                        type: 'check', by: window.__recorderBy,
+                        selector: locator, frame_path: getFramePath()
+                    });
+                }
+            } else if (pending === target) {
+                flushPending();
+            }
+        }, true);
+
+        document.addEventListener('mousedown', function(e) {
+            if (!recorderActive()) return;
+            flushPending();
+            var locator = getLocator(e.target, window.__recorderBy);
+            if (!locator) return;
+            postNative('recorderHandler', {
+                type: 'click', by: window.__recorderBy, selector: locator,
+                frame_path: getFramePath()
+            });
+        }, true);
+
+        document.addEventListener('keydown', function(e) {
+            if (!recorderActive()) return;
+            if (['Enter', 'Tab', 'Escape'].indexOf(e.key) === -1) return;
+            flushPending();
+            var locator = getLocator(e.target, window.__recorderBy);
+            if (!locator) return;
+            postNative('recorderHandler', {
+                type: 'keypress', by: window.__recorderBy, selector: locator,
+                key: e.key.toUpperCase(), frame_path: getFramePath()
+            });
+        }, true);
+
+        window.addEventListener('scroll', function() {
+            if (!recorderActive()) return;
+            clearTimeout(scrollTimer);
+            scrollTimer = setTimeout(function() {
+                if (!recorderActive()) return;
+                flushPending();
+                var dx = Math.round(window.scrollX - lastX);
+                var dy = Math.round(window.scrollY - lastY);
+                lastX = window.scrollX;
+                lastY = window.scrollY;
+                if (dx || dy) {
+                    postNative('recorderHandler', {
+                        type: 'scroll', dx: dx, dy: dy, frame_path: getFramePath()
+                    });
+                }
+            }, 250);
+        }, true);
+    }
+
+    if (!window.__webstudioEyedropperInjected) {
+        window.__webstudioEyedropperInjected = true;
+
+        function ensureStyle() {
+            if (document.getElementById('__webstudio_style')) return;
+            var parent = document.head || document.documentElement;
+            if (!parent) return;
+            var style = document.createElement('style');
+            style.id = '__webstudio_style';
+            style.textContent = '.webstudio-highlight {' +
+                'outline: 3px solid #3584e4 !important;' +
+                'background-color: rgba(53, 132, 228, 0.2) !important;' +
+                'cursor: crosshair !important;' +
+                '}';
+            parent.appendChild(style);
+        }
+        window.__webstudioEnsureEyedropperStyle = ensureStyle;
+        try { ensureStyle(); } catch (e) {}
+
+        document.addEventListener('mouseover', function(e) {
+            if (!window.__eyedropperEnabled) return;
+            e.stopPropagation();
+            clearHighlight();
+            window.__webstudioLastHovered = e.target;
+            try { e.target.classList.add('webstudio-highlight'); } catch (err) {}
+        }, true);
+
+        document.addEventListener('mouseout', function(e) {
+            if (!window.__eyedropperEnabled) return;
+            e.stopPropagation();
+            if (e.target) {
+                try { e.target.classList.remove('webstudio-highlight'); } catch (err) {}
+            }
+        }, true);
+
+        document.addEventListener('click', function(e) {
+            if (!window.__eyedropperEnabled) return;
+            e.preventDefault();
+            e.stopPropagation();
+            var element = e.target;
+            try { element.classList.remove('webstudio-highlight'); } catch (err) {}
+            var method = window.__recorderBy || DEFAULT_METHOD;
+            var locator = getLocator(element, method);
+            window.__eyedropperEnabled = false;
+            if (locator) {
+                postNative('xpathHandler', {
+                    locator: locator, by: method, frame_path: getFramePath()
+                });
+            }
+        }, true);
+    }
+
+    window.addEventListener('message', function(event) {
+        var data = event.data;
+        if (!data || typeof data !== 'object') return;
+        if (data.__webstudioMode) {
+            if (event.source !== window.parent && event.source !== window.top) return;
+            applyMode(data.__webstudioMode);
+            return;
+        }
+        if (data.__webstudioReady) {
+            applyMode(currentMode);
+            return;
+        }
+        if (data.__webstudioNative) {
+            var native = data.__webstudioNative;
+            if (native && native.handler) postNative(native.handler, native.payload);
+        }
+    }, false);
+
+    if (window.parent && window.parent !== window) {
+        try { window.parent.postMessage({__webstudioReady: true}, '*'); } catch (e) {}
+    }
+})();
+"""
+
+
+def apply_mode_js(recorder, eyedropper, method=DEFAULT_SELECTOR, flush=True):
+    """JavaScript that updates the mode in the top frame and its children."""
+    return "".join([
+        # The user script normally installs this bridge before the page loads.
+        # If that hook was unavailable, at least keep the top frame working.
+        "if (!window.__webstudioApplyMode) {",
+        FRAME_SCRIPT,
+        "}\n",
+        "if (window.__webstudioApplyMode) {",
+        " window.__webstudioApplyMode({",
+        f"recorder: {'true' if recorder else 'false'}, ",
+        f"eyedropper: {'true' if eyedropper else 'false'}, ",
+        f"method: {json.dumps(str(method or DEFAULT_SELECTOR))}, ",
+        f"flush: {'true' if flush else 'false'}",
+        "}); }",
+    ])

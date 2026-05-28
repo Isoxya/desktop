@@ -1,0 +1,27 @@
+# Python caches
+__pycache__/
+*.py[cod]
+
+# Editor/tool caches
+.ruff_cache/
+.pytest_cache/
+
+# Flatpak build trees and the local build cache
+.build/
+webstudio/.build/
+.flatpak-builder/
+
+# Meson / GNOME Builder build directories
+_build/
+build/
+
+# Historical release snapshots kept next to the source tree
+0.*/
+
+# Profile archives are user data, never source
+*.wsp
+
+# ChromeDriver is resolved by Selenium Manager against the installed Chrome.
+# A checked-in copy goes stale and then refuses to talk to the browser; keep
+# local copies out of the repository so nobody bundles one again.
+webstudio/drivers/chromedriver

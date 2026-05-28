@@ -1,0 +1,289 @@
+# -*- coding: utf-8 -*-
+"""Embedded browser tabs, their web views and navigation state."""
+
+import os
+
+from gi.repository import Gtk, Adw, GLib
+
+from webstudio.browser.ui.frame_scripts import FRAME_SCRIPT
+
+
+class BrowserTabsMixin:
+    def on_web_title_changed(self, web_view, pspec):
+        tab_view = getattr(self, "browser_tab_view", None)
+        if tab_view is None:
+            return
+        # A view that is mid-close no longer belongs to the tab view; get_page()
+        # would assert, so membership is proven with a scan first.
+        page = None
+        try:
+            for i in range(tab_view.get_n_pages()):
+                candidate = tab_view.get_nth_page(i)
+                if candidate is not None and candidate.get_child() is web_view:
+                    page = candidate
+                    break
+        except Exception:
+            page = None
+        if page is None:
+            return
+        title = web_view.get_title() or "New Tab"
+        page.set_title(title)
+        page.set_tooltip(title)
+
+    def _tab_index(self, page):
+        """Position of ``page`` in the tab view, or -1 when it is gone."""
+        tab_view = getattr(self, "browser_tab_view", None)
+        if tab_view is None or page is None:
+            return -1
+        try:
+            for i in range(tab_view.get_n_pages()):
+                if tab_view.get_nth_page(i) is page:
+                    return i
+        except Exception:
+            pass
+        return -1
+
+    def _seed_browser_tab(self):
+        """Create the first tab once the project's browser profile is known."""
+        tab_view = getattr(self, "browser_tab_view", None)
+        if tab_view is None or tab_view.get_n_pages():
+            return None
+        profile_name = (getattr(self, "_applied_builtin_profile", None)
+                        or self.builtin_profile_name())
+        page = self.create_browser_tab(
+            "https://duckduckgo.com", profile_name=profile_name)
+        if page is None or self.active_browser_profile_name() != profile_name:
+            self._applied_builtin_profile = None
+        return page
+
+    def _report_profile_error(self, profile_name, exc):
+        """Make a failed profile open visible instead of silently using Default."""
+        message = (f"Could not open the built-in profile '{profile_name}': {exc}")
+        print(message)
+        try:
+            self.log_browser_message(message)
+        except Exception:
+            pass
+        try:
+            self.toast_overlay.add_toast(Adw.Toast.new(message))
+        except Exception:
+            pass
+
+    def create_browser_webview(self, profile_name=None):
+        """A WebKit view bound to exactly one built-in profile's session.
+
+        There is deliberately no fallback to WebKit's shared default session:
+        a failed profile must be visible as an error, never silently browse
+        with another profile's cookies.
+        """
+        from gi.repository import WebKit
+        from webstudio.browser import profiles
+        from webstudio.browser.ui.session import network_session
+
+        name = profiles.sanitize_profile_name(
+            profile_name or self.builtin_profile_name())
+        session = network_session(name)
+        view = WebKit.WebView(network_session=session)
+
+        actual = view.get_network_session()
+        if actual is not session:
+            raise profiles.ProfileSessionError(
+                "WebKit ignored the requested network session for "
+                f"profile '{name}'.")
+        data_dir, _cache_dir = profiles.profile_dirs(name)
+        try:
+            base_dir = actual.get_website_data_manager().get_base_data_directory()
+        except Exception:
+            base_dir = None
+        if base_dir and os.path.realpath(base_dir) != os.path.realpath(data_dir):
+            raise profiles.ProfileSessionError(
+                f"Profile '{name}' opened with the wrong data directory: "
+                f"{base_dir} (expected {data_dir}).")
+
+        view._ws_profile_name = name
+        view._ws_profile_session = session
+        view._ws_profile_data_dir = data_dir
+        return view
+
+    def create_browser_tab(self, url=None, select=True, profile_name=None,
+                           record_open=False):
+        """Open a new browser tab and return its Adw.TabPage.
+
+        ``profile_name`` is explicit so a profile switch cannot accidentally
+        read a config value that changed in the meantime.  ``record_open`` is
+        only set by the user-facing new-tab button.
+        """
+        if not hasattr(self, "browser_tab_view"):
+            return None
+
+        try:
+            from gi.repository import WebKit
+        except Exception:
+            WebKit = None
+
+        if WebKit is not None:
+            try:
+                child = self.create_browser_webview(profile_name)
+            except Exception as exc:
+                self._report_profile_error(
+                    profile_name or self.builtin_profile_name(), exc)
+                return None
+            child.set_vexpand(True)
+            child.set_hexpand(True)
+            try:
+                child.get_settings().set_enable_developer_extras(True)
+            except Exception:
+                pass
+            child.connect("notify::uri", self.on_web_uri_changed)
+            child.connect("notify::title", self.on_web_title_changed)
+            child.connect("load-changed", self.on_web_load_changed)
+            content_manager = None
+            try:
+                content_manager = child.get_user_content_manager()
+                content_manager.register_script_message_handler("xpathHandler")
+                content_manager.connect(
+                    "script-message-received::xpathHandler", self.on_xpath_received)
+                content_manager.register_script_message_handler("recorderHandler")
+                content_manager.connect(
+                    "script-message-received::recorderHandler",
+                    self.on_recorded_event_received)
+            except Exception as exc:
+                print(f"Could not register browser script handlers: {exc}")
+            if content_manager is not None:
+                try:
+                    # User scripts are the only WebKit hook that reaches every
+                    # frame.  evaluate_javascript() only touches the top
+                    # document, which is why iframe contents used to be
+                    # invisible to the recorder and eyedropper.
+                    frame_script = WebKit.UserScript.new(
+                        FRAME_SCRIPT,
+                        WebKit.UserContentInjectedFrames.ALL_FRAMES,
+                        WebKit.UserScriptInjectionTime.END,
+                        None,
+                        None,
+                    )
+                    content_manager.add_script(frame_script)
+                    child._ws_frame_script = frame_script
+                except Exception as exc:
+                    print(f"Could not install browser frame hooks: {exc}")
+        else:
+            child = Gtk.Label(
+                label="WebKitGTK (WebKit 6.0) is not available.\n"
+                      "Embedded browser preview requires python3-webkit6."
+            )
+            child.set_justify(Gtk.Justification.CENTER)
+            child.set_vexpand(True)
+            child.set_valign(Gtk.Align.CENTER)
+
+        # Appending the first page selects it automatically.  Mark the event
+        # as code-driven so it is never recorded as a user tab switch.
+        self._mark_tab_event_from_code()
+        page = self.browser_tab_view.append(child)
+        page.set_title("New Tab")
+        page.set_tooltip("New Tab")
+        if getattr(child, "_ws_profile_name", None):
+            page._ws_profile_name = child._ws_profile_name
+
+        if url and WebKit is not None:
+            child.load_uri(url)
+
+        if select:
+            self.browser_tab_view.set_selected_page(page)
+            self.sync_browser_active_view()
+
+        if record_open:
+            self._record_tab_action(
+                {"name": "Open_New_Tab", "children": None, "collapsed": False},
+                "Recorded new tab")
+
+        return page
+
+    def sync_browser_active_view(self):
+        """Point `self.web_view` at the selected tab and refresh the chrome."""
+        tab_view = getattr(self, "browser_tab_view", None)
+        page = tab_view.get_selected_page() if tab_view is not None else None
+        child = page.get_child() if page is not None else None
+
+        # A tab is only usable for recording/injection if it is a WebKit view.
+        self.web_view = child if (child is not None and hasattr(child, "load_uri")) else None
+
+        if self.web_view is not None:
+            uri = self.web_view.get_uri()
+            if uri:
+                self.url_entry.set_text(uri)
+        self.update_browser_nav_buttons()
+
+    def update_browser_nav_buttons(self):
+        web_view = getattr(self, "web_view", None)
+        if hasattr(self, "back_btn"):
+            self.back_btn.set_sensitive(bool(web_view is not None and web_view.can_go_back()))
+        if hasattr(self, "forward_btn"):
+            self.forward_btn.set_sensitive(bool(web_view is not None and web_view.can_go_forward()))
+
+    def on_browser_tab_selected(self, tab_view, pspec):
+        old_view = getattr(self, "web_view", None)
+        self.sync_browser_active_view()
+        if old_view is not None and old_view is not self.web_view:
+            # A background tab must never keep recording or highlighting.
+            # Do not flush here: its pending type event would arrive after the
+            # Switch_Tab action and be attributed to the new tab.
+            self._send_browser_capture_mode(
+                old_view, False, False, flush=False)
+        if not getattr(self, "_tab_event_from_code", False):
+            page = tab_view.get_selected_page()
+            index = self._tab_index(page)
+            if index >= 0:
+                self._record_tab_action(
+                    {"name": "Switch_Tab", "index": str(index),
+                     "children": None, "collapsed": False},
+                    f"Recorded switch to tab {index}")
+        if (getattr(self, "is_recording", False)
+                or getattr(self, "eyedropper_active", False)):
+            self._apply_browser_capture_mode()
+
+    def on_browser_tab_close_page(self, tab_view, page):
+        active_page = tab_view.get_selected_page()
+        index = self._tab_index(page)
+        if self._can_record_tab_action() and index >= 0:
+            # Close_Tab always closes the active tab, so a non-active close is
+            # recorded as a switch followed by the close.
+            if page is not active_page:
+                self._record_tab_action(
+                    {"name": "Switch_Tab", "index": str(index),
+                     "children": None, "collapsed": False},
+                    f"Recorded switch to tab {index}")
+            self._record_tab_action(
+                {"name": "Close_Tab", "children": None, "collapsed": False},
+                "Recorded close tab")
+
+        last_tab = tab_view.get_n_pages() <= 1
+        # The close selects an adjacent page; that is part of the close, not a
+        # user tab switch.
+        self._mark_tab_event_from_code()
+        tab_view.close_page_finish(page, True)
+        # Never leave the panel without a page to show — unless the tabs are
+        # being rebuilt on purpose (built-in browser profile switch).
+        if last_tab and not getattr(self, "_recreating_browser_tabs", False):
+            self.create_browser_tab("https://duckduckgo.com")
+        return True
+
+    def on_browser_overview_create_tab(self, overview):
+        self.create_browser_tab("https://duckduckgo.com", record_open=True)
+
+    def on_browser_overview_clicked(self, button):
+        overview = getattr(self, "browser_overview", None)
+        if overview is None:
+            return
+        overview.set_open(not overview.get_open())
+
+    def on_browser_devtools_clicked(self, button):
+        web_view = getattr(self, "web_view", None)
+        if web_view is None or not hasattr(web_view, "get_inspector"):
+            toast = Adw.Toast.new("Developer Tools are only available in the embedded browser.")
+            self.toast_overlay.add_toast(toast)
+            return
+        try:
+            web_view.get_inspector().show()
+            self.log_browser_message("Opened developer tools (Web Inspector)")
+        except Exception as e:
+            print(f"Error opening developer tools: {e}")
