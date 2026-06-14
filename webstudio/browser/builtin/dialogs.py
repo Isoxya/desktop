@@ -7,8 +7,8 @@ import weakref
 from gi.repository import GLib
 
 from webstudio.browser.builtin.common import (
-    ALERT_TTL_S, DIALOG_GRACE_MS, DIALOG_MAX_HOLD_MS, WebDriverException,
-    WebKit,
+    AI_DIALOG_MAX_HOLD_MS, ALERT_TTL_S, DIALOG_GRACE_MS, DIALOG_MAX_HOLD_MS,
+    WebDriverException, WebKit,
 )
 
 
@@ -45,11 +45,7 @@ class DialogBroker(object):
 
     def _log(self, msg):
         try:
-            log = getattr(self.window, "log_message", None)
-            if callable(log):
-                log(msg)
-            else:
-                print(msg)
+            print(msg)
         except Exception:
             pass
 
@@ -68,7 +64,9 @@ class DialogBroker(object):
 
     def _on_script_dialog(self, view, dialog):
         # Outside a run the page gets WebKit's own dialog (normal browsing).
-        if not getattr(self.window, "is_running", False):
+        # The AI arms this broker only while one of its browser tools runs.
+        if not (getattr(self.window, "is_running", False)
+                or getattr(self.window, "_ws_ai_dialog_active", False)):
             return False
         try:
             dtype = dialog.get_dialog_type()
@@ -101,17 +99,33 @@ class DialogBroker(object):
         if rec.answered:
             self._prune()
             return GLib.SOURCE_REMOVE
-        running = bool(getattr(self.window, "is_running", False))
+        ai_active = bool(getattr(self.window, "_ws_ai_dialog_active", False))
+        running = bool(getattr(self.window, "is_running", False)) or ai_active
+        stopped = bool(getattr(self.window, "stop_requested", False))
         held_ms = (time.monotonic() - rec.created) * 1000.0
-        # Keep holding while an automation may still answer it (the worker
-        # thread runs idle callbacks while a page script waits on the dialog,
-        # so "Accept Alert" can land mid-click).  Only let go when the run
-        # ended or the dialog was never handled for too long.
-        if not running or held_ms >= DIALOG_MAX_HOLD_MS:
+        limit = AI_DIALOG_MAX_HOLD_MS if ai_active else DIALOG_MAX_HOLD_MS
+        # Keep holding while an automation or the AI may still answer it (the
+        # worker thread runs idle callbacks while a page script waits on the
+        # dialog, so "Accept Alert" can land mid-click).  Only let go when the
+        # run ended, Stop was pressed, or the dialog was never handled for too
+        # long.  A held dialog keeps the whole page script blocked.
+        if not running or stopped or held_ms >= limit:
+            if ai_active and not getattr(self.window, "is_running", False):
+                try:
+                    self.window._ws_ai_dialog_active = False
+                except Exception:
+                    pass
             self.resolve(rec, accept=True)
         else:
             GLib.timeout_add(DIALOG_GRACE_MS, self._grace_tick, rec)
         return GLib.SOURCE_REMOVE
+
+    def open_record(self):
+        """The dialog that is still waiting for an answer, if any."""
+        for rec in self.pending:
+            if not rec.answered:
+                return rec
+        return None
 
     def resolve(self, rec, accept=True):
         if rec.answered:

@@ -7,23 +7,30 @@ decoded is reported instead of being silently replaced by an empty one.
 """
 
 import copy
-import json
 import os
 import time
 
 from webstudio import variables as variable_module
 from webstudio.actions.tree import ensure_action_ids
+from webstudio.browser.config import normalize_project_config
 from webstudio.project.archive import (
-    is_archive, read_archive, read_project_json, write_archive,
+    read_archive, read_project_json, write_archive,
 )
 from webstudio.project.chat import _validate_ai_run, _validate_chat
 from webstudio.project.errors import StateLoadError
-from webstudio.project.migrations import _ensure_block_children
-from webstudio.project.schema import SCHEMA_VERSION, migrate_project_data
+from webstudio.project.schema import SCHEMA_VERSION, validate_project_data
+from webstudio.secrets import (
+    contains_secret, decode_secret_values, encode_secret_values,
+    redact_value,
+)
 from webstudio.project.subflows import (
     normalize_project_inputs, normalize_project_outputs,
+    normalize_subflow_description, normalize_subflow_input_descriptions,
+    normalize_subflow_inputs, normalize_subflow_protected,
+    normalize_subflow_tab_mode, normalize_subflow_tab_profile,
     validate_project_inputs, validate_project_outputs,
 )
+from webstudio.settings.execution import strip_execution_settings
 from webstudio.utils.files import clone_file
 
 BACKUP_SUFFIX = ".bak"
@@ -71,7 +78,11 @@ def backup_state_file(state_file_path, reason="backup"):
 
 def save_app_state(state_file_path, actions, variables, webdriver_config, locked=False,
                    chat=None, ai_run=None, ai_mode=None,
-                   project_inputs=None, project_outputs=None):
+                   project_inputs=None, project_outputs=None,
+                   subflow_inputs=None, subflow_protected=None,
+                   subflow_description=None,
+                   subflow_input_descriptions=None,
+                   subflow_tab_mode=None, subflow_tab_profile=None):
     """Write the project archive atomically.  Returns ``True`` on success.
 
     Serialization happens *before* the destination is touched, so a variable
@@ -88,24 +99,89 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
     or ``agent``.
 
     ``project_inputs`` and ``project_outputs`` describe how a headless run
-    supplies values and what it reports back.
+    supplies values and what it reports back.  ``subflow_inputs`` is the
+    optional list of variables a subflow exposes to ``Call_Subflow``; ``None``
+    leaves it unset, which keeps the pre-selection behaviour of exposing every
+    top-level variable.  ``subflow_protected`` is a reserved subflow flag;
+    ``None`` leaves it unset and therefore false.  ``subflow_description`` and
+    ``subflow_input_descriptions`` document a subflow for people and AI tools.
+    ``subflow_tab_mode`` and ``subflow_tab_profile`` choose whether a called
+    subflow runs in the caller's tab or a temporary separate tab, and which
+    profile that separate tab uses.
     """
     if not state_file_path:
         print("Error saving app state: no project file path is set")
+        return False
+    if contains_secret(actions) or contains_secret(project_inputs):
+        # Variables are encoded as references, but an action or input
+        # default is ordinary JSON.  Refuse rather than write a value.
+        print(
+            "Error saving app state: an action setting or input default "
+            "holds a secret value. Use a secret variable reference instead.")
         return False
 
     state_data = {
         "schema_version": SCHEMA_VERSION,
         "actions": actions,
-        "variables": variables,
-        "webdriver_config": webdriver_config,
+        "variables": encode_secret_values(variables),
+        # Execution safety and recovery settings are application-wide; a
+        # project must not carry a stale copy that silently disagrees with
+        # Preferences on another machine.
+        "webdriver_config": normalize_project_config(
+            strip_execution_settings(webdriver_config)),
         "locked": bool(locked),
-        "chat": list(chat or []),
+        # Transcripts and pending agent arguments may contain a secret a
+        # tool or model copied into ordinary text.  They are redacted before
+        # they reach the project archive.
+        "chat": redact_value(list(chat or [])),
         "inputs": normalize_project_inputs(project_inputs or []),
         "outputs": normalize_project_outputs(project_outputs or []),
     }
+    if subflow_inputs is not None:
+        try:
+            state_data["subflow_inputs"] = normalize_subflow_inputs(
+                subflow_inputs, variables)
+        except StateLoadError as exc:
+            print(f"Error saving app state: {exc}")
+            return False
+    if subflow_protected is not None:
+        try:
+            state_data["subflow_protected"] = normalize_subflow_protected(
+                subflow_protected)
+        except StateLoadError as exc:
+            print(f"Error saving app state: {exc}")
+            return False
+    if subflow_description is not None:
+        try:
+            state_data["subflow_description"] = normalize_subflow_description(
+                subflow_description)
+        except StateLoadError as exc:
+            print(f"Error saving app state: {exc}")
+            return False
+    if subflow_input_descriptions is not None:
+        try:
+            state_data["subflow_input_descriptions"] = (
+                normalize_subflow_input_descriptions(
+                    subflow_input_descriptions, variables))
+        except StateLoadError as exc:
+            print(f"Error saving app state: {exc}")
+            return False
+    if subflow_tab_mode is not None:
+        try:
+            state_data["subflow_tab_mode"] = normalize_subflow_tab_mode(
+                subflow_tab_mode)
+        except StateLoadError as exc:
+            print(f"Error saving app state: {exc}")
+            return False
+    if subflow_tab_profile is not None:
+        try:
+            state_data["subflow_tab_profile"] = (
+                normalize_subflow_tab_profile(subflow_tab_profile))
+        except StateLoadError as exc:
+            print(f"Error saving app state: {exc}")
+            return False
     if isinstance(ai_run, dict) and ai_run:
-        state_data["ai_run"] = ai_run
+        state_data["ai_run"] = redact_value(ai_run)
     if ai_mode in ("build", "agent"):
         state_data["ai_mode"] = ai_mode
     # Lists are stored as plain JSON arrays.  The original names of items
@@ -115,13 +191,10 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
         state_data["variable_names"] = remembered_names
 
     try:
-        # Encode first: never truncate the project if this raises.
-        json.dumps(state_data)
-    except Exception as exc:
-        print(f"Error saving app state: project data is not JSON-serialisable: {exc}")
-        return False
-
-    try:
+        # Serialization and the archive write happen on the temporary file
+        # created by the archive layer, so an unencodable value can never
+        # truncate the existing project.  There is no need to encode the whole
+        # state a second time just to validate it first.
         write_archive(state_file_path, state_data)
         return True
     except Exception as exc:
@@ -148,22 +221,19 @@ def _validate_actions(actions, path="actions"):
 
 def load_project_config(state_file_path, default_webdriver_config):
     """Read only the WebDriver config, without extracting project assets."""
-    fallback = copy.deepcopy(default_webdriver_config)
+    fallback = normalize_project_config(strip_execution_settings(
+        copy.deepcopy(default_webdriver_config)))
     if not state_file_path or not os.path.exists(state_file_path):
         return fallback
     try:
-        if is_archive(state_file_path):
-            from webstudio.project.archive import read_project_json
-            data = read_project_json(state_file_path)
-        else:
-            with open(state_file_path, "r", encoding="utf-8") as handle:
-                data = json.load(handle)
+        data = read_project_json(state_file_path)
     except Exception:
         return fallback
     if not isinstance(data, dict):
         return fallback
     config = data.get("webdriver_config", default_webdriver_config)
-    return copy.deepcopy(config) if isinstance(config, dict) else fallback
+    return (normalize_project_config(strip_execution_settings(
+        copy.deepcopy(config))) if isinstance(config, dict) else fallback)
 
 
 def load_project_actions(state_file_path):
@@ -171,11 +241,7 @@ def load_project_actions(state_file_path):
     if not state_file_path or not os.path.exists(state_file_path):
         return []
     try:
-        if is_archive(state_file_path):
-            data = read_project_json(state_file_path)
-        else:
-            with open(state_file_path, "r", encoding="utf-8") as handle:
-                data = json.load(handle)
+        data = read_project_json(state_file_path)
     except Exception:
         return []
     actions = data.get("actions") if isinstance(data, dict) else None
@@ -184,7 +250,11 @@ def load_project_actions(state_file_path):
 
 def load_app_state(state_file_path, default_variables, default_webdriver_config,
                    include_run=False, include_mode=False,
-                   include_project=False):
+                   include_project=False, include_subflow_inputs=False,
+                   include_subflow_protected=False,
+                   include_subflow_description=False,
+                   include_subflow_input_descriptions=False,
+                   include_subflow_tab=False):
     """Read a project file.
 
     Raises :class:`StateLoadError` when the file exists but cannot be decoded.
@@ -194,38 +264,55 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
     With ``include_run`` the agent's saved run state is returned after the
     conversation.  With ``include_mode`` the saved AI mode follows it.  With
     ``include_project`` the project inputs and outputs are returned last.
+    ``include_subflow_inputs`` appends the saved input selection, or ``None``
+    when the project predates it.  ``include_subflow_protected`` appends the
+    reserved protection flag, also ``None`` when it predates the flag.
+    ``include_subflow_description`` and
+    ``include_subflow_input_descriptions`` append the optional descriptions.
+    ``include_subflow_tab`` appends the saved tab mode and separate-tab
+    profile, each ``None`` when the project predates them.
     """
     if not state_file_path or not os.path.exists(state_file_path):
         variables = variable_module.as_variable_lists(
             copy.deepcopy(default_variables))
-        result = ([], variables, copy.deepcopy(default_webdriver_config),
-                  False, [])
+        result = ([], variables, normalize_project_config(
+            strip_execution_settings(
+                copy.deepcopy(default_webdriver_config))), False, [])
         if include_run:
             result += (None,)
         if include_mode:
             result += ("build",)
         if include_project:
             result += ([], [])
+        if include_subflow_inputs:
+            result += (None,)
+        if include_subflow_protected:
+            result += (None,)
+        if include_subflow_description:
+            result += (None,)
+        if include_subflow_input_descriptions:
+            result += (None,)
+        if include_subflow_tab:
+            result += (None, None)
         return result
 
     try:
-        if is_archive(state_file_path):
-            data, _manifest = read_archive(state_file_path)
-        else:
-            with open(state_file_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
+        data, _manifest = read_archive(state_file_path)
     except OSError as exc:
         raise StateLoadError(f"The file could not be read: {exc}") from exc
     except Exception as exc:
         raise StateLoadError(f"The project file could not be decoded: {exc}") from exc
 
-    data = migrate_project_data(data)
+    data = validate_project_data(data)
 
-    actions = data.get("actions", [])
-    if actions is None:
-        actions = []
+    # Every WebStudio project stores its action list.  A JSON document that
+    # merely happens to be an object is not a project; treating it as an empty
+    # one would silently replace the user's file with a blank editor.
+    if "actions" not in data:
+        raise StateLoadError(
+            "The file does not contain a project: it has no 'actions' list.")
+    actions = data["actions"]
     _validate_actions(actions)
-    _ensure_block_children(actions)
     ensure_action_ids(actions)
 
     variables = data.get("variables", copy.deepcopy(default_variables))
@@ -234,11 +321,19 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
     remembered_names = data.get("variable_names", {})
     if not isinstance(remembered_names, dict):
         remembered_names = {}
+    variables = decode_secret_values(variables)
     variables = variable_module.as_variable_lists(variables, remembered_names)
 
-    webdriver_config = data.get("webdriver_config", copy.deepcopy(default_webdriver_config))
+    webdriver_config = data.get(
+        "webdriver_config", copy.deepcopy(default_webdriver_config))
     if not isinstance(webdriver_config, dict):
         raise StateLoadError("'webdriver_config' is not a dictionary.")
+    # Older projects stored execution limits or verbose logging here.  They
+    # are ignored in favour of the application-wide values, and dropped when
+    # saved again.  External browser choices are likewise reduced to the
+    # built-in browser so an old project opens without a missing backend.
+    webdriver_config = normalize_project_config(
+        strip_execution_settings(webdriver_config))
 
     input_problems = validate_project_inputs(data.get("inputs", []))
     output_problems = validate_project_outputs(data.get("outputs", []))
@@ -247,6 +342,18 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
         raise StateLoadError(" ".join(problems))
     project_inputs = normalize_project_inputs(data.get("inputs", []))
     project_outputs = normalize_project_outputs(data.get("outputs", []))
+    subflow_inputs = normalize_subflow_inputs(
+        data.get("subflow_inputs"), variables)
+    subflow_protected = normalize_subflow_protected(
+        data.get("subflow_protected"))
+    subflow_description = normalize_subflow_description(
+        data.get("subflow_description"))
+    subflow_input_descriptions = normalize_subflow_input_descriptions(
+        data.get("subflow_input_descriptions"), variables)
+    subflow_tab_mode = normalize_subflow_tab_mode(
+        data.get("subflow_tab_mode"))
+    subflow_tab_profile = normalize_subflow_tab_profile(
+        data.get("subflow_tab_profile"))
 
     locked = bool(data.get("locked"))
 
@@ -267,4 +374,14 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
         result += (ai_mode,)
     if include_project:
         result += (project_inputs, project_outputs)
+    if include_subflow_inputs:
+        result += (subflow_inputs,)
+    if include_subflow_protected:
+        result += (subflow_protected,)
+    if include_subflow_description:
+        result += (subflow_description,)
+    if include_subflow_input_descriptions:
+        result += (subflow_input_descriptions,)
+    if include_subflow_tab:
+        result += (subflow_tab_mode, subflow_tab_profile)
     return result

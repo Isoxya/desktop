@@ -25,9 +25,12 @@ class AITranscriptMixin:
         self._ai_run_id = getattr(self, "_ai_run_id", 0) + 1
         self._ai_resume_scheduled = False
         self._ai_force_send_after_resume = False
+        self._ai_retry_pending = False
+        self._ai_stopped_kind = None
         self._ai_close_fallback_approval()
         self._ai_close_fallback_question()
         self._ai_stop_model_wait_status()
+        self._ai_status_text = ""
         self.ai_auto_approve_edits = False
         self._ai_browser_anchor = None
         self._ai_approval_waiters.clear()
@@ -39,6 +42,7 @@ class AITranscriptMixin:
                       and not ai_run.get("cancelled") else None)
         self.ai_run = active_run
         self.render_ai_chat()
+        self._ai_sync_status_bar()
         self._ai_update_send_button()
         if (active_run is not None
                 and self._ai_chat_ready()):

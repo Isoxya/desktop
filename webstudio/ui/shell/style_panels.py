@@ -125,15 +125,255 @@ WINDOW_CSS_PANELS = """
                 padding: 10px 16px;
                 font-size: 12px;
             }
+            .status-bar.run-running {
+                /* Running is ordinary activity, not a warning or a result. */
+                background-color: rgba(0, 0, 0, 0.06);
+                border-top-color: rgba(0, 0, 0, 0.12);
+            }
+            .status-bar.run-success {
+                background-color: alpha(@success_color, 0.16);
+                border-top-color: alpha(@success_color, 0.55);
+                color: @success_color;
+            }
+            .status-bar.run-failed {
+                background-color: alpha(@error_color, 0.16);
+                border-top-color: alpha(@error_color, 0.55);
+                color: @error_color;
+            }
+            .status-bar.run-stopped {
+                background-color: alpha(@warning_color, 0.16);
+                border-top-color: alpha(@warning_color, 0.55);
+                color: @warning_color;
+            }
+            button.run-success {
+                color: @success_color;
+            }
             .command-status {
                 font-family: monospace;
                 font-size: 11px;
+            }
+            /* The status text is clipped, not wrapped.  When it is wider
+               than the bar the tick callback in status_bar.py scrolls it. */
+            .status-marquee {
+                background-color: transparent;
+                border: none;
+                padding: 0;
+                min-height: 0;
+            }
+            .status-marquee label {
+                margin: 0;
+            }
+            /* Pause, Retry, and Skip are neutral circular actions with an
+               exact square hit area, regardless of the theme's button
+               padding or minimum width. */
+            .status-square-button {
+                min-width: 30px;
+                min-height: 30px;
+                padding: 0;
+                border-radius: 9999px;
+                background-color: transparent;
+                background-image: none;
+                box-shadow: none;
+                color: inherit;
+            }
+            .status-square-button:hover {
+                background-color: alpha(currentColor, 0.10);
+            }
+            .status-square-button:active {
+                background-color: alpha(currentColor, 0.16);
+            }
+            /* The debug toolbar only appears while the run is paused. */
+            .debug-box {
+                background-color: alpha(@warning_color, 0.16);
+                border-radius: 12px;
+                padding: 1px 4px;
+            }
+            .breakpoint-toggle {
+                color: alpha(currentColor, 0.35);
+                min-width: 22px;
+                min-height: 22px;
+                padding: 1px;
+            }
+            .breakpoint-toggle:checked {
+                color: @error_color;
+                background-color: alpha(@error_color, 0.16);
+            }
+            .breakpoint-toggle:checked:hover {
+                background-color: alpha(@error_color, 0.24);
             }
             .log-console {
                 background-color: rgba(0, 0, 0, 0.04);
                 border-top: 1px solid rgba(0, 0, 0, 0.1);
                 padding: 0px;
                 font-family: monospace;
+            }
+            /* The run journal is the execution record. */
+            .journal-panel {
+                background-color: rgba(0, 0, 0, 0.04);
+                border-top: 1px solid rgba(0, 0, 0, 0.1);
+            }
+            .journal-title,
+            .command-history-title {
+                font-weight: bold;
+            }
+            .journal-status,
+            .command-history-status {
+                font-size: 11px;
+                font-weight: bold;
+            }
+            .journal-scroll {
+                background: transparent;
+            }
+            .journal-timeline row {
+                padding: 0;
+                border-radius: 6px;
+            }
+            .journal-row-content,
+            .journal-status-content {
+                padding: 2px 8px;
+            }
+            .journal-row-title {
+                font-size: 12px;
+            }
+            .journal-row-subtitle {
+                font-size: 10px;
+                color: alpha(currentColor, 0.65);
+            }
+            .journal-entry-completed image {
+                color: @success_color;
+            }
+            .journal-entry-skipped image {
+                color: @warning_color;
+            }
+            .journal-entry-running image {
+                color: @accent_color;
+            }
+            .journal-entry-failed image {
+                color: @error_color;
+            }
+            .journal-entry-stopped image {
+                color: @warning_color;
+            }
+            .journal-status-row {
+                background-color: alpha(currentColor, 0.04);
+            }
+            .journal-status-text {
+                font-size: 11px;
+                font-weight: bold;
+            }
+            .journal-status-running image {
+                color: @accent_color;
+            }
+            .journal-status-success image {
+                color: @success_color;
+            }
+            .journal-status-failed image {
+                color: @error_color;
+            }
+            .journal-status-stopped image {
+                color: @warning_color;
+            }
+            /* The command history shares the journal's compact styling. */
+            .command-history-panel {
+                background-color: rgba(0, 0, 0, 0.04);
+                border-top: 1px solid rgba(0, 0, 0, 0.1);
+            }
+            .command-history-scroll {
+                background: transparent;
+            }
+            .command-history-list row {
+                padding: 0;
+                border-radius: 6px;
+            }
+            .command-history-content {
+                padding: 2px 8px;
+            }
+            .command-history-time {
+                font-family: monospace;
+                font-size: 10px;
+                color: alpha(currentColor, 0.55);
+            }
+            .command-history-text {
+                font-family: monospace;
+                font-size: 11px;
+            }
+            .command-history-message {
+                font-size: 10px;
+                color: alpha(currentColor, 0.65);
+            }
+            /* The run-report dialog: compact rows and a quiet summary. */
+            .report-status-success {
+                color: @success_color;
+                font-size: 14px;
+                font-weight: bold;
+            }
+            .report-status-failed {
+                color: @error_color;
+                font-size: 14px;
+                font-weight: bold;
+            }
+            .report-status-stopped {
+                color: @warning_color;
+                font-size: 14px;
+                font-weight: bold;
+            }
+            .report-status-running {
+                color: @accent_color;
+                font-size: 14px;
+                font-weight: bold;
+            }
+            .report-summary {
+                font-size: 12px;
+            }
+            .report-section-title {
+                font-size: 11px;
+                font-weight: bold;
+                color: alpha(currentColor, 0.7);
+            }
+            .report-stats {
+                font-size: 11px;
+            }
+            .report-stat-label {
+                color: alpha(currentColor, 0.65);
+            }
+            .report-stat-value {
+                font-weight: bold;
+            }
+            .report-error {
+                color: @error_color;
+                font-size: 12px;
+            }
+            .report-scroll {
+                background: transparent;
+            }
+            .report-actions row {
+                padding: 0;
+                border-radius: 6px;
+            }
+            .report-action-content {
+                padding: 2px 8px;
+            }
+            .report-action-title {
+                font-size: 12px;
+            }
+            .report-action-subtitle {
+                font-size: 10px;
+                color: alpha(currentColor, 0.65);
+            }
+            .report-entry-success image {
+                color: @success_color;
+            }
+            .report-entry-failed image {
+                color: @error_color;
+            }
+            .report-entry-skipped image {
+                color: @warning_color;
+            }
+            .report-entry-stopped image {
+                color: @warning_color;
+            }
+            .report-entry-running image {
+                color: @accent_color;
             }
             .browser-sidebar {
                 border-left: 1px solid rgba(0, 0, 0, 0.12);
@@ -201,6 +441,39 @@ WINDOW_CSS_PANELS = """
                 100% { background-color: transparent; }
             }
 
+            /* Nested action rows use one fixed class per depth.  Building a
+               CSS provider per row made large workflows pay a style compile
+               cost on every rebuild. */
+            .action-depth-1 {
+                border-left: 4px solid alpha(@accent_color, 0.50);
+                background-color: alpha(@accent_color, 0.08);
+                border-radius: 6px;
+            }
+            .action-depth-2 {
+                border-left: 5px solid alpha(@accent_color, 0.60);
+                background-color: alpha(@accent_color, 0.12);
+                border-radius: 6px;
+            }
+            .action-depth-3 {
+                border-left: 6px solid alpha(@accent_color, 0.70);
+                background-color: alpha(@accent_color, 0.16);
+                border-radius: 6px;
+            }
+            .action-depth-4 {
+                border-left: 7px solid alpha(@accent_color, 0.80);
+                background-color: alpha(@accent_color, 0.20);
+                border-radius: 6px;
+            }
+            .action-depth-5 {
+                border-left: 7px solid alpha(@accent_color, 0.90);
+                background-color: alpha(@accent_color, 0.24);
+                border-radius: 6px;
+            }
+            .action-depth-6, .action-depth-7 {
+                border-left: 7px solid @accent_color;
+                background-color: alpha(@accent_color, 0.25);
+                border-radius: 6px;
+            }
             .action-row, .var-row {
                 transition: background-color 160ms ease, box-shadow 160ms ease,
                             opacity 160ms ease, border-color 160ms ease;
@@ -299,6 +572,11 @@ WINDOW_CSS_PANELS = """
                 background-color: alpha(@accent_color, 0.18);
                 box-shadow: inset 0 0 0 2px alpha(@accent_color, 0.65);
             }
+            .var-drop-area:drop(active) {
+                background-color: alpha(@accent_color, 0.08);
+                box-shadow: inset 0 0 0 2px alpha(@accent_color, 0.40);
+                border-radius: 12px;
+            }
             /* Both lists carry the above/below lines on the row itself.  The
                middle zone keeps the normal full-row highlight for nesting.
                The lines are border-box background bands, so they follow the
@@ -343,6 +621,15 @@ WINDOW_CSS_PANELS = """
 
             .running-action {
                 animation: ws-pulse 1.25s ease-in-out infinite;
+            }
+            .ws-loading-layer {
+                background-color: alpha(@window_bg_color, 0.72);
+            }
+            .ws-loading-card {
+                padding: 24px 32px;
+                border-radius: 14px;
+                background-color: @window_bg_color;
+                box-shadow: 0 6px 24px alpha(black, 0.25);
             }
             .ws-flash { animation: ws-flash 620ms ease-out 1; }
             .ws-soft-flash { animation: ws-soft-flash 640ms ease-out 1; }

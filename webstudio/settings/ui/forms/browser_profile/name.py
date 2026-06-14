@@ -1,34 +1,16 @@
 # -*- coding: utf-8 -*-
 """Browser and WebDriver settings form."""
 
-import copy
-import os
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Gtk, Adw, Gdk, Gio, GLib
+from gi.repository import Adw, GLib
 
-from webstudio.browser.config import BROWSER_TYPE as BUILTIN_BROWSER_TYPE
-from webstudio.browser.ui.import_from_browser import ImportFromBrowserDialog
-from webstudio.command_engine.builders import settings_command
-from webstudio.project import (
-    backup_state_file,
-    is_safe_project_name,
-    save_app_state as write_state_file,
-    strip_project_extension,
-)
-from webstudio.settings.defaults import DEFAULT_SELECTORS
-from webstudio.settings.encoding import canonical_selector
-from webstudio.ui.a11y import describe_icon_controls
-from webstudio.ui.dialog_helpers import (
-    _call_on_saved, _is_safe_project_name, _run_bg,
-    _strip_project_extension, _toast,
-)
-from webstudio.utils.files import atomic_copy_file
-from webstudio import variables as variable_module
+from webstudio.project.naming import is_safe_project_name, strip_project_extension
+from webstudio.ui.shell.errors import report_status_error
 
 
 class BrowserProfileNameMixin:
@@ -57,15 +39,17 @@ class BrowserProfileNameMixin:
         """Rename the project from the name row (or restore it if invalid)."""
         if getattr(self, "_loading", False):
             return
-        candidate = _strip_project_extension((row.get_text() or "").strip())
+        candidate = strip_project_extension((row.get_text() or "").strip())
         if not candidate or candidate == self.project_name:
             return
-        if not _is_safe_project_name(candidate):
+        if not is_safe_project_name(candidate):
             self._set_name_text(self.project_name or "")
+            body = "Use a single file name without '/' or '\\' characters."
+            report_status_error(self, body, heading="Invalid Project Name")
             error = Adw.MessageDialog(
                 transient_for=self,
                 heading="Invalid Project Name",
-                body="Use a single file name without '/' or '\\' characters.",
+                body=body,
             )
             error.add_response("ok", "OK")
             error.set_default_response("ok")

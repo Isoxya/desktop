@@ -59,31 +59,12 @@ def _profile_archive(name, token):
     return path
 
 
-def _normalized_project(source, destination):
-    """Write a legacy plain-JSON project as a current archive."""
-    from webstudio.project import load_app_state, save_app_state
-    from webstudio.settings.defaults import (
-        DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
-    )
-
-    (actions, variables, config, locked, chat, ai_run, ai_mode,
-     inputs, outputs) = load_app_state(
-        source, DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
-        include_run=True, include_mode=True, include_project=True)
-    if not save_app_state(
-            destination, actions, variables, config, locked=locked, chat=chat,
-            ai_run=ai_run, ai_mode=ai_mode,
-            project_inputs=inputs, project_outputs=outputs):
-        raise ValueError("The legacy project could not be converted.")
-    return destination
-
-
 def _copy_project_members(original, target, skip_members=()):
-    """Stream a project's own members into a new bundle, skipping old extras.
+    """Stream a project's own members into a new bundle.
 
     Duplicate members from an incremental archive are collapsed to their last
-    version.  Assets are stored rather than deflated, so the copy never has to
-    hold a whole member in memory or spend time recompressing it.
+    version.  File members are stored rather than deflated, so the copy never
+    has to hold a whole member in memory or spend time recompressing it.
     """
     skipped = set(skip_members)
     seen = set()
@@ -155,31 +136,26 @@ def export_bundle(source, destination, subflow_paths=(), profile=None,
         destination += ".webstudio"
     if not os.path.isfile(source):
         raise ValueError("The project file does not exist.")
+    if not is_archive(source):
+        raise ValueError("The project file is not a WebStudio archive.")
     if os.path.abspath(destination) == source:
         raise ValueError(
             "Export to a different file; a project cannot be exported over "
             "itself.")
 
-    archive_source = is_archive(source)
     old = {}
     names = []
-    project_data = None
     has_chat_member = False
-    has_legacy_chat = False
-    if archive_source:
-        with zipfile.ZipFile(source) as original:
-            old = _read_json_manifest(original)
-            names = original.namelist()
-        project_data = read_project_json(source)
-        has_legacy_chat = "chat" in project_data
-        project_data.pop("chat", None)
-        has_chat_member = CHAT_MEMBER in names
+    with zipfile.ZipFile(source) as original:
+        old = _read_json_manifest(original)
+        names = original.namelist()
+    project_data = read_project_json(source)
+    has_chat_member = CHAT_MEMBER in names
     chat = read_project_chat(source) if include_chat else []
     has_old_extras = any(
         name.startswith(BUNDLE_SUBFLOWS) or name.startswith(BUNDLE_PROFILE)
         for name in names)
-    fast_path = (archive_source and not has_old_extras
-                 and not has_legacy_chat
+    fast_path = (not has_old_extras
                  and (include_chat or not has_chat_member))
 
     manifest = {
@@ -223,24 +199,10 @@ def export_bundle(source, destination, subflow_paths=(), profile=None,
         else:
             with zipfile.ZipFile(
                     temporary, "w", zipfile.ZIP_DEFLATED) as target:
-                if archive_source:
-                    with zipfile.ZipFile(source) as original:
-                        _copy_project_members(
-                            original, target,
-                            skip_members={PROJECT_MEMBER, CHAT_MEMBER})
-                else:
-                    with tempfile.TemporaryDirectory(
-                            prefix="webstudio-normalize-") as work:
-                        normalized = _normalized_project(
-                            source, os.path.join(work, "project.webstudio"))
-                        with zipfile.ZipFile(normalized) as original:
-                            _copy_project_members(
-                                original, target,
-                                skip_members={PROJECT_MEMBER, CHAT_MEMBER})
-                        project_data = read_project_json(normalized)
-                        project_data.pop("chat", None)
-                        if include_chat:
-                            chat = read_project_chat(normalized)
+                with zipfile.ZipFile(source) as original:
+                    _copy_project_members(
+                        original, target,
+                        skip_members={PROJECT_MEMBER, CHAT_MEMBER})
                 target.writestr(
                     PROJECT_MEMBER, _json_bytes(project_data),
                     compress_type=zipfile.ZIP_DEFLATED)
@@ -397,13 +359,20 @@ def _rewrite_project(path, renames, profile_renames=None):
         return
     from webstudio.project import load_app_state, save_app_state
     from webstudio.settings.defaults import (
-        DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
+        DEFAULT_VARIABLES, DEFAULT_PROJECT_CONFIG,
     )
 
     (actions, variables, config, locked, chat, ai_run, ai_mode,
-     inputs, outputs) = load_app_state(
-        path, DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
-        include_run=True, include_mode=True, include_project=True)
+     inputs, outputs, subflow_inputs,
+     subflow_protected, subflow_description,
+     subflow_input_descriptions, subflow_tab_mode,
+     subflow_tab_profile) = load_app_state(
+        path, DEFAULT_VARIABLES, DEFAULT_PROJECT_CONFIG,
+        include_run=True, include_mode=True, include_project=True,
+        include_subflow_inputs=True, include_subflow_protected=True,
+        include_subflow_description=True,
+        include_subflow_input_descriptions=True,
+        include_subflow_tab=True)
     changed = _rewrite_calls(actions, renames or {})
     folded_profiles = {str(key).lower(): value
                        for key, value in (profile_renames or {}).items()}
@@ -413,12 +382,23 @@ def _rewrite_project(path, renames, profile_renames=None):
         if replacement:
             config[key] = replacement
             changed = True
+    if subflow_tab_profile:
+        replacement = folded_profiles.get(str(subflow_tab_profile).lower())
+        if replacement:
+            subflow_tab_profile = replacement
+            changed = True
     if not changed:
         return
     save_app_state(
         path, actions, variables, config, locked=locked, chat=chat,
         ai_run=ai_run, ai_mode=ai_mode,
-        project_inputs=inputs, project_outputs=outputs)
+        project_inputs=inputs, project_outputs=outputs,
+        subflow_inputs=subflow_inputs,
+        subflow_protected=subflow_protected,
+        subflow_description=subflow_description,
+        subflow_input_descriptions=subflow_input_descriptions,
+        subflow_tab_mode=subflow_tab_mode,
+        subflow_tab_profile=subflow_tab_profile)
 
 
 def install_bundle_extras(path, subflow_directory=None, project_path=None,
@@ -497,15 +477,11 @@ def import_profile_bundle(path):
     """Import the browser profile embedded in a ``.webstudio`` bundle.
 
     The bundle may be a profile-only exchange file or a project bundle that
-    carries a profile.  Raw ``.wsp`` files remain accepted for profiles
-    exported by older versions.
+    carries a profile.
     """
     path = os.path.abspath(str(path or ""))
     if not os.path.isfile(path):
         raise ValueError("File not found.")
-    if path.lower().endswith(".wsp"):
-        from webstudio.browser import profiles
-        return profiles.import_from_file(path)
     _subflows, profile_names = bundle_members(path)
     if not profile_names:
         raise ValueError("This WebStudio file contains no browser profile.")
@@ -517,36 +493,57 @@ def import_profile_bundle(path):
     return record
 
 
-def set_project_profile(path, profile_name, token=None):
+def set_project_profile(path, profile_name, token=None, replace_profile=None):
     """Rewrite a project's saved browser-profile selection.
 
-    The profile key follows the project's browser: built-in projects use
-    ``builtin_profile`` while external browsers use ``profile``.
+    The built-in browser is the only backend, so the profile is always stored
+    under ``builtin_profile``.  ``replace_profile`` names the bundle's
+    embedded profile being replaced: a separate subflow tab that referenced it
+    is pointed at the chosen installed profile too, so the subflow does not
+    fall back to Default when it is called.
     """
     name = str(profile_name or "").strip()
     if not name:
         raise ValueError("Choose a browser profile.")
     from webstudio.project import load_app_state, save_app_state
     from webstudio.settings.defaults import (
-        DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
+        DEFAULT_VARIABLES, DEFAULT_PROJECT_CONFIG,
     )
 
     (actions, variables, config, locked, chat, ai_run, ai_mode,
-     inputs, outputs) = load_app_state(
-        path, DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
-        include_run=True, include_mode=True, include_project=True)
-    from webstudio.browser import profiles as browser_profiles
-    token = token or browser_profiles.browser_token(
-        config.get("browser"), config.get("browser_type"))
-    key = ("builtin_profile"
-           if token == browser_profiles.BUILTIN_TOKEN else "profile")
-    if config.get(key) == name:
+     inputs, outputs, subflow_inputs,
+     subflow_protected, subflow_description,
+     subflow_input_descriptions, subflow_tab_mode,
+     subflow_tab_profile) = load_app_state(
+        path, DEFAULT_VARIABLES, DEFAULT_PROJECT_CONFIG,
+        include_run=True, include_mode=True, include_project=True,
+        include_subflow_inputs=True, include_subflow_protected=True,
+        include_subflow_description=True,
+        include_subflow_input_descriptions=True,
+        include_subflow_tab=True)
+    old_profile = str(config.get("builtin_profile") or "").strip()
+    replaced = str(replace_profile or old_profile or "").strip()
+    changed = False
+    if old_profile != name:
+        config["builtin_profile"] = name
+        changed = True
+    if (replaced and subflow_tab_profile
+            and str(subflow_tab_profile).strip().casefold()
+            == replaced.casefold()):
+        subflow_tab_profile = name
+        changed = True
+    if not changed:
         return False
-    config[key] = name
     if not save_app_state(
             path, actions, variables, config, locked=locked, chat=chat,
             ai_run=ai_run, ai_mode=ai_mode,
-            project_inputs=inputs, project_outputs=outputs):
+            project_inputs=inputs, project_outputs=outputs,
+            subflow_inputs=subflow_inputs,
+            subflow_protected=subflow_protected,
+            subflow_description=subflow_description,
+            subflow_input_descriptions=subflow_input_descriptions,
+            subflow_tab_mode=subflow_tab_mode,
+            subflow_tab_profile=subflow_tab_profile):
         raise ValueError("The project's profile selection could not be saved.")
     return True
 

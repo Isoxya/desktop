@@ -12,7 +12,7 @@
 # the wheel that is listed.
 app-id: com.github.allaeddineomc.webstudio
 runtime: org.gnome.Platform
-runtime-version: '50'
+runtime-version: '51'
 sdk: org.gnome.Sdk
 command: webstudio
 finish-args:
@@ -24,27 +24,18 @@ finish-args:
   - --socket=session-bus
   - --own-name=com.github.allaeddineomc.webstudio
   - --talk-name=org.a11y.Bus
-  - --filesystem=host
   - --talk-name=org.freedesktop.portal.*
-  - --system-talk-name=org.freedesktop.NetworkManager
-  # Do not add xdg-run/app/... here. GNOME Builder runs the app with
-  # `flatpak build --with-appdir`, and that combination makes bwrap fail with
-  # "Can't make symlink at /run/user/<uid>/app". The app reaches host browser
-  # data through --filesystem=host instead.
-  - --filesystem=~/.var/app:ro
+  # GTK's built-in chooser cannot see host files inside the sandbox; the
+  # document portal must be used instead.
+  - --env=GTK_USE_PORTAL=1
+  # Save_to_Disk and Load_from_Disk are rooted at the home directory.  In the
+  # sandbox the home directory itself is private, so expose the standard user
+  # folders those actions are meant to exchange files with.
+  - --filesystem=xdg-desktop
+  - --filesystem=xdg-documents
+  - --filesystem=xdg-download
 modules:
   - webstudio/python-modules.json
-  # Only GeckoDriver is bundled.  ChromeDriver must match the installed Chrome
-  # exactly, so Selenium Manager resolves it (and caches it) at run time
-  # instead of shipping a copy that goes stale within weeks.
-  - name: geckodriver
-    buildsystem: simple
-    sources:
-      - type: file
-        path: webstudio/drivers/geckodriver
-        dest-filename: geckodriver
-    build-commands:
-      - install -Dm755 geckodriver /app/bin/geckodriver
   - name: webstudio
     buildsystem: meson
     sources:

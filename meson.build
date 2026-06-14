@@ -23,7 +23,7 @@ datadir = join_paths(get_option('prefix'), get_option('datadir'))
 bindir = join_paths(get_option('prefix'), get_option('bindir'))
 package_dir = join_paths(get_option('datadir'), 'webstudio', 'webstudio')
 
-package_dirs = ['actions', 'ai', 'app', 'browser', 'command_engine', 'command_palette', 'project', 'projects', 'settings', 'ui', 'utils', 'variables']
+package_dirs = ['actions', 'ai', 'app', 'browser', 'command_engine', 'command_palette', 'project', 'projects', 'secrets', 'settings', 'ui', 'utils', 'variables']
 foreach directory : package_dirs
   install_subdir(
     join_paths(app_source, directory),

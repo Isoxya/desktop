@@ -15,13 +15,21 @@ class FakePalette(CommandCompletionsMixin):
             "url": "https://example.com",
         }]
         self.variables = {"cfg": {"email": "a@b.c"}, "count": 1}
-        self.subflows = [{
-            "id": "s1", "name": "Log in",
-            "variables": {"user": "", "remember": True},
-            "actions": [],
-        }]
         self.webdriver_config = dict(DEFAULT_WEBDRIVER_CONFIG)
         self.project_locked = False
+        self.state_file_path = "/tmp/demo.webstudio"
+        self.subflows = [
+            {"id": "Log in", "name": "Log in", "path": "/tmp/Log in.webstudio",
+             "subflow_description": "Signs the user in.",
+             "subflow_protected": False},
+            {"id": "Secret", "name": "Secret",
+             "path": "/tmp/Secret.webstudio",
+             "subflow_description": "Protected helper.",
+             "subflow_protected": True},
+        ]
+        self.subflow_description = ""
+        self.subflow_protected = False
+        self.subflow_inputs = None
 
     def project_name(self):
         return "demo"
@@ -41,7 +49,10 @@ class CompletionTest(unittest.TestCase):
         self.assertEqual(
             [entry[0] for entry in self.palette._command_entries(["actions"])],
             ["add", "edit", "delete", "parent", "unparent",
-             "move_above", "move_under", "move_up", "move_down"])
+             "move_above", "move_under"])
+        self.assertEqual(
+            [entry[0] for entry in self.palette._command_entries(["subflows"])],
+            ["switch_to", "switch_back"])
         self.assertIn(
             "Open_URL",
             [entry[0] for entry in self.palette._command_entries(
@@ -50,7 +61,7 @@ class CompletionTest(unittest.TestCase):
     def test_variable_and_setting_sources_read_the_live_project(self):
         names = [entry[0] for entry in variables.variable_choice_entries(
             self.palette, "")]
-        self.assertEqual(names, ["cfg", "cfg.email", "count"])
+        self.assertEqual(names, ["cfg", "cfg[email]", "count"])
 
         values = [entry[0] for entry in project_settings.project_setting_value_entries(
             self.palette, {}, "default_selector", "", False)]
@@ -64,14 +75,25 @@ class CompletionTest(unittest.TestCase):
             [entry[0] for entry in entries],
             ["XPath", "CSS Selector", "ID", "Class Name", "Name", "Tag Name"])
 
-    def test_subflow_references_come_from_the_project(self):
+    def test_subflow_switch_commands_list_only_unprotected_subflows(self):
         entries = self.palette._command_entries(
-            ["subflows", "delete"], "subflows\\delete\\", "")
+            ["subflows", "switch_to"], "subflows\\switch_to\\", "")
         self.assertEqual([entry[0] for entry in entries], ["Log in"])
-        self.assertIn("2 input(s)", entries[0][1])
-        extractable = self.palette._command_entries(
-            ["subflows", "extract"], "subflows\\extract\\", "")
-        self.assertEqual([entry[0] for entry in extractable], ["a1"])
+        self.assertEqual(entries[0][1], "Signs the user in.")
+        self.assertEqual(entries[0][2], "Log in")
+        switch_back = self.palette._command_that_can_run(
+            "subflows\\switch_back")
+        self.assertIsNotNone(switch_back)
+        self.assertEqual(switch_back["id"], "subflows/switch_back")
+
+    def test_suggestion_rows_are_bounded_but_report_the_total(self):
+        entries = [(f"item {index}", "", f"item {index}")
+                   for index in range(250)]
+        visible, total = self.palette._limited_entries(entries)
+        self.assertEqual(len(visible), 100)
+        self.assertEqual(total, 250)
+        self.assertEqual(visible[0][0], "item 0")
+        self.assertEqual(visible[-1][0], "item 99")
 
     def test_the_run_row_appears_only_for_a_complete_command(self):
         self.assertIsNone(self.palette._command_that_can_run(

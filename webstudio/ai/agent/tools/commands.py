@@ -5,25 +5,25 @@ from webstudio.app.session import command_target
 from webstudio.actions.tree import (
     ActionTreeError, action_path, action_placement_target, split_action_placement,
 )
+from webstudio.command_engine.batch import command_batch
 from webstudio.command_engine.builders import (
     action_with_settings, setting_keys,
 )
 from webstudio.command_engine.checks.actions import check_action_settings
 from webstudio.command_engine.definitions import (
-    ACTION_PLACEMENT_KEYS, PLACEMENT_LABELS, find_command,
+    find_command,
 )
 from webstudio.command_engine.engine import carry_out, is_complete
 from webstudio.command_engine.help import command_help
 from webstudio.command_engine.language import (
-    SEPARATOR, CommandError, canonical_action_name, escape_piece,
-    parse_command, split_arguments,
+    SEPARATOR, CommandError, canonical_action_name, parse_command, split_arguments,
 )
 from webstudio.actions import registry as action_registry
 from webstudio.variables.tree import VariablePathError, find_variable
 from webstudio.ai.agent.tools.actions import _action_help
 from webstudio.ai.agent.tools.common import (
     AGENT_COMMAND_IDS, _AGENT_COMMAND_SET, ToolError, _guard_writable,
-    _json_result, _internal_command_id, _public_command_id,
+    _internal_command_id, _public_command_id,
     _public_command_line,
 )
 
@@ -120,8 +120,6 @@ _ACTION_REF_COMMANDS = frozenset({
     "actions/unparent",
     "actions/move_above",
     "actions/move_under",
-    "actions/move_up",
-    "actions/move_down",
 })
 
 
@@ -476,6 +474,12 @@ def _prepare_run_command(window, arguments):
 
 def _execute_command_batch(window, items):
     """Run a batch in order, checking each command against the current state."""
+    target = command_target(window)
+    with command_batch(target):
+        return _run_command_batch(window, target, items)
+
+
+def _run_command_batch(window, target, items):
     results = []
     total = len(items)
     for index, item in enumerate(items, 1):
@@ -487,7 +491,7 @@ def _execute_command_batch(window, items):
         try:
             parsed, tail = parse_command(line)
             _check_command_ready(window, command_id, pieces, parsed, tail)
-            message = carry_out(command_target(window), line)
+            message = carry_out(target, line)
         except Exception as exc:
             failure = str(exc).strip() or exc.__class__.__name__
             results.append(f"{index}. {line}\nFailed: {failure}")

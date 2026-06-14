@@ -20,6 +20,7 @@ from webstudio.command_engine.engine import carry_out
 from webstudio.command_engine.language import CommandError
 from webstudio.command_palette.completions import CommandCompletionsMixin
 from webstudio.command_palette.rows import CommandRowsMixin
+from webstudio.ui.shell.errors import report_status_error
 
 
 class CommandPaletteMixin(CommandRowsMixin, CommandCompletionsMixin):
@@ -164,12 +165,17 @@ class CommandPaletteMixin(CommandRowsMixin, CommandCompletionsMixin):
         if runnable is not None:
             self.command_list.append(self._build_run_row(written))
 
+        visible, total = self._limited_entries(entries)
         shown = 0
-        for label, detail, insert in entries:
+        for label, detail, insert in visible:
             self.command_list.append(self._build_entry_row(label, detail, insert))
             shown += 1
 
-        if runnable is None and not shown:
+        if total > shown:
+            self.command_note.set_visible(True)
+            self.command_note.set_text(
+                f"Showing {shown} of {total} matches. Type to narrow.")
+        elif runnable is None and not shown:
             self.command_note.set_visible(True)
             if written:
                 self.command_note.set_text(f"Nothing matches \"{written}\".")
@@ -214,7 +220,45 @@ class CommandPaletteMixin(CommandRowsMixin, CommandCompletionsMixin):
     # -- what a command shows ------------------------------------------------ #
     def command_changed(self, variables=False):
         """Show what has changed on the screen and write it down."""
-        self.rebuild_list_box()
+        if getattr(self, "_command_batch_depth", 0):
+            self._command_batch_changed = True
+            if variables:
+                self._command_batch_variables = True
+            return
+        self._apply_command_changed(variables)
+
+    def begin_command_batch(self):
+        """Defer command-changed work until the matching end call."""
+        depth = getattr(self, "_command_batch_depth", 0)
+        if depth == 0:
+            self._command_batch_changed = False
+            self._command_batch_variables = False
+            # The first command in the batch captures the pre-batch undo
+            # state; the rest of the batch reuses it.
+            self._command_batch_undo_pushed = False
+        self._command_batch_depth = depth + 1
+
+    def end_command_batch(self):
+        """Apply one rebuild and save for everything in the batch."""
+        depth = getattr(self, "_command_batch_depth", 0)
+        if depth <= 0:
+            return
+        depth -= 1
+        self._command_batch_depth = depth
+        if depth == 0:
+            self._command_batch_undo_pushed = False
+        if depth == 0 and getattr(self, "_command_batch_changed", False):
+            variables = bool(getattr(self, "_command_batch_variables", False))
+            self._command_batch_changed = False
+            self._command_batch_variables = False
+            self._apply_command_changed(variables)
+
+    def _apply_command_changed(self, variables=False):
+        refresh = getattr(self, "refresh_action_tree", None)
+        if callable(refresh):
+            refresh()
+        else:
+            self.rebuild_list_box()
         # The workflow is what the command was about.  When the last action
         # is gone, show its empty page instead of leaving a blank list.
         page = "list" if self.actions else "empty"
@@ -223,15 +267,22 @@ class CommandPaletteMixin(CommandRowsMixin, CommandCompletionsMixin):
         if variables:
             self.rebuild_var_list(animate=True)
             self.runtime_variables = copy.deepcopy(self.variables)
-        self.save_app_state()
+        request_save = getattr(self, "request_save", None)
+        if callable(request_save):
+            request_save("command")
+        else:
+            self.save_app_state()
 
     def command_said(self, message):
-        """Tell the user what has been done."""
-        toast = Adw.Toast.new(message)
-        self.toast_overlay.add_toast(toast)
+        """Announce a result that the editor cannot show on its own."""
+        text = str(message or "")
+        if "clipboard" not in text.lower():
+            return
+        self.toast_overlay.add_toast(Adw.Toast.new(text))
 
     def command_failed(self, message):
         """Tell the user that the command could not be carried out."""
+        report_status_error(self, message)
         self.command_note.set_visible(True)
         self.command_note.set_text(message)
         toast = Adw.Toast.new(message)

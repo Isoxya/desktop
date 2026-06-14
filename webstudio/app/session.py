@@ -2,10 +2,9 @@
 """The open session as the command engine sees it.
 
 During the UI-shell migration the window still owns the project's data.  This
-adapter is the one place that connects the window to
-:class:`webstudio.command_engine.target.CommandTarget`, so handlers never
-import GTK and the window can later be replaced by a ProjectState owner
-without changing the engine.
+adapter is the one place that connects the window to the command engine, so
+handlers never import GTK and the window can later be replaced by a
+ProjectState owner without changing the engine.
 """
 
 
@@ -107,6 +106,77 @@ class WindowCommandTarget:
     def is_running(self):
         return bool(getattr(self._window, "is_running", False))
 
+    @property
+    def has_unsaved_changes(self):
+        return bool(getattr(self._window, "has_unsaved_changes", False))
+
+    @property
+    def editor_context(self):
+        return str(getattr(self._window, "editor_context", "project"))
+
+    @property
+    def main_project_path(self):
+        return getattr(self._window, "_main_project_path", None)
+
+    @property
+    def subflow_inputs(self):
+        return getattr(self._window, "subflow_inputs", None)
+
+    @subflow_inputs.setter
+    def subflow_inputs(self, value):
+        self._window.subflow_inputs = value
+
+    @property
+    def subflow_protected(self):
+        return getattr(self._window, "subflow_protected", None)
+
+    @subflow_protected.setter
+    def subflow_protected(self, value):
+        self._window.subflow_protected = value
+
+    @property
+    def subflow_description(self):
+        return getattr(self._window, "subflow_description", "")
+
+    @subflow_description.setter
+    def subflow_description(self, value):
+        self._window.subflow_description = str(value or "")
+
+    @property
+    def subflow_input_descriptions(self):
+        return getattr(self._window, "subflow_input_descriptions", {})
+
+    @subflow_input_descriptions.setter
+    def subflow_input_descriptions(self, value):
+        self._window.subflow_input_descriptions = dict(value or {})
+
+    @property
+    def subflow_tab_mode(self):
+        return getattr(self._window, "subflow_tab_mode", None)
+
+    @subflow_tab_mode.setter
+    def subflow_tab_mode(self, value):
+        self._window.subflow_tab_mode = value
+
+    @property
+    def subflow_tab_profile(self):
+        return getattr(self._window, "subflow_tab_profile", None)
+
+    @subflow_tab_profile.setter
+    def subflow_tab_profile(self, value):
+        self._window.subflow_tab_profile = value
+
+    def switch_to_subflow(self, reference):
+        return self._window.switch_to_subflow(reference)
+
+    def switch_back_to_project(self):
+        return self._window.switch_back_to_project()
+
+    def refresh_subflows(self):
+        refresh = getattr(self._window, "_refresh_subflow_library", None)
+        if callable(refresh):
+            refresh()
+
     def project_name(self):
         getter = getattr(self._window, "project_name", None)
         return str(getter() or "") if callable(getter) else ""
@@ -119,6 +189,16 @@ class WindowCommandTarget:
 
     def command_changed(self, variables=False):
         return self._window.command_changed(variables=variables)
+
+    def begin_command_batch(self):
+        begin = getattr(self._window, "begin_command_batch", None)
+        if callable(begin):
+            begin()
+
+    def end_command_batch(self):
+        end = getattr(self._window, "end_command_batch", None)
+        if callable(end):
+            end()
 
     def save_app_state(self):
         return self._window.save_app_state()
@@ -143,17 +223,7 @@ class WindowCommandTarget:
         return self._window.on_project_settings_saved(new_config)
 
     def refresh_project_settings(self):
-        settings_window = getattr(self._window, "_settings_window", None)
-        refresh = getattr(settings_window, "refresh_project_settings", None)
-        if callable(refresh):
-            try:
-                refresh()
-            except Exception:
-                pass
-
-    def refresh_subflows(self):
-        settings_window = getattr(self._window, "_settings_window", None)
-        refresh = getattr(settings_window, "refresh_subflows", None)
+        refresh = getattr(self._window, "refresh_project_settings", None)
         if callable(refresh):
             try:
                 refresh()

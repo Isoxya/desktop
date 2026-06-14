@@ -48,6 +48,12 @@ class CommandTableSnapshotTest(unittest.TestCase):
                                              "settings", "subflows"})
         self.assertTrue(all(descriptions.values()))
 
+    def test_subflow_commands_open_and_leave_a_library_subflow(self):
+        self.assertEqual(
+            [command["id"] for command in COMMANDS
+             if command["id"].startswith("subflows/")],
+            ["subflows/switch_to", "subflows/switch_back"])
+
 
 class CommandParsingTest(unittest.TestCase):
     def test_split_line_keeps_the_typed_argument(self):
@@ -85,13 +91,11 @@ class CommandParsingTest(unittest.TestCase):
             with self.assertRaises(CommandError):
                 parse_command(line)
 
-    def test_action_names_accept_aliases_and_case(self):
-        self.assertEqual(read_action_name(r"Comment_Note\children=2"),
-                         ("Action_Group", "children=2"))
+    def test_action_names_accept_case(self):
         self.assertEqual(read_action_name(r"open_url\url=x"),
                          ("Open_URL", "url=x"))
-        self.assertEqual(canonical_action_name("save_dictionary_as_json"),
-                         "Save_Variable")
+        self.assertEqual(canonical_action_name("save_as_json"),
+                         "Save_as_JSON")
 
 
 class CommandReadinessTest(unittest.TestCase):

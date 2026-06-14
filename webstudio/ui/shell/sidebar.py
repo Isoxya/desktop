@@ -15,6 +15,12 @@ class WindowSidebarMixin:
 
     def on_browser_sidebar_notify_show(self, split_view, pspec):
         self.browser_sidebar_toggle_btn.set_icon_name(self.BROWSER_SIDEBAR_ICON)
+        if split_view.get_show_sidebar():
+            # The tab view starts empty until its profile is known.  Showing
+            # the editor's browser must never leave it as an empty shell.
+            seed = getattr(self, "_seed_browser_tab", None)
+            if callable(seed):
+                seed()
 
     def on_var_detach_toggle_clicked(self, button):
         if self.detached_var_window is None:
@@ -23,12 +29,12 @@ class WindowSidebarMixin:
 
             self.detached_var_window = Adw.Window(transient_for=self)
             self.detached_var_window.set_default_size(400, 550)
-            self.detached_var_window.set_title("Variables")
-            self.detached_var_window.connect("close-request", lambda w: self.on_reattach_var_panel())
+            self.detached_var_window.set_title("Project Library")
+            self.detached_var_window.connect("close-request", lambda _w: self.on_reattach_var_panel())
 
             detached_tb = Adw.ToolbarView()
             detached_hb = Adw.HeaderBar()
-            detached_hb.set_title_widget(Gtk.Label(label="Variables"))
+            detached_hb.set_title_widget(Gtk.Label(label="Project Library"))
             detached_hb.set_show_end_title_buttons(False)
             # Move the detach button to the detached header
             parent = self.var_detach_btn.get_parent()
@@ -64,7 +70,8 @@ class WindowSidebarMixin:
                 parent.remove(self.var_detach_btn)
             self.var_sidebar_header.pack_end(self.var_detach_btn)
             self.var_detach_btn.set_icon_name("focus-top-bar-symbolic")
-            self.var_detach_btn.set_tooltip_text("Detach Variables Panel into Separate Window")
+            self.var_detach_btn.set_tooltip_text(
+                "Detach Project Library into Separate Window")
 
             self.var_sidebar_toolbar.set_content(self.var_content_widget)
             self.main_split_view.set_sidebar(self.var_sidebar_toolbar)
@@ -102,10 +109,13 @@ class WindowSidebarMixin:
 
     def on_detach_toggle_clicked(self, button):
         if self.detached_browser_window is None:
+            seed = getattr(self, "_seed_browser_tab", None)
+            if callable(seed):
+                seed()
             self.detached_browser_window = Adw.Window(transient_for=self)
             self.detached_browser_window.set_default_size(850, 650)
             self.detached_browser_window.set_title("")
-            self.detached_browser_window.connect("close-request", lambda w: self.on_reattach_panel())
+            self.detached_browser_window.connect("close-request", lambda _w: self.on_reattach_panel())
 
             detached_tb = Adw.ToolbarView()
             detached_hb = Adw.HeaderBar()
@@ -172,6 +182,9 @@ class WindowSidebarMixin:
 
     def on_toggle_browser_sidebar(self, button):
         if self.detached_browser_window is not None:
+            seed = getattr(self, "_seed_browser_tab", None)
+            if callable(seed):
+                seed()
             self.detached_browser_window.present()
             return
         stack = getattr(self, "sidebar_stack", None)
@@ -207,6 +220,9 @@ class WindowSidebarMixin:
         # When opening the browser and only two panels can be shown, the
         # variables panel must close so the browser can take its place.
         if name == "browser":
+            seed = getattr(self, "_seed_browser_tab", None)
+            if callable(seed):
+                seed()
             if self.get_width() < self.WIDTH_ALL_THREE:
                 self._vars_shown = False
                 self._vars_overlay_requested = False

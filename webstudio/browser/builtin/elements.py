@@ -2,13 +2,15 @@
 """Element lookup, scripting and mouse actions."""
 
 import json
+import time
 
 from webstudio.browser.builtin.common import (
-    NoSuchElementException, WebDriverException, _CLICK_SEQ, _CONTEXT_SEQ,
-    _HOVER_SEQ,
+    InvalidSelectorException, NoSuchElementException, TimeoutException,
+    WebDriverException, _CLICK_SEQ, _CONTEXT_SEQ, _HOVER_SEQ,
 )
 from webstudio.browser.builtin.element import BuiltinElement, _enc_arg
 from webstudio.browser.builtin.script import _wrap
+from webstudio.browser.locators import SUPPORTED_BY, missing_element_message
 
 
 class BuiltinElementMixin:
@@ -16,10 +18,13 @@ class BuiltinElementMixin:
     def find_element(self, by, value):
         found = self.find_elements(by, value)
         if not found:
-            raise NoSuchElementException("Unable to locate element: {%s: %s}" % (by, value))
+            raise NoSuchElementException(missing_element_message(by, value))
         return found[0]
 
     def find_elements(self, by, value):
+        if str(by) not in SUPPORTED_BY:
+            raise InvalidSelectorException(
+                "Unsupported locator strategy: %s" % (by,))
         body = (
             "var scope = wsCtx(%s).doc;\n"
             "var list = wsAll(scope, scope, %s, %s);\n"
@@ -59,6 +64,20 @@ class BuiltinElementMixin:
         ) % element._token_json()
         return element._run(body, "switch to frame")
 
+    def _materialize_script_result(self, value, handle):
+        """Turn returned element tokens into usable ``BuiltinElement``s."""
+        if isinstance(value, dict):
+            if "__e" in value and "__d" in value:
+                return BuiltinElement(self, handle, value)
+            return {
+                key: self._materialize_script_result(child, handle)
+                for key, child in value.items()
+            }
+        if isinstance(value, list):
+            return [self._materialize_script_result(child, handle)
+                    for child in value]
+        return value
+
     def execute_script(self, script, *args):
         body = (
             "var A = %s;\n"
@@ -73,20 +92,81 @@ class BuiltinElementMixin:
             "var __res = __user.apply(null, wsDec(A));\n"
             "return {ok: wsEnc(__res)};"
         ) % (json.dumps(_enc_arg(list(args))), json.dumps(list(self._frame_path)), script)
-        return self._js(body, "execute script")
+        result = self._js(body, "execute script")
+        return self._materialize_script_result(result, self._current_handle)
 
-    def execute_async_script(self, script, *args):
-        raise WebDriverException(
-            "execute_async_script is not supported by the built-in browser; "
-            "use execute_script or an external browser in Settings.")
+    def execute_async_script(self, script, *args, timeout=None):
+        if timeout is None:
+            timeout = getattr(self, "_script_timeout", None)
+        result = self._js_async(
+            script, "execute async script", timeout=timeout,
+            args_json=json.dumps(_enc_arg(list(args))),
+            frame_path=list(self._frame_path))
+        return self._materialize_script_result(result, self._current_handle)
+
+    def _network_idle_state(self, timeout=None):
+        body = (
+            "var f = wsCtx(%s);\n"
+            "var s = f.win.__wsNetworkIdle || {pending: 0, events: 0};\n"
+            "return {ok: {pending: Number(s.pending || 0),\n"
+            "             events: Number(s.events || 0),\n"
+            "             ready: String(f.doc.readyState || '')}};"
+        ) % json.dumps(list(self._frame_path))
+        script = _wrap(body)
+        state = {}
+
+        def job():
+            _handle, view = self._resolve_current_main()
+            state["state"] = self._run_on(
+                view, script, timeout, "network idle")
+            state["loading"] = bool(view.is_loading())
+
+        self._submit(job, "network idle", timeout)
+        value = dict(state.get("state") or {})
+        value["loading"] = bool(state.get("loading", False))
+        return value
+
+    def wait_for_network_idle(self, timeout=10, idle_time=0.5):
+        """Wait until page fetch/XHR work and WebKit loading have settled."""
+        timeout = max(0.0, float(timeout))
+        idle_time = max(0.0, float(idle_time))
+        deadline = time.monotonic() + timeout
+        idle_since = None
+        last_activity = None
+        while True:
+            if getattr(self.window, "stop_requested", False):
+                raise TimeoutException("Stopped by user while waiting for network idle")
+            remaining = max(0.05, deadline - time.monotonic())
+            state = self._network_idle_state(remaining)
+            now = time.monotonic()
+            ready = (state.get("ready") == "complete"
+                     and not state.get("loading", False))
+            pending = int(state.get("pending") or 0)
+            activity = state.get("events")
+            if ready and pending == 0:
+                # The event counter changes even for fetch/XHR calls that
+                # begin and end between two polls, so a short request cannot
+                # be missed just because its pending count was sampled before
+                # and after it.
+                if idle_since is None or activity != last_activity:
+                    idle_since = now
+                    last_activity = activity
+                elif now - idle_since >= idle_time:
+                    return True
+            else:
+                idle_since = None
+                last_activity = None
+            if now >= deadline:
+                raise TimeoutException(
+                    "Network did not become idle within %.1fs" % timeout)
+            self.pump_main(min(0.05, max(0.0, deadline - now)))
 
     def _perform_steps(self, element, steps, label="type text"):
         element = self._as_element(element)
         body = (
             "var el = wsGet(%s);\n"
             "if (wsIsFile(el))\n"
-            "  wsErr('fileUpload', 'File inputs cannot be filled by the built-in browser. "
-            "Choose an external browser in Settings to upload files.');\n"
+            "  wsErr('fileUpload', 'File inputs cannot be filled by the built-in browser yet.');\n"
             "if (!wsVisible(el)) wsErr('notInteractable', 'Element is not visible.');\n"
             "wsFocus(el);\n"
             "wsPerform(el, %s);\n"

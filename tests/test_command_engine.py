@@ -7,19 +7,21 @@ split: the command language, its checks and its handlers are headless.
 
 import copy
 import os
-import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from webstudio.actions.tree import ensure_action_ids
 from webstudio.command_engine.builders import (
-    variable_add_command, variable_edit_command,
+    variable_add_command,
 )
 from webstudio.command_engine.engine import carry_out, is_complete
 from webstudio.command_engine.language import CommandError, parse_command
-from webstudio.project.archive import asset_root
 from webstudio.settings.defaults import DEFAULT_WEBDRIVER_CONFIG
+from webstudio.settings.execution import strip_execution_settings
+from webstudio.variables import FileValue, file_from_path
+from webstudio.command_engine.handlers.variables import replace_variable_value
 
 
 class FakeTarget:
@@ -28,7 +30,8 @@ class FakeTarget:
     def __init__(self, directory):
         self.actions = []
         self.variables = {}
-        self.webdriver_config = copy.deepcopy(DEFAULT_WEBDRIVER_CONFIG)
+        self.webdriver_config = strip_execution_settings(
+            copy.deepcopy(DEFAULT_WEBDRIVER_CONFIG))
         self.state_file_path = os.path.join(directory, "demo.webstudio")
         self.project_locked = False
         self.undo_stack = []
@@ -40,6 +43,18 @@ class FakeTarget:
         self.saved = 0
         self.renamed = []
         self.refreshed = 0
+        self.subflows = []
+        self.subflow_inputs = None
+        self.subflow_protected = None
+        self.subflow_description = ""
+        self.subflow_input_descriptions = {}
+        self.subflow_tab_mode = None
+        self.subflow_tab_profile = None
+        self.has_unsaved_changes = False
+        self.editor_context = "project"
+        self._main_project_path = None
+        self.main_project_path = None
+        self.subflow_refreshed = 0
 
     def project_name(self):
         return os.path.basename(self.state_file_path).removesuffix(
@@ -111,14 +126,23 @@ class FakeTarget:
     def refresh_project_settings(self):
         self.refreshed += 1
 
+    def refresh_subflows(self):
+        self.subflow_refreshed += 1
+
+    def switch_to_subflow(self, reference):
+        self.switched_to = reference
+        return True
+
+    def switch_back_to_project(self):
+        self.switched_back = True
+        return True
+
 
 class CommandEngineTest(unittest.TestCase):
     def setUp(self):
         self._directory = tempfile.TemporaryDirectory()
         self.addCleanup(self._directory.cleanup)
         self.target = FakeTarget(self._directory.name)
-        self.addCleanup(
-            shutil.rmtree, asset_root(self.target.state_file_path), True)
 
     def run_line(self, line, context=None):
         return carry_out(self.target, line, context=context)
@@ -137,7 +161,7 @@ class CommandEngineTest(unittest.TestCase):
         self.run_line(r"actions\edit\a1\url=https://changed.test")
         self.assertEqual(self.target.actions[0]["url"], "https://changed.test")
 
-        self.run_line(r"actions\move_up\a2")
+        self.run_line(r"actions\move_above\a2\a1")
         self.assertEqual([action["id"] for action in self.target.actions],
                          ["a2", "a1"])
 
@@ -192,35 +216,22 @@ class CommandEngineTest(unittest.TestCase):
         self.run_line(r"variables\delete\cfg.contact")
         self.assertEqual(self.target.variables["cfg"], {})
 
-    def test_file_and_folder_variables_are_copied_when_added(self):
+    def test_file_variables_are_project_owned_when_added(self):
         directory = Path(self._directory.name)
         source_file = directory / "notes.txt"
         source_file.write_text("hello", encoding="utf-8")
-        source_folder = directory / "data"
-        source_folder.mkdir()
-        (source_folder / "item.txt").write_text("item", encoding="utf-8")
 
         self.run_line(variable_add_command(
             "notes", "file", str(source_file)))
-        self.run_line(variable_add_command(
-            "data", "folder", str(source_folder)))
 
-        root = Path(asset_root(self.target.state_file_path))
-        file_copy = Path(self.target.variables["notes"])
-        folder_copy = Path(self.target.variables["data"])
-        self.assertTrue(file_copy.is_relative_to(root))
-        self.assertTrue(folder_copy.is_relative_to(root))
-        self.assertNotEqual(file_copy, source_file)
-        self.assertNotEqual(folder_copy, source_folder)
-
-        # The project owns its copy, so moving or deleting the pick is safe.
+        notes = self.target.variables["notes"]
+        self.assertIsInstance(notes, FileValue)
+        self.assertNotEqual(notes.name, "")
+        # The project owns its copy, so deleting the chosen file is safe.
         source_file.unlink()
-        shutil.rmtree(source_folder)
-        self.assertEqual(file_copy.read_text(encoding="utf-8"), "hello")
-        self.assertEqual(
-            (folder_copy / "item.txt").read_text(encoding="utf-8"), "item")
+        self.assertEqual(notes.text(), "hello")
 
-    def test_editing_a_file_variable_copies_the_replacement(self):
+    def test_file_variable_is_replaced_with_a_picker_value(self):
         directory = Path(self._directory.name)
         first = directory / "first.txt"
         first.write_text("one", encoding="utf-8")
@@ -228,14 +239,12 @@ class CommandEngineTest(unittest.TestCase):
         second.write_text("two", encoding="utf-8")
 
         self.run_line(variable_add_command("notes", "file", str(first)))
-        self.run_line(variable_edit_command("notes", str(second)))
+        replace_variable_value(
+            self.target, "notes", file_from_path(second))
 
-        copy = Path(self.target.variables["notes"])
-        self.assertTrue(copy.is_relative_to(
-            Path(asset_root(self.target.state_file_path))))
-        self.assertNotEqual(copy, first)
-        self.assertNotEqual(copy, second)
-        self.assertEqual(copy.read_text(encoding="utf-8"), "two")
+        value = self.target.variables["notes"]
+        self.assertIsInstance(value, FileValue)
+        self.assertEqual(value.text(), "two")
 
     def test_variable_lists_keep_their_items_in_order(self):
         self.run_line(r"variables\add\path=items\type=list")
@@ -247,11 +256,9 @@ class CommandEngineTest(unittest.TestCase):
         self.assertEqual(self.target.variables["items"], ["second"])
 
     def test_settings_change_one_project_and_the_lock_guards_edits(self):
-        self.run_line(
-            r"settings\set\default_selector=CSS Selector\verbose_logging=true")
+        self.run_line(r"settings\set\default_selector=CSS Selector")
         self.assertEqual(self.target.webdriver_config["default_selector"],
                          "CSS Selector")
-        self.assertTrue(self.target.webdriver_config["verbose_logging"])
 
         self.run_line(r"settings\set\lock=true")
         self.assertTrue(self.target.project_locked)
@@ -262,14 +269,94 @@ class CommandEngineTest(unittest.TestCase):
         self.run_line(r"settings\set\lock=false")
         self.assertFalse(self.target.project_locked)
 
-    def test_execution_limits_are_project_settings(self):
-        self.run_line(
-            r"settings\set\max_loop_iterations=250\run_timeout=120")
-        self.assertEqual(
-            self.target.webdriver_config["max_loop_iterations"], 250)
-        self.assertEqual(self.target.webdriver_config["run_timeout"], 120)
+    def test_settings_do_not_accept_subflow_metadata_on_a_normal_project(self):
+        for line in (
+                r"settings\set\subflow_description=Adds numbers",
+                r"settings\set\subflow_protected=true",
+                r"settings\set\subflow_inputs=a",
+                r"settings\set\subflow_input_description=a=First"):
+            with self.assertRaises(CommandError):
+                self.run_line(line)
+
+    def test_subflow_metadata_is_a_setting_only_while_a_subflow_is_open(self):
+        library = os.path.join(self._directory.name, "subflows")
+        os.makedirs(library, exist_ok=True)
+        self.target.state_file_path = os.path.join(
+            library, "Add.webstudio")
+        self.target.variables = {"a": 1, "b": 2}
+        from webstudio.project import subflows as subflow_model
+        with mock.patch.object(
+                subflow_model, "SUBFLOW_LIBRARY_DIR", library):
+            self.run_line(r"settings\set\subflow_description=Adds numbers")
+            self.assertEqual(self.target.subflow_description,
+                             "Adds numbers")
+            self.run_line(r"settings\set\subflow_inputs=a")
+            self.assertEqual(self.target.subflow_inputs, ["a"])
+            self.run_line(
+                r"settings\set\subflow_input_description=a=First number")
+            self.assertEqual(
+                self.target.subflow_input_descriptions,
+                {"a": "First number"})
+            self.run_line(r"settings\set\subflow_protected=true")
+            self.assertTrue(self.target.subflow_protected)
+            self.assertEqual(self.target.subflow_refreshed, 4)
+            self.assertGreaterEqual(self.target.saved, 4)
+
+    def test_subflow_call_tab_settings_require_separate_mode_for_profile(self):
+        library = os.path.join(self._directory.name, "subflows")
+        os.makedirs(library, exist_ok=True)
+        self.target.state_file_path = os.path.join(
+            library, "Add.webstudio")
+        from webstudio.project import subflows as subflow_model
+        with mock.patch.object(
+                subflow_model, "SUBFLOW_LIBRARY_DIR", library):
+            with self.assertRaises(CommandError):
+                self.run_line(r"settings\set\subflow_tab_profile=Default")
+            self.run_line(r"settings\set\subflow_tab_mode=separate")
+            self.assertEqual(self.target.subflow_tab_mode, "separate")
+            self.run_line(r"settings\set\subflow_tab_profile=Default")
+            self.assertEqual(self.target.subflow_tab_profile, "Default")
+            self.run_line(r"settings\set\subflow_tab_mode=same")
+            self.assertEqual(self.target.subflow_tab_mode, "same")
+            self.assertEqual(self.target.subflow_tab_profile, "Default")
+
+    def test_editor_context_alone_enables_subflow_settings(self):
+        self.target.editor_context = "subflow"
+        self.target.variables = {"a": 1}
+        self.run_line(r"settings\set\subflow_description=Adds numbers")
+        self.assertEqual(self.target.subflow_description, "Adds numbers")
+        self.assertEqual(self.target.subflow_refreshed, 1)
+
+    def test_switch_commands_open_unprotected_subflows_and_return(self):
+        self.target.subflows = [
+            {"id": "Add", "name": "Add", "path": "/tmp/Add.webstudio",
+             "subflow_protected": False},
+            {"id": "Secret", "name": "Secret", "path": "/tmp/Secret.webstudio",
+             "subflow_protected": True},
+        ]
+        self.run_line(r"subflows\switch_to\Add")
+        self.assertEqual(self.target.switched_to, "Add")
+        self.target.main_project_path = "/tmp/demo.webstudio"
+        self.run_line(r"subflows\switch_back")
+        self.assertTrue(self.target.switched_back)
         with self.assertRaises(CommandError):
-            self.run_line(r"settings\set\max_loop_iterations=-1")
+            self.run_line(r"subflows\switch_to\Secret")
+        self.target.has_unsaved_changes = True
+        with self.assertRaises(CommandError):
+            self.run_line(r"subflows\switch_to\Add")
+
+    def test_execution_settings_are_not_project_settings(self):
+        for key, value in (
+                ("max_loop_iterations", "250"),
+                ("run_timeout", "120"),
+                ("run_journal", "true"),
+                ("failure_snapshots", "true")):
+            with self.assertRaises(CommandError):
+                self.run_line(rf"settings\set\{key}={value}")
+        for key in (
+                "max_loop_iterations", "run_timeout", "run_journal",
+                "failure_snapshots"):
+            self.assertNotIn(key, self.target.webdriver_config)
 
     def test_settings_rename_moves_to_a_new_project_file(self):
         self.run_line(r"settings\set\project_name=renamed")

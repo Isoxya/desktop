@@ -7,25 +7,22 @@ import urllib.request
 
 from webstudio.ai.attachments import prepare_attachments
 from webstudio.ai.config import (
-    DEFAULT_AI_CONFIG, normalize_config, provider_info, provider_label,
-    provider_protocol,
+    normalize_config, provider_info, provider_label, provider_protocol,
 )
 from webstudio.ai.prompts import build_field_prompt, parse_json_object
+from webstudio.ai.providers.anthropic import (
+    anthropic_chat_request, anthropic_generate_request,
+    anthropic_model_details, anthropic_response_text,
+    list_anthropic_model_catalog, list_anthropic_models,
+    stream_anthropic_chat,
+)
 from webstudio.ai.providers.base import (
-    _http_error_message, _request_headers, _response_error, _timeout,
-    build_options, provider_endpoint_url,
-)
-from webstudio.ai.providers.google import (
-    _google_chat_request, _google_generation_config, _google_prompt_parts,
-    _google_response_text, _google_url, _list_google_models,
-    _stream_google_chat,
-)
-from webstudio.ai.providers.ollama import (
-    list_ollama_models, stream_ollama_chat,
+    _http_error_message, _response_error, _timeout,
 )
 from webstudio.ai.providers.openai import (
-    list_openai_models, openai_chat_request, openai_generate_request,
-    openai_response_text, stream_openai_chat,
+    list_openai_model_catalog, list_openai_models, openai_chat_request,
+    openai_generate_request, openai_model_details, openai_response_text,
+    stream_openai_chat,
 )
 
 
@@ -37,15 +34,47 @@ def list_models(config):
     """The models the provider offers, in the order it lists them."""
     cfg = normalize_config(config)
     protocol = _protocol(cfg)
-    if protocol == "google":
-        return _list_google_models(cfg)
     if protocol == "openai":
         return list_openai_models(cfg, provider_info(cfg["provider"]))
-    if protocol == "ollama":
-        return list_ollama_models(cfg)
+    if protocol == "anthropic":
+        return list_anthropic_models(cfg, provider_info(cfg["provider"]))
     raise RuntimeError(
         f"Provider '{provider_label(cfg['provider'])}' cannot list models."
     )
+
+
+def list_model_catalog(config):
+    """The provider's models plus the limits it publishes for each."""
+    cfg = normalize_config(config)
+    protocol = _protocol(cfg)
+    if protocol == "openai":
+        return list_openai_model_catalog(cfg, provider_info(cfg["provider"]))
+    if protocol == "anthropic":
+        return list_anthropic_model_catalog(
+            cfg, provider_info(cfg["provider"]))
+    raise RuntimeError(
+        f"Provider '{provider_label(cfg['provider'])}' cannot list models."
+    )
+
+
+def describe_model(config, model=None):
+    """The limits for one model, when the provider can describe it.
+
+    Providers that already include the limits in the list return the same
+    shape here.  An empty dict means the provider has nothing to add.
+    """
+    cfg = normalize_config(config)
+    selected = str(model or cfg.get("model") or "").strip()
+    if not selected:
+        return {}
+    protocol = _protocol(cfg)
+    if protocol == "openai":
+        return openai_model_details(
+            cfg, provider_info(cfg["provider"]), selected)
+    if protocol == "anthropic":
+        return anthropic_model_details(
+            cfg, provider_info(cfg["provider"]), selected)
+    return {}
 
 
 def _generate_request(config, prompt, attachments=None, system=None, stream=False):
@@ -72,67 +101,20 @@ def _generate_request(config, prompt, attachments=None, system=None, stream=Fals
         system if system is not None else cfg.get("system_prompt") or ""
     ).strip()
 
-    if protocol == "google":
-        payload = {
-            "contents": [{
-                "role": "user",
-                "parts": _google_prompt_parts(text, images),
-            }],
-        }
-        if system_prompt:
-            payload["systemInstruction"] = {
-                "parts": [{"text": system_prompt}],
-            }
-        generation = _google_generation_config(cfg)
-        if generation:
-            payload["generationConfig"] = generation
-        method = "streamGenerateContent" if stream else "generateContent"
-        url = _google_url(cfg, method, stream=stream)
-        request = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers=_request_headers(cfg, stream=stream),
-            method="POST",
-        )
-        return cfg, url, request
-
     if protocol == "openai":
         return openai_generate_request(
             cfg, provider_info(provider), text, images, system_prompt,
             stream=stream)
 
-    if protocol != "ollama":
-        raise RuntimeError(
-            f"Provider '{provider_label(provider)}' is not supported yet."
-        )
+    if protocol == "anthropic":
+        return anthropic_generate_request(
+            cfg, provider_info(provider), text, images, system_prompt,
+            stream=stream)
 
-    payload = {
-        "model": model,
-        "prompt": text,
-        "stream": bool(stream),
-    }
-    if system_prompt:
-        payload["system"] = system_prompt
-    response_format = str(cfg.get("format") or "").strip()
-    if response_format:
-        payload["format"] = response_format
-    keep_alive = str(cfg.get("keep_alive") or "").strip()
-    if keep_alive:
-        payload["keep_alive"] = keep_alive
-    options = build_options(cfg)
-    if options:
-        payload["options"] = options
-    if images:
-        payload["images"] = [data for _mime_type, data in images]
-
-    url = provider_endpoint_url(cfg, provider_info(provider), "generate")
-    request = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers=_request_headers(cfg),
-        method="POST",
+    raise RuntimeError(
+        f"Provider '{provider_label(provider)}' is not supported yet."
     )
-    return cfg, url, request
+
 
 def _chat_request(config, messages, tools=None, stream=False):
     """The request that asks the provider for the next chat message.
@@ -149,50 +131,16 @@ def _chat_request(config, messages, tools=None, stream=False):
     if not model:
         raise RuntimeError("No AI model is selected. Choose one in AI Settings.")
 
-    if protocol == "google":
-        return _google_chat_request(cfg, messages, tools, stream)
     if protocol == "openai":
         return openai_chat_request(
             cfg, provider_info(provider), messages, tools=tools, stream=stream)
-    if protocol != "ollama":
-        raise RuntimeError(
-            f"Provider '{provider_label(provider)}' is not supported yet."
-        )
-
-    payload = {
-        "model": model,
-        "messages": list(messages or []),
-        "stream": bool(stream),
-    }
-    if tools:
-        payload["tools"] = list(tools)
-
-    keep_alive = str(cfg.get("keep_alive") or "").strip()
-    if keep_alive:
-        payload["keep_alive"] = keep_alive
-    options = build_options(cfg)
-    if tools:
-        # The system prompt and the tool definitions already take several
-        # thousand tokens.  A tiny context leaves no room for a tool result,
-        # and the model then answers with an empty reply.
-        try:
-            context = int(options.get("num_ctx") or 0)
-        except (TypeError, ValueError):
-            context = 0
-        minimum = int(DEFAULT_AI_CONFIG["num_ctx"])
-        if context < minimum:
-            options["num_ctx"] = minimum
-    if options:
-        payload["options"] = options
-
-    url = provider_endpoint_url(cfg, provider_info(provider), "chat")
-    request = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers=_request_headers(cfg),
-        method="POST",
+    if protocol == "anthropic":
+        return anthropic_chat_request(
+            cfg, provider_info(provider), messages, tools=tools,
+            stream=stream)
+    raise RuntimeError(
+        f"Provider '{provider_label(provider)}' is not supported yet."
     )
-    return cfg, url, request
 
 
 def run_prompt(config, prompt, attachments=None, system=None):
@@ -228,15 +176,10 @@ def run_prompt(config, prompt, attachments=None, system=None):
         raise RuntimeError(
             "The provider reported an error: " + stream_error[:300])
     protocol = _protocol(cfg)
-    if protocol == "google":
-        return _google_response_text(data)
     if protocol == "openai":
         return openai_response_text(data)
-    if "response" in data:
-        return str(data.get("response") or "")
-    message = data.get("message")
-    if isinstance(message, dict) and "content" in message:
-        return str(message.get("content") or "")
+    if protocol == "anthropic":
+        return anthropic_response_text(data)
     raise RuntimeError(f"The provider returned no answer: {body[:200]}")
 
 def stream_chat(config, messages, tools=None, on_chunk=None, should_stop=None):
@@ -249,19 +192,26 @@ def stream_chat(config, messages, tools=None, on_chunk=None, should_stop=None):
     cfg, url, request = _chat_request(
         config, messages, tools=tools, stream=True)
     protocol = _protocol(cfg)
-    if protocol == "google":
-        return _stream_google_chat(cfg, url, request, on_chunk, should_stop)
     if protocol == "openai":
         return stream_openai_chat(cfg, url, request, on_chunk, should_stop)
-    return stream_ollama_chat(cfg, url, request, on_chunk, should_stop)
+    if protocol == "anthropic":
+        return stream_anthropic_chat(
+            cfg, url, request, on_chunk, should_stop)
+    raise RuntimeError(
+        f"Provider '{provider_label(cfg['provider'])}' is not supported yet."
+    )
 
 
-def build_agent_messages(chat, system_prompt=""):
+def build_agent_messages(chat, system_prompt="",
+                         unsigned_tool_results_as_text=False):
     """Turn the project conversation into the provider's chat messages.
 
     Assistant commentary stays an assistant message.  Every tool result is
     paired with the tool call that produced it, which is the provider-neutral
-    shape a follow-up request needs.
+    shape a follow-up request needs.  When a provider requires thought
+    signatures, a saved call from before they were preserved cannot be
+    replayed; its result becomes a user message instead of an invalid
+    unsigned function call.
     """
     messages = []
     prompt = str(system_prompt or "").strip()
@@ -284,6 +234,16 @@ def build_agent_messages(chat, system_prompt=""):
             arguments = entry.get("arguments")
             if not isinstance(arguments, dict):
                 arguments = {}
+            extra_content = entry.get("extra_content")
+            if (unsigned_tool_results_as_text
+                    and not (isinstance(extra_content, dict)
+                             and extra_content)):
+                messages.append({
+                    "role": "user",
+                    "content": (f"Result from the earlier {name} tool call:\n"
+                                f"{content or 'No result was returned.'}"),
+                })
+                continue
             call_id = str(entry.get("id") or "").strip()
             tool_call = {
                 "type": "function",
@@ -294,9 +254,8 @@ def build_agent_messages(chat, system_prompt=""):
             }
             if call_id:
                 tool_call["id"] = call_id
-            signature = str(entry.get("thought_signature") or "").strip()
-            if signature:
-                tool_call["thought_signature"] = signature
+            if isinstance(extra_content, dict) and extra_content:
+                tool_call["extra_content"] = extra_content
             messages.append({
                 "role": "assistant",
                 "content": "",

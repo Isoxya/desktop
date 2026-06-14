@@ -4,8 +4,8 @@
 COMMANDS = [{'id': 'settings/set',
   'name': 'Change project settings',
   'syntax': 'settings\\set\\<setting>=<value>',
-  'summary': 'Set the project name, lock, browser, profile, verbose logging, default '
-             'selector, loop limit or run timeout.',
+  'summary': 'Set the project name, lock, browser, profile, default '
+             'selector, or subflow call behavior.',
   'params': {'kind': 'project_settings',
              'check': 'settings.set',
              'steps': [{'key': 'values',

@@ -4,7 +4,7 @@
 from gi.repository import GLib
 
 from webstudio.browser.builtin.common import (
-    JOB_TIMEOUT, NAV_TIMEOUT, WebDriverException, WebKit,
+    JOB_TIMEOUT, NAV_TIMEOUT, LoadFailureException, WebKit,
 )
 
 
@@ -22,7 +22,7 @@ class BuiltinNavigationMixin:
         except (AttributeError, TypeError):
             return  # unexpected GLib API: let WebKit decide instead
         except Exception as exc:
-            raise WebDriverException("Invalid URL %r (%s)" % (url, exc))
+            raise LoadFailureException("Invalid URL %r (%s)" % (url, exc))
 
     def _navigate(self, view, action, label, timeout=NAV_TIMEOUT):
         state = {}
@@ -57,7 +57,8 @@ class BuiltinNavigationMixin:
                         pass
         err = state.get("error")
         if err is not None:
-            raise WebDriverException("%s failed: %s" % (label, getattr(err, "message", err)))
+            raise LoadFailureException(
+                "%s failed: %s" % (label, getattr(err, "message", err)))
 
     def get(self, url):
         url = str(url)

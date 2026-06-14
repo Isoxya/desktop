@@ -4,6 +4,7 @@
 from webstudio.app.session import command_target
 from webstudio.command_engine.engine import carry_out
 from webstudio.command_engine.language import CommandError
+from webstudio.secrets import redact_value
 from webstudio.ai.agent.tools.common import (
     _BROWSER_TOOL_NAMES, _THOUGHT_LIMIT, ToolError, _json_result,
 )
@@ -15,9 +16,10 @@ from webstudio.ai.agent.tools.commands import (
     _command_help, _execute_command_batch, _prepare_run_command,
 )
 from webstudio.ai.agent.tools.interaction import _prepare_ask_user
+from webstudio.ai.agent.tools.journal import _execution_journal
 from webstudio.ai.agent.tools.project import (
-    _get_action, _get_subflow, _get_variable, _project_overview,
-    _read_project_path,
+    _get_action, _get_subflow, _get_subflow_documentation, _get_variable,
+    _list_subflows, _project_overview, _read_project_path, _search_project,
 )
 from webstudio.ai.agent.tools.common import _trim_overview_result
 
@@ -48,11 +50,22 @@ def prepare_tool(window, name, arguments, browser_anchor=None):
     if name == "project_overview":
         return {"tool": name, "kind": "read",
                 "summary": "Project overview", "arguments": arguments}
+    if name == "get_execution_journal":
+        return {"tool": name, "kind": "read",
+                "summary": "Execution journal", "arguments": arguments}
     if name == "get_action":
         if not str(arguments.get("id") or "").strip():
             raise ToolError("The action id is required.")
         return {"tool": name, "kind": "read",
                 "summary": f"Action {arguments.get('id')}",
+                "arguments": arguments}
+    if name == "search_project":
+        query = str(arguments.get("query") or arguments.get("text")
+                    or arguments.get("term") or "").strip()
+        if not query:
+            raise ToolError("The search query is required.")
+        return {"tool": name, "kind": "read",
+                "summary": f"Search project for {query}",
                 "arguments": arguments}
     if name == "get_subflow":
         reference = str(arguments.get("id") or arguments.get("name")
@@ -61,6 +74,19 @@ def prepare_tool(window, name, arguments, browser_anchor=None):
             raise ToolError("The subflow id or name is required.")
         return {"tool": name, "kind": "read",
                 "summary": f"Subflow {reference}", "arguments": arguments}
+    if name == "list_subflows":
+        return {"tool": name, "kind": "read",
+                "summary": "Installed subflows", "arguments": arguments}
+    if name == "get_subflow_documentation":
+        reference = str(arguments.get("id") or arguments.get("name")
+                        or arguments.get("subflow") or "").strip()
+        if not reference:
+            raise ToolError("The subflow id or name is required.")
+        return {
+            "tool": name, "kind": "read",
+            "summary": f"Subflow documentation {reference}",
+            "arguments": arguments,
+        }
     if name == "get_variable":
         path = str(arguments.get("path") or arguments.get("name") or "").strip()
         if not path:
@@ -100,7 +126,7 @@ def prepare_tool(window, name, arguments, browser_anchor=None):
         return _prepare_run_command(window, arguments)
     raise ToolError(f"There is no tool called \"{name}\".")
 
-def execute_tool(window, prepared):
+def _execute_tool_impl(window, prepared):
     """Carry out a prepared tool.  Write tools must be approved first."""
     name = str(prepared.get("tool") or "")
     arguments = prepared.get("arguments")
@@ -138,10 +164,18 @@ def execute_tool(window, prepared):
     try:
         if name == "project_overview":
             result = _trim_overview_result(_project_overview(window))
+        elif name == "get_execution_journal":
+            result = _execution_journal(window, arguments)
         elif name == "get_action":
             result = _get_action(window, arguments)
+        elif name == "search_project":
+            result = _search_project(window, arguments)
         elif name == "get_subflow":
             result = _get_subflow(window, arguments)
+        elif name == "list_subflows":
+            result = _list_subflows(window)
+        elif name == "get_subflow_documentation":
+            result = _get_subflow_documentation(window, arguments)
         elif name == "get_variable":
             result = _get_variable(window, arguments)
         elif name == "read_project_file":
@@ -155,4 +189,9 @@ def execute_tool(window, prepared):
     except ToolError as exc:
         return {"ok": False, "content": str(exc)}
     return {"ok": True, "content": _json_result(result)}
+
+
+def execute_tool(window, prepared):
+    """Carry out a tool and redact every value that leaves it."""
+    return redact_value(_execute_tool_impl(window, prepared))
 

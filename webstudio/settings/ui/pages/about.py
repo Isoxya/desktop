@@ -60,7 +60,7 @@ class AboutPage:
         details.add(_plain_row(title="Application ID", subtitle=APP_ID))
         details.add(_plain_row(
             title="Built with",
-            subtitle="GTK 4, libadwaita, WebKitGTK and Selenium",
+            subtitle="GTK 4, libadwaita and WebKitGTK",
         ))
         page.add(details)
 

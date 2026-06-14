@@ -2,18 +2,15 @@
 """The AI conversation stored beside ``project.json`` in a project archive.
 
 The transcript can be large, so it lives in its own ``chat.json`` member
-instead of making every project save rewrite it.  Older archives that still
-keep the conversation in ``project.json`` are read normally and are moved to
-the separate member when they are next saved or normalized.
+instead of making every project save rewrite it.
 """
 
+import hashlib
 import json
 import os
 import shutil
 import tempfile
 import zipfile
-
-from webstudio.utils.files import atomic_write_text
 
 CHAT_MEMBER = "chat.json"
 
@@ -25,15 +22,26 @@ def _chat_bytes(chat):
 
 
 def write_chat_member(archive, chat):
-    """Write the conversation to an open archive."""
-    archive.writestr(
-        CHAT_MEMBER, _chat_bytes(chat),
-        compress_type=zipfile.ZIP_DEFLATED)
-
-
-def update_chat_member(archive, chat):
-    """Append the conversation only when it differs from the stored member."""
+    """Write the conversation to an open archive and return its digest."""
     data = _chat_bytes(chat)
+    archive.writestr(
+        CHAT_MEMBER, data,
+        compress_type=zipfile.ZIP_DEFLATED)
+    return hashlib.sha256(data).hexdigest()
+
+
+def update_chat_member(archive, chat, known_digest=None):
+    """Append the conversation only when it differs from the stored member.
+
+    ``known_digest`` is the hash recorded in the previous manifest.  When it
+    matches the new conversation the stored member cannot have changed, so the
+    full transcript does not need to be read back out of the archive.  Returns
+    ``(written, digest)``.
+    """
+    data = _chat_bytes(chat)
+    digest = hashlib.sha256(data).hexdigest()
+    if known_digest is not None and known_digest == digest:
+        return False, digest
     existing = None
     if CHAT_MEMBER in archive.namelist():
         try:
@@ -41,9 +49,11 @@ def update_chat_member(archive, chat):
         except (KeyError, OSError, zipfile.BadZipFile):
             existing = None
     if existing == data:
-        return False
-    write_chat_member(archive, chat)
-    return True
+        return False, digest
+    archive.writestr(
+        CHAT_MEMBER, data,
+        compress_type=zipfile.ZIP_DEFLATED)
+    return True, digest
 
 
 def read_chat_member(archive, fallback=None):
@@ -59,56 +69,40 @@ def read_chat_member(archive, fallback=None):
 
 
 def read_project_chat(path):
-    """Read only the AI conversation from an archive or legacy JSON file."""
-    from webstudio.project.archive import PROJECT_MEMBER, is_archive
+    """Read only the AI conversation from a project archive."""
+    from webstudio.project.archive import is_archive
 
+    if not is_archive(path):
+        return []
     try:
-        if is_archive(path):
-            with zipfile.ZipFile(path) as archive:
-                chat = read_chat_member(archive)
-                if chat is not None:
-                    return chat
-                data = json.loads(
-                    archive.read(PROJECT_MEMBER).decode("utf-8"))
-        else:
-            with open(path, "r", encoding="utf-8") as handle:
-                data = json.load(handle)
+        with zipfile.ZipFile(path) as archive:
+            chat = read_chat_member(archive)
     except (KeyError, OSError, ValueError, UnicodeDecodeError,
             zipfile.BadZipFile):
         return []
-    chat = data.get("chat", []) if isinstance(data, dict) else []
     return chat if isinstance(chat, list) else []
 
 
 def project_has_chat(path):
     """Whether a project has a non-empty saved AI conversation."""
-    from webstudio.project.archive import (
-        MANIFEST_MEMBER, PROJECT_MEMBER, is_archive,
-    )
+    from webstudio.project.archive import MANIFEST_MEMBER, is_archive
 
+    if not is_archive(path):
+        return False
     try:
-        if is_archive(path):
-            with zipfile.ZipFile(path) as archive:
-                names = set(archive.namelist())
-                if MANIFEST_MEMBER in names:
-                    manifest = json.loads(
-                        archive.read(MANIFEST_MEMBER).decode("utf-8") or "{}")
-                    if (isinstance(manifest, dict)
-                            and manifest.get("has_chat") is True):
-                        return True
-                chat = read_chat_member(archive)
-                if chat is not None:
-                    return bool(chat)
-                data = json.loads(
-                    archive.read(PROJECT_MEMBER).decode("utf-8"))
-        else:
-            with open(path, "r", encoding="utf-8") as handle:
-                data = json.load(handle)
+        with zipfile.ZipFile(path) as archive:
+            names = set(archive.namelist())
+            if MANIFEST_MEMBER in names:
+                manifest = json.loads(
+                    archive.read(MANIFEST_MEMBER).decode("utf-8") or "{}")
+                if (isinstance(manifest, dict)
+                        and manifest.get("has_chat") is True):
+                    return True
+            chat = read_chat_member(archive)
+            return bool(chat)
     except (KeyError, OSError, ValueError, UnicodeDecodeError,
             zipfile.BadZipFile):
         return False
-    chat = data.get("chat", []) if isinstance(data, dict) else []
-    return isinstance(chat, list) and bool(chat)
 
 
 def _copy_members(original, target, skip):
@@ -132,10 +126,10 @@ def _copy_members(original, target, skip):
 
 
 def rewrite_project_chat(path, include_chat=True):
-    """Normalize an archive's chat and optionally remove it.
+    """Remove an archive's saved conversation when ``include_chat`` is false.
 
-    With ``include_chat`` true, a legacy ``chat`` key in ``project.json`` is
-    moved into ``chat.json``.  With it false, the conversation is removed.
+    With ``include_chat`` true a current project already has its conversation
+    in ``chat.json``, so there is nothing to rewrite.
     Returns ``True`` when the file changed.
     """
     from webstudio.project.archive import (
@@ -143,22 +137,11 @@ def rewrite_project_chat(path, include_chat=True):
         is_archive,
     )
 
-    path = os.path.abspath(os.path.expanduser(str(path or "")))
-    if not os.path.isfile(path):
+    if include_chat:
         return False
-    if not is_archive(path):
-        if include_chat:
-            return False
-        try:
-            with open(path, "r", encoding="utf-8") as handle:
-                data = json.load(handle)
-        except (OSError, ValueError, UnicodeDecodeError):
-            return False
-        if not isinstance(data, dict) or "chat" not in data:
-            return False
-        data.pop("chat", None)
-        atomic_write_text(path, json.dumps(data, indent=4))
-        return True
+    path = os.path.abspath(os.path.expanduser(str(path or "")))
+    if not os.path.isfile(path) or not is_archive(path):
+        return False
 
     try:
         with zipfile.ZipFile(path) as archive:
@@ -176,31 +159,15 @@ def rewrite_project_chat(path, include_chat=True):
                     manifest = {}
             if not isinstance(manifest, dict):
                 manifest = {}
-            has_legacy = "chat" in data
-            has_member = CHAT_MEMBER in names
-            manifest_has = bool(manifest.get("has_chat"))
-            chat = read_chat_member(archive)
-            if chat is None:
-                chat = data.get("chat", [])
-            if not isinstance(chat, list):
-                chat = []
+            if CHAT_MEMBER not in names and not manifest.get("has_chat"):
+                return False
     except (KeyError, OSError, ValueError, UnicodeDecodeError,
             zipfile.BadZipFile):
         return False
 
-    if include_chat:
-        if not has_legacy:
-            return False
-        data.pop("chat", None)
-        manifest["has_chat"] = bool(chat)
-        write_chat = True
-    else:
-        if not has_member and not has_legacy and not manifest_has:
-            return False
-        data.pop("chat", None)
-        manifest["has_chat"] = False
-        write_chat = False
-
+    data.pop("chat", None)
+    manifest["has_chat"] = False
+    manifest.pop("chat_sha256", None)
     manifest.setdefault("format", ARCHIVE_FORMAT)
     manifest.setdefault("version", ARCHIVE_VERSION)
     directory = os.path.dirname(path) or "."
@@ -216,8 +183,6 @@ def rewrite_project_chat(path, include_chat=True):
             target.writestr(
                 PROJECT_MEMBER, json.dumps(data, indent=4).encode("utf-8"),
                 compress_type=zipfile.ZIP_DEFLATED)
-            if write_chat:
-                write_chat_member(target, chat)
             target.writestr(
                 MANIFEST_MEMBER,
                 json.dumps(manifest, indent=2).encode("utf-8"),

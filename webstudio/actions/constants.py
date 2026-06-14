@@ -1,16 +1,6 @@
 # -*- coding: utf-8 -*-
-"""Words, aliases and migrations shared by action specs."""
+"""Words and fixed choices shared by action specs."""
 
-from typing import Any
-
-ACTION_NAME_ALIASES = {
-    "Comment_Note": "Action_Group",
-    "Save_Dictionary_as_JSON": "Save_Variable",
-    "Return_Value": "Return",
-}
-
-# The chip colors the Organization actions may use.  Keep these in the order
-# the editor and the command palette should offer them.
 CHIP_COLORS = (
     "blue", "green", "red", "yellow", "purple", "orange", "pink", "teal",
 )
@@ -24,12 +14,13 @@ CHIP_COLOR_LABELS = {
 
 
 LOCATOR_STRATEGIES = (
-    "XPath", "CSS Selector", "ID", "Class Name", "Name", "Tag Name",
-    "Link Text", "Partial Link Text",
+    "XPath", "CSS Selector", "Shadow CSS", "Shadow Text", "ID",
+    "Class Name", "Name", "Tag Name", "Link Text", "Partial Link Text",
 )
 
 DRAG_LOCATOR_STRATEGIES = (
-    "XPath", "CSS Selector", "ID", "Class Name", "Name", "Tag Name",
+    "XPath", "CSS Selector", "Shadow CSS", "Shadow Text", "ID",
+    "Class Name", "Name", "Tag Name",
 )
 
 HTTP_METHODS = ("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS")
@@ -46,43 +37,12 @@ FOLDER_SORT_ORDERS = ("Ascending (Not Reversed)", "Descending (Reversed)")
 
 EXTRACT_SOURCES = ("page", "html", "shot", "variable")
 
-SAVE_VARIABLE_FORMATS = ("JSON", "CSV")
-
 DOWNLOAD_ATTRIBUTES = ("src", "href", "data-src", "data-href")
 
 ATTRIBUTE_SUGGESTIONS = (
     "href", "src", "id", "class", "name", "value", "type", "alt", "title",
     "data-*", "style",
 )
-
-
-# Legacy spellings, migrated when an old project is read.
-def _upgrade_sort_field(value: Any) -> Any:
-    words = {
-        "name": "Name",
-        "size": "Size",
-        "modified": "Modification Time",
-        "modification time": "Modification Time",
-    }
-    text = str(value or "").strip()
-    return words.get(text.lower(), text)
-
-
-def _upgrade_sort_order(value: Any) -> Any:
-    words = {
-        "ascending": "Ascending (Not Reversed)",
-        "asc": "Ascending (Not Reversed)",
-        "not reversed": "Ascending (Not Reversed)",
-        "ascending (not reversed)": "Ascending (Not Reversed)",
-        "descending": "Descending (Reversed)",
-        "desc": "Descending (Reversed)",
-        "reversed": "Descending (Reversed)",
-        "descending (reversed)": "Descending (Reversed)",
-    }
-    text = str(value or "").strip()
-    return words.get(text.lower(), text)
-
-
 
 
 def ai_provider_options() -> list:

@@ -9,21 +9,33 @@ from webstudio.actions.spec import ActionSpec, Param, ParamType
 
 SPEC = ActionSpec(
     "Assert_Value", "Logic & Control Flow",
-    "Fail the workflow when an expression is false",
+    "Stop the workflow with an assertion error unless an expression is true.",
     (
         Param(
             "expression", "Expression", ParamType.CONDITION,
             placeholder="@count > 0 and @status == active",
-            help="The workflow continues only when this expression is true.",
+            help="Condition that must be true. Use @variables, literals, "
+                 "comparisons, and, or, not, parentheses, and the same "
+                 "functions as Evaluate_Expression. An empty or invalid "
+                 "expression fails the action; it does not silently pass.",
             widget="expression",
         ),
         Param(
             "message", "Failure Message", ParamType.TEXT,
             required=False, default="",
             placeholder="The value was not what this workflow expects",
-            help="Shown when the assertion fails. Empty uses the expression.",
+            help="Text included in the AssertionError when the condition is "
+                 "false. Leave empty to use the expression text as the "
+                 "message.",
         ),
     ),
+    catalog_summary="Fail the workflow unless a condition is true",
+    notes="The workflow continues only when Expression evaluates to true; "
+          "otherwise the action raises an AssertionError and stops the run "
+          "unless an enclosing Try_Catch handles it. Expression is strict: "
+          "missing variables, unknown functions, and syntax errors also fail "
+          "instead of being treated as false. No result variable is stored. "
+          "Use If when false should simply choose another branch.",
 )
 
 
@@ -33,7 +45,6 @@ def run(ctx):
             expression, ctx.runtime_vars, ctx.pw, strict=True):
         message = str(ctx.action.get("message") or "").strip() or expression
         raise AssertionError(message)
-    ctx.log(f"[VERBOSE] Assertion passed: {expression}")
 
 
 def validate(action, wanted, variables, subflows=None):

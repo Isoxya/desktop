@@ -158,7 +158,8 @@ def choose_installed_profile(parent, token, on_selected):
     ``on_selected(record)`` is called with the chosen profile record, or
     ``None`` when the picker is cancelled or no profile is available.
     """
-    records = profiles.list_library_profiles(token)
+    records = [record for record in profiles.list_library_profiles(token)
+               if not profiles.is_incognito(record["name"])]
     if not records:
         _show_no_profiles(parent, token, on_selected)
         return None

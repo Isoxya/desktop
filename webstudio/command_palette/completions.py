@@ -9,11 +9,16 @@ from webstudio.command_engine.definitions import (
 from webstudio.command_engine.engine import is_complete
 from webstudio.command_engine.language import (
     SEPARATOR, CommandError, advance, escape_piece, options_for, parse_command,
-    split_line, without_trailing_separator,
+    split_line,
 )
 from webstudio.command_palette.sources import (
     actions, project_settings, subflows, variables,
 )
+
+# A large project can have thousands of actions and variables.  The palette
+# still reports the full match count, but only builds a bounded number of rows
+# so typing stays responsive.
+MAX_VISIBLE_ENTRIES = 100
 
 
 class CommandCompletionsMixin:
@@ -60,6 +65,12 @@ class CommandCompletionsMixin:
                     continue
             visible.append((label, detail, insert))
         return visible
+
+    @staticmethod
+    def _limited_entries(entries, limit=MAX_VISIBLE_ENTRIES):
+        """A bounded row list plus the total match count."""
+        entries = list(entries)
+        return entries[:max(0, int(limit))], len(entries)
 
     # -- what can be written next -------------------------------------------- #
     def _command_entries(self, path, written_text="", looking=""):
@@ -118,10 +129,6 @@ class CommandCompletionsMixin:
                 self, typing, only=actions._is_block,
                 insert_separator=more)
 
-        if source == "subflow_ref":
-            return subflows.subflow_choice_entries(
-                self, typing, insert_separator=more)
-
         if source == "action_placement":
             if any(key in provided for key in ACTION_PLACEMENT_KEYS):
                 return []
@@ -148,6 +155,10 @@ class CommandCompletionsMixin:
 
         if source == "project_setting":
             return project_settings.project_setting_key_entries(self, typing)
+
+        if source == "subflow_ref":
+            return subflows.subflow_choice_entries(
+                self, typing, insert_separator=more)
 
         if source in ("choice", "value"):
             options = options_for(step, provided)

@@ -2,10 +2,8 @@
 """Resolving @references and reading/writing typed variable values."""
 
 import copy
-import os
 import re
 
-from webstudio.actions.runtime.logging import log_verbose
 from webstudio.variables import VariableRef, reference_parts
 from webstudio.variables.references import split_var_path
 from webstudio.variables.tree import walk_path
@@ -54,7 +52,7 @@ def classify_expr(expr, runtime_vars):
         return "var"
     if is_quoted(s):
         return "quoted"
-    # A legacy name may itself hold a dot; an exact match wins over a path.
+    # A name may itself hold a dot; an exact match wins over a path.
     if s in runtime_vars:
         return "var"
     base, _ = split_var_path(s)
@@ -86,8 +84,8 @@ def resolve_reference_keys(keys, runtime_vars, parent_window):
             for key in keys]
 
 def coerce_container_key(container, key):
-    """Use a numeric string from a variable as a list, text or folder index."""
-    if isinstance(key, str) and isinstance(container, (list, str)):
+    """Use a numeric string from a variable as a list index."""
+    if isinstance(key, str) and isinstance(container, list):
         text = key.strip()
         if _INT_RE.match(text):
             return int(text)
@@ -105,19 +103,13 @@ def resolve_val(val_str, runtime_vars, parent_window=None, strict=False):
     clean_val = val_str.strip()
     var_expr = clean_val.lstrip("@")
 
-    # A legacy name may itself hold a dot; an exact match wins over a path.
+    # A name may itself hold a dot; an exact match wins over a path.
     if var_expr in runtime_vars:
-        resolved = runtime_vars[var_expr]
-        if parent_window:
-            log_verbose(parent_window, f"[VERBOSE RESOLVE] Lookup variable '@{var_expr}' -> {repr(resolved)} [Type: {type(resolved).__name__}]")
-        return resolved
+        return runtime_vars[var_expr]
 
     # quoted literal strings
     if is_quoted(clean_val):
-        lit_val = clean_val[1:-1]
-        if parent_window:
-            log_verbose(parent_window, f"[VERBOSE RESOLVE] Literal string '{val_str}' -> {repr(lit_val)}")
-        return lit_val
+        return clean_val[1:-1]
 
     # Paths through dictionaries, lists, and folders: cfg.key, items[0],
     # items[0].name, @data['a'][0], @folder[1][1].  A subscript that starts
@@ -134,14 +126,10 @@ def resolve_val(val_str, runtime_vars, parent_window=None, strict=False):
                     runtime_vars[base], resolved_keys)
             except (KeyError, IndexError, TypeError, OSError) as e:
                 raise ValueError(f"Cannot resolve '{val_str}': {e!r}") from e
-            if parent_window:
-                log_verbose(parent_window, f"[VERBOSE RESOLVE] Lookup path '{val_str}' -> {repr(resolved)} [Type: {type(resolved).__name__}]")
             return resolved
         if strict and clean_val.startswith("@"):
             raise ValueError(f"Variable '{clean_val}' does not exist.")
 
-    if parent_window:
-        log_verbose(parent_window, f"[VERBOSE RESOLVE] Unresolved literal/value '{val_str}'")
     return val_str
 
 def resolve_path(value, runtime_vars, parent_window=None):
@@ -180,13 +168,19 @@ def get_container(action, key, runtime_vars, parent_window, expected, label):
 def set_variable_target(target, value, runtime_vars, parent_window,
                          action_name="Set Variable"):
     """Write ``value`` to a variable or to an item addressed by a path."""
-    target = str(target or "").strip().lstrip("@")
+    from webstudio.actions.runtime.variable_paths import (
+        is_dynamic_path, resolve_variable_path,
+    )
+    if is_dynamic_path(target):
+        target = resolve_variable_path(target, runtime_vars, parent_window)
+    else:
+        target = str(target or "").strip().lstrip("@")
     if not target:
         raise ValueError(
             f"{action_name} needs a variable or item before '='.")
 
-    # A legacy variable name may itself contain a dot, so an exact top-level
-    # name wins over reading it as a path.
+    # A variable name may itself contain a dot, so an exact top-level name
+    # wins over reading it as a path.
     if target in runtime_vars:
         base, keys = target, []
     else:
@@ -231,12 +225,6 @@ def set_variable_target(target, value, runtime_vars, parent_window,
     elif isinstance(container, dict):
         container[key] = value
     else:
-        if (isinstance(container, str)
-                and isinstance(key, int)
-                and os.path.isdir(container)):
-            raise TypeError(
-                "Folders are read-only; copy an entry with "
-                "a read like 'copy = @folder[0]' instead.")
         raise TypeError(
             f"Cannot assign into a "
             f"{type(container).__name__} at '@{target}'.")

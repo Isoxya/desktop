@@ -1,0 +1,22 @@
+{
+  "id": "moonshot",
+  "label": "Moonshot AI (Kimi)",
+  "order": 110,
+  "protocol": "openai",
+  "default_url": "https://api.moonshot.ai/v1",
+  "description": "Moonshot AI's Kimi models, using the OpenAI-compatible API.",
+  "api_key": true,
+  "api_key_env": ["MOONSHOT_API_KEY", "KIMI_API_KEY"],
+  "api_key_label": "Moonshot API Key",
+  "api_key_tooltip": "The Moonshot AI (Kimi) API key. Stored securely in the system keyring.",
+  "auth": {"type": "bearer"},
+  "url_label": "API Base URL",
+  "url_tooltip": "The Moonshot API base URL, usually https://api.moonshot.ai/v1. Use https://api.moonshot.cn/v1 for the China endpoint.",
+  "models": {"path": "/models"},
+  "chat": {"path": "/chat/completions"},
+  "generate": {"path": "/chat/completions"},
+  "options": {
+    "top_k": false,
+    "max_tokens": true
+  }
+}

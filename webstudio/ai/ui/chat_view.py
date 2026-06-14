@@ -1,12 +1,13 @@
 # -*- coding: utf-8 -*-
 """Rendering the conversation and its input row."""
 
-import time
 
-from gi.repository import Gtk, Adw, Gdk, GLib, Gio, Pango
+from gi.repository import Gtk, Adw, Gdk, GLib, Gio
 
-from webstudio.app.workers import start_daemon_thread
+from webstudio.ai import labels as ai_labels
+from webstudio.secrets import redact_text
 from webstudio.ui.a11y import describe_icon_controls
+from webstudio.ui.shell.errors import clear_status_error
 
 
 
@@ -55,7 +56,8 @@ class AIChatViewMixin:
         if stack.get_visible_child_name() != "messages":
             stack.set_visible_child_name("messages")
 
-    def _add_ai_message(self, role, content, when="", message=None):
+    def _add_ai_message(self, role, content, when="", message=None,
+                        follow=True):
         """Add one message to the panel.
 
         ``message`` is the message of the conversation that this row stands
@@ -75,18 +77,23 @@ class AIChatViewMixin:
         mine = role == "user"
 
         avatar = Adw.Avatar(size=28)
+        display_name = ai_labels.sender_name(role, message)
+        # Talk to the avatar in text even when an icon is drawn.  The text is
+        # what Adw.Avatar uses to choose a colour, so the same sender keeps
+        # the same colour after every rerender.
+        avatar.set_text(ai_labels.avatar_text(role, message))
         if mine:
-            avatar.set_text("U")
             avatar.set_show_initials(True)
         else:
             avatar.set_icon_name(self._ai_avatar_icon(role))
+            avatar.set_show_initials(False)
         avatar.set_valign(Gtk.Align.START)
 
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         column.set_hexpand(True)
 
         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        name = Gtk.Label(label=self.AI_NAMES.get(role, "AI"))
+        name = Gtk.Label(label=display_name)
         name.add_css_class("heading")
         name.add_css_class("accent")
         name.set_xalign(0.0)
@@ -181,9 +188,15 @@ class AIChatViewMixin:
         row.set_child(body)
 
         describe_icon_controls(row)
+        # Capture this before appending: a new row makes the old bottom look
+        # like the reader had scrolled up.
+        follow_view = follow or self._ai_view_at_bottom()
         self.ai_log.append(row)
         self._ai_keep_status_last()
-        self._ai_scroll_soon()
+        # A user turn should always be brought into view.  Assistant text that
+        # starts streaming later must not yank a reader back down if they have
+        # scrolled up to reread something.
+        self._ai_scroll_soon(follow_view)
         self.ai_rows[row] = {
             "kind": "message",
             "row": row,
@@ -203,81 +216,63 @@ class AIChatViewMixin:
                 return parts
         return None
 
-    def _ai_message_rows(self):
-        """The rows that show the messages, in the order of the conversation."""
-        rows = []
-        child = self.ai_log.get_first_child()
-        while child is not None:
-            if child is not self.ai_status_row:
-                rows.append(child)
-            child = child.get_next_sibling()
-        return rows
-
     def _ai_keep_status_last(self):
-        """Keep the activity line below the newest message or tool card."""
+        """Keep the activity/resume controls below the newest message."""
         row = self.ai_status_row
-        if row is None or row.get_parent() is None:
-            return
-        if row.get_next_sibling() is None:
-            return
-        self.ai_log.remove(row)
-        self.ai_log.append(row)
+        if row is not None and row.get_parent() is not None:
+            if row.get_next_sibling() is not None:
+                self.ai_log.remove(row)
+                self.ai_log.append(row)
+        # The Retry/Continue row belongs at the very bottom of the log so it
+        # scrolls with the conversation instead of hovering over it.
+        resume = getattr(self, "ai_resume_row", None)
+        if (resume is not None
+                and resume.get_parent() is self.ai_log
+                and resume.get_next_sibling() is not None):
+            self.ai_log.remove(resume)
+            self.ai_log.append(resume)
 
     def _set_ai_status(self, text):
-        """Show or hide the line that says what the model is doing."""
-        if not self._ai_chat_ready():
-            return
-        if not text:
-            if self.ai_status_row is not None:
-                self.ai_log.remove(self.ai_status_row)
-            self.ai_status_row = None
-            self.ai_status_label = None
-            return
-        # The waiting status is updated once a second with the elapsed time,
-        # so keep the existing row and label instead of rebuilding them.
-        if (self.ai_status_row is not None
-                and self.ai_status_label is not None):
-            self.ai_status_label.set_label(str(text))
-            self._ai_keep_status_last()
-            return
-        if self.ai_status_row is not None:
-            self.ai_log.remove(self.ai_status_row)
-            self.ai_status_row = None
-        self.ai_status_label = None
-        self._show_ai_messages()
-        label = Gtk.Label(label=str(text))
-        label.set_xalign(0.0)
-        label.set_wrap(True)
-        # WORD_CHAR reports the whole text as its minimum width in GTK 4,
-        # which makes the window grow instead of wrapping.  WORD has the
-        # small minimum width that lets the label shrink to the chat width.
-        label.set_wrap_mode(Gtk.WrapMode.WORD)
-        # Keep the status line inside the same readable column as the
-        # messages instead of letting a long provider or error name widen
-        # the whole chat.
-        label.set_max_width_chars(56)
-        label.set_hexpand(True)
-        label.add_css_class("ai-note")
+        """Show or clear the AI's activity line in the shared status bar.
 
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        box.set_hexpand(True)
-        box.set_margin_start(44)
-        box.set_margin_end(16)
-        box.set_margin_top(4)
-        box.append(label)
+        The conversation is only for the conversation.  What the model is
+        doing belongs where every other activity message lives, and the
+        status bar can also scroll text that is too wide for the window.
+        """
+        clear_status_error(self, sync=False)
+        text = str(text or "").strip()
+        self._ai_status_text = text
+        self._ai_sync_status_bar()
+        update_resume = getattr(self, "_ai_update_resume_button", None)
+        if callable(update_resume):
+            update_resume()
 
-        row = Gtk.ListBoxRow()
-        row.set_selectable(False)
-        row.add_css_class("ai-row")
-        row.set_child(box)
-        self.ai_log.append(row)
-        self.ai_status_row = row
-        self.ai_status_label = label
-        self._ai_scroll_soon()
+    def _ai_sync_status_bar(self):
+        """Keep the status bar text and the visible line in step."""
+        label = getattr(self, "status_label", None)
+        if label is not None and not getattr(self, "is_running", False):
+            label.set_text(getattr(self, "_ai_status_text", "") or "Ready")
+        sync = getattr(self, "_sync_status_bar_mode", None)
+        if callable(sync):
+            sync()
 
-    def _ai_scroll_soon(self):
+    def _ai_view_at_bottom(self):
+        """Whether the conversation is close enough to follow new text."""
+        scrolled = getattr(self, "ai_log_scrolled", None)
+        if scrolled is None:
+            return True
+        adjustment = scrolled.get_vadjustment()
+        if adjustment is None:
+            return True
+        page = adjustment.get_page_size()
+        if page <= 0:
+            return True
+        return (adjustment.get_value() + page
+                >= adjustment.get_upper() - 24)
+
+    def _ai_scroll_soon(self, force=True):
         """Scroll after the new row has been measured by the list."""
-        GLib.idle_add(self._scroll_ai_to_end, True)
+        GLib.idle_add(self._scroll_ai_to_end, force)
 
     def _scroll_ai_to_end(self, force=True):
         """Keep the newest message in sight.
@@ -315,6 +310,10 @@ class AIChatViewMixin:
         stop action on the same button.
         """
         text = self._ai_input_text()
+        if text and getattr(self, "is_running", False):
+            self._set_ai_status(
+                "Stop the running automation before sending a message.")
+            return
         if not text:
             if self.ai_busy:
                 self.on_ai_stop_clicked(button)
@@ -323,6 +322,7 @@ class AIChatViewMixin:
         buf = self.ai_input.get_buffer()
         buf.set_text("")
         stamp = self._ai_now()
+        text = redact_text(text)
         message = {"role": "user", "content": text, "time": stamp}
         self.ai_chat.append(message)
         self._add_ai_message("user", text, stamp, message=message)
@@ -353,20 +353,32 @@ class AIChatViewMixin:
         button = getattr(self, "ai_send_btn", None)
         if button is not None:
             has_text = bool(self._ai_input_text())
-            if self.ai_busy and not has_text:
+            run_mode = bool(getattr(self, "is_running", False))
+            stopping = self.ai_busy and not has_text
+            if stopping:
                 button.set_icon_name("media-playback-stop-symbolic")
                 button.set_tooltip_text("Stop the answer")
                 button.remove_css_class("suggested-action")
                 button.add_css_class("destructive-action")
             else:
                 button.set_icon_name(self._ai_send_icon())
-                if self.ai_busy:
+                if run_mode:
+                    button.set_tooltip_text(
+                        "Stop the running automation to send a message")
+                elif self.ai_busy:
                     button.set_tooltip_text(
                         "Send while the AI is working")
                 else:
                     button.set_tooltip_text("Send")
                 button.remove_css_class("destructive-action")
                 button.add_css_class("suggested-action")
+            # Run mode is read-only for the project.  Keep the same button
+            # available as Stop while the AI is answering, but do not let a
+            # new message reach the model during the automation.
+            button.set_sensitive(stopping or not run_mode)
+        resume = getattr(self, "_ai_update_resume_button", None)
+        if callable(resume):
+            resume()
         clear = getattr(self, "ai_clear_btn", None)
         if clear is not None:
             # Clearing while the model is writing would lose the answer, and
@@ -419,6 +431,8 @@ class AIChatViewMixin:
         self.ai_run = None
         self._ai_resume_scheduled = False
         self._ai_force_send_after_resume = False
+        self._ai_retry_pending = False
+        self._ai_stopped_kind = None
         self._ai_close_fallback_approval()
         self._ai_close_fallback_question()
         self.ai_chat = []
@@ -427,7 +441,9 @@ class AIChatViewMixin:
         self._ai_approval_waiters.clear()
         getattr(self, "_ai_answer_waiters", {}).clear()
         self._ai_clear_pending_user_messages()
+        self._ai_status_text = ""
         self.render_ai_chat()
+        self._ai_sync_status_bar()
         self._ai_checkpoint(force=True)
 
     def _on_ai_input_changed(self, buffer):

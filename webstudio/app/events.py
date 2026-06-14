@@ -19,15 +19,78 @@ class Highlight:
 
 
 @dataclass(frozen=True)
-class StatusUpdate:
-    """A single line for the status bar."""
+class ActionStarted:
+    """A structured record of the action that is about to run.
 
-    text: str
+    ``path`` is the action's position in the workflow.  Top-level actions use
+    their index; nested actions can extend it later without changing the
+    event's shape.
+    """
+
+    index: int
+    action: dict
+    attempt: int = 1
+    path: str = ""
+    started_at: float = 0.0
 
 
 @dataclass(frozen=True)
-class LogAppend:
-    """A line for the execution log."""
+class ActionFinished:
+    """One action finished, successfully or after a handled retry."""
+
+    index: int
+    action: dict
+    status: str = "success"
+    attempt: int = 1
+    path: str = ""
+    duration: float = 0.0
+    error: BaseException | None = None
+
+
+@dataclass(frozen=True)
+class ActionFailed:
+    """One action failed and the run is unwinding or waiting for recovery."""
+
+    index: int
+    action: dict
+    error: BaseException | None = None
+    attempt: int = 1
+    path: str = ""
+    duration: float = 0.0
+
+
+@dataclass(frozen=True)
+class VariableChanged:
+    """A variable changed during a run."""
+
+    name: str
+    old: Any = None
+    new: Any = None
+
+
+@dataclass(frozen=True)
+class RunStarted:
+    """A structured record of the run that just started."""
+
+    run_id: str = ""
+    action_count: int = 0
+    started_at: float = 0.0
+
+
+@dataclass(frozen=True)
+class RunPaused:
+    """The run paused or resumed, optionally at a breakpoint or step."""
+
+    paused: bool = True
+    reason: str = ""
+    path: str = ""
+    action: dict | None = None
+    depth: int = 0
+
+
+@dataclass(frozen=True)
+class StatusUpdate:
+    """A single line for the status bar."""
 
     text: str
 
@@ -53,9 +116,25 @@ class RunFinished:
     """The workflow stopped, successfully or otherwise."""
 
     message: str
+    stopped: bool = False
+    run_id: str = ""
+    status: str = ""
+    duration: float = 0.0
+    report_path: str = ""
+    error: BaseException | None = None
 
 
-UiEvent = (
-    Highlight | StatusUpdate | LogAppend | VariablesUpdated | UserPrompt
-    | RunFinished
-)
+@dataclass(frozen=True)
+class RunFailed:
+    """The run stopped on an action and waits for Retry or Skip.
+
+    ``failed_index`` is the top-level action that failed, ``snapshot`` is the
+    variables just before that action started, and ``error`` is the structured
+    failure.  The window keeps run mode active until the user chooses.
+    """
+
+    message: str
+    failed_index: int | None = None
+    failed_action: dict | None = None
+    snapshot: Any = None
+    error: BaseException | None = None

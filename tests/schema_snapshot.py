@@ -7,7 +7,6 @@ refactor must reproduce this exactly, including order, while deleting the
 hand-maintained duplicate of the catalog list.
 """
 
-from webstudio.actions.constants import ACTION_NAME_ALIASES
 from webstudio.actions.registry import (
     ACTION_CATALOG, ACTION_GROUPS, ACTION_SPECS, BLOCK_ACTIONS,
     SINGLE_ELEMENT_ACTIONS,
@@ -54,8 +53,6 @@ def _param(param):
         "accepts": _value(param.accepts),
         "ref_prefix": param.ref_prefix,
         "project_default": param.project_default,
-        "aliases": _value(param.aliases),
-        "upgrade": _value(param.upgrade),
         "placeholder": param.placeholder,
         "help": param.help,
         "advanced": param.advanced,
@@ -66,6 +63,7 @@ def _param(param):
         "option_labels": _dynamic(param.option_labels),
         "empty_label": param.empty_label,
         "allows_variable": param.allows_variable,
+        "allow_expression": param.allow_expression,
     }
 
 
@@ -85,7 +83,6 @@ def _spec(spec):
 
 def build_schema_snapshot():
     return {
-        "aliases": dict(sorted(ACTION_NAME_ALIASES.items())),
         "catalog": [
             {
                 "group": group,

@@ -6,19 +6,12 @@ from webstudio.command_engine.handlers.common import (
     arguments, guard, settings_only, words_only,
 )
 from webstudio.command_engine.language import SEPARATOR, CommandError
-from webstudio.project.asset_copy import internalize_assets
 from webstudio.variables.tree import find_variable, variable_add_target
 
 
 def _project_copy(target, value):
-    """Copy any file/folder value into the project as soon as it is chosen."""
-    try:
-        return internalize_assets(
-            value, getattr(target, "state_file_path", None))
-    except OSError as exc:
-        raise CommandError(
-            f"The file or folder could not be copied into the project: {exc}"
-        ) from exc
+    """File values are already project-owned lazy handles."""
+    return value
 
 
 def _unique_key(container, base):
@@ -154,6 +147,87 @@ def add_variable(target, tail, context=None):
     if parent_ref:
         return f"Added \"{key}\" under \"{parent_ref}\"."
     return f"Added the variable \"{key}\"."
+
+
+def add_variable_value(target, name, type_name, value, parent_ref=None):
+    """Add an already-built value, used by pickers and file drops."""
+    name = variable_module.normalize_name(name)
+    type_name = variable_module.base_type(type_name)
+    if type_name not in variable_module.BY_NAME:
+        raise CommandError(f"\"{type_name}\" is not a kind of variable.")
+
+    container = target.variables
+    key = name
+    if parent_ref:
+        _parent, _parent_key, found = find_variable(
+            target.variables, parent_ref)
+        if isinstance(found, dict):
+            container = found
+            problem = variable_module.name_problem(name)
+            if problem:
+                raise CommandError(problem)
+            if name in container:
+                raise CommandError(f"\"{parent_ref}\" already holds \"{name}\".")
+        elif isinstance(found, list):
+            container = found
+            key = None
+        else:
+            raise CommandError(f"\"{parent_ref}\" cannot hold other variables.")
+    else:
+        problem = variable_module.name_problem(name)
+        if problem:
+            raise CommandError(problem)
+        if name in container:
+            raise CommandError(f"There is already a variable called \"{name}\".")
+
+    guard(target)
+    target.push_undo_state()
+    if isinstance(container, list):
+        variable_module.append_list_item(container, value)
+    else:
+        container[key] = value
+    target.command_changed(variables=True)
+    if key is None:
+        return f"Added an item under \"{parent_ref}\"."
+    if parent_ref:
+        return f"Added \"{key}\" under \"{parent_ref}\"."
+    return f"Added the variable \"{key}\"."
+
+
+def replace_variable_value(target, reference, value, rename=None):
+    """Replace a value built outside the command language, such as a file."""
+    parent, key, _old_value = find_variable(target.variables, reference)
+    new_key = key
+    if rename is not None:
+        wanted = variable_module.normalize_name(rename)
+        if wanted and wanted != key:
+            if not isinstance(parent, dict):
+                raise CommandError(
+                    "A list item is addressed by its position, so it "
+                    "cannot be renamed.")
+            problem = variable_module.name_problem(wanted)
+            if problem:
+                raise CommandError(problem)
+            if wanted in parent:
+                raise CommandError(
+                    f"There is already a variable called \"{wanted}\".")
+            new_key = wanted
+    guard(target)
+    target.push_undo_state()
+    if new_key != key:
+        items = list(parent.items())
+        parent.clear()
+        for existing_key, existing_value in items:
+            if existing_key == key:
+                parent[new_key] = value
+            else:
+                parent[existing_key] = existing_value
+    else:
+        parent[key] = value
+    target.command_changed(variables=True)
+    if new_key != key:
+        return f'Changed "{reference}" and renamed it to "{new_key}".'
+    return f'Changed the variable "{reference}".'
 
 
 def edit_variable(target, tail, context=None):
@@ -310,40 +384,6 @@ def unparent_variable(target, tail, context=None):
     return f"Took \"{named[0]}\" out as \"{new_key}\"."
 
 
-def move_variable(target, tail, step, word, context=None):
-    """Move a variable a number of places up or down among its brothers."""
-    named, settings = arguments(tail)
-    if not named:
-        raise CommandError("No variable was named.")
-    count = _move_count(named, settings)
-
-    parent, key, _value = find_variable(target.variables, named[0])
-    guard(target)
-
-    keys = (list(parent.keys()) if isinstance(parent, dict)
-            else list(range(len(parent))))
-    index = keys.index(key)
-    destination = index + step * count
-    if destination < 0 or destination >= len(keys):
-        distance = "one place" if count == 1 else f"{count} places"
-        raise CommandError(
-            f"That variable cannot move {distance} {word}.")
-
-    target.push_undo_state()
-    if isinstance(parent, dict):
-        keys.insert(destination, keys.pop(index))
-        # A dictionary keeps the order it is given, so it is built again.
-        rebuilt = {name: parent[name] for name in keys}
-        parent.clear()
-        parent.update(rebuilt)
-    else:
-        item, name = variable_module.pop_list_item(parent, index)
-        variable_module.insert_list_item(parent, destination, item, name)
-    target.command_changed(variables=True)
-    distance = "one place" if count == 1 else f"{count} places"
-    return f"Moved \"{key}\" {distance} {word}."
-
-
 def move_variable_beside(target, tail, place, context=None):
     """Move a variable just above or under another one.
 
@@ -409,30 +449,6 @@ def move_variable_beside(target, tail, place, context=None):
     return (f"Moved \"{named[0]}\"{label} {place} \"{named[1]}\".")
 
 
-def _move_count(named, settings):
-    """How many places a variable move asks for, one by default."""
-    values = dict(settings)
-    extra = [key for key, _value in settings if key != "count"]
-    if extra:
-        raise CommandError(
-            f"\"{extra[0]}\" is not part of this command.")
-    if len(named) > 2:
-        raise CommandError(
-            f"\"{named[2]}\" is not part of this command.")
-    if len(named) > 1 and "count" in values:
-        raise CommandError(
-            "Give the count once, either as a word or as count=.")
-    raw = values.get("count", named[1] if len(named) > 1 else "1")
-    try:
-        count = int(str(raw).strip())
-    except (TypeError, ValueError):
-        raise CommandError(
-            f"\"{raw}\" is not a whole number of places.")
-    if count < 1:
-        raise CommandError("The count must be at least 1.")
-    return count
-
-
 def move_variable_above(target, tail, context=None):
     """Move a variable just above another one."""
     return move_variable_beside(target, tail, "above", context=context)
@@ -443,16 +459,6 @@ def move_variable_under(target, tail, context=None):
     return move_variable_beside(target, tail, "under", context=context)
 
 
-def move_variable_up(target, tail, context=None):
-    """Move a variable one place up."""
-    return move_variable(target, tail, -1, "up", context=context)
-
-
-def move_variable_down(target, tail, context=None):
-    """Move a variable one place down."""
-    return move_variable(target, tail, 1, "down", context=context)
-
-
 HANDLERS = {
     "variables/add": add_variable,
     "variables/edit": edit_variable,
@@ -461,6 +467,4 @@ HANDLERS = {
     "variables/unparent": unparent_variable,
     "variables/move_above": move_variable_above,
     "variables/move_under": move_variable_under,
-    "variables/move_up": move_variable_up,
-    "variables/move_down": move_variable_down,
 }

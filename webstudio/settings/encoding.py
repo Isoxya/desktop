@@ -8,6 +8,7 @@ and write the same settings through these functions.
 import json
 
 from webstudio.actions.spec import ParamType
+from webstudio.secrets.values import is_secret, secret_key
 from webstudio.settings.defaults import DEFAULT_SELECTORS
 
 
@@ -35,7 +36,11 @@ def coerce_setting(param, value):
             return ""
         if not isinstance(value, str):
             return value
-        clean = value.strip().lstrip("@")
+        text = value.strip()
+        if text.startswith("="):
+            # A dynamic path expression is stored verbatim, without an @.
+            return text
+        clean = text.lstrip("@")
         return "@" + clean if clean and param.ref_prefix == "@" else clean
 
     if param.type is ParamType.BOOLEAN:
@@ -82,6 +87,8 @@ def coerce_setting(param, value):
 
 def encode_setting(param, value):
     """One setting as the text written after ``key=`` on a command line."""
+    if is_secret(value):
+        return secret_key(value)
     if param is None:
         return "" if value is None else str(value)
     if param.type is ParamType.FIELD_LIST:
@@ -107,6 +114,9 @@ def encode_setting(param, value):
 
 def encode_value(value):
     """A Python variable value as the text written after ``value=``."""
+    if is_secret(value):
+        # The command line carries the reference, never the resolved value.
+        return secret_key(value)
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, (dict, list)):

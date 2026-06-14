@@ -1,38 +1,40 @@
 # -*- coding: utf-8 -*-
-"""Browser and profile choices for the project-settings step."""
+"""Browser and profile choices for the project-settings step.
+
+The built-in browser is the only backend, so this source offers the
+built-in browser and its library profiles.
+"""
 
 from webstudio.browser.selection import browser_token_for_config
 from webstudio.command_engine.language import SEPARATOR, escape_piece
 
 
 def selectable_browsers():
-    from webstudio.browser import profiles as browser_profiles
-    return browser_profiles.selectable_browsers()
+    return [{
+        "label": "Built-in Browser",
+        "name": "Builtin",
+        "type": "builtin",
+        "app_id": "",
+        "exec": "",
+    }]
 
 
 def current_browser(palette, choices=None):
-    """The installed browser record matching the project configuration."""
+    """The built-in browser record matching the project configuration."""
     choices = choices if choices is not None else selectable_browsers()
     config = getattr(palette, "webdriver_config", None)
     if not isinstance(config, dict):
         return None
     name = config.get("browser")
     b_type = config.get("browser_type")
-    app_id = config.get("browser_app_id")
     for browser in choices:
-        if (browser.get("name") == name
-                and browser.get("type") == b_type
-                and browser.get("app_id") == app_id):
-            return browser
-    for browser in choices:
-        if (browser.get("name") == name
-                and browser.get("type") == b_type):
+        if browser.get("name") == name and browser.get("type") == b_type:
             return browser
     return None
 
 
 def browser_named(text, choices):
-    """The one browser a label or short name identifies."""
+    """The built-in browser a label or short name identifies."""
     needle = str(text or "").strip().lower()
     if not needle:
         return None
@@ -84,9 +86,12 @@ def profile_value_entries(palette, key, value, more, provided=None):
     needle = str(value or "").strip().lower()
     token = profile_token(palette, provided or {})
     names = [record["name"]
-             for record in browser_profiles.list_library_profiles(token)]
+             for record in browser_profiles.list_profile_choices(token)]
     if browser_profiles.DEFAULT_PROFILE not in names:
-        names.insert(0, browser_profiles.DEFAULT_PROFILE)
+        # Keep the permanent Incognito entry on top; Default follows it.
+        index = (1 if names and browser_profiles.is_incognito(names[0])
+                 else 0)
+        names.insert(index, browser_profiles.DEFAULT_PROFILE)
     config = getattr(palette, "webdriver_config", None)
     if not isinstance(config, dict):
         config = {}

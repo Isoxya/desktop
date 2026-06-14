@@ -1,0 +1,23 @@
+{
+  "id": "mistral",
+  "label": "Mistral AI",
+  "order": 60,
+  "protocol": "openai",
+  "default_url": "https://api.mistral.ai/v1",
+  "description": "Mistral AI's hosted models, using the OpenAI-compatible API.",
+  "api_key": true,
+  "api_key_env": ["MISTRAL_API_KEY"],
+  "api_key_label": "Mistral API Key",
+  "api_key_tooltip": "The Mistral AI API key. Stored securely in the system keyring.",
+  "auth": {"type": "bearer"},
+  "url_label": "API Base URL",
+  "url_tooltip": "The Mistral API base URL, usually https://api.mistral.ai/v1",
+  "models": {"path": "/models"},
+  "model": {"path": "/models/{model}"},
+  "chat": {"path": "/chat/completions"},
+  "generate": {"path": "/chat/completions"},
+  "options": {
+    "top_k": false,
+    "max_tokens": true
+  }
+}

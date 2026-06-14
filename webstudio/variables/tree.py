@@ -1,14 +1,11 @@
 # -*- coding: utf-8 -*-
 """Walking variables, finding a path, and choosing where a new value goes."""
 
-import os
-
 from webstudio.variables.errors import VariableError
 from webstudio.variables.names import name_problem, normalize_name
 from webstudio.variables.references import (
     creation_target, format_path, path_parts,
 )
-from webstudio.utils.paths import folder_entry, looks_like_folder_path
 
 
 class VariablePathError(VariableError):
@@ -94,7 +91,7 @@ def find_variable(variables, reference):
     if not reference:
         raise VariablePathError("No variable was named.")
 
-    # A legacy name may itself hold a dot; keep it addressable whole.
+    # A name may itself hold a dot; keep it addressable whole.
     if isinstance(variables, dict) and reference in variables:
         return variables, reference, variables[reference]
 
@@ -193,21 +190,15 @@ def variable_add_target(variables, reference):
 
 
 def walk_path(obj, keys):
-    """Follow dict keys, list indexes, and folder indexes without eval().
+    """Follow dictionary keys and list indexes without eval().
 
-    A folder variable is a path string.  An integer subscript on a directory
-    names a child path in natural order, and a child that is itself a
-    directory can be indexed again (``folder[1][1]``).  Ordinary strings keep
-    their existing character-indexing behavior.
+    Files are opaque handles; dictionaries and lists are the only containers.
+    A string is never treated as a directory, so a path-shaped value cannot
+    silently become a folder lookup.
     """
     for key in keys:
-        if isinstance(key, int) and isinstance(obj, str):
-            if os.path.isdir(obj):
-                obj = folder_entry(obj, key)
-                continue
-            if os.path.exists(obj):
-                raise NotADirectoryError(f"'{obj}' is not a folder")
-            if looks_like_folder_path(obj):
-                raise FileNotFoundError(f"Folder '{obj}' does not exist")
+        if not isinstance(obj, (dict, list, tuple)):
+            raise TypeError(
+                "Only dictionaries and lists can be walked by key.")
         obj = obj[key]
     return obj

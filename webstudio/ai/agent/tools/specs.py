@@ -2,13 +2,25 @@
 """The JSON tool definitions sent to the model."""
 
 from webstudio.ai.agent.tools.common import (
-    _AGENT_MODE_TOOL_NAMES, _BROWSER_ACTIONS, _BROWSER_TOOL_NAMES,
-    _THOUGHT_LIMIT,
+    _AGENT_MODE_TOOL_NAMES,
 )
+from webstudio.ai.agent.tools.specs_browser import browser_tool_specs
+
+
+_TOOL_SPEC_CACHE = {}
 
 
 def tool_specs(mode="build"):
-    """The tool definitions sent to the provider for the given AI mode."""
+    """The tool definitions sent to the provider for the given AI mode.
+
+    The definitions are static, so a long agent run reuses the same objects
+    instead of rebuilding hundreds of dictionaries for every model call.
+    Callers must treat the returned list as read-only.
+    """
+    key = "agent" if str(mode or "").strip().lower() == "agent" else "build"
+    cached = _TOOL_SPEC_CACHE.get(key)
+    if cached is not None:
+        return cached
     specs = [
         {
             "type": "function",
@@ -22,6 +34,41 @@ def tool_specs(mode="build"):
                 "parameters": {
                     "type": "object",
                     "properties": {},
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "get_execution_journal",
+                "description": (
+                    "Read the execution journal of the most recent finished "
+                    "project run. It returns the run status, completed and "
+                    "skipped action paths, the failed action, and the "
+                    "error details, so you can diagnose what happened after "
+                    "a run. The project cannot run while you are active; use "
+                    "this after the user returns from a run. Start with the "
+                    "failure field, then inspect the current project with "
+                    "project_overview, get_action, and get_variable."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "offset": {
+                            "type": "integer",
+                            "description": (
+                                "Optional zero-based entry offset for a long "
+                                "journal. Defaults to 0."
+                            ),
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "description": (
+                                "Maximum action entries to return. Defaults "
+                                "to 100; at most 1000."
+                            ),
+                        },
+                    },
                 },
             },
         },
@@ -48,12 +95,94 @@ def tool_specs(mode="build"):
         {
             "type": "function",
             "function": {
+                "name": "search_project",
+                "description": (
+                    "Search the current project by name or value. It matches "
+                    "action IDs and types, action setting values, variable "
+                    "paths and values, project settings, and subflow names, "
+                    "descriptions, and inputs. Use it on a large project to "
+                    "find the entry before calling get_action or "
+                    "get_variable. Results are snippets; fetch the exact "
+                    "entry with the matching read tool."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {
+                            "type": "string",
+                            "description": (
+                                "Case-insensitive text to find, for example "
+                                "a URL, button label, variable name, or "
+                                "action type."
+                            ),
+                        },
+                        "kind": {
+                            "type": "string",
+                            "enum": ["all", "action", "variable", "setting",
+                                     "subflow"],
+                            "description": (
+                                "Optional entry type to search. Defaults to "
+                                "all."
+                            ),
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "description": (
+                                "Maximum matches to return. Defaults to 50; "
+                                "at most 200."
+                            ),
+                        },
+                    },
+                    "required": ["query"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "list_subflows",
+                "description": (
+                    "List every installed library subflow with its "
+                    "description, protection state, and documented inputs. "
+                    "Use this to choose a subflow to call or edit."
+                ),
+                "parameters": {"type": "object", "properties": {}},
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "get_subflow_documentation",
+                "description": (
+                    "Read one subflow's description, documented inputs and "
+                    "defaults, outputs, action count, and whether it can be "
+                    "opened for editing. Use this before calling a subflow or "
+                    "switching the editor to it."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "id": {
+                            "type": "string",
+                            "description": (
+                                "The subflow id or name, for example Log in."
+                            ),
+                        },
+                    },
+                    "required": ["id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
                 "name": "get_subflow",
                 "description": (
                     "Read one subflow project's variables and compact "
                     "action tree. Use an id or name returned by "
                     "project_overview. Subflow action ids are local to that "
-                    "project file; its variables are the Call_Subflow inputs."
+                    "project file; its selected variables are the "
+                    "Call_Subflow inputs."
                 ),
                 "parameters": {
                     "type": "object",
@@ -76,10 +205,13 @@ def tool_specs(mode="build"):
                 "name": "get_variable",
                 "description": (
                     "Read one variable's type, value, and child paths. Use "
-                    "the path spelling returned by project_overview. Folder "
-                    "variables list their entries (up to 100) with each "
-                    "entry's name, full path, and variable path; use "
-                    "folder[0] or a nested path to read a subfolder."
+                    "the bracket path spelling returned by project_overview. "
+                    "Dictionaries are the folder model and list their "
+                    "entries (up to 100) with each entry's name, type, value, "
+                    "and variable path; use folder[2026][file] to read a "
+                    "nested file or dictionary. File values are returned as "
+                    "name, size, and blob metadata, never as a filesystem "
+                    "path or raw bytes."
                 ),
                 "parameters": {
                     "type": "object",
@@ -101,14 +233,14 @@ def tool_specs(mode="build"):
             "function": {
                 "name": "read_project_file",
                 "description": (
-                    "Read a file or list a folder that is held in the "
-                    "project's variables. Pass a variable path from "
+                    "Read a file value or list a dictionary that is held in "
+                    "the project's variables. Pass a variable path from "
                     "project_overview or get_variable, such as 'notes_file' "
-                    "or 'documents[0]'. Folder results include entry paths "
-                    "that can be passed back to this tool. Large files and "
-                    "folders are returned in part with truncated set. Only "
-                    "paths reached through project variables are allowed; "
-                    "raw filesystem paths are refused."
+                    "or 'documents[2026]'. Dictionary results include entry "
+                    "paths that can be passed back to this tool. Large files "
+                    "and dictionaries are returned in part with truncated "
+                    "set. Only project variables are allowed; raw filesystem "
+                    "paths are refused."
                 ),
                 "parameters": {
                     "type": "object",
@@ -116,8 +248,9 @@ def tool_specs(mode="build"):
                         "path": {
                             "type": "string",
                             "description": (
-                                "The variable path for a file or folder, "
-                                "for example notes_file or documents[0]."
+                                "The variable path for a file value or "
+                                "dictionary, for example notes_file or "
+                                "documents[2026][invoice]."
                             ),
                         },
                     },
@@ -255,235 +388,6 @@ def tool_specs(mode="build"):
         {
             "type": "function",
             "function": {
-                "name": "browser_tabs",
-                "description": (
-                    "List the open tabs in the built-in browser: each tab's "
-                    "id, index, title, URL, profile, and whether it is "
-                    "selected, plus the tab id you are anchored to. The "
-                    "selected tab is the only tab the browser tools read or "
-                    "act on. Call this before switching or closing a tab."
-                ),
-                "parameters": {
-                    "type": "object",
-                    "properties": {},
-                },
-            },
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "browser_dom",
-                "description": (
-                    "Read the accessibility-flavoured DOM of the visible "
-                    "browser tab. Without a selector it returns a compact "
-                    "tree with tag, role, accessible name, a unique CSS "
-                    "selector, visibility and state. With a selector it "
-                    "returns match_count, visible_count and up to ten "
-                    "matches with visibility, so it doubles as a selector "
-                    "tester. A browser_action selector must match exactly one "
-                    "element. A very large tree or match list is returned in "
-                    "part, with truncated and returned counts set; use a "
-                    "more specific selector or fewer nodes for the rest."
-                ),
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "selector": {
-                            "type": "string",
-                            "description": (
-                                "Optional CSS or XPath selector to inspect. "
-                                "Omit it to read the page tree."
-                            ),
-                        },
-                        "selector_type": {
-                            "type": "string",
-                            "enum": ["css", "xpath"],
-                            "description": (
-                                "How to read selector. Defaults to css."
-                            ),
-                        },
-                        "max_nodes": {
-                            "type": "integer",
-                            "description": (
-                                "Maximum nodes in the tree. Defaults to 250; "
-                                "at most 800."
-                            ),
-                        },
-                        "max_depth": {
-                            "type": "integer",
-                            "description": (
-                                "Maximum tree depth. Defaults to 10; at most "
-                                "30."
-                            ),
-                        },
-                        "visible_only": {
-                            "type": "boolean",
-                            "description": (
-                                "When true, hidden elements are omitted from "
-                                "the tree. Defaults to false, which marks "
-                                "them instead."
-                            ),
-                        },
-                    },
-                },
-            },
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "browser_visible",
-                "description": (
-                    "Read the visible text of the page in the visible browser "
-                    "tab. Use this to understand the page without a "
-                    "screenshot."
-                ),
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "limit": {
-                            "type": "integer",
-                            "description": (
-                                "Maximum characters to return. Defaults to "
-                                "10000."
-                            ),
-                        },
-                    },
-                },
-            },
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "browser_url",
-                "description": (
-                    "Read the URL, title, loading state and ready state of "
-                    "the visible browser tab."
-                ),
-                "parameters": {
-                    "type": "object",
-                    "properties": {},
-                },
-            },
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "browser_action",
-                "description": (
-                    "Act on the page in the visible browser tab. Every call "
-                    "is shown for approval unless the user already chose "
-                    "Always allow. click, type and select need a selector "
-                    "that matches exactly one visible element; use "
-                    "browser_dom to test it first. open_url navigates the "
-                    "visible tab."
-                ),
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "op": {
-                            "type": "string",
-                            "enum": ["click", "type", "select",
-                                     "press_key", "scroll", "open_url"],
-                            "description": "The action to perform.",
-                        },
-                        "selector": {
-                            "type": "string",
-                            "description": (
-                                "CSS or XPath selector for click, type, "
-                                "select; optional for press_key and scroll."
-                            ),
-                        },
-                        "selector_type": {
-                            "type": "string",
-                            "enum": ["css", "xpath"],
-                            "description": "Defaults to css.",
-                        },
-                        "text": {
-                            "type": "string",
-                            "description": (
-                                "Text to insert for op=type."
-                            ),
-                        },
-                        "value": {
-                            "type": "string",
-                            "description": (
-                                "Option value or visible label for "
-                                "op=select."
-                            ),
-                        },
-                        "key": {
-                            "type": "string",
-                            "description": (
-                                "Key name for op=press_key, for example "
-                                "Enter, Tab, Escape, ArrowDown, or a single "
-                                "character."
-                            ),
-                        },
-                        "amount": {
-                            "type": "integer",
-                            "description": (
-                                "Pixels to scroll for op=scroll. Positive is "
-                                "down. Defaults to 600."
-                            ),
-                        },
-                        "clear": {
-                            "type": "boolean",
-                            "description": (
-                                "For op=type: clear the field first. Defaults "
-                                "to false."
-                            ),
-                        },
-                        "url": {
-                            "type": "string",
-                            "description": (
-                                "The http or https URL for op=open_url."
-                            ),
-                        },
-                    },
-                    "required": ["op"],
-                },
-            },
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "browser_tab_action",
-                "description": (
-                    "Manage the built-in browser's tabs. switch selects an "
-                    "open tab by id and needs no approval; open creates a "
-                    "tab in the visible tab's profile, selects it, and needs "
-                    "no approval; close closes only the visible tab and "
-                    "needs approval. The AI always works on the tab that is "
-                    "selected in the browser."
-                ),
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "op": {
-                            "type": "string",
-                            "enum": ["switch", "open", "close"],
-                            "description": "The tab operation.",
-                        },
-                        "tab": {
-                            "type": "string",
-                            "description": (
-                                "Tab id from browser_tabs, for op=switch."
-                            ),
-                        },
-                        "url": {
-                            "type": "string",
-                            "description": (
-                                "Optional http or https URL for op=open."
-                            ),
-                        },
-                    },
-                    "required": ["op"],
-                },
-            },
-        },
-        {
-            "type": "function",
-            "function": {
                 "name": "run_command",
                 "description": (
                     "Run one or more project commands in order. This is the "
@@ -527,9 +431,13 @@ def tool_specs(mode="build"):
             },
         },
     ]
-    if str(mode or "").strip().lower() == "agent":
-        return [
+    specs.extend(browser_tool_specs())
+    if key == "agent":
+        result = [
             spec for spec in specs
             if spec["function"]["name"] in _AGENT_MODE_TOOL_NAMES
         ]
-    return specs
+    else:
+        result = specs
+    _TOOL_SPEC_CACHE[key] = result
+    return result

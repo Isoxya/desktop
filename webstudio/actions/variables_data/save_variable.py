@@ -1,60 +1,95 @@
 # -*- coding: utf-8 -*-
-"""The Save_Variable action: its catalog entry and settings."""
-
-from webstudio.actions.spec import (
-    ActionSpec, Param, ParamType,
-)
-from webstudio.actions.constants import (
-    SAVE_VARIABLE_FORMATS,
-)
-from webstudio.actions.registry import action
-
-SPEC = ActionSpec(
-        "Save_Variable", "Variables & Data Handling",
-        "Export any variable to a JSON or CSV file on disk",
-        (
-            Param("variable", "Variable to Save", ParamType.VARIABLE,
-                  ref_prefix="@", aliases=("dictionary", "dict"),
-                  help="Any variable: text, number, true/false, list, or "
-                       "dictionary."),
-            Param("format", "File Format", ParamType.SELECT,
-                  options=SAVE_VARIABLE_FORMATS, default="JSON",
-                  help="JSON keeps the value's shape. CSV writes dictionaries "
-                       "with their keys as columns, lists of dictionaries as "
-                       "rows with a header, and lists of rows as-is."),
-            Param("path", "Destination File Path", ParamType.PATH,
-                  default="data", placeholder="data.json or data.csv",
-                  help="The file is written here. When the path has no "
-                       "extension, .json or .csv is added from the format."),
-        ),
-    )
+"""Saving variables as JSON or CSV file values."""
 
 import json
 
-from webstudio.actions.runtime.files import csv_text, save_variable_path
+from webstudio.actions.registry import action
+from webstudio.actions.runtime.files import csv_text
 from webstudio.actions.runtime.values import resolve_val
-from webstudio.utils.files import atomic_write_text
+from webstudio.actions.spec import ActionSpec, Param, ParamType, save_to
+from webstudio.variables import FileValue, encode_file_values
 
-def run(ctx):
-    action = ctx.action
-    variable = str(
-        action.get("variable") or action.get("dictionary") or "").strip()
-    if not variable:
-        raise ValueError("Save Variable needs a variable to save.")
-    if not variable.startswith("@"):
-        variable = "@" + variable
-    value = resolve_val(variable, ctx.runtime_vars, ctx.pw, strict=True)
-    file_format = str(action.get("format") or "JSON").strip().upper()
-    if file_format not in ("JSON", "CSV"):
-        raise ValueError(
-            f"Unknown save format '{file_format}'. Use JSON or CSV.")
-    file_path = save_variable_path(
-        action.get("path"), file_format, ctx.runtime_vars, ctx.pw)
+_VARIABLE_PARAM = Param(
+    "variable", "Variable to Save", ParamType.VARIABLE,
+    ref_prefix="@",
+    help="Any variable holding text, a number, true/false, a list, or a "
+         "dictionary. Write @name or a bare name; an existing variable with "
+         "that name is read.")
+
+
+def _save_file(ctx, file_format):
+    """Build a file value instead of writing into the run VFS."""
+    value = _variable(ctx)
     if file_format == "CSV":
         payload = csv_text(value)
+        name = "data.csv"
     else:
-        payload = json.dumps(value, indent=4, ensure_ascii=False, default=str)
-    atomic_write_text(file_path, payload)
-    ctx.log(f"[VERBOSE] Saved {file_format} to {file_path}")
+        pretty = ctx.action.get("pretty", "true")
+        if isinstance(pretty, str):
+            pretty = pretty.strip().lower() not in ("false", "0", "no", "off")
+        payload = json.dumps(
+            encode_file_values(value), indent=4 if pretty else None,
+            ensure_ascii=False, default=str)
+        name = "data.json"
+    target = ctx.dest("save_to", "saved_file")
+    if target:
+        ctx.runtime_vars[target] = FileValue.from_text(name, payload)
+    ctx.notify()
 
-ACTION = action(SPEC, run=run)
+
+def _variable(ctx):
+    variable = str(ctx.action.get("variable") or "").strip()
+    if not variable:
+        raise ValueError("Save needs a variable to save.")
+    if not variable.startswith("@"):
+        variable = "@" + variable
+    return resolve_val(variable, ctx.runtime_vars, ctx.pw, strict=True)
+
+
+def _save_json(ctx):
+    _save_file(ctx, "JSON")
+
+
+def _save_csv(ctx):
+    _save_file(ctx, "CSV")
+
+
+JSON_SPEC = ActionSpec(
+    "Save_as_JSON", "Files & Folders",
+    "Serialize any variable to JSON and save the result as a file value.",
+    (
+        _VARIABLE_PARAM,
+        Param("pretty", "Pretty Print", ParamType.BOOLEAN,
+              required=False, default=True,
+              help="True writes JSON with four-space indentation for "
+                   "readability; False writes compact JSON."),
+        save_to("Save file into variable name", default="saved_file"),
+    ),
+    catalog_summary="Save a variable as a JSON file value",
+    notes="Creates a FileValue named data.json and saves it in Save File "
+          "Variable, default saved_file. No real path is written; use "
+          "Save_to_Disk to copy the value to the computer. Pretty Print true "
+          "uses four-space indentation, false writes compact JSON. File "
+          "values inside the variable become small blob descriptors.",
+)
+
+CSV_SPEC = ActionSpec(
+    "Save_as_CSV", "Files & Folders",
+    "Serialize a variable as CSV and save the result as a file value.",
+    (
+        _VARIABLE_PARAM,
+        save_to("Save file into variable name", default="saved_file"),
+    ),
+    catalog_summary="Save a variable as a CSV file value",
+    notes="Creates a FileValue named data.csv and saves it in Save File "
+          "Variable, default saved_file. No real path is written; use "
+          "Save_to_Disk to copy the value to the computer. A dictionary "
+          "becomes columns with one row of values, or a multi-row table when "
+          "every value is an equal-length list; a list of dictionaries "
+          "becomes a table with a header; a list of lists is written as rows; "
+          "and a flat list becomes one cell per row. Nested dictionaries and "
+          "lists are written as JSON text in their cell.",
+)
+
+JSON_ACTION = action(JSON_SPEC, run=_save_json)
+CSV_ACTION = action(CSV_SPEC, run=_save_csv)

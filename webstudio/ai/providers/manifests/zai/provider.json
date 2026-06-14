@@ -1,0 +1,22 @@
+{
+  "id": "zai",
+  "label": "Z.ai (GLM)",
+  "order": 120,
+  "protocol": "openai",
+  "default_url": "https://api.z.ai/api/paas/v4",
+  "description": "Z.ai's GLM models, using the OpenAI-compatible API.",
+  "api_key": true,
+  "api_key_env": ["ZAI_API_KEY", "ZHIPU_API_KEY"],
+  "api_key_label": "Z.ai API Key",
+  "api_key_tooltip": "The Z.ai API key. Stored securely in the system keyring.",
+  "auth": {"type": "bearer"},
+  "url_label": "API Base URL",
+  "url_tooltip": "The Z.ai general API base URL, usually https://api.z.ai/api/paas/v4. Coding Plan keys use https://api.z.ai/api/coding/paas/v4 instead.",
+  "models": {"path": "/models"},
+  "chat": {"path": "/chat/completions"},
+  "generate": {"path": "/chat/completions"},
+  "options": {
+    "top_k": false,
+    "max_tokens": true
+  }
+}

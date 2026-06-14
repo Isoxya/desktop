@@ -1,0 +1,19 @@
+{
+  "id": "lmstudio",
+  "label": "LM Studio",
+  "order": 15,
+  "protocol": "openai",
+  "default_url": "http://localhost:1234/v1",
+  "description": "Run open models locally with LM Studio's OpenAI-compatible server; prompts never leave this machine.",
+  "api_key": false,
+  "auth": {"type": "none"},
+  "url_label": "Server URL",
+  "url_tooltip": "The LM Studio local server address, usually http://localhost:1234/v1. Start the server in LM Studio's Developer tab.",
+  "models": {"path": "/models"},
+  "chat": {"path": "/chat/completions"},
+  "generate": {"path": "/chat/completions"},
+  "options": {
+    "top_k": false,
+    "max_tokens": true
+  }
+}

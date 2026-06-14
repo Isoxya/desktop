@@ -1,27 +1,23 @@
 {
   "id": "groq",
   "label": "Groq",
-  "order": 30,
+  "order": 50,
   "protocol": "openai",
   "default_url": "https://api.groq.com/openai/v1",
   "description": "Fast hosted inference for open models, using the OpenAI-compatible API.",
   "api_key": true,
   "api_key_env": ["GROQ_API_KEY"],
   "api_key_label": "Groq API Key",
-  "api_key_tooltip": "The GroqCloud API key. Stored in the application settings.",
+  "api_key_tooltip": "The GroqCloud API key. Stored securely in the system keyring.",
   "auth": {"type": "bearer"},
   "url_label": "API Base URL",
   "url_tooltip": "The Groq OpenAI-compatible API base URL, usually https://api.groq.com/openai/v1",
   "models": {"path": "/models"},
+  "model": {"path": "/models/{model}"},
   "chat": {"path": "/chat/completions"},
   "generate": {"path": "/chat/completions"},
   "options": {
-    "keep_alive": false,
-    "thinking_level": false,
-    "num_ctx": false,
-    "repeat_penalty": false,
     "top_k": false,
-    "seed": false,
     "max_tokens": true
   }
 }

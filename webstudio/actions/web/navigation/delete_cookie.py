@@ -7,11 +7,19 @@ from webstudio.actions.spec import (
 from webstudio.actions.registry import action
 
 SPEC = ActionSpec(
-        "Delete_Cookie", "Browser - Navigation & Sessions",
-        "Remove specific named cookie",
+        "Delete_Cookie", "Browser - Cookies",
+        "Delete one cookie by name from the active page's domain. Does "
+        "nothing if the cookie is not present.",
         (
-            Param("cookie", "Cookie Name", ParamType.TEXT),
+            Param("cookie", "Cookie Name", ParamType.TEXT,
+                  placeholder="session_id",
+                  help="The exact cookie name, or an @variable holding it. "
+                       "Only the name is used; do not write name=value."),
         ),
+        catalog_summary="Delete one named cookie",
+        notes="Runs against the active tab's domain, so switch to the right "
+              "site first. HttpOnly cookies may not be removable this way; "
+              "use Delete_All_Cookies when deletion fails. No result is stored.",
     )
 
 from webstudio.actions.runtime.browser import require_driver

@@ -7,6 +7,8 @@ pytest collects them unchanged.
 """
 
 import ast
+import os
+import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -44,6 +46,7 @@ GTK_ALLOWED = (
     "webstudio/ui/",
     "webstudio/browser/builtin/",
     "webstudio/browser/ai/",
+    "webstudio/browser/headless.py",
     # Target locations, so a file that moves does not have to be re-added here.
     "webstudio/actions/ui/",
     "webstudio/variables/ui/",
@@ -107,3 +110,98 @@ def module_level_imports(path):
 
 def imports_prefix(names, prefix):
     return any(name == prefix or name.startswith(prefix + ".") for name in names)
+
+
+# --------------------------------------------------------------------------- #
+# Opt-in GTK tests
+# --------------------------------------------------------------------------- #
+
+def gtk_tests_enabled():
+    return os.environ.get("WEBSTUDIO_GTK_TESTS") == "1"
+
+
+def gtk_available():
+    """Whether a real GTK stack can be imported on this machine.
+
+    The import happens lazily inside ``gtk_tests_enabled`` so a headless run
+    never loads ``gi`` at all.  Some displays expose a broken override stack;
+    that is a skip, not a failure.
+    """
+    if not gtk_tests_enabled():
+        return False
+    try:
+        import gi
+
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("Adw", "1")
+        from gi.repository import Adw, Gtk  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def require_gtk(test):
+    """Mark a test as an opt-in GTK test that skips cleanly without GTK."""
+    return unittest.skipUnless(
+        gtk_available(),
+        "set WEBSTUDIO_GTK_TESTS=1 where GTK 4 and libadwaita are installed",
+    )(test)
+
+
+# --------------------------------------------------------------------------- #
+# Headless regression helpers
+# --------------------------------------------------------------------------- #
+
+class _RecordingToast:
+    def __init__(self, text):
+        self.text = text
+
+
+class RecordingToastOverlay:
+    """Stand-in for ``Adw.ToastOverlay`` that keeps every toast title."""
+
+    def __init__(self):
+        self.toasts = []
+
+    def add_toast(self, toast):
+        title = getattr(toast, "text", None)
+        if title is None:
+            title = getattr(toast, "props", None)
+            title = getattr(title, "title", None) if title else None
+        self.toasts.append(title)
+
+    @property
+    def messages(self):
+        return [str(item) for item in self.toasts]
+
+
+def make_toast(text):
+    """A toast object the recorder understands without importing Adw."""
+    return _RecordingToast(text)
+
+
+def make_action(name, action_id=None, children=None, **values):
+    """A minimal action dictionary for headless command/runtime tests."""
+    action = {"name": name}
+    if action_id is not None:
+        action["id"] = action_id
+    if children is not None:
+        action["children"] = children
+    action.update(values)
+    return action
+
+
+class FakeParentWindow:
+    """The small slice of the main window that headless UI code touches."""
+
+    def __init__(self, **attributes):
+        self.toast_overlay = RecordingToastOverlay()
+        self.is_running = False
+        self.actions = []
+        self.variables = {}
+        self.variables_webdriver = {}
+        self.project_config = {}
+        self.subflows = []
+        self.undo_stack = []
+        for key, value in attributes.items():
+            setattr(self, key, value)

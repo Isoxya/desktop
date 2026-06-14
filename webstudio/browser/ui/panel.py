@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 """The browser panel: its toolbar, address bar, profile switcher and log."""
 
-from gi.repository import Gtk, Adw, GLib, Gdk, Gio
+from gi.repository import Gtk, Adw
 
-from webstudio.app.logging import log_timestamp
+from webstudio.app.timestamps import log_timestamp
 
 from webstudio.browser.ui.embedded import create_browser_sidebar_widget
+from webstudio.ui.shell.errors import report_status_error
 
 
 class BrowserPanelMixin:
@@ -26,7 +27,7 @@ class BrowserPanelMixin:
         self.browser_sidebar_back_btn.set_tooltip_text("Return to the Actions Editor")
         self.browser_sidebar_back_btn.add_css_class("panel-exit")
         self.browser_sidebar_back_btn.connect(
-            "clicked", lambda *_: self.overlay_split_view.set_show_sidebar(False)
+            "clicked", self.on_browser_sidebar_back_clicked
         )
         self.browser_sidebar_back_btn.set_visible(False)
 
@@ -317,14 +318,18 @@ class BrowserPanelMixin:
 
         try:
             names = [r["name"] for r in
-                     profiles.list_library_profiles(profiles.BUILTIN_TOKEN)]
+                     profiles.list_profile_choices(profiles.BUILTIN_TOKEN)]
         except Exception as exc:
             print(f"Could not list built-in profiles for the header menu: {exc}")
             names = []
-        if not names:
-            names = [profiles.DEFAULT_PROFILE]
+        if profiles.DEFAULT_PROFILE not in names:
+            # Keep the permanent Incognito entry on top; Default follows it.
+            index = 1 if names and profiles.is_incognito(names[0]) else 0
+            names.insert(index, profiles.DEFAULT_PROFILE)
         if current not in names and current:
-            names.insert(0, current)
+            # An unknown active profile still follows the permanent entry.
+            index = 1 if names and profiles.is_incognito(names[0]) else 0
+            names.insert(index, current)
 
         header = Gtk.Label(label="Built-in Browser Profile")
         header.add_css_class("dim-label")
@@ -391,11 +396,13 @@ class BrowserPanelMixin:
 
     def _show_browser_profile_busy(self):
         """Tell the user a profile cannot be swapped mid-run."""
+        body = ("Stop the running automation before switching the browser "
+                "profile, so a run is never split across two profiles.")
+        report_status_error(self, body, heading="Automation Running")
         dialog = Adw.MessageDialog(
             transient_for=self,
             heading="Automation Running",
-            body="Stop the running automation before switching the browser "
-                 "profile, so a run is never split across two profiles.",
+            body=body,
         )
         dialog.add_response("ok", "OK")
         dialog.set_default_response("ok")
@@ -428,6 +435,16 @@ class BrowserPanelMixin:
         web_view = getattr(self, "web_view", None)
         if web_view is not None and web_view.can_go_forward():
             web_view.go_forward()
+
+    def on_browser_sidebar_back_clicked(self, _button):
+        """Leave the overlay, or close it in whichever window owns the panel."""
+        host = getattr(self, "_browser_panel_host", None)
+        if host is not None:
+            toggle = getattr(host, "on_toggle_browser_panel", None)
+            if callable(toggle):
+                toggle()
+                return
+        self.overlay_split_view.set_show_sidebar(False)
 
     def on_url_activated(self, entry):
         url = entry.get_text().strip()
@@ -480,11 +497,3 @@ class BrowserPanelMixin:
                     self._schedule_profile_autosave()
         except Exception as e:
             print(f"Error handling load-changed: {e}")
-
-    def on_webdriver_config_saved(self):
-        """Persist browser settings; re-home the tabs on a profile change."""
-        self._sync_applied_builtin_profile()
-        if (getattr(self, "is_recording", False)
-                or getattr(self, "eyedropper_active", False)):
-            self._apply_browser_capture_mode()
-        return self.save_app_state()

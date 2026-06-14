@@ -47,8 +47,8 @@ WINDOW_CSS_CORE = """
                 background-color: alpha(currentColor, 0.22);
             }
 
-            /* The Edit/Prompt selector in the header bar: a quiet rounded
-               track with a raised pill for the view that is open. */
+            /* The Configure/Edit/Prompt selector in the header bar: a quiet
+               rounded track with a raised pill for the view that is open. */
             .view-switcher {
                 background-color: alpha(currentColor, 0.07);
                 border-radius: 11px;

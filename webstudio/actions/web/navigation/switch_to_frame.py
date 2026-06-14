@@ -7,12 +7,25 @@ from webstudio.actions.spec import (
 from webstudio.actions.registry import action
 
 SPEC = ActionSpec(
-        "Switch_to_Frame", "Browser - Navigation & Sessions",
-        "Target embedded iframe context",
+        "Switch_to_Frame", "Browser - Navigation & Tabs",
+        "Switch the page context into an iframe by zero-based index, frame "
+        "name, or element id. Later element actions search inside that frame.",
         (
-            Param("frame", "Frame Name / ID / Index", ParamType.TEXT,
-                  placeholder="0, checkout-frame, or @variable"),
+            Param("frame", "Frame Name, ID, or Index", ParamType.TEXT,
+                  placeholder="0, checkout-frame, or @variable",
+                  help="A zero-based frame index such as 0, a frame name or "
+                       "HTML id such as checkout-frame, or an @variable "
+                       "holding either. Negative indexes are not supported."),
         ),
+        catalog_summary="Enter an iframe context",
+        notes="The target is looked up in the current page or current frame; "
+              "calling this again enters a nested frame. Numeric text is sent "
+              "as an index, and other text is matched as a frame name or id. "
+              "Same-origin frames are fully supported; cross-origin frames "
+              "cannot be inspected by the embedded browser and fail with a "
+              "clear cross-origin error. Use Switch_to_Parent_Frame to leave "
+              "one level, or Switch_Tab, Open_URL, or Refresh_Page to reset "
+              "to the top page.",
     )
 
 import re

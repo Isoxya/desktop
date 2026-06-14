@@ -4,15 +4,17 @@
 import threading
 import time
 
-from gi.repository import GLib
+from gi.repository import Gio, GLib
 
 from webstudio.browser.builtin.common import (
-    JOB_TIMEOUT, NoSuchWindowException, StaleElementReferenceException,
-    TimeoutException, WebDriverException, WebKit,
+    JOB_TIMEOUT, JavascriptException, NoSuchWindowException,
+    StaleElementReferenceException, TimeoutException, WebDriverException,
 )
 from webstudio.browser.builtin.dialogs import DialogBroker
 from webstudio.browser.builtin.jobs import _Job, _run_job
-from webstudio.browser.builtin.script import _decode, _wrap, javascript_to_python
+from webstudio.browser.builtin.script import (
+    _decode, _wrap, _wrap_async, javascript_to_python,
+)
 
 
 class BuiltinMainLoopMixin:
@@ -42,6 +44,8 @@ class BuiltinMainLoopMixin:
     def _submit(self, fn, label="operation", timeout=None, interruptible=True):
         if self._closed:
             raise WebDriverException("The built-in browser session is closed (driver.quit() was called).")
+        if interruptible and getattr(self.window, "stop_requested", False):
+            raise TimeoutException("Stopped by user before %s" % label)
         if timeout is None:
             timeout = JOB_TIMEOUT
         if threading.current_thread() is threading.main_thread():
@@ -120,17 +124,88 @@ class BuiltinMainLoopMixin:
                 except Exception as exc:
                     state["error"] = exc
 
-            view.evaluate_javascript(script, -1, None, None, None, _callback, None)
+            try:
+                view.evaluate_javascript(script, -1, None, None, None, _callback, None)
+            except Exception as err:
+                msg = getattr(err, "message", None) or str(err)
+                raise JavascriptException("JavaScript could not be evaluated: %s" % msg)
             self._pump(state, ("value", "error"), timeout, label)
         finally:
             pw._ws_eval_view = previous
         if "error" in state:
             err = state["error"]
             msg = getattr(err, "message", None) or str(err)
-            raise WebDriverException("JavaScript error: %s" % msg)
+            raise JavascriptException("JavaScript error: %s" % msg)
         return _decode(javascript_to_python(state.get("value")))
 
+    def _run_async_on(self, view, script, timeout=None, label="async JavaScript"):
+        """Run a page-side async function and wait for its promise/callback."""
+        if timeout is None:
+            timeout = JOB_TIMEOUT
+        state = {}
+        pw = self.window
+        previous = getattr(pw, "_ws_eval_view", None)
+        pw._ws_eval_view = view
+        cancellable = Gio.Cancellable.new()
+
+        def _callback(source, result, data=None):
+            try:
+                state["value"] = view.call_async_javascript_function_finish(result)
+            except Exception as exc:
+                state["error"] = exc
+
+        try:
+            try:
+                view.call_async_javascript_function(
+                    script, -1, None, None, None, cancellable, _callback, None)
+            except Exception as err:
+                msg = getattr(err, "message", None) or str(err)
+                raise JavascriptException(
+                    "JavaScript could not be evaluated: %s" % msg)
+            try:
+                self._pump(state, ("value", "error"), timeout, label)
+            except TimeoutException:
+                # A never-resolving promise must not leave WebKit running the
+                # script after the action has already failed or been stopped.
+                cancellable.cancel()
+                raise
+        finally:
+            pw._ws_eval_view = previous
+        if "error" in state:
+            err = state["error"]
+            msg = getattr(err, "message", None) or str(err)
+            raise JavascriptException("JavaScript error: %s" % msg)
+        return _decode(javascript_to_python(state.get("value")))
+
+    def _js_async_on(self, handle, body, label="async JavaScript",
+                     timeout=None, missing="window", args_json="[]",
+                     frame_path=None):
+        if handle and self._current_handle and handle != self._current_handle:
+            raise StaleElementReferenceException(
+                "The element belongs to a different tab. Switch back to that "
+                "tab before using it.")
+        script = _wrap_async(body, args_json, frame_path)
+
+        def job():
+            _handle, view = self._view_main(handle, missing=missing)
+            return self._run_async_on(view, script, timeout, label)
+
+        return self._submit(job, label, timeout)
+
+    def _js_async(self, body, label="async JavaScript", timeout=None,
+                  args_json="[]", frame_path=None):
+        return self._js_async_on(
+            self._current_handle, body, label, timeout,
+            args_json=args_json, frame_path=frame_path)
+
     def _js_on(self, handle, body, label="JavaScript", timeout=None, missing="window"):
+        # WebDriver element references are scoped to the window that created
+        # them.  Fail immediately instead of silently evaluating the token in
+        # another tab's JavaScript context.
+        if handle and self._current_handle and handle != self._current_handle:
+            raise StaleElementReferenceException(
+                "The element belongs to a different tab. Switch back to that "
+                "tab before using it.")
         script = _wrap(body)
 
         def job():
@@ -183,6 +258,18 @@ class BuiltinMainLoopMixin:
                 self._key_to_handle[key] = handle
                 self._views[handle] = view
                 self._broker().hook(view)
+                installer = getattr(self, "_install_file_chooser", None)
+                if callable(installer):
+                    try:
+                        installer(view)
+                    except Exception:
+                        pass
+                download_hook = getattr(self, "_hook_downloads", None)
+                if callable(download_hook):
+                    try:
+                        download_hook(view)
+                    except Exception:
+                        pass
             if page is selected_page:
                 selected_handle = handle
             order.append((handle, view, page))
@@ -249,11 +336,7 @@ class BuiltinMainLoopMixin:
             self._broker().reset()
 
         self._submit(job, "attach to the built-in browser")
-        try:
-            self.window.log_message(
-                "Built-in browser driver attached to the embedded browser panel.")
-        except Exception:
-            pass
+        print("Built-in browser driver attached to the embedded browser panel.")
 
     def implicitly_wait(self, seconds):
         try:

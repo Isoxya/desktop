@@ -18,6 +18,57 @@ class VariableNameTest(unittest.TestCase):
         self.assertTrue(v.name_problem("a/b"))
         self.assertTrue(v.name_problem("a\\b"))
 
+    def test_file_paths_become_variable_names(self):
+        self.assertEqual(v.name_from_path("/tmp/My File.txt"),
+                         "my_file_txt")
+        self.assertEqual(v.name_from_path("/tmp/2026 Report"),
+                         "var_2026_report")
+        self.assertEqual(v.name_from_path("/tmp/.hidden"), "_hidden")
+        self.assertEqual(v.name_from_path("/"), "file")
+        self.assertEqual(v.name_from_path("/", "folder"), "folder")
+
+
+class VariableTypeLabelTest(unittest.TestCase):
+    def test_numeric_types_have_unambiguous_menu_labels(self):
+        labels = dict(zip(v.FILE_TYPE_MENU, v.TYPE_MENU_LABELS))
+        self.assertEqual(labels["integer"], "Whole number")
+        self.assertEqual(labels["float"], "Decimal number")
+        self.assertEqual(v.BY_NAME["integer"].label, "Whole number")
+        self.assertEqual(v.BY_NAME["float"].label, "Decimal number")
+
+    def test_menu_positions_match_named_types(self):
+        file_value = v.FileValue.from_text("notes.txt", "hello")
+        self.assertEqual(v.type_from_menu(v.menu_index_for_value(file_value)),
+                         "file")
+        self.assertEqual(v.type_from_menu(v.menu_index_for_value({})),
+                         "dictionary")
+        self.assertEqual(v.type_from_menu(v.menu_index_for_value(True)),
+                         "boolean")
+
+    def test_type_labels_read_from_values_and_classes(self):
+        self.assertEqual(v.type_label(1), "Whole number")
+        self.assertEqual(v.type_label(1.5), "Decimal number")
+        self.assertEqual(v.type_label(True), "True or false")
+        self.assertEqual(v.type_class_label(int), "Whole number")
+        self.assertEqual(v.type_class_label(float), "Decimal number")
+        file_value = v.FileValue.from_text("notes.txt", "hello")
+        self.assertEqual(v.type_label(file_value), "File")
+        self.assertEqual(v.type_class_label(v.FileValue), "File")
+        self.assertEqual(v.describe(file_value), "notes.txt (5 bytes)")
+
+    def test_file_values_are_not_parsed_as_text(self):
+        file_value = v.FileValue.from_text("notes.txt", "hello")
+        with self.assertRaises(v.VariableError):
+            v.parse_like("new text", file_value)
+
+    def test_numeric_parse_errors_use_menu_labels(self):
+        with self.assertRaises(v.VariableError) as raised:
+            v.parse_value("integer", "many")
+        self.assertIn("whole number", str(raised.exception))
+        with self.assertRaises(v.VariableError) as raised:
+            v.parse_value("float", "many")
+        self.assertIn("decimal number", str(raised.exception))
+
 
 class PathTest(unittest.TestCase):
     def test_dotted_and_bracketed_paths(self):
@@ -43,7 +94,7 @@ class PathTest(unittest.TestCase):
 
     def test_format_path_round_trips(self):
         parts = ["data", "users", 0, "first name"]
-        self.assertEqual(v.format_path(parts), "data.users[0]['first name']")
+        self.assertEqual(v.format_path(parts), "data[users][0]['first name']")
         self.assertEqual(v.path_parts(v.format_path(parts)), parts)
 
     def test_creation_target(self):
@@ -124,7 +175,7 @@ class VariableListTest(unittest.TestCase):
         self.assertFalse(v.holds_value(value, {"other": True}))
         self.assertEqual(
             [path for path, _ in v.walk(value)],
-            ["data", "data.child", "data.child.deep", "items", "items[0]"])
+            ["data", "data[child]", "data[child][deep]", "items", "items[0]"])
 
 
 if __name__ == "__main__":

@@ -11,17 +11,42 @@ from webstudio.actions.registry import action
 
 SPEC = ActionSpec(
         "Drag_and_Drop_Element", "Browser - Page Interactions",
-        "Drag source element onto target element",
+        "Drag the source element onto the target element with a mouse drag. "
+        "Both elements must be present before the drag starts.",
         (
             Param("source_strategy", "Source Selection Method", ParamType.SELECT,
                   options=DRAG_LOCATOR_STRATEGIES, default="XPath",
-                  project_default="default_selector"),
-            Param("source_value", "Source Locator Value", ParamType.TEXT),
+                  project_default="default_selector",
+                  help="How Source Locator Value is read: XPath, CSS Selector, "
+                       "Shadow CSS, Shadow Text, ID, Class Name, Name, or Tag "
+                       "Name. Shadow strategies search open shadow roots. Link "
+                       "text is not offered for drag sources or targets."),
+            Param("source_value", "Source Locator Value", ParamType.TEXT,
+                  placeholder="//div[@id='card']  |  .card  |  @selector",
+                  help="Selector text for the source element, or an @variable "
+                       "holding it. Do not add xpath= or css=; the method "
+                       "already says which kind it is. Match exactly one element."),
             Param("target_strategy", "Target Selection Method", ParamType.SELECT,
                   options=DRAG_LOCATOR_STRATEGIES, default="XPath",
-                  project_default="default_selector"),
-            Param("target_value", "Target Locator Value", ParamType.TEXT),
+                  project_default="default_selector",
+                  help="How Target Locator Value is read: XPath, CSS Selector, "
+                       "Shadow CSS, Shadow Text, ID, Class Name, Name, or Tag "
+                       "Name. Shadow strategies search open shadow roots. Link "
+                       "text is not offered for drag sources or targets."),
+            Param("target_value", "Target Locator Value", ParamType.TEXT,
+                  placeholder="//div[@id='drop-zone']  |  .drop-zone  |  @selector",
+                  help="Selector text for the target element, or an @variable "
+                       "holding it. Do not add xpath= or css=; the method "
+                       "already says which kind it is. Match exactly one element."),
         ),
+        catalog_summary="Drag one element onto another",
+        notes="Waits up to the project wait timeout for both elements to be "
+              "present; hidden elements may still be found but the drag can "
+              "fail. It uses a mouse drag, so HTML5 pages that require native "
+              "dragstart/dragover data transfer may not respond; use "
+              "Execute_JavaScript in that case. Scroll_to_Element first when "
+              "either element is off-screen, and verify the result with a wait "
+              "or extraction action. No result is stored.",
     )
 
 from webstudio.actions.runtime.browser import (
@@ -38,9 +63,6 @@ def run(ctx):
         EC.presence_of_element_located(source_locator))
     target = WebDriverWait(driver, ctx.timeout).until(
         EC.presence_of_element_located(target_locator))
-    if getattr(driver, "IS_BUILTIN", False):
-        driver.drag_and_drop(source, target)
-    else:
-        ActionChains(driver).drag_and_drop(source, target).perform()
+    ActionChains(driver).drag_and_drop(source, target).perform()
 
 ACTION = action(SPEC, run=run)

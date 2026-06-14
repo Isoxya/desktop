@@ -11,7 +11,10 @@ from webstudio.actions.registry import action
 
 SPEC = ActionSpec(
         "Extract_Fields_with_AI", "AI",
-        "Read a page and pull the fields you name into a dictionary",
+        "Read the current page, its HTML, a screenshot, or a variable, then "
+        "ask an AI model to return the named fields as one dictionary. The "
+        "result contains every requested field, with null for missing values, "
+        "plus any extra keys the model returns.",
         (
             Param("source", "Read from", ParamType.SELECT,
                   options=EXTRACT_SOURCES, default="page",
@@ -21,42 +24,81 @@ SPEC = ActionSpec(
                       "shot": "Screenshot of the page",
                       "variable": "A variable",
                   },
-                  help="Visible text, page HTML, a screenshot, or a variable.",
+                  help="Content sent to the model. Current page uses visible "
+                       "body text; Current page (HTML) uses page source; "
+                       "Screenshot captures the page and attaches a PNG; A "
+                       "variable reads the named variable instead. Page, "
+                       "HTML, and screenshot sources need an open browser.",
                   section="Content"),
             Param("content", "Content Variable", ParamType.VARIABLE,
                   accepts=(str,), required=False,
-                  help="Required when Read from is 'variable'.",
+                  placeholder="page_text",
+                  help="Variable that holds the content to read when Read "
+                       "from is 'variable'. Required for that source, ignored "
+                       "and cleared for other sources; the value is converted "
+                       "to text.",
                   section="Content",
                   visible_when=(("source", ("variable",)),)),
             Param("fields", "Fields", ParamType.FIELD_LIST,
                   placeholder="title: the product title\nprice: the price",
-                  help="One field per line; a colon adds a description.",
+                  help="One field per line, either name or name: description. "
+                       "The name becomes the dictionary key and the "
+                       "description tells the model what to collect; blank "
+                       "lines and lines starting with # are ignored, and "
+                       "duplicate names are dropped. At least one field is "
+                       "required.",
                   section="Fields"),
             Param("provider", "Provider", ParamType.SELECT,
                   options=ai_provider_options, options_from="ai.providers",
                   option_labels=ai_provider_labels,
-                  required=False, help="Empty uses AI Settings.",
+                  required=False,
+                  help="Provider used for this call, overriding AI Settings. "
+                       "Leave empty to use the provider in AI Settings; the "
+                       "options come from the installed provider manifests "
+                       "(local and hosted providers, plus user-added OpenAI- "
+                       "or Anthropic-compatible services).",
                   section="AI", empty_label="Use AI Settings"),
             Param("model", "Model", ParamType.SELECT,
                   options_from="ai.models", required=False,
                   placeholder="Leave empty to use AI Settings",
+                  help="Model name for the selected provider, overriding AI "
+                       "Settings. Leave empty to use the model in AI "
+                       "Settings; if both are empty, the action fails. The "
+                       "list comes from the provider, but a model name can be "
+                       "entered directly.",
                   section="AI", empty_label="Use AI Settings"),
             Param("files", "Attachments", ParamType.FILE_LIST,
-                  required=False, default=[], section="Attachments"),
+                  required=False, default=[], section="Attachments",
+                  help="Variable names, without @, whose values are "
+                       "attachment paths, folders, or literal text. Images "
+                       "are sent as images to vision-capable models, text "
+                       "files and folders are appended to the prompt, and "
+                       "other values are attached as literal text. Leave "
+                       "empty to add no extra attachments."),
             save_to("Save fields into variable name", accepts=(dict,),
                      default="ai_fields", section="Output"),
         ),
+        catalog_summary="Extract named fields from page content with AI",
+        notes="Writes to 'ai_fields' by default. Fields are required; each "
+              "line is a field name, optionally followed by ': description' "
+              "to guide the model, and blank or duplicate names are ignored. "
+              "Page, HTML, and screenshot sources need an open browser and "
+              "limit content to 60,000 characters of visible text or 120,000 "
+              "of HTML, while a variable source must name an existing "
+              "variable. The screenshot is saved to a temporary file and "
+              "deleted after the call. The provider or model set here "
+              "overrides AI Settings; if neither names a model, the action "
+              "fails, and the network call is repeated on retry.",
     )
 
 import os
 import shutil
 import tempfile
-import threading
 
 from webstudio.actions.runtime.browser import require_driver
-from webstudio.actions.runtime.logging import log_ai, preview
 from webstudio.actions.runtime.process import run_interruptibly
 from webstudio.actions.runtime.values import resolve_val
+from webstudio.variables import FileValue
 
 SOURCE_PAGE = "page"
 SOURCE_HTML = "html"
@@ -123,7 +165,7 @@ def run(ctx):
             driver = require_driver(ctx.driver, "Extract_Fields_with_AI")
             shot = _capture_screenshot(driver)
             temp_folder = os.path.dirname(shot)
-            attachments.append(shot)
+            attachments.append(FileValue.from_path("page.png", shot))
             content = "The attached screenshot shows the page."
         elif source == SOURCE_HTML:
             driver = require_driver(ctx.driver, "Extract_Fields_with_AI")
@@ -142,35 +184,11 @@ def run(ctx):
                 "variable that holds the content.")
 
         destination = ctx.dest("save_to", "ai_fields")
-        log_ai(
-            ctx.pw,
-            f"Extract Fields -> {config.get('provider')}/{config.get('model')}"
-            f" - {len(fields)} field(s) - source: {source}")
-        if cut:
-            log_ai(
-                ctx.pw,
-                "The content was cut before it was sent to the model.")
-        cancelled = threading.Event()
-
-        def on_answer(answer):
-            if (cancelled.is_set()
-                    or getattr(ctx.pw, "stop_requested", False)):
-                return
-            log_ai(ctx.pw, f"Answer: {preview(answer, 1000)}")
-
-        try:
-            result = run_interruptibly(
-                ctx.pw, extract_fields,
-                config, fields, content, attachments, on_answer=on_answer)
-        except BaseException:
-            cancelled.set()
-            raise
+        result = run_interruptibly(
+            ctx.pw, extract_fields,
+            config, fields, content, attachments)
         if getattr(ctx.pw, "stop_requested", False):
-            cancelled.set()
             raise RuntimeError("Stopped by user.")
-        for key, value in result.items():
-            log_ai(ctx.pw, f"  {key} = {preview(value, 120)}")
-        log_ai(ctx.pw, f"Saved to @{destination}")
         ctx.runtime_vars[destination] = result
         return destination
     finally:

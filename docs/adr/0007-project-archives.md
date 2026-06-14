@@ -1,6 +1,6 @@
 # ADR 0007: Zip project archives and portable exports
 
-Status: accepted
+Status: superseded by ADR 0008
 
 ## Context
 
@@ -12,8 +12,8 @@ optionally a browser profile it was tested with.
 
 - A new `.webstudio` file is a zip archive containing `project.json` and a
   `manifest.json`.
-- A plain JSON `.webstudio` file is legacy and remains readable.  New saves
-  use the archive.
+- A plain JSON `.webstudio` file is not accepted.  Every project is saved as
+  an archive.
 - Existing file and folder paths in variables, and in file/folder project
   input defaults, are copied into `assets/` and replaced by tokens in
   `project.json`.  Loading extracts them and writes working paths back.
@@ -50,7 +50,7 @@ optionally a browser profile it was tested with.
 - A project can move between machines with its assets and shared flows.
 - A browser profile can be shared without a project, using the same
   `.webstudio` exchange format.
-- Legacy projects keep opening without a conversion step.
+- Every project is read and written in the archive format.
 - Asset paths are stable per project file location; importing a bundle
   rewrites them to the new project's asset directory.
 - Editing actions on a project with gigabytes of assets is fast and writes

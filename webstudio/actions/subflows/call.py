@@ -3,11 +3,14 @@
 
 from webstudio.actions.registry import action
 from webstudio.actions.runtime.errors import ControlFlow, FlowResult
+from webstudio.actions.runtime.execution.errors import ActionError
 from webstudio.actions.runtime.scope import RuntimeScope
 from webstudio.actions.spec import ActionSpec, Param, ParamType
+from webstudio.secrets import resolve_secret_refs
 from webstudio.project.subflows import (
-    apply_subflow_inputs, call_argument_problems, find_subflow,
-    parse_argument_lines,
+    SUBFLOW_TAB_SEPARATE, apply_subflow_inputs, call_argument_problems,
+    ensure_subflow_loaded, find_subflow, parse_argument_lines,
+    subflow_call_settings,
 )
 
 MAX_SUBFLOW_DEPTH = 32
@@ -37,6 +40,7 @@ def _call_subflow(ctx):
         raise ValueError(
             f'The subflow "{reference}" is missing from the subflow library. '
             "Import its project file again or choose another subflow.")
+    subflow = ensure_subflow_loaded(subflow)
     name = str(subflow.get("name") or subflow.get("id") or reference)
 
     if len(_CALL_STACK) >= MAX_SUBFLOW_DEPTH:
@@ -44,17 +48,163 @@ def _call_subflow(ctx):
         raise RuntimeError(
             f"Subflow recursion limit ({MAX_SUBFLOW_DEPTH}) reached: {stack}. "
             "Check that the subflow does not call itself without a stop.")
-    local = _call_arguments(ctx, subflow)
+    local = resolve_secret_refs(_call_arguments(ctx, subflow))
     scope = RuntimeScope(local, ctx.runtime_vars, name=name)
-    ctx.log(f"[VERBOSE] Calling subflow '{name}' with {local!r}")
+    mode, profile = _subflow_tab_settings(subflow)
+
+    def body(driver):
+        from webstudio.actions.runtime.interpreter import execute_actions
+        return execute_actions(
+            ctx.pw, subflow.get("actions") or [], scope, driver,
+            run_id=ctx.flow.run_id, run_deadline=ctx.flow.run_deadline,
+            debug=ctx.flow.debug, depth=ctx.flow.depth + 1,
+            path_prefix=ctx.flow.child_path(ctx.index),
+            run_report=ctx.flow.run_report)
 
     _CALL_STACK.append(name)
     try:
-        from webstudio.actions.runtime.interpreter import execute_actions
-        driver, result = execute_actions(
-            ctx.pw, subflow.get("actions") or [], scope, ctx.driver)
+        driver, result = _run_subflow_body(
+            ctx, mode, profile, body, ctx.driver)
+    except ActionError as exc:
+        # Finish the call (including its Return value and output variable)
+        # once the retried subflow body completes.  A retry must reopen the
+        # temporary tab when this subflow uses one.
+        _attach_subflow_retry(
+            ctx, name, mode, profile, exc)
+        raise
     finally:
         _CALL_STACK.pop()
+    return _finish_subflow_call(ctx, name, driver, result)
+
+
+def _subflow_tab_settings(subflow):
+    """The call-tab mode and profile saved on a subflow record."""
+    settings = subflow_call_settings(subflow)
+    mode = settings["tab_mode"]
+    profile = settings["tab_profile"] or ""
+    if mode == SUBFLOW_TAB_SEPARATE:
+        from webstudio.browser import profiles as browser_profiles
+        from webstudio.browser.selection import (
+            SelectionError, resolve_profile,
+        )
+        try:
+            profile = resolve_profile(
+                profile or browser_profiles.DEFAULT_PROFILE,
+                browser_profiles.BUILTIN_TOKEN)
+        except SelectionError:
+            # The selected profile may have been deleted since the subflow
+            # was configured.  A temporary tab must still be usable.
+            profile = browser_profiles.DEFAULT_PROFILE
+    return mode, profile
+
+
+def _run_subflow_body(ctx, mode, profile, body, driver=None):
+    """Run a subflow body, using a temporary tab when it asks for one."""
+    if mode != SUBFLOW_TAB_SEPARATE:
+        return body(driver)
+    return _run_in_separate_tab(ctx, profile, body, driver)
+
+
+def _run_in_separate_tab(ctx, profile, body, driver=None):
+    """Run ``body`` in a new tab, then close it and restore the caller tab."""
+    from webstudio.actions.runtime.browser import start_driver
+
+    driver = start_driver(
+        ctx.pw, driver if driver is not None else ctx.driver)
+    original_handle = driver.current_window_handle
+    tab_handle = _open_separate_tab(ctx, driver, profile)
+    try:
+        driver.switch_to.window(tab_handle)
+    except Exception:
+        _close_separate_tab(driver, original_handle, tab_handle)
+        raise
+    try:
+        return body(driver)
+    finally:
+        _close_separate_tab(driver, original_handle, tab_handle)
+
+
+def _open_separate_tab(ctx, driver, profile):
+    """Open the temporary tab through the driver's main-loop bridge."""
+    # ``new_window`` runs the GTK work on the UI thread, unlike a direct call
+    # to the window's tab helper from this worker thread.
+    new_window = getattr(driver.switch_to, "new_window", None)
+    if callable(new_window):
+        try:
+            handle = new_window("tab", profile_name=profile)
+        except TypeError:
+            handle = None
+        if handle:
+            return handle
+
+    create = getattr(ctx.pw, "create_browser_tab", None)
+    if not callable(create):
+        raise RuntimeError(
+            "This browser cannot open the separate tab a subflow asked for.")
+    before = set(driver.window_handles)
+    page = create("about:blank", select=True, profile_name=profile)
+    if page is None:
+        raise RuntimeError(
+            f"Could not open the separate subflow tab for profile "
+            f"'{profile}'.")
+    new_handles = [handle for handle in driver.window_handles
+                   if handle not in before]
+    if not new_handles:
+        raise RuntimeError(
+            "The separate subflow tab could not be attached to the browser.")
+    return new_handles[-1]
+
+
+def _close_separate_tab(driver, original_handle, tab_handle):
+    """Close the temporary tab and select the caller's tab again."""
+    if driver is None:
+        return
+    try:
+        handles = list(driver.window_handles)
+    except Exception as exc:
+        print(f"Could not list tabs while closing a subflow tab: {exc}")
+        return
+    try:
+        if tab_handle in handles:
+            driver.switch_to.window(tab_handle)
+            driver.close()
+    except Exception as exc:
+        print(f"Could not close the separate subflow tab: {exc}")
+    try:
+        handles = list(driver.window_handles)
+        if original_handle in handles:
+            driver.switch_to.window(original_handle)
+        elif handles:
+            driver.switch_to.window(handles[0])
+    except Exception as exc:
+        print(f"Could not return to the caller's browser tab: {exc}")
+
+
+def _attach_subflow_retry(ctx, name, mode, profile, error):
+    inner = getattr(error, "retry_continuation", None)
+    if inner is None:
+        return
+
+    def chained(driver, runtime_vars=None):
+        def retry_body(active_driver):
+            try:
+                return inner(active_driver, runtime_vars)
+            except ActionError as exc:
+                _attach_subflow_retry(
+                    ctx, name, mode, profile, exc)
+                raise
+
+        driver, result = _run_subflow_body(
+            ctx, mode, profile, retry_body, driver)
+        return driver, _finish_subflow_call(ctx, name, driver, result)
+
+    chained.runtime_root = getattr(inner, "runtime_root", None)
+    chained.run_id = getattr(inner, "run_id", "")
+    error.retry_continuation = chained
+
+
+def _finish_subflow_call(ctx, name, driver, result):
+    """Apply a completed subflow's control flow and saved output."""
     ctx.flow.driver = driver
 
     if isinstance(result, FlowResult):
@@ -79,7 +229,6 @@ def _call_subflow(ctx):
         # returned name must not overwrite an unrelated project variable.
         ctx.runtime_vars[destination] = value
         ctx.notify()
-    ctx.log(f"[VERBOSE] Subflow '{name}' returned {value!r}")
     return None
 
 
@@ -101,27 +250,49 @@ def _validate_call(action, wanted, variables, subflows=None):
 
 SPEC = ActionSpec(
     "Call_Subflow", "Subflows",
-    "Run a subflow project file with editable variable values",
+    "Run an imported subflow project with supplied input values and "
+    "optionally store its returned dictionary in a caller variable.",
     (
-        Param("subflow", "Subflow", ParamType.SELECT,
+        Param("subflow", "Subflow to Call", ParamType.SELECT,
               options_from="subflows",
-              help="The project file to run. Manage the library in Settings."),
+              help="The subflow project file to call, chosen from the "
+                   "application subflow library. Manage imports in Settings. "
+                   "The selected name must still exist in the library when "
+                   "the action runs, or the call fails before its body "
+                   "starts."),
         Param("arguments", "Input Values", ParamType.MULTILINE,
               required=False, default="", widget="subflow_arguments",
-              placeholder="user_id=@id\nmode=fast",
-              help="One variable=value per line. Values may be @variables "
-                   "or literals. Variables left out keep the values from "
-                   "the subflow project file."),
+              placeholder="user_id=@id\ncount=3",
+              help="One name=value argument per line for the subflow's "
+                   "exposed input variables. Names are written without @; values "
+                   "may be literals or @variables. Blank lines and lines "
+                   "starting with # are ignored. Omit a name to keep the "
+                   "value saved in the subflow project file; unknown or "
+                   "duplicate names fail. Literal values must match the "
+                   "variable's type, such as true/false for a boolean and a "
+                   "whole number for an integer."),
         Param("save_to", "Output Variable",
               ParamType.VARIABLE, required=False, default="",
-              help="The returned dictionary is stored in this variable. It "
-                   "is not merged into the caller's variables. Leave empty "
-                   "to discard the result."),
+              placeholder="result",
+              help="Optional caller variable that receives the complete "
+                   "dictionary returned by the subflow's Return action, "
+                   "without @. Key names are not merged into the caller's "
+                   "variables. Leave empty to discard the returned "
+                   "dictionary. If the subflow ends without Return, this "
+                   "variable is not written."),
     ),
-    catalog_summary="Run a subflow project file",
-    notes="The subflow runs in its own local variable scope. Its variables "
-          "are its inputs, and its Return action produces the dictionary "
-          "stored in the output variable.",
+    catalog_summary="Run a subflow and save its returned values",
+    notes="The subflow runs in a local scope: reads fall through to the "
+          "caller, writes stay local, and its Return dictionary is stored "
+          "whole in Output Variable without merging names into the caller. "
+          "Input Values are one name=value line per exposed subflow "
+          "variable; omit a name to keep that project variable's saved "
+          "value. Unknown names, duplicate names, and literal type "
+          "mismatches fail before or during the call. A subflow that ends "
+          "without Return does not write the output variable, and a call "
+          "nested deeper than 32 levels fails with a recursion error. A "
+          "Break or Continue that escapes the subflow fails the call, while "
+          "Stop stops the whole run.",
 )
 
 ACTIONS = [

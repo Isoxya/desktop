@@ -13,6 +13,53 @@ import copy
 from collections.abc import MutableMapping
 
 
+class RunMetaScope(MutableMapping):
+    """A read-through view that adds the run's read-only values.
+
+    Actions can resolve ``@run_id`` and ``@attempt``, but those names are not
+    stored in the project variables and are hidden from iteration.  That keeps
+    them out of subflow Return dictionaries and UI snapshots while still
+    letting any expression use them.
+    """
+
+    def __init__(self, base, run_id, attempt):
+        self.base = base
+        self.meta = {"run_id": run_id, "attempt": attempt}
+
+    def __getitem__(self, key):
+        if key in self.meta:
+            return self.meta[key]
+        return self.base[key]
+
+    def __setitem__(self, key, value):
+        if key in self.meta:
+            self.meta[key] = value
+        else:
+            self.base[key] = value
+
+    def __delitem__(self, key):
+        if key in self.meta:
+            raise KeyError(f"Cannot delete the read-only '@{key}'.")
+        del self.base[key]
+
+    def __iter__(self):
+        for key in self.base:
+            if key not in self.meta:
+                yield key
+
+    def __len__(self):
+        return sum(1 for _ in self)
+
+    def __contains__(self, key):
+        return key in self.meta or key in self.base
+
+    def __getattr__(self, name):
+        return getattr(self.base, name)
+
+    def __deepcopy__(self, memo):
+        return {key: copy.deepcopy(self[key], memo) for key in self}
+
+
 class RuntimeScope(MutableMapping):
     """A local variable dictionary layered over a parent scope."""
 
@@ -71,10 +118,6 @@ class RuntimeScope(MutableMapping):
         for key, value in self.local.items():
             merged[key] = copy.deepcopy(value)
         return merged
-
-    def local_snapshot(self):
-        """A plain, deep-copied dictionary of only the local variables."""
-        return copy.deepcopy(self.local)
 
     def project_snapshot(self):
         """A deep copy of the root project variables, without subflow locals.

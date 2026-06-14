@@ -4,8 +4,8 @@
 import unittest
 
 from webstudio.app.events import (
-    Highlight, LogAppend, RunFinished, StatusUpdate, UserPrompt,
-    VariablesUpdated,
+    Highlight, RunFailed, RunFinished, StatusUpdate,
+    UserPrompt, VariablesUpdated,
 )
 
 
@@ -16,9 +16,17 @@ class EventTest(unittest.TestCase):
         self.assertIs(highlight.action, action)
 
         self.assertEqual(StatusUpdate("Ready").text, "Ready")
-        self.assertEqual(LogAppend("line").text, "line")
         self.assertEqual(VariablesUpdated({"n": 1}).snapshot, {"n": 1})
-        self.assertEqual(RunFinished("done").message, "done")
+        finished = RunFinished("done")
+        self.assertEqual(finished.message, "done")
+        self.assertFalse(finished.stopped)
+        self.assertTrue(RunFinished("done", stopped=True).stopped)
+        failed = RunFailed(
+            "failed", failed_index=2, failed_action=action,
+            snapshot={"n": 1})
+        self.assertEqual(failed.failed_index, 2)
+        self.assertIs(failed.failed_action, action)
+        self.assertEqual(failed.snapshot, {"n": 1})
 
         def callback(answer):
             return None

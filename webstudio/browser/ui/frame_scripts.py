@@ -227,6 +227,9 @@ FRAME_SCRIPT = r"""
             var target = e.target;
             if (!target || !target.tagName) return;
             if (target.tagName.toLowerCase() === 'select' || isToggle(target)) return;
+            // File inputs are recorded via mousedown → fileinput, not type.
+            if (target.tagName.toLowerCase() === 'input'
+                && target.type === 'file') return;
             if (pending && pending !== target) flushPending();
             pending = target;
         }, true);
@@ -237,6 +240,9 @@ FRAME_SCRIPT = r"""
             if (!target || !target.tagName) return;
             var locator = getLocator(target, window.__recorderBy);
             if (!locator) return;
+            // File inputs are recorded via mousedown → fileinput, not type.
+            if (target.tagName.toLowerCase() === 'input'
+                && target.type === 'file') return;
             if (target.tagName.toLowerCase() === 'select') {
                 flushPending();
                 postNative('recorderHandler', {
@@ -258,12 +264,97 @@ FRAME_SCRIPT = r"""
         document.addEventListener('mousedown', function(e) {
             if (!recorderActive()) return;
             flushPending();
-            var locator = getLocator(e.target, window.__recorderBy);
+            var target = e.target;
+            if (target && target.tagName === 'INPUT' && target.type === 'file') {
+                var locator = getLocator(target, window.__recorderBy);
+                if (!locator) return;
+                postNative('recorderHandler', {
+                    type: 'fileinput', by: window.__recorderBy, selector: locator,
+                    frame_path: getFramePath()
+                });
+                return;
+            }
+            var locator = getLocator(target, window.__recorderBy);
             if (!locator) return;
             postNative('recorderHandler', {
                 type: 'click', by: window.__recorderBy, selector: locator,
                 frame_path: getFramePath()
             });
+        }, true);
+
+        document.addEventListener('dblclick', function(e) {
+            if (!recorderActive()) return;
+            flushPending();
+            var locator = getLocator(e.target, window.__recorderBy);
+            if (!locator) return;
+            postNative('recorderHandler', {
+                type: 'dblclick', by: window.__recorderBy, selector: locator,
+                frame_path: getFramePath()
+            });
+        }, true);
+
+        document.addEventListener('contextmenu', function(e) {
+            if (!recorderActive()) return;
+            e.preventDefault();
+            flushPending();
+            var locator = getLocator(e.target, window.__recorderBy);
+            if (!locator) return;
+            postNative('recorderHandler', {
+                type: 'contextmenu', by: window.__recorderBy, selector: locator,
+                frame_path: getFramePath()
+            });
+        }, true);
+
+        document.addEventListener('mouseover', function(e) {
+            if (!recorderActive()) return;
+            var target = e.target;
+            if (!target || !target.tagName) return;
+            var locator = getLocator(target, window.__recorderBy);
+            if (!locator) return;
+            postNative('recorderHandler', {
+                type: 'hover', by: window.__recorderBy, selector: locator,
+                frame_path: getFramePath()
+            });
+        }, true);
+
+        var dragSource = null;
+        document.addEventListener('dragstart', function(e) {
+            if (!recorderActive()) return;
+            var target = e.target;
+            if (!target || !target.tagName) return;
+            var locator = getLocator(target, window.__recorderBy);
+            if (!locator) return;
+            dragSource = {
+                locator: locator,
+                by: window.__recorderBy,
+                frame_path: getFramePath()
+            };
+            postNative('recorderHandler', {
+                type: 'dragstart', by: window.__recorderBy, selector: locator,
+                frame_path: getFramePath()
+            });
+        }, true);
+
+        document.addEventListener('drop', function(e) {
+            if (!recorderActive()) return;
+            e.preventDefault();
+            var target = e.target;
+            if (!target || !target.tagName) return;
+            var locator = getLocator(target, window.__recorderBy);
+            if (!locator) return;
+            var dragPayload = {
+                type: 'drop', by: window.__recorderBy, selector: locator,
+                frame_path: getFramePath()
+            };
+            if (dragSource) {
+                dragPayload.drag_source = {
+                    selector: dragSource.locator,
+                    by: dragSource.by,
+                    frame_path: dragSource.frame_path
+                };
+            }
+            postNative('recorderHandler', dragPayload);
+            dragSource = null;
         }, true);
 
         document.addEventListener('keydown', function(e) {
@@ -369,6 +460,76 @@ FRAME_SCRIPT = r"""
 
     if (window.parent && window.parent !== window) {
         try { window.parent.postMessage({__webstudioReady: true}, '*'); } catch (e) {}
+    }
+})();
+"""
+
+
+NETWORK_IDLE_SCRIPT = r"""
+(function() {
+    if (window.__wsNetworkIdle) return;
+    var state = window.__wsNetworkIdle = {
+        pending: 0,
+        last: Date.now(),
+        events: 0
+    };
+    function begin() {
+        state.pending += 1;
+        state.events += 1;
+        state.last = Date.now();
+    }
+    function end() {
+        state.pending = Math.max(0, state.pending - 1);
+        state.events += 1;
+        state.last = Date.now();
+    }
+
+    var originalFetch = window.fetch;
+    if (typeof originalFetch === 'function') {
+        window.fetch = function() {
+            begin();
+            var promise;
+            try {
+                promise = originalFetch.apply(this, arguments);
+            } catch (error) {
+                end();
+                throw error;
+            }
+            if (promise && typeof promise.then === 'function') {
+                promise.then(end, end);
+            } else {
+                end();
+            }
+            return promise;
+        };
+    }
+
+    var XHR = window.XMLHttpRequest;
+    if (XHR && XHR.prototype && !XHR.prototype.__wsNetworkPatched) {
+        XHR.prototype.__wsNetworkPatched = true;
+        var originalSend = XHR.prototype.send;
+        XHR.prototype.send = function() {
+            begin();
+            var finished = false;
+            var xhr = this;
+            function finish() {
+                if (finished) return;
+                finished = true;
+                end();
+            }
+            try {
+                xhr.addEventListener('loadend', finish);
+                xhr.addEventListener('error', finish);
+                xhr.addEventListener('abort', finish);
+                xhr.addEventListener('timeout', finish);
+            } catch (error) {}
+            try {
+                return originalSend.apply(this, arguments);
+            } catch (error) {
+                finish();
+                throw error;
+            }
+        };
     }
 })();
 """

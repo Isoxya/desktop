@@ -6,6 +6,7 @@ The rules are in REFACTOR_PLAN.md §2.1.  They are checked from the source tree
 the headless domain in a subprocess where ``gi`` is unavailable.
 """
 
+import ast
 import os
 import subprocess
 import sys
@@ -59,6 +60,40 @@ class ImportBoundaryTest(unittest.TestCase):
         self.assertEqual(violations, [], "\n".join(violations))
 
 
+class HelperImportTest(unittest.TestCase):
+    def test_dialog_helpers_imports_name_real_helpers(self):
+        helper = REPO_ROOT / "webstudio" / "ui" / "dialog_helpers.py"
+        tree = ast.parse(helper.read_text(encoding="utf-8"))
+        defined = set()
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                 ast.ClassDef)):
+                defined.add(node.name)
+            elif isinstance(node, ast.Assign):
+                defined.update(
+                    target.id for target in node.targets
+                    if isinstance(target, ast.Name))
+            elif isinstance(node, ast.AnnAssign) \
+                    and isinstance(node.target, ast.Name):
+                defined.add(node.target.id)
+
+        missing = []
+        for path in python_files():
+            if path == helper:
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.ImportFrom) \
+                        or node.module != "webstudio.ui.dialog_helpers":
+                    continue
+                for alias in node.names:
+                    if alias.name != "*" and alias.name not in defined:
+                        missing.append(
+                            f"{relative_path(path)}:{node.lineno} imports "
+                            f"missing helper {alias.name}")
+        self.assertEqual(missing, [], "\n".join(missing))
+
+
 class HeadlessImportTest(unittest.TestCase):
     MODULES = (
         "webstudio",
@@ -71,23 +106,34 @@ class HeadlessImportTest(unittest.TestCase):
         "webstudio.actions.runtime.values",
         "webstudio.actions.runtime.conditions",
         "webstudio.actions.runtime.files",
-        "webstudio.actions.runtime.logging",
+        "webstudio.actions.runtime.vfs",
+        "webstudio.actions.runtime.support",
         "webstudio.actions.runtime.process",
+        "webstudio.actions.runtime.python_safety",
         "webstudio.variables",
         "webstudio.variables.containers",
         "webstudio.variables.names",
+        "webstudio.variables.paging",
         "webstudio.variables.references",
         "webstudio.variables.tree",
         "webstudio.variables.types",
         "webstudio.project",
-        "webstudio.project.asset_copy",
         "webstudio.project.chat_archive",
         "webstudio.project.persistence",
         "webstudio.app.application_state",
         "webstudio.app.events",
-        "webstudio.app.logging",
+        "webstudio.app.paths",
+        "webstudio.app.reset",
+        "webstudio.app.timestamps",
         "webstudio.app.shortcuts",
         "webstudio.app.workers",
+        "webstudio.secrets",
+        "webstudio.secrets.env",
+        "webstudio.secrets.libsecret",
+        "webstudio.secrets.memory",
+        "webstudio.secrets.redaction",
+        "webstudio.secrets.store",
+        "webstudio.secrets.values",
         "webstudio.settings.defaults",
         "webstudio.settings.storage",
         "webstudio.settings.ai_settings",
@@ -100,28 +146,27 @@ class HeadlessImportTest(unittest.TestCase):
         "webstudio.command_engine.handlers",
         "webstudio.command_engine.help",
         "webstudio.command_engine.language",
-        "webstudio.command_engine.target",
         "webstudio.command_palette",
         "webstudio.command_palette.completions",
         "webstudio.command_palette.sources",
         "webstudio.command_palette.sources.actions",
         "webstudio.command_palette.sources.browser",
         "webstudio.command_palette.sources.project_settings",
-        "webstudio.command_palette.sources.subflows",
         "webstudio.command_palette.sources.variables",
         "webstudio.project.subflows",
         "webstudio.app.session",
+        "webstudio.cli",
         "webstudio.browser.selection",
         "webstudio.settings.encoding",
         "webstudio.ai",
         "webstudio.ai.attachments",
+        "webstudio.ai.checkpoint",
         "webstudio.ai.client",
         "webstudio.ai.config",
         "webstudio.ai.prompts",
         "webstudio.ai.providers",
         "webstudio.ai.providers.base",
-        "webstudio.ai.providers.google",
-        "webstudio.ai.providers.ollama",
+        "webstudio.ai.providers.anthropic",
         "webstudio.ai.providers.openai",
         "webstudio.ai.providers.registry",
         "webstudio.ai.agent",
@@ -138,20 +183,15 @@ class HeadlessImportTest(unittest.TestCase):
         "webstudio.ai.agent.tools.specs",
         "webstudio.actions.tree",
         "webstudio.utils.files",
-        "webstudio.utils.host",
-        "webstudio.utils.paths",
         "webstudio.utils.text",
         "webstudio.browser",
+        "webstudio.browser.compat",
         "webstudio.browser.profiles",
         "webstudio.browser.profiles.names",
         "webstudio.browser.profiles.paths",
         "webstudio.browser.profiles.archive",
         "webstudio.browser.profiles.library",
-        "webstudio.browser.profiles.discovery",
         "webstudio.browser.profiles.sync",
-        "webstudio.browser.external",
-        "webstudio.browser.external.driver",
-        "webstudio.browser.external.shims",
         "webstudio.browser.ui",
         "webstudio.browser.ui.frame_scripts",
         "webstudio.browser.ui.recorder_actions",

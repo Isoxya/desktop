@@ -11,7 +11,7 @@ from webstudio.command_engine.builders import (
 )
 from webstudio.command_engine.checks.actions import check_action_settings
 from webstudio.command_engine.handlers.common import (
-    arguments, guard, settings_only, words_only,
+    guard, settings_only, words_only,
 )
 from webstudio.command_engine.language import (
     CommandError, read_action_name,
@@ -57,7 +57,15 @@ def add_action(target, tail, context=None):
 
     guard(target)
     target.push_undo_state()
-    if placement_target is None:
+    insert_index = (context or {}).get("insert_index")
+    if placement_target is None and insert_index is not None:
+        try:
+            position = int(insert_index)
+        except (TypeError, ValueError):
+            position = len(destination)
+        position = max(0, min(position, len(destination)))
+        destination.insert(position, action)
+    elif placement_target is None:
         destination.append(action)
     elif placement_target[0] == "parent":
         holder = placement_target[1]
@@ -170,55 +178,6 @@ def unparent_action(target, tail, context=None):
     return f"Took \"{action.get('name', 'the action')}\" out."
 
 
-def _move_count(named, settings):
-    """How many places a move command asks for, one by default."""
-    values = dict(settings)
-    extra = [key for key, _value in settings if key != "count"]
-    if extra:
-        raise CommandError(
-            f"\"{extra[0]}\" is not part of this command.")
-    if len(named) > 2:
-        raise CommandError(
-            f"\"{named[2]}\" is not part of this command.")
-    if len(named) > 1 and "count" in values:
-        raise CommandError(
-            "Give the count once, either as a word or as count=.")
-    raw = values.get("count", named[1] if len(named) > 1 else "1")
-    try:
-        count = int(str(raw).strip())
-    except (TypeError, ValueError):
-        raise CommandError(
-            f"\"{raw}\" is not a whole number of places.")
-    if count < 1:
-        raise CommandError("The count must be at least 1.")
-    return count
-
-
-def move_action(target, tail, step, word, context=None):
-    """Move an action a number of places up or down among its brothers."""
-    named, settings = arguments(tail)
-    if not named:
-        raise CommandError("No action was named.")
-    count = _move_count(named, settings)
-
-    path, action = action_path(target.actions, named[0])
-    guard(target)
-    holding = action_list(target.actions, path)
-    index = path[-1] - 1
-    destination = index + step * count
-    if destination < 0 or destination >= len(holding):
-        distance = "one place" if count == 1 else f"{count} places"
-        raise CommandError(
-            f"That action cannot move {distance} {word}.")
-
-    target.push_undo_state()
-    holding.insert(destination, holding.pop(index))
-    target.command_changed()
-    distance = "one place" if count == 1 else f"{count} places"
-    return (f"Moved \"{action.get('name', 'the action')}\" "
-            f"{distance} {word}.")
-
-
 def move_action_beside(target, tail, place, context=None):
     """Move an action just above or under another one.
 
@@ -263,16 +222,6 @@ def move_action_under(target, tail, context=None):
     return move_action_beside(target, tail, "under", context=context)
 
 
-def move_action_up(target, tail, context=None):
-    """Move an action one place up."""
-    return move_action(target, tail, -1, "up", context=context)
-
-
-def move_action_down(target, tail, context=None):
-    """Move an action one place down."""
-    return move_action(target, tail, 1, "down", context=context)
-
-
 HANDLERS = {
     "actions/add": add_action,
     "actions/edit": edit_action,
@@ -281,6 +230,4 @@ HANDLERS = {
     "actions/unparent": unparent_action,
     "actions/move_above": move_action_above,
     "actions/move_under": move_action_under,
-    "actions/move_up": move_action_up,
-    "actions/move_down": move_action_down,
 }

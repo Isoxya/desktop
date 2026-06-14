@@ -2,11 +2,17 @@
 """Iframe-aware recorder/eyedropper payloads and frame switch actions."""
 
 import json
+import os
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from tests.support import REPO_ROOT
+from tests.support import REPO_ROOT, require_gtk
 from webstudio.browser.ui import frame_scripts
 from webstudio.browser.ui.recorder_actions import (
+    drop_empty_frame_switches,
+    flatten_actions,
     format_frame_path,
     frame_switch_actions,
     normalize_frame_path,
@@ -14,6 +20,71 @@ from webstudio.browser.ui.recorder_actions import (
     parse_recorded_event,
     wrap_action_with_frame,
 )
+
+
+@require_gtk
+class RecorderPreferencesPageTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.path = os.path.join(self.directory.name, "app_settings.json")
+        from webstudio.settings import storage
+        self.patch = patch.object(storage, "APP_SETTINGS_PATH", self.path)
+        self.patch.start()
+        self.addCleanup(self.patch.stop)
+
+    def test_toggling_a_recorder_filter_saves_an_app_preference(self):
+        from webstudio.settings.recorder_preferences import (
+            save_recorder_ignore_actions,
+        )
+        from webstudio.settings.ui.pages.recorder import RecorderPage
+
+        class Parent:
+            def __init__(self):
+                self.commands = []
+
+            def run_edit_command(self, *args, **kwargs):
+                self.commands.append((args, kwargs))
+
+        # Start from an explicit "record everything" list so this test covers
+        # direct persistence rather than the installation defaults.
+        save_recorder_ignore_actions([])
+        parent = Parent()
+        page = RecorderPage(parent)
+        page.build_page()
+
+        page.recorder_ignored["Press_Key"].set_active(True)
+        page.recorder_ignored["Type_Text"].set_active(True)
+
+        data = json.loads(Path(self.path).read_text(encoding="utf-8"))
+        self.assertEqual(
+            data["recorder_preferences"]["ignore_actions"],
+            ["Press_Key", "Type_Text"])
+        self.assertEqual(parent.commands, [])
+
+        page.recorder_ignored["Press_Key"].set_active(False)
+        data = json.loads(Path(self.path).read_text(encoding="utf-8"))
+        self.assertEqual(
+            data["recorder_preferences"]["ignore_actions"], ["Type_Text"])
+
+    def test_page_starts_with_the_installation_filters(self):
+        from webstudio.settings.ui.pages.recorder import RecorderPage
+
+        class Parent:
+            pass
+
+        page = RecorderPage(Parent())
+        page.build_page()
+        self.assertTrue(
+            page.recorder_ignored["Hover_Over_Element"].get_active())
+        self.assertTrue(
+            page.recorder_ignored["Scroll_by_Pixels"].get_active())
+
+        page.recorder_ignored["Hover_Over_Element"].set_active(False)
+        data = json.loads(Path(self.path).read_text(encoding="utf-8"))
+        self.assertEqual(
+            data["recorder_preferences"]["ignore_actions"],
+            ["Scroll_by_Pixels"])
 
 
 class RecorderActionsTest(unittest.TestCase):
@@ -59,6 +130,46 @@ class RecorderActionsTest(unittest.TestCase):
         self.assertEqual(wrap_action_with_frame(action, []), [action])
         self.assertEqual(frame_switch_actions([], enter=True), [])
 
+    def test_flatten_actions_accepts_frame_wrapped_batches(self):
+        action = {"name": "Press_Element", "locator_value": "//button"}
+        path = [{"index": 0, "name": ""}]
+        wrapped = wrap_action_with_frame(action, path)
+        flat = flatten_actions([wrapped, [action], None, "ignored"])
+        self.assertEqual([item["name"] for item in flat], [
+            "Switch_to_Frame",
+            "Press_Element",
+            "Switch_to_Parent_Frame",
+            "Press_Element",
+        ])
+
+    def test_empty_frame_switch_pairs_are_dropped(self):
+        enter = {"name": "Switch_to_Frame", "frame": "0"}
+        exit = {"name": "Switch_to_Parent_Frame"}
+        action = {"name": "Press_Element", "locator_value": "//button"}
+
+        self.assertEqual(
+            drop_empty_frame_switches([enter, exit, action]), [action])
+        self.assertEqual(
+            drop_empty_frame_switches([enter, exit, enter, exit]), [])
+        self.assertEqual(
+            drop_empty_frame_switches([enter, action, exit]), [enter, action, exit])
+
+    def test_nested_empty_frame_paths_are_dropped(self):
+        outer_enter = {"name": "Switch_to_Frame", "frame": "outer"}
+        inner_enter = {"name": "Switch_to_Frame", "frame": "inner"}
+        inner_exit = {"name": "Switch_to_Parent_Frame"}
+        outer_exit = {"name": "Switch_to_Parent_Frame"}
+        action = {"name": "Press_Element", "locator_value": "//button"}
+
+        self.assertEqual(
+            drop_empty_frame_switches(
+                [outer_enter, inner_enter, inner_exit, outer_exit]),
+            [])
+        self.assertEqual(
+            drop_empty_frame_switches(
+                [outer_enter, inner_enter, action, inner_exit, outer_exit]),
+            [outer_enter, inner_enter, action, inner_exit, outer_exit])
+
     def test_parse_recorded_event_reads_json_objects(self):
         raw = json.dumps({"type": "click", "selector": "#go",
                           "frame_path": [{"index": 0, "name": ""}]})
@@ -78,20 +189,17 @@ class RecorderActionsTest(unittest.TestCase):
         self.assertEqual(method, "XPath")
         self.assertEqual(path, [{"index": 1, "name": "checkout"}])
 
-    def test_parse_eyedropper_legacy_and_double_encoded_payloads(self):
-        locator, method, path = parse_eyedropper_payload(
-            "//*[@id='legacy']", "CSS Selector")
-        self.assertEqual(locator, "//*[@id='legacy']")
-        self.assertEqual(method, "CSS Selector")
-        self.assertEqual(path, [])
-
-        quoted = json.dumps("//*[@id='quoted']")
-        self.assertEqual(parse_eyedropper_payload(quoted)[0],
-                         "//*[@id='quoted']")
-
+    def test_parse_eyedropper_double_encoded_payload(self):
         double = json.dumps(json.dumps({"locator": "//*[@id='double']"}))
         self.assertEqual(parse_eyedropper_payload(double)[0],
                          "//*[@id='double']")
+
+    def test_parse_eyedropper_ignores_non_objects(self):
+        locator, method, path = parse_eyedropper_payload(
+            "//*[@id='plain']", "CSS Selector")
+        self.assertEqual(locator, "")
+        self.assertEqual(method, "CSS Selector")
+        self.assertEqual(path, [])
 
     def test_apply_mode_javascript_quotes_the_selector(self):
         js = frame_scripts.apply_mode_js(True, False, 'CSS "Selector"')
@@ -118,6 +226,45 @@ class RecorderActionsTest(unittest.TestCase):
         ):
             self.assertIn(marker, frame_scripts.FRAME_SCRIPT)
 
+    def test_frame_script_supports_new_event_types(self):
+        for marker in (
+            "type: 'dblclick'",
+            "type: 'contextmenu'",
+            "type: 'hover'",
+            "type: 'dragstart'",
+            "type: 'drop'",
+            "type: 'fileinput'",
+        ):
+            self.assertIn(marker, frame_scripts.FRAME_SCRIPT)
+
+    def test_frame_script_records_file_input(self):
+        self.assertIn("target.tagName === 'INPUT' && target.type === 'file'",
+                      frame_scripts.FRAME_SCRIPT)
+
+    def test_frame_script_excludes_file_input_from_input_handler(self):
+        # The 'input' event listener must skip file inputs so they are not
+        # recorded as Type_Text; file inputs are handled by mousedown → fileinput.
+        script = frame_scripts.FRAME_SCRIPT
+        input_handler_start = script.index("document.addEventListener('input'")
+        input_handler_end = script.index("}, true);", input_handler_start)
+        input_handler = script[input_handler_start:input_handler_end]
+        self.assertIn("target.type === 'file'", input_handler)
+        self.assertIn("return;", input_handler)
+
+    def test_frame_script_excludes_file_input_from_change_handler(self):
+        # The 'change' event listener must skip file inputs so they are not
+        # flushed as Type_Text; file inputs are handled by mousedown → fileinput.
+        script = frame_scripts.FRAME_SCRIPT
+        change_handler_start = script.index("document.addEventListener('change'")
+        change_handler_end = script.index("}, true);", change_handler_start)
+        change_handler = script[change_handler_start:change_handler_end]
+        self.assertIn("target.type === 'file'", change_handler)
+        self.assertIn("return;", change_handler)
+
+    def test_frame_script_tracks_drag_source(self):
+        self.assertIn("dragSource", frame_scripts.FRAME_SCRIPT)
+        self.assertIn("drag_source", frame_scripts.FRAME_SCRIPT)
+
     def test_tabs_install_a_user_script_in_every_frame(self):
         tabs_path = REPO_ROOT / "webstudio" / "browser" / "ui" / "tabs.py"
         source = tabs_path.read_text(encoding="utf-8")
@@ -132,11 +279,34 @@ class RecorderActionsTest(unittest.TestCase):
         recorder_path = REPO_ROOT / "webstudio" / "browser" / "ui" / "recorder.py"
         source = recorder_path.read_text(encoding="utf-8")
         self.assertIn("wrap_action_with_frame", source)
+        self.assertIn("flatten_actions", source)
+        self.assertIn("drop_empty_frame_switches", source)
         self.assertIn("parse_recorded_event", source)
         self.assertIn("_apply_browser_capture_mode", source)
         self.assertIn('getattr(self, "is_recording", False)', source)
         self.assertIn("is_flush", source)
         self.assertIn("frame_path", source)
+        self.assertIn("_queue_recorded_action", source)
+        self.assertIn("_flush_recorded_events", source)
+        self.assertIn("_locator_probe_cache", source)
+        self.assertIn("RECORD_BATCH_MS", source)
+        self.assertIn("GLib.timeout_add", source)
+        self.assertIn("RECORDER_PROBE_TIMEOUT", source)
+
+    def test_recorder_handles_new_event_types(self):
+        recorder_path = REPO_ROOT / "webstudio" / "browser" / "ui" / "recorder.py"
+        source = recorder_path.read_text(encoding="utf-8")
+        self.assertIn('"Double_Click_Element"', source)
+        self.assertIn('"Right_Click_Element"', source)
+        self.assertIn('"Hover_Over_Element"', source)
+        self.assertIn('"Drag_and_Drop_Element"', source)
+        self.assertIn('"Upload_File"', source)
+        self.assertIn("ev_type == \"dblclick\"", source)
+        self.assertIn("ev_type == \"contextmenu\"", source)
+        self.assertIn("ev_type == \"hover\"", source)
+        self.assertIn("ev_type == \"dragstart\"", source)
+        self.assertIn("ev_type == \"drop\"", source)
+        self.assertIn("ev_type == \"fileinput\"", source)
 
 
 if __name__ == "__main__":

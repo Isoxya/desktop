@@ -1,9 +1,6 @@
 # -*- coding: utf-8 -*-
 """GNOME Settings-style application settings window."""
 
-import copy
-import weakref
-
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -12,10 +9,14 @@ gi.require_version("Adw", "1")
 from gi.repository import Gtk, Adw
 
 from webstudio.browser.ui.profile_manager import ProfileManagerDialog
-from webstudio.projects.ui.manager import ProjectsDialog
 from webstudio.settings.ui.forms.ai_provider import AISettingsDialog
 from webstudio.settings.ui.forms.browser_profile import WebDriverConfigDialog
+from webstudio.settings.destinations import (
+    DEFAULT_DESTINATION as _DEFAULT_DESTINATION,
+    DESTINATIONS as _SETTINGS_DESTINATIONS,
+)
 from webstudio.settings.ui.pages.about import AboutPage
+from webstudio.settings.ui.pages.recorder import RecorderPage
 from webstudio.settings.ui.pages.shortcuts import KeyboardShortcutsDialog
 from webstudio.settings.ui.pages.subflows import SubflowsPage
 from webstudio.ui.a11y import describe_icon_controls
@@ -24,40 +25,28 @@ from webstudio.ui.a11y import describe_icon_controls
 class SettingsWindow(Adw.Window):
     """A GNOME Settings-style window: sidebar on the left, page on the right.
 
-    Each sidebar entry mirrors a header-menu item and shows the *same* content
-    the corresponding dialog would show, by reusing that dialog's page builder
-    rather than duplicating the widgets.  Pages are built on first use and the
-    settings window does not keep a registry of dialog instances alive.
+    Each sidebar entry is an application settings area and reuses that
+    dialog's page builder rather than duplicating the widgets.  Pages are built
+    on first use; the AI page keeps its builder alive only so a key typed just
+    before closing can be flushed to the keyring.
     """
 
     # (id, sidebar title, subtitle, icon name)
-    DESTINATIONS = [
-        ("project_manager", "Project Manager", "Create, import and open projects",
-         "folder-symbolic"),
-        ("project_settings", "Project Settings", "Settings for the open project",
-         "document-properties-symbolic"),
-        ("subflows", "Subflows", "Project files reused as subflows by every project",
-         "view-list-symbolic"),
-        ("profile_manager", "Profile Manager", "Imported browser profiles",
-         "avatar-default-symbolic"),
-        ("preferences", "Preferences",
-         "Browser defaults and variable thumbnails",
-         "preferences-system-symbolic"),
-        ("ai_settings", "AI Settings", "Provider, model and request options",
-         "chat-message-new-symbolic"),
-        ("shortcuts", "Keyboard Shortcuts", "Keys for common actions",
-         "input-keyboard-symbolic"),
-        ("about", "About", "Version and application information",
-         "help-about-symbolic"),
-    ]
+    DESTINATIONS = list(_SETTINGS_DESTINATIONS)
 
-    def __init__(self, parent, initial="project_manager"):
-        super().__init__(transient_for=parent, modal=False)
+    def __init__(self, parent, initial=_DEFAULT_DESTINATION, *,
+                 transient_for=None):
+        # Settings belongs to the editor window, exactly like the project
+        # manager: it opens attached and blocks the parent until closed.  A
+        # standalone manager can supply itself as the visible parent while the
+        # hidden editor remains the settings host.
+        super().__init__(transient_for=transient_for or parent, modal=True)
         self.parent_window = parent
         self.set_default_size(940, 680)
         self.set_title("Settings")
         self._pages = {}
         self._rows = {}
+        self._current_dest = initial
 
         # GNOME Settings has no title bar: just a sidebar on the left and the
         # selected pane on the right, each with its own inline heading.
@@ -273,6 +262,7 @@ class SettingsWindow(Adw.Window):
             # Pages are built on first use, after the window was shown.
             describe_icon_controls(page)
 
+        self._current_dest = dest_id
         row = self._rows[dest_id]
         self.sidebar_list.select_row(row)
         self.window_title.set_title(row.get_title())
@@ -294,12 +284,40 @@ class SettingsWindow(Adw.Window):
         if page is None:
             self.select(dest_id)
             return
+        self._current_dest = dest_id
         self.window_title.set_title(row.get_title())
         self.window_title.set_subtitle("")
         self.content_stack.set_visible_child_name(dest_id)
         # Collapsed, selecting a row on the overlay list should reveal the pane.
         if self.split_view.get_collapsed():
             self.split_view.set_show_content(True)
+
+    def discard_pending_api_key(self):
+        """Drop an unflushed AI key before settings are reset."""
+        dialog = getattr(self, "_ai_settings_dialog", None)
+        if dialog is None:
+            return
+        discard = getattr(dialog, "_discard_api_key_changes", None)
+        if callable(discard):
+            discard()
+
+    def reload_pages(self):
+        """Rebuild every page after application settings changed beneath it."""
+        current = getattr(self, "_current_dest", self.DESTINATIONS[0][0])
+        self.discard_pending_api_key()
+        dialog = getattr(self, "_ai_settings_dialog", None)
+        self._ai_settings_dialog = None
+        if dialog is not None:
+            try:
+                dialog.destroy()
+            except Exception as exc:
+                print(f"Could not close the AI settings page: {exc}")
+        for page in list(self._pages.values()):
+            self.content_stack.remove(page)
+        self._pages.clear()
+        self._subflows_page = None
+        self.select(current)
+        return False
 
     # -- destination builders --------------------------------------------------- #
     def _build_destination(self, dest_id):
@@ -337,14 +355,14 @@ class SettingsWindow(Adw.Window):
         status.set_description(message)
         return self._wrap(status)
 
-    def _dest_project_manager(self):
-        dlg = ProjectsDialog(self.parent_window, on_project_opened=self.close)
-        return self._wrap(dlg.build_page(), dlg.build_bottom_bar())
-
     def _dest_profile_manager(self):
         dlg = ProfileManagerDialog(self.parent_window)
         dlg.set_transient_for(self)
         return self._wrap(dlg.build_page(), dlg.build_bottom_bar())
+
+    def _dest_recorder(self):
+        page = RecorderPage(self.parent_window, self)
+        return self._wrap(page.build_page(), page.build_bottom_bar())
 
     def _dest_shortcuts(self):
         dlg = KeyboardShortcutsDialog(self.parent_window)
@@ -360,6 +378,7 @@ class SettingsWindow(Adw.Window):
             config_dict=win.default_webdriver_config,
             on_saved=win.on_app_settings_saved,
             on_reset=win.reset_app_data,
+            on_reset_settings=win.reset_app_settings,
             mode=WebDriverConfigDialog.MODE_APP,
             title="Preferences",
             ui_config=win.ui_preferences,
@@ -375,6 +394,10 @@ class SettingsWindow(Adw.Window):
             on_saved=win.on_ai_settings_saved,
             host=self,
         )
+        # Keep the builder alive so a key typed just before closing is flushed
+        # even when the entry never emitted its "apply" signal.
+        self._ai_settings_dialog = dlg
+        self.connect("destroy", lambda *_: dlg._flush_api_key())
         return self._wrap(dlg.build_page())
 
     def _dest_subflows(self):
@@ -383,37 +406,7 @@ class SettingsWindow(Adw.Window):
         return self._wrap(page.build_page(), page.build_bottom_bar())
 
     def refresh_subflows(self):
-        """Redraw the subflow page after a command changed the list."""
+        """Redraw the subflow page after the library changed."""
         page = getattr(self, "_subflows_page", None)
         if page is not None:
             page.refresh()
-
-    def _dest_project_settings(self):
-        win = self.parent_window
-        proj_name = win.project_name()
-        dlg = WebDriverConfigDialog(
-            parent=win,
-            # A copy: the dialog must not change the live project until its
-            # command has gone through the command engine.
-            config_dict=copy.deepcopy(win.webdriver_config),
-            on_saved=win.on_project_settings_saved,
-            mode=WebDriverConfigDialog.MODE_PROJECT,
-            project_name=proj_name,
-            project_locked=win.edits_locked(),
-            on_lock_toggle=lambda button: win.on_toggle_project_lock_clicked(
-                button, use_command=True),
-            title=f"Project Settings — {proj_name}",
-        )
-        # The page holds the form alive through its signal handlers; keeping a
-        # weak reference here lets the lock button update the switch without
-        # pinning a whole dialog window after the page is gone.
-        win._project_settings_ref = weakref.ref(dlg)
-        return self._wrap(dlg.build_page())
-
-    def refresh_project_settings(self):
-        """Rebuild the Project Settings page (e.g. after a rename)."""
-        old = self._pages.pop("project_settings", None)
-        if old is not None:
-            self.content_stack.remove(old)
-        if self.content_stack.get_visible_child_name() == "project_settings":
-            self.select("project_settings")

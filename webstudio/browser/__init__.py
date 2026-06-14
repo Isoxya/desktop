@@ -1,13 +1,12 @@
 # -*- coding: utf-8 -*-
 """Public entry points for the browser layer.
 
-The so-called browser package must stay importable without GTK: the domain
+The browser package must stay importable without GTK: the domain
 (executor, profiles, command engine) imports it headlessly, while only the
 embedded panel needs the widget toolkit.  Exports are therefore lazy.
 """
 
 _EXPORTS = {
-    "init_selenium_driver": ("webstudio.browser.external.driver", "init_selenium_driver"),
     "create_browser_sidebar_widget": (
         "webstudio.browser.ui.embedded", "create_browser_sidebar_widget"),
 }

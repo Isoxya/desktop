@@ -3,16 +3,37 @@
 
 import copy
 
-from gi.repository import Adw, Gdk
+from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
+from webstudio.actions.runtime.execution.journal import discard_journal
 from webstudio.actions.tree import walk_actions
-from webstudio.app.logging import command_timestamp
+from webstudio.app.command_history import (
+    UNDO_SIZE_KEY, batch_undo_needed, estimate_state_size,
+    trim_command_history, trim_undo_stack,
+)
+from webstudio.app.document_sessions import DocumentSessions
+from webstudio.app.timestamps import command_timestamp
 from webstudio.app.shortcuts import edit_command_for_key
 from webstudio.app.session import command_target
 from webstudio.command_engine.engine import carry_out
+from webstudio.secrets import redact_text
 from webstudio.command_engine.language import (
-    SEPARATOR, CommandError, escape_piece,
+    SEPARATOR, CommandError,
 )
+from webstudio.ui.shell.errors import clear_status_error, show_error_toast
+
+
+def _debug_step_mode_for_key(keyval, state):
+    """The debug command for a paused-run shortcut, if any."""
+    if keyval == Gdk.KEY_F5:
+        return "continue"
+    if keyval == Gdk.KEY_F10:
+        return "over"
+    if keyval == Gdk.KEY_F11:
+        if state & Gdk.ModifierType.SHIFT_MASK:
+            return "out"
+        return "into"
+    return None
 
 
 def _collapsed_by_id(actions):
@@ -42,16 +63,58 @@ def _restore_collapsed(actions, states):
         action["collapsed"] = bool(states.get(action_id, False))
 
 
+class CommandHistoryRow(Gtk.ListBoxRow):
+    """One compact row for a successful command."""
+
+    def __init__(self, entry):
+        super().__init__()
+        self.set_activatable(False)
+        self.set_selectable(False)
+        self.add_css_class("command-history-row")
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        box.add_css_class("command-history-content")
+
+        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        stamp = Gtk.Label(label=f"[{entry.get('time') or '--:--:--'}]")
+        stamp.set_valign(Gtk.Align.START)
+        stamp.add_css_class("command-history-time")
+        top.append(stamp)
+
+        text = str(entry.get("text") or "")
+        command = Gtk.Label(label=text)
+        command.set_xalign(0)
+        command.set_hexpand(True)
+        command.set_ellipsize(Pango.EllipsizeMode.END)
+        command.add_css_class("command-history-text")
+        command.set_tooltip_text(text)
+        top.append(command)
+        box.append(top)
+
+        message = str(entry.get("message") or "")
+        if message:
+            note = Gtk.Label(label=f"→ {message}")
+            note.set_xalign(0)
+            note.set_ellipsize(Pango.EllipsizeMode.END)
+            note.add_css_class("command-history-message")
+            note.set_tooltip_text(message)
+            box.append(note)
+
+        self.set_child(box)
+
+
 class WindowHistoryMixin:
     def run_edit_command(self, line, context=None):
         """Carry out an edit command and tell the user what happened."""
         try:
             message = carry_out(command_target(self), line, context=context)
         except CommandError as exc:
-            self.toast_overlay.add_toast(Adw.Toast.new(str(exc)))
+            show_error_toast(self, str(exc))
             return False
-        if message:
-            self.toast_overlay.add_toast(Adw.Toast.new(message))
+        said = getattr(self, "command_said", None)
+        if message and callable(said):
+            # Only non-visual results, such as a clipboard copy, need a toast.
+            said(message)
         return True
 
     def record_command_history(self, command, text, message, undo_before):
@@ -78,8 +141,8 @@ class WindowHistoryMixin:
         entry = {
             "id": sequence,
             "command_id": command_id,
-            "text": str(text or ""),
-            "message": str(message or ""),
+            "text": redact_text(str(text or "")),
+            "message": redact_text(str(message or "")),
             "time": command_timestamp(),
             "undoable": False,
         }
@@ -96,9 +159,41 @@ class WindowHistoryMixin:
                 if isinstance(state, dict):
                     state["command_history_id"] = sequence
 
+        # Trim only after the newest state is tied to this history row.
+        trim_undo_stack(undo_stack)
         entries.append(entry)
+        self._trim_command_history()
         self._update_command_status(entry)
-        self._refresh_command_history_console()
+        self._append_command_history_row(entry)
+        # A successful command is newer than the error it followed.
+        clear_status_error(self)
+
+    def _trim_command_history(self):
+        """Drop the oldest entries when the console reaches its cap."""
+        entries = getattr(self, "command_history", None)
+        if not entries:
+            return 0
+        overflow = trim_command_history(entries)
+        if overflow <= 0:
+            return 0
+        list_box = getattr(self, "command_history_list", None)
+        if list_box is not None:
+            for _ in range(overflow):
+                child = list_box.get_first_child()
+                if child is None:
+                    break
+                list_box.remove(child)
+        return overflow
+
+    def _append_command_history_row(self, entry):
+        """Add one row without rebuilding the whole console."""
+        list_box = getattr(self, "command_history_list", None)
+        if list_box is None:
+            return
+        list_box.append(CommandHistoryRow(entry))
+        self._set_command_history_status(
+            list(getattr(self, "command_history", None) or []))
+        self._scroll_command_history_to_bottom()
 
     def _command_history_index(self, entry_id):
         if entry_id is None:
@@ -130,34 +225,61 @@ class WindowHistoryMixin:
         label.remove_css_class("dim-label")
 
     def _refresh_command_history_console(self):
-        """Redraw the history console after a command, undo or redo."""
-        buffer = getattr(self, "command_history_buffer", None)
-        view = getattr(self, "command_history_text_view", None)
-        if buffer is None or view is None:
+        """Redraw the compact command-history list after a command, undo or redo."""
+        list_box = getattr(self, "command_history_list", None)
+        if list_box is None:
             return
 
-        entries = list(getattr(self, "command_history", None) or [])
-        if not entries:
-            buffer.set_text("No commands in session.\n")
-        else:
-            lines = []
-            for entry in entries:
-                stamp = f"[{entry.get('time') or '--:--:--'}] "
-                line = stamp + str(entry.get("text") or "")
-                message = str(entry.get("message") or "")
-                if message:
-                    line += "  ->  " + message
-                lines.append(line + "\n")
-            buffer.set_text("".join(lines))
+        child = list_box.get_first_child()
+        while child is not None:
+            next_child = child.get_next_sibling()
+            list_box.remove(child)
+            child = next_child
 
-        # Keep the newest line in view, exactly as a console would.
-        end_iter = buffer.get_end_iter()
-        buffer.place_cursor(end_iter)
-        view.scroll_to_mark(buffer.get_insert(), 0.0, False, 0.0, 0.0)
+        entries = list(getattr(self, "command_history", None) or [])
+        self._set_command_history_status(entries)
+        for entry in entries:
+            if isinstance(entry, dict):
+                list_box.append(CommandHistoryRow(entry))
+        self._scroll_command_history_to_bottom()
+
+    def _set_command_history_status(self, entries):
+        """Mirror the journal's header bar: title plus session status."""
+        label = getattr(self, "command_history_status_label", None)
+        if label is None:
+            return
+        count = len(entries)
+        if not count:
+            label.set_text("No commands yet")
+            label.remove_css_class("success")
+            label.add_css_class("dim-label")
+            label.set_tooltip_text(
+                "Commands run by you, the AI, or a dialog appear here.")
+            return
+        label.set_text("Complete")
+        label.remove_css_class("dim-label")
+        label.add_css_class("success")
+        label.set_tooltip_text(
+            f"{count} command{'s' if count != 1 else ''} in this session.")
+
+    def _scroll_command_history_to_bottom(self):
+        """Keep the newest command in view after the list is laid out."""
+        scrolled = getattr(self, "command_history_scrolled", None)
+        if scrolled is None:
+            return
+
+        def scroll():
+            adjustment = scrolled.get_vadjustment()
+            if adjustment is not None:
+                adjustment.set_value(max(
+                    0.0,
+                    adjustment.get_upper() - adjustment.get_page_size()))
+            return False
+
+        GLib.idle_add(scroll)
 
     def on_command_history_clicked(self, button):
-        """Show or hide the command history console below the action list."""
-        self.show_center_view("actions")
+        """Show or hide the command history below either center view."""
         revealer = getattr(self, "command_history_revealer", None)
         if revealer is None:
             return
@@ -169,20 +291,82 @@ class WindowHistoryMixin:
         else:
             button.set_tooltip_text("Show Command History")
 
-    def _clear_command_history(self):
-        """Forget the previous project's commands when another one opens."""
-        entries = getattr(self, "command_history", None)
-        if entries is not None:
-            entries.clear()
-        self._command_history_seq = 0
-        revealer = getattr(self, "command_history_revealer", None)
-        if revealer is not None:
-            revealer.set_reveal_child(False)
-        button = getattr(self, "history_btn", None)
-        if button is not None:
-            button.set_tooltip_text("Show Command History")
+    def _document_sessions_store(self):
+        store = getattr(self, "_document_sessions", None)
+        if store is None:
+            store = DocumentSessions()
+            self._document_sessions = store
+        return store
+
+    def _journal_view_data(self):
+        """The journal view as it should look after switching back."""
+        journal = getattr(self, "run_journal", None)
+        if journal is not None:
+            try:
+                return journal.view_snapshot()
+            except Exception as exc:
+                print(f"Could not snapshot the run journal view: {exc}")
+        return copy.deepcopy(
+            getattr(self, "_journal_view_snapshot", None) or {})
+
+    def _save_document_history(self, document_path=None):
+        """Remember the console, undo state and journal view for a document."""
+        path = document_path or getattr(self, "state_file_path", None)
+        if not path:
+            return False
+        main_path = getattr(self, "_main_project_path", None) or path
+        state = {
+            "command_history": list(
+                getattr(self, "command_history", None) or []),
+            "sequence": int(getattr(self, "_command_history_seq", 0) or 0),
+            "undo_stack": list(getattr(self, "undo_stack", None) or []),
+            "redo_stack": list(getattr(self, "redo_stack", None) or []),
+            "journal_view": self._journal_view_data(),
+        }
+        return self._document_sessions_store().save(path, main_path, state)
+
+    def _restore_document_history(self, document_path):
+        """Restore a document's console, undo state and journal view."""
+        state = self._document_sessions_store().restore(document_path)
+        if not isinstance(state, dict):
+            self._reset_document_history()
+            return False
+        self.command_history = list(state.get("command_history") or [])
+        self._command_history_seq = int(state.get("sequence") or 0)
+        self.undo_stack = list(state.get("undo_stack") or [])
+        self.redo_stack = list(state.get("redo_stack") or [])
+        # The saved rows are display state; a run in this document is not
+        # resumed until the user asks for it.
+        self.run_journal = None
+        self._journal_view_snapshot = copy.deepcopy(
+            state.get("journal_view") or {})
+        self.clear_journal_view()
+        self.refresh_journal_view()
         self._update_command_status()
         self._refresh_command_history_console()
+        return True
+
+    def _reset_document_history(self):
+        """Forget the histories that belonged to the document being left."""
+        self.command_history = []
+        self._command_history_seq = 0
+        self.undo_stack = []
+        self.redo_stack = []
+        self.run_journal = None
+        self._journal_view_snapshot = {}
+        self.clear_journal_view()
+        self._update_command_status()
+        self._refresh_command_history_console()
+
+    def _forget_main_project(self, main_path):
+        """Flush every saved document that belonged to an old main project."""
+        if not main_path:
+            return
+        store = self._document_sessions_store()
+        for document_path in store.paths_for_main(main_path):
+            discard_journal(document_path)
+        discard_journal(main_path)
+        store.discard_main(main_path)
 
     def copy_action_id(self, action_id):
         """Put an action id on the clipboard, for the command palette."""
@@ -191,7 +375,7 @@ class WindowHistoryMixin:
 
     def _project_history_state(self):
         """The parts of a project an undo step must restore together."""
-        return {
+        state = {
             "actions": _history_actions(self.actions),
             "variables": copy.deepcopy(self.variables),
             "project_inputs": copy.deepcopy(
@@ -199,8 +383,17 @@ class WindowHistoryMixin:
             "project_outputs": copy.deepcopy(
                 getattr(self, "project_outputs", [])),
         }
+        state[UNDO_SIZE_KEY] = estimate_state_size(state)
+        return state
 
     def push_undo_state(self):
+        depth = getattr(self, "_command_batch_depth", 0)
+        already_pushed = bool(
+            getattr(self, "_command_batch_undo_pushed", False))
+        if not batch_undo_needed(depth, already_pushed):
+            return
+        if depth:
+            self._command_batch_undo_pushed = True
         state = self._project_history_state()
         self.undo_stack.append(state)
         self.redo_stack.clear()
@@ -208,6 +401,12 @@ class WindowHistoryMixin:
 
     def on_key_pressed(self, controller, keyval, _keycode, state):
         if self.is_running:
+            # Debug shortcuts only act while paused, so normal running keys
+            # (and typing in prompts) keep their usual behavior.
+            mode = _debug_step_mode_for_key(keyval, state)
+            if mode and getattr(self, "debug_paused_path", None) is not None:
+                self._debug_step(mode)
+                return True
             return False
 
         is_ctrl = (state & Gdk.ModifierType.CONTROL_MASK) != 0
@@ -278,9 +477,6 @@ class WindowHistoryMixin:
         self._update_command_status()
         self._refresh_command_history_console()
 
-        if announce:
-            toast = Adw.Toast.new("Undo performed.")
-            self.toast_overlay.add_toast(toast)
         return True
 
     def perform_redo(self, announce=True):
@@ -301,6 +497,7 @@ class WindowHistoryMixin:
         history_index = next_state.get("command_history_index")
         current_state["command_history_id"] = history_id
         self.undo_stack.append(current_state)
+        trim_undo_stack(self.undo_stack)
 
         self.actions = next_state["actions"]
         _restore_collapsed(self.actions, collapsed)
@@ -331,7 +528,4 @@ class WindowHistoryMixin:
         self._update_command_status()
         self._refresh_command_history_console()
 
-        if announce:
-            toast = Adw.Toast.new("Redo performed.")
-            self.toast_overlay.add_toast(toast)
         return True

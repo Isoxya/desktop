@@ -10,10 +10,11 @@ import copy
 import importlib
 from dataclasses import dataclass
 
-from webstudio.actions.constants import ACTION_NAME_ALIASES
+from webstudio.actions.retry import RETRY_KEYS, validate_retry
 from webstudio.actions.spec import (
     DIALOG_WIDGETS, ActionSpec, Param, ParamType,
 )
+from webstudio.variables import type_class_label, type_label
 from webstudio.variables.references import split_var_path
 from webstudio.variables.tree import walk_path
 
@@ -23,56 +24,95 @@ SINGLE_ELEMENT_ACTIONS = [
     "Check_Box", "Upload_File", "Scroll_to_Element", "Get_Element_Text",
     "Get_Element_Attribute", "Wait_for_Element_Visible",
     "Wait_for_Element_Clickable", "Wait_for_Element_Invisible",
-    "Wait_for_Element_Stale", "Press_Key", "Save_Element_to_Disk",
+    "Wait_for_Element_Stale", "Press_Key", "Save_Element",
     "Extract_Table_Data", "Assert_Element_Exists",
 ]
 
+# Category order in the action chooser.  Actions are listed in ORDER below,
+# grouped by these categories so the catalog stays easy to scan.
+GROUP_ORDER = (
+    "Variables & Data",
+    "Files & Folders",
+    "Web & Databases",
+    "Scripting",
+    "AI",
+    "User Interaction",
+    "Logic & Control Flow",
+    "Subflows",
+    "Organization",
+    "Browser - Navigation & Tabs",
+    "Browser - Cookies",
+    "Browser - Page Interactions",
+    "Browser - Extraction & Waits",
+)
+
 # Catalog order.  Modules may register in any order; this tuple decides what
-# the editor and the command palette show.
+# the editor and the command palette show.  Keep each category's actions
+# together so the chooser and the flat action list share one order.
 ORDER = (
-    "Set_Variable", "Delete_Variable", "Get_Folder_Item_by_Index",
-    "Save_Variable", "Open_File",
-    "Run_Python_Code", "Run_Shell_Command_Script", "API_Call",
-    "RegEx_Match_Extract", "Math_Operation",
-    "User_Prompt_Ask_for_User_Input",
-    "Action_Group", "Comment",
+    # Variables & Data
+    "Set_Variable", "Delete_Variable", "Copy_Variable", "Move_Variable",
+    "Parse_JSON", "Parse_CSV", "String_Operation", "List_Operation",
+    "Dictionary_Operation", "Date_Time", "RegEx",
+    "Math_Operation",
+    # Files & Folders
+    "Save_as_JSON", "Save_as_CSV", "Load_from_Disk", "Save_to_Disk",
+    "Write_Text_File", "Write_Binary_File", "Append_Text_File", "File_Info",
+    # Web & Databases
+    "API_Call", "SQLite_Query", "SQLite_Execute",
+    # Scripting
+    "Run_Python_Code", "Run_Shell_Command_Script",
+    # AI
     "Prompt_AI", "Extract_Fields_with_AI",
+    # User Interaction
+    "Ask_User",
+    # Logic & Control Flow
     "Wait", "Evaluate_Expression", "Assert_Value",
     "If_Condition", "Else_If", "Else_Block", "Repeat_Loop",
     "While_Loop", "For_Each",
-    "Try_Catch", "Catch_Block", "Finally_Block", "Break", "Continue",
+    "Try_Catch", "Catch_Block", "Finally_Block", "Rethrow", "Break",
+    "Continue",
+    # Subflows
     "Call_Subflow", "Return",
+    # Organization
+    "Action_Group", "Comment",
+    # Browser - Navigation & Tabs
     "Open_URL", "Go_Back", "Go_Forward", "Refresh_Page", "Open_New_Tab",
-    "Open_New_Window", "Switch_Tab", "Close_Tab", "Close_Browser",
-    "Switch_to_Frame", "Switch_to_Parent_Frame", "Maximize_Window",
-    "Minimize_Window", "Fullscreen_Window", "Set_Window_Size", "Add_Cookie",
-    "Delete_Cookie", "Delete_All_Cookies", "Take_Screenshot",
+    "Switch_Tab", "Close_Tab", "Close_Browser",
+    "Switch_to_Frame", "Switch_to_Parent_Frame",
+    # Browser - Cookies
+    "Add_Cookie", "Delete_Cookie", "Delete_All_Cookies",
+    # Browser - Page Interactions
     "Type_Text", "Press_Key", "Press_Element", "Double_Click_Element",
     "Right_Click_Element", "Hover_Over_Element", "Drag_and_Drop_Element",
     "Select_Dropdown_Option", "Check_Box", "Upload_File",
     "Scroll_to_Element", "Scroll_by_Pixels",
-    "Get_Element_Text", "Get_Element_Attribute", "Save_Element_to_Disk",
+    # Browser - Extraction & Waits
+    "Get_Element_Text", "Get_Element_Attribute", "Save_Element",
+    "Wait_for_Download", "Save_Download",
     "Get_Page_Title", "Get_Current_URL", "Extract_Table_Data",
-    "Wait_for_Page_to_Load", "Wait_for_URL_to_Contain", "Wait_for_Page_Title",
+    "Wait_for_Page_to_Load", "Wait_for_Network_Idle",
+    "Wait_for_URL_to_Contain", "Wait_for_Page_Title",
     "Wait_for_Element_Visible", "Wait_for_Element_Clickable",
     "Wait_for_Element_Invisible", "Wait_for_Element_Stale",
-    "Execute_JavaScript", "Accept_Alert", "Dismiss_Alert",
-    "Assert_Element_Exists",
+    "Wait_for_Condition", "Execute_JavaScript", "Execute_Async_JavaScript",
+    "Accept_Alert", "Dismiss_Alert",
+    "Assert_Element_Exists", "Take_Screenshot",
 )
 
-# The modules that declare the actions above, plus runtime-only legacy actions.
+# The modules that declare the actions above.
 _MODULES = (
     "webstudio.actions.core_actions",
-    "webstudio.actions.variables_data.get_folder_item",
+    "webstudio.actions.flow.try_catch",
+    "webstudio.actions.flow.rethrow",
     "webstudio.actions.variables_data.save_variable",
-    "webstudio.actions.variables_data.open_file",
-    "webstudio.actions.variables_data.legacy_get_list_item",
-    "webstudio.actions.variables_data.legacy_update_list_item",
-    "webstudio.actions.variables_data.legacy_get_dict_item",
-    "webstudio.actions.variables_data.legacy_update_dict_item",
+    "webstudio.actions.variables_data.disk_bridge",
+    "webstudio.actions.variables_data.file_values",
+    "webstudio.actions.variables_data.data_ops",
     "webstudio.actions.scripting.run_python_code",
     "webstudio.actions.scripting.run_shell_command",
     "webstudio.actions.scripting.api_call",
+    "webstudio.actions.scripting.sqlite_actions",
     "webstudio.actions.scripting.regex_match_extract",
     "webstudio.actions.scripting.user_prompt",
     "webstudio.actions.logic.evaluate_expression",
@@ -86,16 +126,11 @@ _MODULES = (
     "webstudio.actions.web.navigation.go_forward",
     "webstudio.actions.web.navigation.refresh_page",
     "webstudio.actions.web.navigation.open_new_tab",
-    "webstudio.actions.web.navigation.open_new_window",
     "webstudio.actions.web.navigation.switch_tab",
     "webstudio.actions.web.navigation.close_tab",
     "webstudio.actions.web.navigation.close_browser",
     "webstudio.actions.web.navigation.switch_to_frame",
     "webstudio.actions.web.navigation.switch_to_parent_frame",
-    "webstudio.actions.web.navigation.maximize_window",
-    "webstudio.actions.web.navigation.minimize_window",
-    "webstudio.actions.web.navigation.fullscreen_window",
-    "webstudio.actions.web.navigation.set_window_size",
     "webstudio.actions.web.navigation.add_cookie",
     "webstudio.actions.web.navigation.delete_cookie",
     "webstudio.actions.web.navigation.delete_all_cookies",
@@ -115,16 +150,20 @@ _MODULES = (
     "webstudio.actions.web.extraction.get_element_text",
     "webstudio.actions.web.extraction.get_element_attribute",
     "webstudio.actions.web.extraction.save_element_to_disk",
+    "webstudio.actions.web.extraction.wait_for_download",
+    "webstudio.actions.web.extraction.save_download",
     "webstudio.actions.web.extraction.get_page_title",
     "webstudio.actions.web.extraction.get_current_url",
     "webstudio.actions.web.extraction.extract_table_data",
     "webstudio.actions.web.extraction.wait_for_page_to_load",
+    "webstudio.actions.web.extraction.wait_for_network_idle",
     "webstudio.actions.web.extraction.wait_for_url_to_contain",
     "webstudio.actions.web.extraction.wait_for_page_title",
     "webstudio.actions.web.extraction.wait_for_element_visible",
     "webstudio.actions.web.extraction.wait_for_element_clickable",
     "webstudio.actions.web.extraction.wait_for_element_invisible",
     "webstudio.actions.web.extraction.wait_for_element_stale",
+    "webstudio.actions.web.extraction.wait_for_condition",
     "webstudio.actions.web.extraction.execute_javascript",
     "webstudio.actions.web.extraction.accept_alert",
     "webstudio.actions.web.extraction.dismiss_alert",
@@ -141,14 +180,12 @@ class ActionDefinition:
     on_create: object = None
     validate: object = None
     normalize: object = None
-    legacy: bool = False
 
 
 _REGISTERED = {}
 
 
-def action(spec, run=None, on_create=None, validate=None, normalize=None,
-           legacy=False):
+def action(spec, run=None, on_create=None, validate=None, normalize=None):
     """Register one action.
 
     Called at the bottom of every action module.  The returned definition is
@@ -156,15 +193,14 @@ def action(spec, run=None, on_create=None, validate=None, normalize=None,
     """
     definition = ActionDefinition(
         spec=spec, run=run, on_create=on_create, validate=validate,
-        normalize=normalize, legacy=legacy)
+        normalize=normalize)
     _REGISTERED[spec.name] = definition
     return definition
 
 
 def get_definition(name):
-    """The definition for a name or alias, or None."""
-    text = str(name or "")
-    return _REGISTERED.get(ACTION_NAME_ALIASES.get(text, text))
+    """The definition for a name, or None."""
+    return _REGISTERED.get(str(name or ""))
 
 
 def _load():
@@ -181,8 +217,7 @@ def _load():
     absent = [name for name in ORDER if name not in _REGISTERED]
     if absent:
         raise RuntimeError("Actions with no module: " + ", ".join(absent))
-    extras = [name for name, definition in _REGISTERED.items()
-              if not definition.legacy and name not in ORDER]
+    extras = [name for name in _REGISTERED if name not in ORDER]
     if extras:
         raise RuntimeError("Actions not in catalog order: " + ", ".join(extras))
 
@@ -192,10 +227,25 @@ _load()
 ACTION_SPECS = tuple(_REGISTERED[name].spec for name in ORDER)
 ACTION_SCHEMA = {spec.name: spec for spec in ACTION_SPECS}
 
-ACTION_CATALOG = {}
+_CATALOG_GROUPS = {}
 for _spec in ACTION_SPECS:
-    ACTION_CATALOG.setdefault(_spec.group, []).append(
+    _CATALOG_GROUPS.setdefault(_spec.group, []).append(
         (_spec.name, _spec.catalog_summary or _spec.summary))
+
+_unknown_groups = [group for group in _CATALOG_GROUPS
+                   if group not in GROUP_ORDER]
+if _unknown_groups:
+    raise RuntimeError(
+        "Action groups missing from GROUP_ORDER: " + ", ".join(_unknown_groups))
+_empty_groups = [group for group in GROUP_ORDER
+                 if group not in _CATALOG_GROUPS]
+if _empty_groups:
+    raise RuntimeError(
+        "Action groups with no actions: " + ", ".join(_empty_groups))
+
+ACTION_CATALOG = {
+    group: _CATALOG_GROUPS[group] for group in GROUP_ORDER
+}
 
 ACTION_GROUPS = {spec.name: spec.group for spec in ACTION_SPECS}
 BLOCK_ACTIONS = [spec.name for spec in ACTION_SPECS if spec.is_block]
@@ -221,18 +271,12 @@ def action_parameters(name):
     spec = get_spec(name)
     if spec is None:
         return []
-    return [_param_triple(param) for param in spec.params]
+    return [_param_triple(param) for param in spec.params_with_retry]
 
 
 def get_spec(name) -> ActionSpec | None:
     """Everything known about one action, or None."""
-    text = str(name or "")
-    return ACTION_SCHEMA.get(ACTION_NAME_ALIASES.get(text, text))
-
-
-def get_run(name):
-    definition = get_definition(name)
-    return definition.run if definition else None
+    return ACTION_SCHEMA.get(str(name or ""))
 
 
 def new_action(name, parent_window=None):
@@ -271,29 +315,20 @@ def param_options(param: Param) -> list:
 
 
 def normalize_action(action: dict) -> dict:
-    """Fill in defaults and translate the spellings of older projects.
+    """Fill in defaults for an action.
 
     Returns a new dictionary; the action passed in is not changed.
     """
     if not isinstance(action, dict):
         return action
-    raw_name = str(action.get("name") or "")
-    name = ACTION_NAME_ALIASES.get(raw_name, raw_name)
+    name = str(action.get("name") or "")
     definition = _REGISTERED.get(name)
     spec = ACTION_SCHEMA.get(name)
     if definition is None or spec is None:
-        # Legacy runtime-only actions are read exactly as they were saved.
         return dict(action)
 
     normalized = dict(action)
-    if name != raw_name:
-        normalized["name"] = name
     for param in spec.params:
-        for alias in param.aliases:
-            if alias in normalized and param.key not in normalized:
-                normalized[param.key] = normalized.pop(alias)
-        if param.upgrade is not None and param.key in normalized:
-            normalized[param.key] = param.upgrade(normalized[param.key])
         if param.key not in normalized or normalized[param.key] in (None, ""):
             if param.default not in (None, ""):
                 normalized[param.key] = (
@@ -301,9 +336,15 @@ def normalize_action(action: dict) -> dict:
                     else param.default)
         value = normalized.get(param.key)
         if param.type is ParamType.VARIABLE and isinstance(value, str):
-            clean = value.strip().lstrip("@")
-            normalized[param.key] = (
-                "@" + clean if clean and param.ref_prefix == "@" else clean)
+            text = value.strip()
+            if text.startswith("="):
+                # A dynamic path is an expression, not a variable reference.
+                normalized[param.key] = text
+            else:
+                clean = text.lstrip("@")
+                normalized[param.key] = (
+                    "@" + clean
+                    if clean and param.ref_prefix == "@" else clean)
 
     if spec.is_block and not isinstance(normalized.get("children"), list):
         normalized["children"] = []
@@ -348,7 +389,7 @@ def validate_action(action: dict, only=None, variables=None,
         return wanted is None or key in wanted
 
     problems = []
-    for param in spec.params:
+    for param in spec.params_with_retry:
         if not wanted_key(param.key):
             continue
         raw = action.get(param.key, "")
@@ -373,6 +414,19 @@ def validate_action(action: dict, only=None, variables=None,
 
         text = str(raw).strip()
         if param.type is ParamType.VARIABLE:
+            if text.startswith("="):
+                if not param.allow_expression:
+                    problems.append(
+                        f'"{param.label}" does not take an expression.')
+                    continue
+                from webstudio.actions.runtime.variable_paths import (
+                    validate_variable_path_expression,
+                )
+                expression_problem = validate_variable_path_expression(text)
+                if expression_problem:
+                    problems.append(
+                        f'"{param.label}": {expression_problem}')
+                continue
             reference = text.lstrip("@")
             if not reference:
                 problems.append(
@@ -389,11 +443,11 @@ def validate_action(action: dict, only=None, variables=None,
                     if value is not None \
                             and not isinstance(value, param.accepts):
                         wanted_types = " / ".join(
-                            item.__name__ for item in param.accepts)
+                            type_class_label(item) for item in param.accepts)
                         problems.append(
                             f'"{param.label}" needs a {wanted_types} '
-                            f'variable, but "@{reference}" is '
-                            f'{type(value).__name__}.')
+                            f'variable, but "@{reference}" has type '
+                            f'{type_label(value)}.')
             continue
 
         if text.startswith("@"):
@@ -418,6 +472,9 @@ def validate_action(action: dict, only=None, variables=None,
                 float(text)
             except ValueError:
                 problems.append(f'"{param.label}" must be a number.')
+
+    if wanted is None or any(key in wanted for key in RETRY_KEYS):
+        problems.extend(validate_retry(action))
 
     if definition.validate is not None:
         problems.extend(

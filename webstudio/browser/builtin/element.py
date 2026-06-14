@@ -4,11 +4,12 @@
 import json
 
 from webstudio.browser.builtin.common import (
-    NoAlertPresentException, NoSuchElementException, NoSuchFrameException,
-    NoSuchWindowException, StaleElementReferenceException, WebDriverException,
+    InvalidSelectorException, NoAlertPresentException, NoSuchElementException,
+    NoSuchFrameException, NoSuchWindowException, StaleElementReferenceException,
     _CLICK_SEQ, _FLAG_KEYS, _KEY_TABLE, _MOD_FLAGS,
 )
 from webstudio.browser.builtin.script import _wrap
+from webstudio.browser.locators import SUPPORTED_BY, missing_element_message
 
 
 class SwitchTo(object):
@@ -69,21 +70,24 @@ class SwitchTo(object):
     def default_content(self):
         self._driver._frame_path = []
 
-    def new_window(self, type_hint="tab"):
+    def new_window(self, type_hint="tab", profile_name=None):
         driver = self._driver
         wanted = "window" if str(type_hint).lower() == "window" else "tab"
 
         def job():
-            page = driver.window.create_browser_tab("about:blank", select=True)
+            page = driver.window.create_browser_tab(
+                "about:blank", select=True, profile_name=profile_name)
             driver._sync_views_main()
+            handle = None
             if page is not None:
-                for handle, _view, pg in driver._order:
+                for candidate, _view, pg in driver._order:
                     if pg is page:
+                        handle = candidate
                         driver._current_handle = handle
                         driver._created.add(handle)
                         break
             driver._frame_path = []
-            return driver._current_handle
+            return handle
 
         return driver._submit(job, "open new %s" % wanted)
 
@@ -289,10 +293,13 @@ class BuiltinElement(object):
     def find_element(self, by, value):
         found = self.find_elements(by, value)
         if not found:
-            raise NoSuchElementException("Unable to locate element: {%s: %s}" % (by, value))
+            raise NoSuchElementException(missing_element_message(by, value))
         return found[0]
 
     def find_elements(self, by, value):
+        if str(by) not in SUPPORTED_BY:
+            raise InvalidSelectorException(
+                "Unsupported locator strategy: %s" % (by,))
         body = (
             "var el = wsGet(%s);\n"
             "var list = wsAll(el, el, %s, %s);\n"

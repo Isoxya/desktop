@@ -6,6 +6,7 @@ import os
 
 from webstudio.actions import registry as action_registry
 from webstudio.command_engine.language import SEPARATOR, escape_piece
+from webstudio.secrets import is_secret, redact_value
 
 
 class ToolError(Exception):
@@ -20,8 +21,6 @@ AGENT_COMMAND_IDS = (
     "actions/unparent",
     "actions/move_above",
     "actions/move_under",
-    "actions/move_up",
-    "actions/move_down",
     "variables/add",
     "variables/edit",
     "variables/delete",
@@ -29,20 +28,14 @@ AGENT_COMMAND_IDS = (
     "variables/unparent",
     "variables/move_above",
     "variables/move_under",
-    "variables/move_up",
-    "variables/move_down",
     "edit/undo",
     "edit/redo",
     "edit/save",
     "edit/copy_to_clipboard",
     "edit/paste",
     "settings/set",
-    "subflows/add",
-    "subflows/rename",
-    "subflows/delete",
-    "subflows/extract",
-    "subflows/import",
-    "subflows/export",
+    "subflows/switch_to",
+    "subflows/switch_back",
 )
 _AGENT_COMMAND_SET = set(AGENT_COMMAND_IDS)
 
@@ -55,11 +48,26 @@ _BROWSER_TOOL_NAMES = (
     "browser_dom",
     "browser_visible",
     "browser_url",
+    "browser_wait",
     "browser_action",
     "browser_tab_action",
+    "browser_frame_action",
+    "browser_dialog",
+    "browser_screenshot",
+    "browser_download",
 )
 _BROWSER_ACTIONS = ("click", "type", "select", "press_key", "scroll",
-                    "open_url")
+                    "open_url", "hover", "double_click", "right_click",
+                    "drag", "evaluate")
+_BROWSER_SELECTOR_TYPES = (
+    "css", "xpath", "shadow_css", "shadow_text", "id", "name",
+    "class_name", "tag_name", "link_text", "partial_link_text",
+)
+_BROWSER_WAIT_CONDITIONS = (
+    "ready_state", "not_loading", "selector", "text", "url_contains",
+    "title_contains", "time",
+)
+_BROWSER_WAIT_STATES = ("present", "visible", "clickable", "invisible")
 _AGENT_MODE_TOOL_NAMES = frozenset(
     ("ask_user", "thought") + _BROWSER_TOOL_NAMES)
 
@@ -93,7 +101,8 @@ def _internal_command_id(command_id):
 def _json_result(value, limit=_JSON_LIMIT):
     """Encode a tool result, keeping a very large answer readable."""
     try:
-        text = json.dumps(value, ensure_ascii=False, default=str)
+        text = json.dumps(
+            redact_value(value), ensure_ascii=False, default=str)
     except Exception as exc:
         return json.dumps(
             {"error": f"The result could not be encoded: {exc}"},
@@ -112,6 +121,14 @@ def _as_bool(value):
         return value.strip().lower() in ("1", "true", "yes", "on")
     return bool(value)
 
+def _encoded_length(value):
+    """The JSON length of one value, or ``None`` when it cannot be encoded."""
+    try:
+        return len(json.dumps(value, ensure_ascii=False, default=str))
+    except Exception:
+        return None
+
+
 def _trim_overview_result(result, limit=_PROJECT_JSON_LIMIT):
     """Keep a large project overview valid JSON and inside the context.
 
@@ -119,6 +136,10 @@ def _trim_overview_result(result, limit=_PROJECT_JSON_LIMIT):
     before it needs a variable.  The totals and returned counts tell the
     model that the list is partial and that get_action/get_variable can fetch
     one entry exactly.
+
+    Each entry is encoded once.  The retained prefix is then chosen from those
+    lengths, so trimming a large overview does not serialize nearly the same
+    data once per binary-search step.
     """
     if not isinstance(result, dict):
         return result
@@ -126,14 +147,33 @@ def _trim_overview_result(result, limit=_PROJECT_JSON_LIMIT):
     variables = result.get("variables")
     actions = actions if isinstance(actions, list) else []
     variables = variables if isinstance(variables, list) else []
+    action_sizes = [_encoded_length(item) for item in actions]
+    variable_sizes = [_encoded_length(item) for item in variables]
+    if any(size is None for size in action_sizes + variable_sizes):
+        return result
+
+    base = dict(result)
+    base["actions"] = []
+    base["variables"] = []
     try:
-        encoded = json.dumps(result, ensure_ascii=False, default=str)
+        base_length = len(json.dumps(base, ensure_ascii=False, default=str))
     except Exception:
         return result
-    if len(encoded) <= limit:
-        return result
+
+    def prefix_size(action_count, variable_count):
+        size = base_length
+        if action_count:
+            size += sum(action_sizes[:action_count])
+            size += 2 * (action_count - 1)
+        if variable_count:
+            size += sum(variable_sizes[:variable_count])
+            size += 2 * (variable_count - 1)
+        return size
+
     total_actions = len(actions)
     total_variables = len(variables)
+    if prefix_size(total_actions, total_variables) <= limit:
+        return result
 
     def candidate(action_count, variable_count):
         value = dict(result)
@@ -149,24 +189,44 @@ def _trim_overview_result(result, limit=_PROJECT_JSON_LIMIT):
             "get_variable with a path to read one entry exactly.")
         return value
 
-    low, high = 0, total_actions + total_variables
-    best = (0, 0)
-    while low <= high:
-        middle = (low + high) // 2
-        action_count = min(total_actions, middle)
-        variable_count = min(total_variables, max(0, middle - total_actions))
-        try:
-            size = len(json.dumps(
-                candidate(action_count, variable_count),
-                ensure_ascii=False, default=str))
-        except Exception:
-            size = limit + 1
-        if size <= limit:
-            best = (action_count, variable_count)
-            low = middle + 1
-        else:
-            high = middle - 1
-    return candidate(*best)
+    template = candidate(0, 0)
+    try:
+        template_length = len(json.dumps(
+            template, ensure_ascii=False, default=str))
+    except Exception:
+        return result
+
+    # The template already contains the empty lists and every fixed field.
+    # Adding an entry contributes its own encoding, a separator when it is
+    # not the first entry in its list, and any extra digit in the count.
+    # Actions are filled first: the old search only offered variables once the
+    # whole action list fit, and the agent relies on that ordering.
+    size = template_length
+    action_count = 0
+    while action_count < total_actions:
+        extra = action_sizes[action_count]
+        if action_count:
+            extra += 2
+        extra += len(str(action_count + 1)) - len(str(action_count))
+        if size + extra > limit:
+            break
+        size += extra
+        action_count += 1
+    if action_count < total_actions:
+        return candidate(action_count, 0)
+
+    variable_count = 0
+    while variable_count < total_variables:
+        extra = variable_sizes[variable_count]
+        if variable_count:
+            extra += 2
+        extra += len(str(variable_count + 1)) - len(str(variable_count))
+        if size + extra > limit:
+            break
+        size += extra
+        variable_count += 1
+    return candidate(action_count, variable_count)
+
 
 def _trim_tree_result(result, limit=_JSON_LIMIT):
     """Keep a DOM tree valid JSON when it would otherwise be cut mid-string.
@@ -174,6 +234,10 @@ def _trim_tree_result(result, limit=_JSON_LIMIT):
     A 250-node tree is routinely larger than the general result limit.  The
     model can still use a partial tree, but a truncated JSON string is not
     useful, so drop whole nodes from the end and say how many were dropped.
+
+    Each node is encoded once.  The size of a prefix is tracked while the
+    prefix is assembled, instead of re-encoding the whole tree for every
+    binary-search step.
     """
     if not isinstance(result, dict):
         return result
@@ -202,6 +266,14 @@ def _trim_tree_result(result, limit=_JSON_LIMIT):
     if len(flat) <= 1:
         return result
 
+    node_sizes = []
+    for node, _depth in flat:
+        size = _encoded_length({
+            key: value for key, value in node.items() if key != "children"})
+        if size is None:
+            return result
+        node_sizes.append(size)
+
     def build(count):
         new_root = None
         stack = []
@@ -223,23 +295,52 @@ def _trim_tree_result(result, limit=_JSON_LIMIT):
         trimmed["truncated_nodes"] = len(flat) - count
         return trimmed
 
-    best = build(1)
-    low, high = 1, len(flat)
-    while low <= high:
-        middle = (low + high) // 2
-        candidate = build(middle)
-        try:
-            size = len(json.dumps(candidate, ensure_ascii=False, default=str))
-        except Exception:
-            size = limit + 1
-        if size <= limit:
-            best = candidate
-            low = middle + 1
+    template = dict(result)
+    template["nodes"] = None
+    template["truncated"] = True
+    template["returned_nodes"] = 0
+    template["truncated_nodes"] = 0
+    try:
+        template_length = len(json.dumps(
+            template, ensure_ascii=False, default=str)) - 4
+    except Exception:
+        return result
+
+    # Build the size of the serialized tree as nodes are added.  Adding a
+    # child grows its parent's encoding by the child's encoding plus the
+    # ``"children"`` wrapper on the first child; that growth propagates to
+    # every ancestor but is counted only once at the root.
+    total_size = node_sizes[0]
+    best_count = 1
+    stack = [(flat[0][1], False)]
+    for index in range(1, len(flat)):
+        _node, depth = flat[index]
+        while stack and stack[-1][0] >= depth:
+            stack.pop()
+        if stack:
+            parent_depth, has_children = stack[-1]
+            if has_children:
+                total_size += 2 + node_sizes[index]
+            else:
+                total_size += 16 + node_sizes[index]
+                stack[-1] = (parent_depth, True)
         else:
-            high = middle - 1
-    return best
+            total_size = node_sizes[index]
+        stack.append((depth, False))
+        count = index + 1
+        size = template_length + total_size
+        size += len(str(count)) - len(str(0))
+        size += len(str(len(flat) - count)) - len(str(0))
+        if size <= limit:
+            best_count = count
+    return build(best_count)
 
 def _value_kind(value):
+    from webstudio.variables import FileValue
+    if is_secret(value):
+        return "secret"
+    if isinstance(value, FileValue):
+        return "file"
     if isinstance(value, dict):
         return "dictionary"
     if isinstance(value, list):
@@ -251,18 +352,12 @@ def _value_kind(value):
     if isinstance(value, float):
         return "float"
     if isinstance(value, str):
-        if os.path.isdir(value):
-            return "folder"
-        if os.path.isfile(value):
-            return "file"
+        return "string"
     return "string"
 
 def _child_count(value):
     if isinstance(value, (dict, list)):
         return len(value)
-    if isinstance(value, str) and os.path.isdir(value):
-        # Counting a folder means listing it; get_variable does that on demand.
-        return None
     return 0
 
 def _project_name(window):
@@ -293,7 +388,8 @@ def _guard_writable(window, command_id="", pieces=()):
     # Mirror the command engine: a locked project still allows saving, copying
     # an action, and changing the lock itself.  Every other write waits until
     # the project is unlocked.
-    if command_id in ("edit/save", "edit/copy_to_clipboard"):
+    if command_id in ("edit/save", "edit/copy_to_clipboard",
+                      "subflows/switch_to", "subflows/switch_back"):
         return
     if command_id == "settings/set":
         keys = []
@@ -325,7 +421,7 @@ def _has_default_value(value):
 
 def _spec_parameters(spec):
     params = []
-    for param in spec.params:
+    for param in spec.params_with_retry:
         try:
             options = action_registry.param_options(param)
         except Exception:
@@ -351,7 +447,6 @@ def _spec_parameters(spec):
             "accepts": [_type_name(item) for item in param.accepts],
             "allow_variable": bool(param.allows_variable),
             "ref_prefix": param.ref_prefix,
-            "aliases": list(param.aliases),
         })
     return params
 
@@ -375,15 +470,40 @@ def _parameter_groups(params):
             groups["required"].append(key)
     return groups
 
+def _first_placeholder(value):
+    """One concrete value from a placeholder that lists alternatives."""
+    text = str(value).replace("\n", " ").strip()
+    for separator in ("  |  ", " | ", ", or ", " or "):
+        if separator not in text:
+            continue
+        choices = [part.strip() for part in text.split(separator)
+                   if part.strip()]
+        if not choices:
+            return text
+        # Prefer a self-contained literal over an @variable when one is offered.
+        chosen = next((part for part in choices if not part.startswith("@")),
+                      choices[0])
+        if separator in (", or ", " or "):
+            chosen = chosen.rstrip(",").strip()
+        if separator == ", or " and "," in chosen and not any(
+                character in chosen for character in "([{"):
+            chosen = chosen.split(",", 1)[0].strip()
+        return chosen
+    return text
+
+
 def _example_value(param):
     value = param.get("placeholder")
     if value in (None, ""):
         value = param.get("default")
+    options = param.get("options") or []
+    if value in (None, "") and options:
+        value = options[0]
     if value in (None, ""):
         value = "<value>"
     if not isinstance(value, str):
         value = json.dumps(value, ensure_ascii=False)
-    return str(value).replace("\n", " ")
+    return _first_placeholder(value)
 
 def _argument_examples(spec, command_id, params, groups, action_id=None):
     """Concrete argument arrays shaped from the live action registry."""

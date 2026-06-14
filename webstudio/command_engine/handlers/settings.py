@@ -6,15 +6,22 @@ import os
 
 from webstudio import variables as variable_module
 from webstudio.browser.selection import (
-    browser_token_for_config, resolve_browser, resolve_profile,
+    SelectionError, browser_token_for_config, profile_names, resolve_browser,
+    resolve_profile,
 )
 from webstudio.command_engine.definitions import (
-    PROJECT_SETTING_KEYS, PROJECT_SETTING_LABELS,
+    PROJECT_SETTING_LABELS, SUBFLOW_SETTING_KEYS, SUBFLOW_SETTING_LABELS,
+    setting_keys_for,
 )
 from webstudio.command_engine.handlers.common import arguments, guard
 from webstudio.command_engine.language import CommandError
 from webstudio.project.naming import (
     is_safe_project_name, strip_project_extension,
+)
+from webstudio.project.subflows import (
+    SUBFLOW_TAB_SEPARATE, normalize_subflow_input_descriptions,
+    normalize_subflow_inputs, normalize_subflow_tab_mode,
+    normalize_subflow_tab_profile,
 )
 from webstudio.settings.encoding import canonical_selector
 from webstudio.settings.defaults import DEFAULT_SELECTORS
@@ -25,9 +32,7 @@ def _browser_token(config):
 
 
 def _library_profile_names(token):
-    from webstudio.browser import profiles as browser_profiles
-    return [record["name"]
-            for record in browser_profiles.list_library_profiles(token)]
+    return profile_names(token)
 
 
 def _profile_key(token):
@@ -44,7 +49,11 @@ def _settle_profile(config, token):
     current = config.get(key)
     if current in names:
         return
-    if names:
+    # Incognito is listed first, but an invalid selection should fall back to
+    # the durable Default profile rather than the temporary one.
+    if browser_profiles.DEFAULT_PROFILE in names:
+        config[key] = browser_profiles.DEFAULT_PROFILE
+    elif names:
         config[key] = names[0]
     else:
         config[key] = browser_profiles.DEFAULT_PROFILE
@@ -54,8 +63,6 @@ def _set_browser(config, browser):
     """Write one browser record into a project configuration."""
     config["browser"] = str(browser.get("name", ""))
     config["browser_type"] = str(browser.get("type", ""))
-    config["browser_app_id"] = str(browser.get("app_id", ""))
-    config["browser_exec"] = str(browser.get("exec", ""))
 
 
 def _save_project_settings(target, config):
@@ -87,9 +94,17 @@ def set_project_settings(target, tail, context=None):
         raise CommandError("Name a project setting to change.")
 
     values = {}
+    allowed = setting_keys_for(target)
     for key, value in settings:
-        if key not in PROJECT_SETTING_KEYS:
-            choices = ", ".join(PROJECT_SETTING_KEYS)
+        if key not in allowed:
+            if key in SUBFLOW_SETTING_KEYS:
+                raise CommandError(
+                    f'"{key}" is only available while a subflow is open.')
+            if key in ("browser", "profile"):
+                raise CommandError(
+                    f'"{key}" is only available while a normal project is '
+                    "open.")
+            choices = ", ".join(allowed)
             raise CommandError(
                 f"\"{key}\" is not a project setting. Use one of: {choices}.")
         values[key] = value
@@ -149,12 +164,6 @@ def set_project_settings(target, tail, context=None):
     elif "browser" in values:
         _settle_profile(new_config, _browser_token(new_config))
 
-    if "verbose_logging" in values:
-        try:
-            new_config["verbose_logging"] = variable_module.parse_value(
-                "boolean", values["verbose_logging"])
-        except variable_module.VariableError as exc:
-            raise CommandError(str(exc)) from exc
     if "default_selector" in values:
         selector = canonical_selector(values["default_selector"])
         if selector is None:
@@ -163,20 +172,105 @@ def set_project_settings(target, tail, context=None):
                 + "\" is not a default selector. Use one of: "
                 + ", ".join(DEFAULT_SELECTORS) + ".")
         new_config["default_selector"] = selector
-    for key in ("max_loop_iterations", "run_timeout"):
-        if key in values:
+
+    subflow_changes = {}
+    subflow_previous = {}
+    if "subflow_description" in values:
+        subflow_previous["subflow_description"] = getattr(
+            target, "subflow_description", "")
+        subflow_changes["subflow_description"] = str(
+            values["subflow_description"] or "").strip()
+    if "subflow_protected" in values:
+        try:
+            protected = variable_module.parse_value(
+                "boolean", values["subflow_protected"])
+        except variable_module.VariableError as exc:
+            raise CommandError(str(exc)) from exc
+        subflow_previous["subflow_protected"] = getattr(
+            target, "subflow_protected", None)
+        subflow_changes["subflow_protected"] = protected
+    if "subflow_inputs" in values:
+        text = str(values["subflow_inputs"] or "").replace(",", "\n")
+        selected = [piece.strip().lstrip("@")
+                    for piece in text.splitlines() if piece.strip()]
+        try:
+            selected = normalize_subflow_inputs(selected, target.variables) or []
+        except Exception as exc:
+            raise CommandError(str(exc)) from exc
+        subflow_previous["subflow_inputs"] = copy.deepcopy(
+            getattr(target, "subflow_inputs", None))
+        subflow_changes["subflow_inputs"] = selected
+    if "subflow_input_description" in values:
+        name, separator, description = str(
+            values["subflow_input_description"] or "").partition("=")
+        name = name.strip().lstrip("@")
+        if not separator or not name:
+            raise CommandError(
+                "Write subflow_input_description=<variable>=<description>.")
+        if name not in (target.variables or {}):
+            raise CommandError(
+                f'The subflow has no variable called "{name}".')
+        mapping = copy.deepcopy(
+            getattr(target, "subflow_input_descriptions", {}) or {})
+        subflow_previous["subflow_input_descriptions"] = copy.deepcopy(mapping)
+        description = description.strip()
+        if description:
+            mapping[name] = description
+        else:
+            mapping.pop(name, None)
+        try:
+            mapping = normalize_subflow_input_descriptions(
+                mapping, target.variables) or {}
+        except Exception as exc:
+            raise CommandError(str(exc)) from exc
+        subflow_changes["subflow_input_descriptions"] = mapping
+    if "subflow_tab_mode" in values:
+        try:
+            mode = normalize_subflow_tab_mode(values["subflow_tab_mode"])
+        except Exception as exc:
+            raise CommandError(str(exc)) from exc
+        if mode is None:
+            raise CommandError(
+                "Write subflow_tab_mode=same or subflow_tab_mode=separate.")
+        subflow_previous["subflow_tab_mode"] = getattr(
+            target, "subflow_tab_mode", None)
+        subflow_changes["subflow_tab_mode"] = mode
+    if "subflow_tab_profile" in values:
+        try:
+            profile = normalize_subflow_tab_profile(
+                values["subflow_tab_profile"])
+        except Exception as exc:
+            raise CommandError(str(exc)) from exc
+        if not profile:
+            raise CommandError(
+                "Choose the profile a separate subflow tab should use.")
+        token = _browser_token(new_config)
+        try:
+            profile = resolve_profile(profile, token)
+        except SelectionError as exc:
+            raise CommandError(str(exc)) from exc
+        final_mode = subflow_changes.get("subflow_tab_mode")
+        if final_mode is None:
             try:
-                number = int(str(values[key]).strip())
-            except (TypeError, ValueError):
-                raise CommandError(
-                    f"\"{key}\" must be a whole number.")
-            if number < 0:
-                raise CommandError(
-                    f"\"{key}\" cannot be negative.")
-            new_config[key] = number
+                final_mode = normalize_subflow_tab_mode(getattr(
+                    target, "subflow_tab_mode", None))
+            except Exception:
+                final_mode = None
+        if final_mode != SUBFLOW_TAB_SEPARATE:
+            raise CommandError(
+                "subflow_tab_profile can only be set while the subflow's "
+                "tab mode is separate.")
+        subflow_previous["subflow_tab_profile"] = getattr(
+            target, "subflow_tab_profile", None)
+        subflow_changes["subflow_tab_profile"] = profile
+
+    for key, value in subflow_changes.items():
+        setattr(target, key, value)
 
     if rename_to is not None:
         if target.rename_current_project(rename_to) is False:
+            for key, value in subflow_previous.items():
+                setattr(target, key, value)
             raise CommandError("The project could not be renamed.")
 
     lock_changed = False
@@ -188,25 +282,35 @@ def set_project_settings(target, tail, context=None):
         target.apply_project_lock()
 
     config_keys = [key for key in values
-                   if key not in ("project_name", "lock")]
+                   if key not in ("project_name", "lock")
+                   and key not in SUBFLOW_SETTING_KEYS]
+    subflow_keys = [key for key in subflow_changes]
+    saved = True
     if config_keys:
-        if not _save_project_settings(target, new_config):
-            raise CommandError(
-                "The project settings could not be saved.")
-    elif lock_changed:
-        if target.save_app_state() is False:
-            raise CommandError(
-                "The project lock could not be saved.")
+        saved = _save_project_settings(target, new_config)
+    elif subflow_keys or lock_changed:
+        saved = target.save_app_state() is not False
+    if not saved:
+        for key, value in subflow_previous.items():
+            setattr(target, key, value)
+        raise CommandError(
+            "The project settings could not be saved.")
+    if subflow_keys:
+        refresh = getattr(target, "refresh_subflows", None)
+        if callable(refresh):
+            refresh()
 
-    # A Project Settings control already has the live values on screen.  It
-    # syncs itself after the command, so rebuilding the page here would throw
-    # away the widget the user is still interacting with.
+    # A Configure control already has the live values on screen.  It syncs
+    # itself after the command, so rebuilding the page here would throw away
+    # the widget the user is still interacting with.
     if not (context or {}).get("from_settings_dialog"):
         target.refresh_project_settings()
     changed_keys = [key for key in values
                     if key != "project_name"
                     and not (key == "lock" and not lock_changed)]
-    changed = [PROJECT_SETTING_LABELS[key] for key in changed_keys]
+    labels = dict(PROJECT_SETTING_LABELS)
+    labels.update(SUBFLOW_SETTING_LABELS)
+    changed = [labels[key] for key in changed_keys]
     if changed_keys == ["lock"]:
         return ("Project locked. Editing is disabled." if requested_lock
                 else "Project unlocked. Editing is enabled.")
@@ -216,7 +320,10 @@ def set_project_settings(target, tail, context=None):
     if rename_to is not None:
         return f'Renamed the project to "{rename_to}".'
     if changed:
-        return f"Changed project settings: {', '.join(changed)}."
+        heading = ("Changed subflow settings"
+                   if any(key in SUBFLOW_SETTING_KEYS for key in changed_keys)
+                   else "Changed project settings")
+        return f"{heading}: {', '.join(changed)}."
     return "Nothing changed."
 
 

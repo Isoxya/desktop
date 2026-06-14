@@ -1,0 +1,22 @@
+{
+  "id": "qwen",
+  "label": "Alibaba Qwen",
+  "order": 100,
+  "protocol": "openai",
+  "default_url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+  "description": "Alibaba Cloud Model Studio's Qwen models, using the OpenAI-compatible API.",
+  "api_key": true,
+  "api_key_env": ["DASHSCOPE_API_KEY", "QWEN_API_KEY"],
+  "api_key_label": "DashScope API Key",
+  "api_key_tooltip": "The Alibaba Cloud Model Studio (DashScope) API key for the international endpoint. Stored securely in the system keyring.",
+  "auth": {"type": "bearer"},
+  "url_label": "API Base URL",
+  "url_tooltip": "The DashScope OpenAI-compatible base URL. International: https://dashscope-intl.aliyuncs.com/compatible-mode/v1; China: https://dashscope.aliyuncs.com/compatible-mode/v1",
+  "models": {"path": "/models"},
+  "chat": {"path": "/chat/completions"},
+  "generate": {"path": "/chat/completions"},
+  "options": {
+    "top_k": false,
+    "max_tokens": true
+  }
+}

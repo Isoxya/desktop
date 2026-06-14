@@ -6,13 +6,15 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gio, GLib, Gtk
+from gi.repository import Adw, Gtk
 
-from webstudio.command_engine.builders import (
-    subflow_add_command, subflow_export_command, subflow_import_command,
+from webstudio.project.subflows import (
+    SUBFLOW_TAB_MODE_LABELS, SUBFLOW_TAB_SEPARATE, create_subflow,
+    delete_subflow, export_subflow, import_subflow_file, input_names,
+    load_library, subflow_call_settings,
 )
-from webstudio.command_engine.language import SEPARATOR, escape_piece
-from webstudio.project.subflows import input_names
+from webstudio.projects.importing import SubflowImporter
+from webstudio.ui import file_dialogs
 
 
 class SubflowsPage:
@@ -30,10 +32,16 @@ class SubflowsPage:
         self.list_group = Adw.PreferencesGroup()
         self.list_group.set_title("Subflow Library")
         self.list_group.set_description(
-            "Any normal WebStudio project file can be imported here. Its "
-            "variables are the inputs of the Call_Subflow block.")
+            "Any normal WebStudio project file can be imported here. Edit a "
+            "subflow and open Configure to choose which variables are "
+            "exposed to the Call_Subflow block.")
         self.page.add(self.list_group)
         self.refresh()
+        from webstudio.ui.library_monitor import DirectoryWatcher
+        from webstudio.project.subflows import SUBFLOW_LIBRARY_DIR
+
+        self._watcher = DirectoryWatcher(
+            SUBFLOW_LIBRARY_DIR, self._reload_library)
         return self.page
 
     def build_bottom_bar(self):
@@ -81,11 +89,12 @@ class SubflowsPage:
         return bar
 
     def _sync_sensitive(self, add_button=None, import_button=None):
-        locked = (self.parent_window.is_running
-                  or self.parent_window.edits_locked())
+        # The library belongs to the application, so a locked project must
+        # not make it read-only.  A run still owns the files it is using.
+        running = bool(self.parent_window.is_running)
         for button in (add_button, import_button):
             if button is not None:
-                button.set_sensitive(not locked)
+                button.set_sensitive(not running)
 
     def refresh(self):
         if self.list_group is None:
@@ -130,18 +139,26 @@ class SubflowsPage:
         names = input_names(subflow)
         path = str(subflow.get("path") or "")
         details = []
+        description = str(subflow.get("subflow_description") or "").strip()
+        if description:
+            details.append(description)
         if names:
             details.append("Inputs: " + ", ".join(names))
         else:
             details.append("No inputs")
+        call = subflow_call_settings(subflow)
+        tab_mode = str(call.get("tab_mode") or "")
+        if tab_mode == SUBFLOW_TAB_SEPARATE:
+            tab = SUBFLOW_TAB_MODE_LABELS.get(tab_mode, tab_mode)
+            profile = call.get("tab_profile")
+            details.append(f"{tab}: {profile}" if profile else tab)
         if path:
             details.append(path)
         row = Adw.ActionRow(title=name, subtitle=" · ".join(details))
-        row.set_subtitle_lines(2)
+        row.set_subtitle_lines(3)
         row.set_activatable(False)
 
-        locked = (self.parent_window.is_running
-                  or self.parent_window.edits_locked())
+        running = bool(self.parent_window.is_running)
         open_button = self._icon_button(
             "document-edit-symbolic", "Edit subflow",
             lambda _b: self._on_open(subflow))
@@ -152,8 +169,16 @@ class SubflowsPage:
             "user-trash-symbolic", "Remove from the subflow library",
             lambda _b: self._on_delete(subflow))
         delete.add_css_class("error")
+        if subflow.get("subflow_protected"):
+            protected = Gtk.Label(label="Protected")
+            protected.add_css_class("dim-label")
+            protected.set_valign(Gtk.Align.CENTER)
+            protected.set_tooltip_text(
+                "The command engine and AI cannot open this subflow. You can "
+                "still edit it here.")
+            row.add_suffix(protected)
         for button in (open_button, export, delete):
-            button.set_sensitive(not locked)
+            button.set_sensitive(not running)
             row.add_suffix(button)
         return row
 
@@ -172,14 +197,52 @@ class SubflowsPage:
         """Keep dialogs above the Settings window when this page is embedded."""
         return self.settings_window or self.parent_window
 
-    def _run(self, line, context=None):
-        changed = self.parent_window.run_edit_command(line, context=context)
-        if changed:
-            self.refresh()
-        return changed
+    def _reload_library(self):
+        """Re-read the app-level library after a file operation."""
+        self.parent_window.subflows = load_library()
+        self.refresh()
+        rebuild = getattr(self.parent_window, "rebuild_list_box", None)
+        if callable(rebuild):
+            rebuild()
+
+    def _show_error(self, heading, body):
+        show = getattr(self.parent_window, "_show_error_dialog", None)
+        if callable(show):
+            show(heading, body, transient_for=self._dialog_parent())
+        else:
+            print(f"{heading}: {body}")
+
+    def _toast(self, message):
+        overlay = getattr(self.parent_window, "toast_overlay", None)
+        if overlay is not None:
+            overlay.add_toast(Adw.Toast.new(message))
+
+    def _add(self, name):
+        try:
+            create_subflow(
+                name, variables={},
+                webdriver_config=getattr(
+                    self.parent_window, "webdriver_config", None) or {})
+        except Exception as exc:
+            self._show_error("Could Not Create Subflow", str(exc))
+            return False
+        self._reload_library()
+        return True
+
+    def _delete(self, subflow):
+        path = str(subflow.get("path") or "")
+        if not path:
+            return False
+        try:
+            delete_subflow(path)
+        except Exception as exc:
+            self._show_error("Could Not Remove Subflow", str(exc))
+            return False
+        self._reload_library()
+        return True
 
     def _on_add(self, _button):
-        if self.parent_window.is_running or self.parent_window.edits_locked():
+        if self.parent_window.is_running:
             return
         dialog = Adw.Window(transient_for=self._dialog_parent(), modal=True)
         dialog.set_default_size(380, 190)
@@ -204,14 +267,16 @@ class SubflowsPage:
             name = entry.get_text().strip()
             if not name:
                 return
-            self._run(subflow_add_command(name))
-            dialog.close()
+            if self._add(name):
+                dialog.close()
 
         create.connect("clicked", on_create)
         entry.connect("activate", on_create)
         dialog.present()
 
     def _on_open(self, subflow):
+        # Protection only hides the subflow from the command engine and AI.
+        # The user may always open and edit it from this library.
         path = str(subflow.get("path") or "")
         if not path:
             return
@@ -226,7 +291,7 @@ class SubflowsPage:
             path, on_loaded=loaded, transient_for=self.settings_window)
 
     def _on_delete(self, subflow):
-        if self.parent_window.is_running or self.parent_window.edits_locked():
+        if self.parent_window.is_running:
             return
         name = str(subflow.get("name") or "this subflow")
         dialog = Adw.MessageDialog(
@@ -243,85 +308,82 @@ class SubflowsPage:
 
         def on_response(dlg, response_id):
             if response_id == "delete":
-                reference = str(subflow.get("id") or name)
-                line = SEPARATOR.join(
-                    escape_piece(piece)
-                    for piece in ("subflows", "delete", reference))
-                self._run(line)
+                self._delete(subflow)
 
         dialog.connect("response", on_response)
         dialog.present()
 
-    def _file_dialog(self, title, initial_name=None):
-        dialog = Gtk.FileDialog.new()
-        dialog.set_title(title)
-        if initial_name:
-            dialog.set_initial_name(initial_name)
-        file_filter = Gtk.FileFilter()
-        file_filter.set_name("WebStudio Projects (*.webstudio)")
-        file_filter.add_pattern("*.webstudio")
-        filters = Gio.ListStore.new(Gtk.FileFilter)
-        filters.append(file_filter)
-        dialog.set_filters(filters)
-        dialog.set_default_filter(file_filter)
-        return dialog
-
     def _on_import(self, _button):
-        if self.parent_window.is_running or self.parent_window.edits_locked():
-            return
-        dialog = self._file_dialog("Import Project as Subflow")
-
-        def on_open(dlg, result):
-            try:
-                file = dlg.open_finish(result)
-            except GLib.Error:
-                return
-            path = file.get_path() if file is not None else None
-            if path:
-                self._import_path(path)
-
-        dialog.open(self._dialog_parent(), None, on_open)
-
-    def _import_path(self, path):
-        from webstudio.project.bundle import bundle_extras
-
-        subflows, profile = bundle_extras(path)
-        if not subflows and profile is None:
-            self._run(subflow_import_command(path))
+        if self.parent_window.is_running:
             return
 
+        def on_error(exc):
+            self._toast("The file chooser could not be opened.")
+            self._show_error("Could Not Choose a File", str(exc))
+
+        file_dialogs.open_file(
+            self._dialog_parent(),
+            "Import Project as Subflow",
+            filters=file_dialogs.project_filter(),
+            on_picked=self._import_path,
+            on_error=on_error,
+        )
+
+    def _import_path(self, path, **_kwargs):
+        def on_imported(subflow):
+            self._reload_library()
+            self._toast(
+                f'Imported subflow "{subflow.get("name") or "subflow"}".')
+
+        importer = SubflowImporter(
+            toast=self._toast,
+            on_error=lambda heading, body: self._show_error(heading, body),
+            on_imported=on_imported,
+            prompt_extras=self._prompt_extras,
+            import_file=import_subflow_file,
+        )
+        importer.start(path)
+
+    def _prompt_extras(self, profile, subflows, on_choice):
         from webstudio.browser.ui.profile_prompt import prompt_bundle_extras
-
-        def on_choice(choice):
-            if choice is None:
-                return
-            context = {
-                "install_embedded_profile": choice["install_profile"],
-                "install_embedded_subflows": choice["install_subflows"],
-                "profile_name": choice["profile_name"],
-                "profile_token": choice["profile_token"],
-            }
-            self._run(subflow_import_command(path), context=context)
 
         prompt_bundle_extras(
             self.settings_window or self.parent_window,
             profile, subflows, on_choice)
 
+    def _export(self, subflow, path):
+        name = str(subflow.get("name") or "subflow")
+        source = str(subflow.get("path") or "")
+        if not source:
+            return
+        try:
+            export_subflow(source, path)
+        except Exception as exc:
+            self._show_error(
+                "Could Not Export Subflow",
+                f"The subflow could not be written:\n\n{exc}")
+            return
+        self._toast(f'Exported subflow "{name}".')
+
     def _on_export(self, subflow):
-        if self.parent_window.is_running or self.parent_window.edits_locked():
+        if self.parent_window.is_running:
             return
         name = str(subflow.get("name") or "subflow")
-        dialog = self._file_dialog(
-            f"Export Subflow '{name}'", initial_name=name + ".webstudio")
 
-        def on_save(dlg, result):
-            try:
-                file = dlg.save_finish(result)
-            except GLib.Error:
-                return
-            path = file.get_path() if file is not None else None
-            if path:
-                self._run(subflow_export_command(
-                    str(subflow.get("id") or name), path))
+        def on_error(exc):
+            self._toast("The file chooser could not be opened.")
+            self._show_error("Could Not Choose a File", str(exc))
 
-        dialog.save(self._dialog_parent(), None, on_save)
+        def on_save(path):
+            if not path.lower().endswith(".webstudio"):
+                path += ".webstudio"
+            self._export(subflow, path)
+
+        file_dialogs.save_file(
+            self._dialog_parent(),
+            f"Export Subflow '{name}'",
+            filters=file_dialogs.project_filter(),
+            initial_name=name + ".webstudio",
+            on_picked=on_save,
+            on_error=on_error,
+        )

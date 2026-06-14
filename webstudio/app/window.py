@@ -20,9 +20,13 @@ from webstudio.ui.shell.build import WindowBuildMixin
 from webstudio.ui.shell.layout import WindowLayoutMixin
 from webstudio.ui.shell.lock import WindowLockMixin
 from webstudio.ui.shell.session import WindowSessionMixin
+from webstudio.ui.shell.subflow_settings import WindowSubflowSettingsMixin
 from webstudio.ui.shell.status import WindowStatusMixin
 from webstudio.ui.shell.history import WindowHistoryMixin
-from webstudio.ui.shell.loading import WindowLoadingMixin
+from webstudio.ui.shell.journal import WindowJournalMixin
+from webstudio.ui.shell.journal_view import WindowJournalViewMixin
+from webstudio.ui.shell.report import WindowReportMixin
+from webstudio.ui.shell.run_host import WindowRunHostMixin
 from webstudio.ui.shell.runner import WindowRunnerMixin
 from webstudio.ui.shell.sidebar import WindowSidebarMixin
 from webstudio.browser.ui.panel import BrowserPanelMixin
@@ -37,15 +41,19 @@ class MyAppWindow(
         WindowBuildMixin,
         WindowLayoutMixin,
         WindowSessionMixin,
+        WindowSubflowSettingsMixin,
         WindowStatusMixin,
         WindowLockMixin,
-        WindowLoadingMixin,
         ActionPanelMixin,
         VariablePanelMixin,
         BrowserPanelMixin,
         BrowserProfilesMixin,
         BrowserRecorderMixin,
         BrowserTabsMixin,
+        WindowJournalMixin,
+        WindowJournalViewMixin,
+        WindowReportMixin,
+        WindowRunHostMixin,
         WindowRunnerMixin,
         WindowSidebarMixin,
         WindowHistoryMixin,

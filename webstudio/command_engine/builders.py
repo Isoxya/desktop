@@ -6,6 +6,7 @@ escapes the separator in exactly one place.
 """
 
 from webstudio.actions.registry import get_spec, normalize_action
+from webstudio.actions.spec import RETRY_PARAMS
 from webstudio.command_engine.language import (
     SEPARATOR, CommandError, escape_piece,
 )
@@ -70,22 +71,6 @@ def variable_parent_command(reference, parent):
     return _variable_line("variables", "parent", str(reference), str(parent))
 
 
-def subflow_add_command(name):
-    """The command line that creates an empty subflow project."""
-    return _variable_line("subflows", "add", f"name={name}")
-
-
-def subflow_import_command(path):
-    """The command line that adds a project file to the subflow library."""
-    return _variable_line("subflows", "import", f"path={path}")
-
-
-def subflow_export_command(reference, path):
-    """The command line that copies a subflow project to a file."""
-    return _variable_line("subflows", "export", str(reference),
-                          f"path={path}")
-
-
 def action_command(action, is_new=False):
     """The command line that adds or changes an action.
 
@@ -110,6 +95,10 @@ def action_command(action, is_new=False):
     for param in spec.params:
         value = action.get(param.key, param.default)
         pieces.append(f"{param.key}={encode_setting(param, value)}")
+    for param in RETRY_PARAMS:
+        if param.key in action:
+            value = action.get(param.key, param.default)
+            pieces.append(f"{param.key}={encode_setting(param, value)}")
     return SEPARATOR.join(escape_piece(piece) for piece in pieces)
 
 
@@ -144,23 +133,17 @@ def action_with_settings(project, action, settings):
     spec = get_spec(str(merged.get("name") or ""))
     for key, value in settings.items():
         param = spec.param(key) if spec is not None else None
-        if param is None and spec is not None:
-            for candidate in spec.params:
-                if key in candidate.aliases:
-                    param = candidate
-                    break
         target_key = param.key if param is not None else key
         merged[target_key] = coerce_setting(param, value)
     return normalize_action(merged)
 
 
 def setting_keys(name, settings):
-    """The settings a line gives, with legacy spellings turned into keys."""
+    """The settings a line gives."""
     keys = set(settings)
     spec = get_spec(name)
     if spec is not None:
-        for param in spec.params:
-            if param.key in settings or any(
-                    alias in settings for alias in param.aliases):
+        for param in spec.params_with_retry:
+            if param.key in settings:
                 keys.add(param.key)
     return keys

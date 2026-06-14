@@ -6,23 +6,27 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Gtk, Adw, Gio
+from gi.repository import Gtk, Adw
 
-from webstudio.browser.ui.import_from_browser import ImportFromBrowserDialog
 from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui.dialog_helpers import (
     _fmt_mtime, _fmt_size, _open_profile_bundle, _run_bg,
     _save_profile_bundle, _scroll_boxed_list, _toast,
 )
-from webstudio.utils.files import atomic_copy_file
+from webstudio.ui.shell.errors import report_status_error
+
+
+# The flat menu button Adwaita renders at 34x34.  The locked Incognito row
+# uses an equally sized slot so its padlock lines up with the menu icons.
+_ACTION_SLOT_SIZE = 34
 
 
 class ProfileManagerDialog(Adw.Window):
-    """Manage imported profiles: import, rename, duplicate, export, delete.
+    """Manage browser profiles: create, import, rename, duplicate, export, delete.
 
-    Deleting a profile removes only the imported archive and its working
-    copy; a browser the profile came from keeps its own directory untouched,
-    ready to be imported again.
+    A created profile starts empty.  Deleting one removes only its archive and
+    working copy; a browser the profile came from keeps its own directory
+    untouched, ready to be imported again.
     """
 
     def __init__(self, parent, on_changed=None):
@@ -41,7 +45,7 @@ class ProfileManagerDialog(Adw.Window):
         header_bar = Adw.HeaderBar()
         header_bar.set_title_widget(Adw.WindowTitle(
             title="Profile Manager",
-            subtitle="Imported profile copies"))
+            subtitle="Profiles and Incognito"))
         toolbar_view.add_top_bar(header_bar)
 
         # Hidden, never shown: the row menus reuse the same handlers, and the
@@ -59,14 +63,16 @@ class ProfileManagerDialog(Adw.Window):
         self.btn_clear = Gtk.Button(label="Clear Cookies and Site Data")
         self.btn_clear.connect("clicked", self.on_clear_clicked)
 
-        # The two import actions sit in a quiet bar at the bottom, big and
-        # centred so they read as the one obvious thing to do next.
-        self.btn_import_browser = Gtk.Button(label="Import from Browser")
-        self.btn_import_browser.add_css_class("suggested-action")
-        self.btn_import_browser.add_css_class("pill")
-        self.btn_import_browser.add_css_class("large-pill-btn")
-        self.btn_import_browser.set_tooltip_text("Copy a profile away from a browser")
-        self.btn_import_browser.connect("clicked", self.on_import_browser_clicked)
+        # The bottom bar holds the two ways to add a profile: start a new
+        # empty one, or import a bundle.
+        self.btn_create_profile = Gtk.Button(label="Create New Profile")
+        self.btn_create_profile.add_css_class("pill")
+        self.btn_create_profile.add_css_class("suggested-action")
+        self.btn_create_profile.add_css_class("large-pill-btn")
+        self.btn_create_profile.set_tooltip_text(
+            "Create an empty profile with its own cookies and logins")
+        self.btn_create_profile.connect(
+            "clicked", self.on_create_profile_clicked)
 
         self.btn_import_file = Gtk.Button(label="Import from File…")
         self.btn_import_file.add_css_class("pill")
@@ -90,50 +96,34 @@ class ProfileManagerDialog(Adw.Window):
         if existing is not None:
             return existing
 
-        content_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        content_box.set_margin_top(18)
-        content_box.set_margin_bottom(18)
-        # Line the heading/hint up with the list's text, not its shadow inset.
-        content_box.set_margin_start(18)
-        content_box.set_margin_end(18)
+        # Use the same PreferencesPage/PreferencesGroup structure as every
+        # other Settings destination.  That gives the page libadwaita's
+        # standard centered content width and margins instead of the old
+        # hand-set 18 px box margins.
+        page = Adw.PreferencesPage()
+        self.page = page
 
-        self.section_label = Gtk.Label(label="Profiles")
-        self.section_label.set_halign(Gtk.Align.START)
-        self.section_label.add_css_class("heading")
-        content_box.append(self.section_label)
-
-        self.hint_label = Gtk.Label()
-        self.hint_label.set_halign(Gtk.Align.START)
-        self.hint_label.set_wrap(True)
-        self.hint_label.set_xalign(0)
-        self.hint_label.add_css_class("dim-label")
-        self.hint_label.add_css_class("caption")
-        self.hint_label.set_label(
-            "Each entry is an imported copy with its own cookies and logins. "
-            "Removing one leaves the browser it came from untouched.")
-        content_box.append(self.hint_label)
+        self.profiles_group = Adw.PreferencesGroup()
+        self.profiles_group.set_title("Profiles")
+        self.profiles_group.set_description(
+            "Each profile keeps its own cookies and logins on disk. Create an "
+            "empty profile, or import a copy from a browser. Removing one "
+            "leaves the browser it came from untouched. Incognito is always "
+            "available, cannot be changed, and never saves its data.")
+        page.add(self.profiles_group)
 
         self.profile_list = Gtk.ListBox()
         self.profile_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self.profile_list.add_css_class("boxed-list")
+        self.profile_list.set_valign(Gtk.Align.START)
         self.profile_list.connect("row-selected", self.on_row_selected)
-        content_box.append(_scroll_boxed_list(self.profile_list))
+        self.profiles_group.add(_scroll_boxed_list(self.profile_list))
 
-        self.empty_state = Adw.StatusPage()
-        self.empty_state.set_icon_name("avatar-default-symbolic")
-        self.empty_state.set_title("No Profiles Yet")
-        self.empty_state.set_description(
-            "Import a profile from a browser, or open a .webstudio "
-            "profile bundle someone shared with you.")
-        self.empty_state.set_vexpand(True)
-        self.empty_state.set_visible(False)
-        content_box.append(self.empty_state)
-
-        self._page = content_box
-        return content_box
+        self._page = page
+        return page
 
     def build_bottom_bar(self):
-        """The import action bar, reusable by the Settings window.
+        """The create/import action bar, reusable by the Settings window.
 
         Built once and cached: the buttons can only live in one place, so a
         second call hands back the same bar instead of re-parenting them.
@@ -144,7 +134,7 @@ class ProfileManagerDialog(Adw.Window):
 
         import_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         import_bar.set_halign(Gtk.Align.CENTER)
-        import_bar.append(self.btn_import_browser)
+        import_bar.append(self.btn_create_profile)
         import_bar.append(self.btn_import_file)
 
         # `set_center_widget` ignores the widget's own margins, so the padding
@@ -165,13 +155,19 @@ class ProfileManagerDialog(Adw.Window):
     def _build_profile_row(self, rec):
         """One profile as a row: identity on the left, a menu on the right."""
         from webstudio.browser import profiles as browser_profiles
+        ephemeral = bool(rec.get("ephemeral"))
         row = Adw.ActionRow()
         row.set_title(rec["name"])
-        row.set_subtitle("%s · %s · modified %s" % (
-            browser_profiles.token_to_label(rec["token"]),
-            _fmt_size(rec.get("size")), _fmt_mtime(rec.get("mtime"))))
+        if ephemeral:
+            row.set_subtitle(
+                "Temporary · cleared on session, run start and run end")
+        else:
+            row.set_subtitle("%s · %s · modified %s" % (
+                browser_profiles.token_to_label(rec["token"]),
+                _fmt_size(rec.get("size")), _fmt_mtime(rec.get("mtime"))))
         row._ws_name = rec["name"]
         row._ws_token = rec["token"]
+        row._ws_ephemeral = ephemeral
         row.set_activatable(True)
 
         avatar = Adw.Avatar()
@@ -182,6 +178,29 @@ class ProfileManagerDialog(Adw.Window):
         row.add_prefix(avatar)
 
         row._ws_items = {}
+        row._ws_menu_btn = None
+        if ephemeral:
+            # Match the menu button's footprint exactly: the padlock must sit
+            # on the same vertical centre and in the same column as the menu
+            # icons of the other rows.
+            slot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+            slot.set_size_request(_ACTION_SLOT_SIZE, _ACTION_SLOT_SIZE)
+            # Adw.ActionRow can hand a short row's suffix area extra width.
+            # Anchor the slot to the same right edge as the menu buttons.
+            slot.set_halign(Gtk.Align.END)
+            slot.set_valign(Gtk.Align.CENTER)
+            slot.set_tooltip_text(
+                "Permanent profile; its data is never saved")
+            lock = Gtk.Image.new_from_icon_name("system-lock-screen-symbolic")
+            lock.set_pixel_size(16)
+            lock.set_hexpand(True)
+            lock.set_halign(Gtk.Align.CENTER)
+            lock.set_valign(Gtk.Align.CENTER)
+            slot.append(lock)
+            row.add_suffix(slot)
+            row._ws_lock_slot = slot
+            row._ws_lock_icon = lock
+            return row
 
         def make_item(label, handler, destructive=False):
             item = Gtk.Button(label=label)
@@ -252,16 +271,33 @@ class ProfileManagerDialog(Adw.Window):
             select_name = getattr(row, "_ws_name", None) if row else None
         while child := self.profile_list.get_first_child():
             self.profile_list.remove(child)
-        records = browser_profiles.list_library_profiles()
+        records = browser_profiles.list_profile_choices()
         select_row = None
+        first_real_row = None
         for rec in records:
             row = self._build_profile_row(rec)
             describe_icon_controls(row)
             self.profile_list.append(row)
             if rec["name"] == select_name:
                 select_row = row
+            if first_real_row is None and not rec.get("ephemeral"):
+                first_real_row = row
+        if not records:
+            empty = Adw.ActionRow(
+                title="No Profiles Yet",
+                subtitle="Create a new empty profile, import a profile from a "
+                         "browser, or open a .webstudio bundle someone shared "
+                         "with you.")
+            empty.set_activatable(False)
+            empty.set_selectable(False)
+            empty.add_prefix(Gtk.Image.new_from_icon_name(
+                "avatar-default-symbolic"))
+            self.profile_list.append(empty)
         if select_row is None and records:
-            select_row = self.profile_list.get_row_at_index(0)
+            # Prefer a real, editable profile so the manager does not open
+            # with every action disabled; Incognito is the only fallback.
+            select_row = (first_real_row
+                          or self.profile_list.get_row_at_index(0))
         if select_row is not None:
             self.profile_list.select_row(select_row)
         self._update_sensitivity()
@@ -274,37 +310,34 @@ class ProfileManagerDialog(Adw.Window):
         token = getattr(row, "_ws_token", None)
         if not name:
             return None
-        return {"name": name, "token": token}
+        return {
+            "name": name,
+            "token": token,
+            "ephemeral": bool(getattr(row, "_ws_ephemeral", False)),
+        }
 
     def on_row_selected(self, _listbox, row):
         self._update_sensitivity()
 
     def _update_sensitivity(self):
-        has_row = self.selected_record() is not None
-        editable = has_row and not self._busy
+        rec = self.selected_record()
+        has_row = rec is not None
+        editable = has_row and not self._busy and not rec.get("ephemeral")
         for widget in (self.btn_rename, self.btn_duplicate,
                        self.btn_export, self.btn_delete, self.btn_clear):
             widget.set_sensitive(editable)
-        for widget in (self.btn_import_browser, self.btn_import_file):
-            widget.set_sensitive(not self._busy)
+        self.btn_create_profile.set_sensitive(not self._busy)
+        self.btn_import_file.set_sensitive(not self._busy)
         child = self.profile_list.get_first_child()
         while child is not None:
+            # A row's own menu stays usable even while the locked Incognito
+            # row is selected; only the Incognito row itself has no actions.
+            row_editable = (not self._busy
+                            and not getattr(child, "_ws_ephemeral", False))
             items = getattr(child, "_ws_items", None) or {}
             for label, item in items.items():
-                item.set_sensitive(editable)
-            delete = items.get("Delete")
-            if delete is not None:
-                delete.set_sensitive(editable)
+                item.set_sensitive(row_editable)
             child = child.get_next_sibling()
-        self._sync_empty_state(has_row)
-
-    def _sync_empty_state(self, has_row):
-        """Swap between the list and the friendly empty-state page."""
-        empty = not has_row
-        self.empty_state.set_visible(empty)
-        self.section_label.set_visible(not empty)
-        self.hint_label.set_visible(not empty)
-        self.profile_list.set_visible(not empty)
 
     def _set_busy(self, busy):
         self._busy = busy
@@ -322,6 +355,7 @@ class ProfileManagerDialog(Adw.Window):
             _toast(self, message)
 
     def _error(self, heading, body):
+        report_status_error(self, body, heading=heading)
         dialog = Adw.MessageDialog(transient_for=self, heading=heading, body=body)
         dialog.add_response("ok", "OK")
         dialog.set_default_response("ok")
@@ -334,6 +368,7 @@ class ProfileManagerDialog(Adw.Window):
         dialog = Adw.MessageDialog(transient_for=self, heading=heading, body=body)
         entry = Gtk.Entry()
         entry.set_text(initial or "")
+        entry.set_placeholder_text("Profile name")
         entry.set_margin_top(8)
         dialog.set_extra_child(entry)
         dialog.add_response("cancel", "Cancel")
@@ -360,16 +395,38 @@ class ProfileManagerDialog(Adw.Window):
         except Exception as exc:
             print(f"Could not update the active profile selection: {exc}")
 
+    # -- create --------------------------------------------------------------- #
+    def on_create_profile_clicked(self, button):
+        self._prompt_name(
+            "Create New Profile",
+            "A new empty profile keeps its own cookies, logins and site data "
+            "on disk for the next time WebStudio starts.",
+            "",
+            self._create_profile)
+
+    def _create_profile(self, name):
+        from webstudio.browser import profiles as browser_profiles
+        if not str(name or "").strip():
+            self._error("Could Not Create Profile", "Enter a profile name.")
+            return
+        cleaned = browser_profiles.sanitize_profile_name(name)
+        existing = {
+            record["name"]
+            for record in browser_profiles.list_profile_choices()
+        }
+        if cleaned in existing:
+            self._error(
+                "Could Not Create Profile",
+                f"A profile named '{cleaned}' already exists.")
+            return
+        try:
+            created = browser_profiles.create_profile(cleaned)
+        except ValueError as exc:
+            self._error("Could Not Create Profile", str(exc))
+            return
+        self._finish(created, "Created profile '%s'" % created)
+
     # -- import --------------------------------------------------------------- #
-    def on_import_browser_clicked(self, button):
-        dlg = ImportFromBrowserDialog(self, on_imported=self._after_import)
-        self._import_dialog = dlg
-        dlg.present()
-
-    def _after_import(self, record):
-        self._finish(record.get("name"),
-                     "Imported profile '%s'" % record.get("name"))
-
     def on_import_file_clicked(self, button):
         _open_profile_bundle(self, self._do_import_file)
 
@@ -396,7 +453,7 @@ class ProfileManagerDialog(Adw.Window):
     # -- row actions ----------------------------------------------------------- #
     def on_rename_clicked(self, button):
         rec = self.selected_record()
-        if not rec:
+        if not rec or rec.get("ephemeral"):
             return
 
         def accept(new_name):
@@ -416,7 +473,7 @@ class ProfileManagerDialog(Adw.Window):
 
     def on_duplicate_clicked(self, button):
         rec = self.selected_record()
-        if not rec:
+        if not rec or rec.get("ephemeral"):
             return
 
         def accept(new_name):
@@ -443,9 +500,8 @@ class ProfileManagerDialog(Adw.Window):
 
     def on_export_clicked(self, button):
         rec = self.selected_record()
-        if not rec:
+        if not rec or rec.get("ephemeral"):
             return
-        from webstudio.browser import profiles as browser_profiles
         initial = f"{rec['name']}.webstudio"
         _save_profile_bundle(
             self, initial, lambda path: self._do_export(rec, path))
@@ -470,7 +526,7 @@ class ProfileManagerDialog(Adw.Window):
 
     def on_clear_clicked(self, button):
         rec = self.selected_record()
-        if not rec:
+        if not rec or rec.get("ephemeral"):
             return
         from webstudio.browser import profiles as browser_profiles
         if rec["token"] != browser_profiles.BUILTIN_TOKEN:
@@ -515,7 +571,7 @@ class ProfileManagerDialog(Adw.Window):
 
     def on_delete_clicked(self, button):
         rec = self.selected_record()
-        if not rec:
+        if not rec or rec.get("ephemeral"):
             return
         dialog = Adw.MessageDialog(
             transient_for=self,
