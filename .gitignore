@@ -1,0 +1,17 @@
+# Python caches
+__pycache__/
+*.py[cod]
+
+# Editor/tool caches
+.ruff_cache/
+.pytest_cache/
+
+# Flatpak build trees and the local build cache
+.build/
+webstudio/.build/
+
+# Historical release snapshots kept next to the source tree
+0.*/
+
+# Profile archives are user data, never source
+*.wsp
