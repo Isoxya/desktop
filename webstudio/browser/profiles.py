@@ -314,9 +314,13 @@ def _zip_tree(zf, src_dir, prefix):
             if not os.path.isfile(full):
                 continue
             # The backup of a SQLite database already contains the committed
-            # WAL pages, so its sidecar files must not be added again.
-            if fname.endswith(("-wal", "-shm")):
-                base = full[:-4]
+            # WAL pages, so its sidecar files must not be added again.  A hot
+            # rollback journal would otherwise undo those pages on unpack.
+            sidecar = next(
+                (suffix for suffix in ("-wal", "-shm", "-journal")
+                 if fname.endswith(suffix)), None)
+            if sidecar is not None:
+                base = full[:-len(sidecar)]
                 if base in backed_up:
                     continue
             if _is_sqlite(full):
