@@ -1,0 +1,678 @@
+# -*- coding: utf-8 -*-
+"""Subflows are normal project files used by every project."""
+
+import copy
+import json
+import os
+import queue
+import shutil
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from webstudio.actions.registry import new_action, validate_action
+from webstudio.actions.runtime.interpreter import execute_actions
+from webstudio.actions.tree import ensure_action_ids
+from webstudio.app.events import VariablesUpdated
+from webstudio.ai.agent.tools.project import _get_subflow, _project_overview
+from webstudio.ai.agent.tools.registry import execute_tool, prepare_tool
+from webstudio.command_engine.builders import (
+    subflow_add_command, subflow_export_command, subflow_import_command,
+)
+from webstudio.command_engine.engine import carry_out
+from webstudio.command_engine.language import CommandError
+from webstudio.project import load_app_state, save_app_state
+from webstudio.project.archive import read_archive
+from webstudio.project.bundle import (
+    bundle_members, bundle_profile, export_bundle, install_bundle_extras,
+)
+from webstudio.project.schema import SCHEMA_VERSION, migrate_project_data
+from webstudio.project.subflows import (
+    apply_input_defaults, create_subflow, find_subflow, import_subflow_file,
+    input_names, load_library, missing_subflow_references, normalize_param,
+    normalize_project_inputs, params_document, parse_output_names,
+    parse_params_document,
+)
+from webstudio.settings.defaults import (
+    DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
+)
+import webstudio.project.subflows as subflow_model
+
+
+class FakeWindow:
+    def __init__(self, subflows=None):
+        self.webdriver_config = {"wait_timeout": 1}
+        self.ui_queue = queue.Queue()
+        self.active_driver = None
+        self.active_process = None
+        self.stop_requested = False
+        self.messages = []
+        self.subflows = list(subflows or [])
+        self.actions = []
+        self.variables = {}
+        self.project_inputs = []
+        self.project_outputs = []
+        self.state_file_path = ""
+        self.project_locked = False
+        self.is_running = False
+
+    def check_pause_and_stop(self):
+        return self.stop_requested
+
+    def log_message(self, message):
+        self.messages.append(message)
+
+
+def _record(name="Add", variables=None, body=None):
+    body = body or []
+    ensure_action_ids(body)
+    return {
+        "id": name, "name": name, "path": "",
+        "variables": {"a": 1, "b": 2} if variables is None else variables,
+        "actions": body,
+        "webdriver_config": {}, "project_locked": False, "chat": [],
+        "missing": False,
+    }
+
+
+def _call(name="Add", arguments="", save_to="result"):
+    action = new_action("Call_Subflow")
+    action.update(subflow=name, arguments=arguments, save_to=save_to)
+    return action
+
+
+def _add_body(return_names="sum"):
+    body = []
+    math = new_action("Math_Operation")
+    math["assignment"] = "sum = @a + @b"
+    body.append(math)
+    secret = new_action("Set_Variable")
+    secret["assignment"] = "secret = hidden"
+    body.append(secret)
+    returning = new_action("Return")
+    returning["variables"] = return_names
+    body.append(returning)
+    return body
+
+
+class SchemaTest(unittest.TestCase):
+    def test_version_one_drops_embedded_subflows_and_keeps_io(self):
+        data = migrate_project_data({
+            "schema_version": 1, "actions": [],
+            "subflows": [{"name": "old"}],
+        })
+        self.assertEqual(data["schema_version"], SCHEMA_VERSION)
+        self.assertNotIn("subflows", data)
+        self.assertEqual(data["inputs"], [])
+        self.assertEqual(data["outputs"], [])
+
+    def test_newer_schema_is_refused(self):
+        with self.assertRaises(Exception):
+            migrate_project_data({"schema_version": SCHEMA_VERSION + 1})
+
+
+class ProjectInputTest(unittest.TestCase):
+    def test_parameter_document_round_trip(self):
+        params = [normalize_param({
+            "name": "items", "type": "list", "required": False,
+            "default": [],
+        })]
+        self.assertEqual(parse_params_document(params_document(params)), params)
+        self.assertEqual(parse_output_names("sum, label\nsum"),
+                         ["sum", "label"])
+
+    def test_project_inputs_fill_only_missing_values(self):
+        inputs = normalize_project_inputs([
+            {"name": "site", "type": "text", "default": "example.com"},
+            {"name": "count", "type": "integer", "default": "3"},
+        ])
+        values = apply_input_defaults({"count": 9}, inputs)
+        self.assertEqual(values, {"count": 9, "site": "example.com"})
+
+
+class SubflowRuntimeTest(unittest.TestCase):
+    def run_actions(self, window, actions, variables):
+        return execute_actions(window, actions, variables, None)
+
+    def test_returned_dictionary_is_stored_in_the_output_variable(self):
+        window = FakeWindow([_record(body=_add_body())])
+        variables = {}
+        self.run_actions(window, [_call(arguments="a=5")], variables)
+        self.assertEqual(variables["result"], {"sum": 7})
+        # Returned names are not merged into the caller's variables.
+        for name in ("a", "b", "sum", "secret"):
+            self.assertNotIn(name, variables)
+
+    def test_returned_names_do_not_overwrite_caller_variables(self):
+        window = FakeWindow([_record(body=_add_body())])
+        variables = {"sum": "keep", "secret": "safe"}
+        self.run_actions(window, [_call(arguments="a=5")], variables)
+        self.assertEqual(variables["sum"], "keep")
+        self.assertEqual(variables["secret"], "safe")
+        self.assertEqual(variables["result"], {"sum": 7})
+
+    def test_a_return_without_an_output_variable_is_discarded(self):
+        window = FakeWindow([_record(body=_add_body())])
+        variables = {"sum": "keep"}
+        self.run_actions(
+            window, [_call(arguments="a=5", save_to="")], variables)
+        self.assertEqual(variables, {"sum": "keep"})
+
+    def test_subflow_locals_never_leak_into_the_runtime_snapshot(self):
+        window = FakeWindow([_record(body=_add_body())])
+        variables = {"keep": 1}
+        self.run_actions(window, [_call(arguments="a=5")], variables)
+
+        snapshots = []
+        while True:
+            try:
+                event = window.ui_queue.get_nowait()
+            except queue.Empty:
+                break
+            if isinstance(event, VariablesUpdated):
+                snapshots.append(event.snapshot)
+
+        self.assertTrue(snapshots)
+        for snapshot in snapshots:
+            for name in ("a", "b", "sum", "secret"):
+                self.assertNotIn(name, snapshot)
+        self.assertEqual(
+            snapshots[-1],
+            {"keep": 1, "result": {"sum": 7}},
+        )
+
+    def test_a_literal_overrides_the_project_default(self):
+        body = []
+        set_value = new_action("Set_Variable")
+        set_value["assignment"] = "echo = @a"
+        body.append(set_value)
+        returning = new_action("Return")
+        returning["variables"] = "echo"
+        body.append(returning)
+        window = FakeWindow([_record(variables={"a": ""}, body=body)])
+        variables = {}
+        self.run_actions(window, [_call(arguments="a=hello")], variables)
+        self.assertEqual(variables["result"], {"echo": "hello"})
+        self.assertNotIn("echo", variables)
+
+    def test_empty_return_lists_every_local_variable(self):
+        window = FakeWindow([_record(
+            variables={"a": 1},
+            body=[new_action("Return")])])
+        variables = {}
+        self.run_actions(window, [_call(arguments="")], variables)
+        self.assertEqual(variables["result"], {"a": 1})
+        self.assertNotIn("a", variables)
+
+    def test_return_that_names_an_unset_variable_is_an_error(self):
+        body = [new_action("Return")]
+        body[0]["variables"] = "wanted"
+        window = FakeWindow([_record(variables={}, body=body)])
+        with self.assertRaisesRegex(ValueError, "did not set"):
+            self.run_actions(window, [_call(arguments="")], {})
+
+    def test_unknown_input_is_refused_before_the_body_runs(self):
+        window = FakeWindow([_record(body=_add_body())])
+        with self.assertRaisesRegex(ValueError, "no variable"):
+            self.run_actions(window, [_call(arguments="nope=2")], {})
+
+    def test_a_wrong_literal_type_is_reported_before_the_run(self):
+        record = _record(variables={"count": 1}, body=[])
+        problems = validate_action(
+            _call(arguments="count=many"), subflows=[record])
+        self.assertTrue(any("integer" in problem for problem in problems))
+
+    def test_missing_subflow_names_the_block(self):
+        window = FakeWindow([])
+        with self.assertRaisesRegex(ValueError, "missing"):
+            self.run_actions(window, [_call(name="Gone")], {})
+
+    def test_recursion_is_detected(self):
+        body = [_call(name="Loop", arguments="", save_to="")]
+        window = FakeWindow([_record(name="Loop", variables={}, body=body)])
+        with self.assertRaisesRegex(RuntimeError, "recursion"):
+            self.run_actions(window, [_call(name="Loop", arguments="")], {})
+
+    def test_writing_a_parent_container_is_refused(self):
+        body = []
+        change = new_action("Set_Variable")
+        change["assignment"] = "items[0] = changed"
+        body.append(change)
+        window = FakeWindow([_record(
+            name="Change", variables={}, body=body)])
+        variables = {"items": ["first"]}
+        with self.assertRaisesRegex(Exception, "subflow|parent|local"):
+            self.run_actions(window, [_call(name="Change", arguments="")],
+                             variables)
+        self.assertEqual(variables["items"], ["first"])
+
+
+class SubflowLibraryTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.previous = subflow_model.SUBFLOW_LIBRARY_DIR
+        subflow_model.SUBFLOW_LIBRARY_DIR = self.directory.name
+        self.addCleanup(
+            setattr, subflow_model, "SUBFLOW_LIBRARY_DIR", self.previous)
+
+    def test_create_and_load_a_subflow_project(self):
+        body = _add_body()
+        path = create_subflow(
+            "Add", actions=body, variables={"a": 1, "b": 2},
+            webdriver_config=DEFAULT_WEBDRIVER_CONFIG)
+        self.assertTrue(os.path.isfile(path))
+        loaded = load_library()
+        self.assertEqual([item["name"] for item in loaded], ["Add"])
+        self.assertEqual(input_names(loaded[0]), ["a", "b"])
+        self.assertEqual(loaded[0]["actions"][0]["name"], "Math_Operation")
+
+    def test_import_copies_any_normal_project_file(self):
+        source = os.path.join(self.directory.name, "normal.webstudio")
+        self.assertTrue(save_app_state(
+            source, [new_action("Open_URL")], {"site": "example.com"},
+            DEFAULT_WEBDRIVER_CONFIG))
+        subflow = import_subflow_file(source, name="Imported")
+        self.assertEqual(subflow["name"], "Imported")
+        self.assertEqual(subflow["variables"]["site"], "example.com")
+
+    def test_find_by_id_or_name(self):
+        source = os.path.join(self.directory.name, "normal.webstudio")
+        save_app_state(source, [], {}, DEFAULT_WEBDRIVER_CONFIG)
+        subflow = import_subflow_file(source, name="Useful")
+        self.assertIs(find_subflow([subflow], "Useful"), subflow)
+        self.assertIs(find_subflow([subflow], "useful"), subflow)
+
+    def test_missing_references_name_each_called_subflow(self):
+        actions = [
+            _call(name="Gone"),
+            {"name": "Action_Group", "children": [_call(name="Also Gone")]},
+        ]
+        self.assertEqual(
+            missing_subflow_references(actions, []),
+            ["Gone", "Also Gone"])
+        self.assertEqual(
+            missing_subflow_references(actions, [_record(name="Gone")]),
+            ["Also Gone"])
+
+
+class FakeCommandTarget:
+    def __init__(self, directory):
+        self.actions = []
+        self.variables = {}
+        self.subflows = []
+        self.project_inputs = []
+        self.project_outputs = []
+        self.webdriver_config = copy.deepcopy(DEFAULT_WEBDRIVER_CONFIG)
+        self.state_file_path = os.path.join(directory, "project.webstudio")
+        self.project_locked = False
+        self.undo_stack = []
+        self.redo_stack = []
+        self.clipboard_action = None
+        self.is_running = False
+        self.changed = 0
+        self.refreshed = 0
+
+    def edits_locked(self):
+        return self.project_locked
+
+    def push_undo_state(self):
+        self.undo_stack.append(copy.deepcopy(self.actions))
+
+    def command_changed(self, variables=False):
+        self.changed += 1
+
+    def refresh_subflows(self):
+        self.refreshed += 1
+
+    def record_command_history(self, command, text, message, undo_before):
+        pass
+
+    def project_name(self):
+        return "project"
+
+
+class SubflowCommandTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.previous = subflow_model.SUBFLOW_LIBRARY_DIR
+        subflow_model.SUBFLOW_LIBRARY_DIR = os.path.join(
+            self.directory.name, "library")
+        self.addCleanup(
+            setattr, subflow_model, "SUBFLOW_LIBRARY_DIR", self.previous)
+        self.target = FakeCommandTarget(self.directory.name)
+
+    def run_line(self, line, context=None):
+        return carry_out(self.target, line, context=context)
+
+    def test_add_rename_and_delete(self):
+        context = {}
+        self.run_line(subflow_add_command("Add"), context)
+        self.assertEqual(context["added_subflow"]["name"], "Add")
+        self.assertEqual(self.target.subflows[0]["actions"], [])
+        self.run_line(r"subflows\rename\Add\name=Plus")
+        self.assertEqual(self.target.subflows[0]["name"], "Plus")
+        self.run_line(r"subflows\delete\Plus")
+        self.assertEqual(self.target.subflows, [])
+        self.assertGreaterEqual(self.target.refreshed, 3)
+
+    def test_duplicate_names_are_refused_before_a_change(self):
+        self.run_line(r"subflows\add\name=Same")
+        with self.assertRaises(CommandError):
+            self.run_line(r"subflows\add\name=same")
+        self.assertEqual(len(self.target.subflows), 1)
+
+    def test_extract_creates_a_project_and_replaces_the_action(self):
+        action = new_action("Open_URL")
+        action["url"] = "https://example.com"
+        self.target.actions = [action]
+        ensure_action_ids(self.target.actions)
+        self.run_line(
+            r"subflows\extract\a1\name=Open Site\save_to=site")
+        self.assertEqual(self.target.actions[0]["name"], "Call_Subflow")
+        self.assertEqual(self.target.actions[0]["subflow"], "Open Site")
+        self.assertEqual(self.target.actions[0]["save_to"], "site")
+        extracted = self.target.subflows[0]
+        self.assertEqual(extracted["name"], "Open Site")
+        self.assertEqual(extracted["actions"][0]["name"], "Open_URL")
+        self.assertEqual(extracted["actions"][0]["url"],
+                         "https://example.com")
+        self.assertEqual(extracted["actions"][-1]["name"], "Return")
+
+    def test_import_and_export_a_project_file(self):
+        source = os.path.join(self.directory.name, "source.webstudio")
+        save_app_state(source, [], {"site": "example.com"},
+                       DEFAULT_WEBDRIVER_CONFIG)
+        self.run_line(subflow_import_command(source))
+        self.assertEqual(len(self.target.subflows), 1)
+        self.assertEqual(self.target.subflows[0]["name"], "source")
+        self.assertTrue(os.path.isfile(source))
+        self.assertNotEqual(
+            self.target.subflows[0]["path"], os.path.abspath(source))
+        destination = os.path.join(self.directory.name, "copy.webstudio")
+        self.run_line(subflow_export_command("source", destination))
+        self.assertTrue(os.path.isfile(destination))
+        loaded = load_app_state(
+            destination, DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG)
+        self.assertEqual(loaded[1]["site"], "example.com")
+
+
+class AISubflowToolTest(unittest.TestCase):
+    def setUp(self):
+        self.window = FakeWindow([_record(body=_add_body())])
+        self.window.actions = [new_action("Open_URL")]
+        self.window.actions[0]["url"] = "https://example.com"
+
+    def test_overview_summarizes_inputs_and_action_count(self):
+        overview = _project_overview(self.window)
+        self.assertEqual(overview["project"]["subflow_count"], 1)
+        summary = overview["subflows"][0]
+        self.assertEqual(summary["name"], "Add")
+        self.assertEqual([item["name"] for item in summary["inputs"]],
+                         ["a", "b"])
+        self.assertEqual(summary["action_count"], 3)
+
+    def test_get_subflow_reads_variables_and_tree(self):
+        prepared = prepare_tool(self.window, "get_subflow", {"id": "Add"})
+        self.assertEqual(prepared["kind"], "read")
+        result = execute_tool(self.window, prepared)
+        self.assertTrue(result["ok"])
+        payload = json.loads(result["content"])
+        self.assertEqual(payload["name"], "Add")
+        self.assertEqual([item["path"] for item in payload["inputs"]],
+                         ["a", "b"])
+        self.assertEqual(len(payload["actions"]), 3)
+
+    def test_missing_reference_is_reported(self):
+        prepared = prepare_tool(
+            self.window, "get_subflow", {"id": "missing"})
+        result = execute_tool(self.window, prepared)
+        self.assertFalse(result["ok"])
+        self.assertIn("no subflow", result["content"])
+
+
+class BundleTest(unittest.TestCase):
+    def test_export_bundle_contains_project_and_selected_subflows(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = os.path.join(directory, "demo.webstudio")
+            subflow = os.path.join(directory, "login.webstudio")
+            save_app_state(project, [new_action("Open_URL")], {},
+                           DEFAULT_WEBDRIVER_CONFIG)
+            save_app_state(subflow, [], {"user": ""},
+                           DEFAULT_WEBDRIVER_CONFIG)
+            bundle = os.path.join(directory, "bundle.webstudio")
+            export_bundle(project, bundle, [subflow])
+            with zipfile.ZipFile(bundle) as archive:
+                names = archive.namelist()
+            self.assertIn("project.json", names)
+            self.assertIn("subflows/login.webstudio", names)
+            self.assertFalse(any(name.startswith("profile/") for name in names))
+            subflows, profiles = bundle_members(bundle)
+            self.assertEqual(subflows, ["subflows/login.webstudio"])
+            self.assertEqual(profiles, [])
+            # The exported file is still a normal project archive.
+            data, manifest = read_archive(bundle)
+            self.assertEqual(manifest["format"], "webstudio-project")
+            self.assertEqual(data["actions"][0]["name"], "Open_URL")
+            loaded = load_app_state(
+                bundle, DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG)
+            self.assertEqual(loaded[0][0]["name"], "Open_URL")
+
+    def test_export_clones_a_normal_project_without_recompressing_assets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "data"
+            source.mkdir()
+            (source / "item.txt").write_text("asset", encoding="utf-8")
+            project = os.path.join(directory, "demo.webstudio")
+            save_app_state(
+                project, [], {"folder": str(source)},
+                DEFAULT_WEBDRIVER_CONFIG)
+            bundle = os.path.join(directory, "bundle.webstudio")
+            export_bundle(project, bundle)
+
+            with zipfile.ZipFile(project) as original, \
+                    zipfile.ZipFile(bundle) as exported:
+                original_assets = {
+                    name: (original.getinfo(name).file_size,
+                           original.getinfo(name).CRC)
+                    for name in original.namelist()
+                    if name.startswith("assets/")
+                }
+                exported_assets = {
+                    name: (exported.getinfo(name).file_size,
+                           exported.getinfo(name).CRC)
+                    for name in exported.namelist()
+                    if name.startswith("assets/")
+                }
+                self.assertEqual(exported_assets, original_assets)
+                self.assertEqual(exported.namelist().count("project.json"), 1)
+                self.assertEqual(exported.namelist().count("manifest.json"), 2)
+                for info in exported.infolist():
+                    if info.filename.startswith("assets/"):
+                        self.assertEqual(info.compress_type,
+                                         zipfile.ZIP_STORED)
+
+            data, manifest = read_archive(bundle)
+            self.assertEqual(manifest["format"], "webstudio-project")
+            self.assertEqual(data["actions"], [])
+
+    def test_export_strips_old_extras_and_streams_assets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "data"
+            source.mkdir()
+            (source / "item.txt").write_text("asset", encoding="utf-8")
+            project = os.path.join(directory, "demo.webstudio")
+            subflow = os.path.join(directory, "login.webstudio")
+            save_app_state(
+                project, [], {"folder": str(source)},
+                DEFAULT_WEBDRIVER_CONFIG)
+            save_app_state(
+                subflow, [], {"user": ""}, DEFAULT_WEBDRIVER_CONFIG)
+            first = os.path.join(directory, "first.webstudio")
+            export_bundle(project, first, [subflow])
+
+            second = os.path.join(directory, "second.webstudio")
+            export_bundle(first, second)
+            with zipfile.ZipFile(second) as archive:
+                names = archive.namelist()
+                self.assertFalse(any(name.startswith("subflows/")
+                                     for name in names))
+                self.assertEqual(names.count("project.json"), 1)
+                assets = [info for info in archive.infolist()
+                          if info.filename.startswith("assets/")]
+                self.assertEqual(len(assets), 1)
+                self.assertEqual(assets[0].compress_type, zipfile.ZIP_STORED)
+                self.assertIsNone(archive.testzip())
+
+            data, _manifest = read_archive(second)
+            restored = data["variables"]["folder"]
+            self.assertEqual(
+                Path(restored, "item.txt").read_text(encoding="utf-8"),
+                "asset")
+
+    def test_import_renames_a_collision_and_rewrites_the_calls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            library = os.path.join(directory, "subflows")
+            os.makedirs(library)
+            save_app_state(
+                os.path.join(library, "login.webstudio"), [], {"old": True},
+                DEFAULT_WEBDRIVER_CONFIG)
+            subflow = os.path.join(directory, "login.webstudio")
+            save_app_state(
+                subflow, [new_action("Open_URL")], {"new": True},
+                DEFAULT_WEBDRIVER_CONFIG)
+            action = new_action("Call_Subflow")
+            action.update(subflow="login", arguments="", save_to="")
+            project = os.path.join(directory, "project.webstudio")
+            save_app_state(
+                project, [action], {}, DEFAULT_WEBDRIVER_CONFIG)
+            bundle = os.path.join(directory, "bundle.webstudio")
+            export_bundle(project, bundle, [subflow])
+
+            imported = os.path.join(directory, "imported.webstudio")
+            shutil.copyfile(bundle, imported)
+            install_bundle_extras(
+                bundle, subflow_directory=library, project_path=imported)
+
+            records = load_library(library)
+            self.assertEqual(sorted(item["name"] for item in records),
+                             ["login", "login 2"])
+            actions = load_app_state(
+                imported, DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG)[0]
+            self.assertEqual(actions[0]["subflow"], "login 2")
+
+    def test_bundle_profile_can_be_installed_without_its_subflows(self):
+        from webstudio.browser import profiles
+
+        with tempfile.TemporaryDirectory() as directory:
+            old_data = profiles.DATA_ROOT
+            old_library = profiles.LIBRARY_ROOT
+            profiles.DATA_ROOT = os.path.join(directory, "data")
+            profiles.LIBRARY_ROOT = os.path.join(directory, "library")
+            os.makedirs(profiles.DATA_ROOT, exist_ok=True)
+            os.makedirs(profiles.LIBRARY_ROOT, exist_ok=True)
+            try:
+                profiles.create_profile("Embedded", profiles.BUILTIN_TOKEN)
+                config = copy.deepcopy(DEFAULT_WEBDRIVER_CONFIG)
+                config.update({
+                    "browser": "Builtin", "browser_type": "builtin",
+                    "builtin_profile": "Embedded",
+                })
+                project = os.path.join(directory, "project.webstudio")
+                subflow = os.path.join(directory, "login.webstudio")
+                save_app_state(project, [], {}, config)
+                save_app_state(
+                    subflow, [], {}, DEFAULT_WEBDRIVER_CONFIG)
+                bundle = os.path.join(directory, "bundle.webstudio")
+                export_bundle(
+                    project, bundle, [subflow],
+                    ("Embedded", profiles.BUILTIN_TOKEN))
+
+                self.assertEqual(bundle_profile(bundle), {
+                    "member": "profile/Embedded.webstudio.wsp",
+                    "name": "Embedded",
+                    "token": profiles.BUILTIN_TOKEN,
+                })
+                profiles.delete_profile(
+                    profiles.BUILTIN_TOKEN, "Embedded")
+
+                library = os.path.join(directory, "subflows")
+                os.makedirs(library)
+                installed = install_bundle_extras(
+                    bundle, subflow_directory=library,
+                    install_subflows=False, install_profile=True)
+                self.assertEqual(installed["subflows"], [])
+                self.assertEqual(installed["profile"]["name"], "Embedded")
+                self.assertEqual(load_library(library), [])
+            finally:
+                profiles.DATA_ROOT = old_data
+                profiles.LIBRARY_ROOT = old_library
+
+    def test_import_subflow_can_use_an_installed_profile_instead(self):
+        from webstudio.browser import profiles
+
+        with tempfile.TemporaryDirectory() as directory:
+            old_data = profiles.DATA_ROOT
+            old_library = profiles.LIBRARY_ROOT
+            profiles.DATA_ROOT = os.path.join(directory, "data")
+            profiles.LIBRARY_ROOT = os.path.join(directory, "library")
+            os.makedirs(profiles.DATA_ROOT, exist_ok=True)
+            os.makedirs(profiles.LIBRARY_ROOT, exist_ok=True)
+            try:
+                profiles.create_profile("Embedded", profiles.BUILTIN_TOKEN)
+                profiles.create_profile("Installed", profiles.BUILTIN_TOKEN)
+                config = copy.deepcopy(DEFAULT_WEBDRIVER_CONFIG)
+                config.update({
+                    "browser": "Builtin", "browser_type": "builtin",
+                    "builtin_profile": "Embedded",
+                })
+                project = os.path.join(directory, "project.webstudio")
+                save_app_state(project, [], {}, config)
+                bundle = os.path.join(directory, "bundle.webstudio")
+                export_bundle(
+                    project, bundle, (),
+                    ("Embedded", profiles.BUILTIN_TOKEN))
+                profiles.delete_profile(
+                    profiles.BUILTIN_TOKEN, "Embedded")
+
+                library = os.path.join(directory, "subflows")
+                os.makedirs(library)
+                imported = import_subflow_file(
+                    bundle, directory=library,
+                    install_embedded_profile=False,
+                    profile_name="Installed",
+                    profile_token=profiles.BUILTIN_TOKEN)
+                self.assertEqual(
+                    imported["webdriver_config"]["builtin_profile"],
+                    "Installed")
+                self.assertEqual(
+                    [item["name"] for item in profiles.list_library_profiles(
+                        profiles.BUILTIN_TOKEN)],
+                    ["Installed"])
+
+                installed = import_subflow_file(
+                    bundle, directory=library,
+                    install_embedded_profile=True)
+                self.assertEqual(
+                    installed["webdriver_config"]["builtin_profile"],
+                    "Embedded")
+                self.assertIn(
+                    "Embedded",
+                    [item["name"] for item in profiles.list_library_profiles(
+                        profiles.BUILTIN_TOKEN)])
+
+                collision = import_subflow_file(
+                    bundle, directory=library,
+                    install_embedded_profile=True)
+                self.assertEqual(
+                    collision["webdriver_config"]["builtin_profile"],
+                    "Embedded (2)")
+            finally:
+                profiles.DATA_ROOT = old_data
+                profiles.LIBRARY_ROOT = old_library
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,64 @@
+# -*- coding: utf-8 -*-
+"""Small row/value helpers shared by the variable dialogs."""
+
+import json
+
+from gi.repository import Adw
+
+from webstudio import variables as variable_module
+
+
+_NEW_ROW = object()
+
+
+def _plain_row(title="", subtitle=""):
+    """ActionRow whose title/subtitle are shown literally (values may contain < > &)."""
+    row = Adw.ActionRow(title=title, subtitle=subtitle)
+    row.set_use_markup(False)
+    return row
+
+def _short(value, limit=80):
+    text = str(value)
+    return text if len(text) <= limit else text[:limit - 3] + "..."
+
+def _row_text(value):
+    """How a list/dictionary row shows an existing value.
+
+    Containers are shown as JSON so nested lists and dictionaries keep
+    their shape instead of becoming Python's repr of a string.
+    """
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False)
+    return "" if value is None else str(value)
+
+def _new_row_value(text):
+    """The value of a row that did not exist before.
+
+    New rows follow the familiar text/number/boolean reading.  A JSON list
+    or dictionary is accepted too, so a nested container can be entered
+    without a second dialog.
+    """
+    text = str(text or "").strip()
+    if text.lower() == "true":
+        return True
+    if text.lower() == "false":
+        return False
+    if text.startswith(("{", "[")):
+        try:
+            parsed = json.loads(text)
+        except (TypeError, ValueError):
+            parsed = None
+        if isinstance(parsed, (dict, list)):
+            return parsed
+    try:
+        if "." in text or "e" in text.lower():
+            return float(text)
+        return int(text)
+    except ValueError:
+        return str(text)
+
+def _row_value(text, original):
+    """The value a row now holds, keeping an existing value's kind."""
+    if original is _NEW_ROW:
+        return _new_row_value(text)
+    return variable_module.parse_like(text, original)

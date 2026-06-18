@@ -1,0 +1,135 @@
+# -*- coding: utf-8 -*-
+"""Application settings are split from project files and must keep working."""
+
+import contextlib
+import io
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from webstudio.settings import ai_settings, storage, ui_preferences
+from webstudio.settings.defaults import (
+    APP_SETTINGS_PATH, DEFAULT_SELECTORS, DEFAULT_UI_PREFERENCES,
+    DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
+)
+
+
+class DefaultsTest(unittest.TestCase):
+    def test_defaults_are_complete(self):
+        self.assertEqual(DEFAULT_WEBDRIVER_CONFIG["browser"], "Chrome")
+        self.assertIn("default_selector", DEFAULT_WEBDRIVER_CONFIG)
+        self.assertIn("XPath", DEFAULT_SELECTORS)
+        self.assertIn("target_url", DEFAULT_VARIABLES)
+        self.assertTrue(APP_SETTINGS_PATH.endswith("app_settings.json"))
+        self.assertTrue(
+            DEFAULT_UI_PREFERENCES["show_variable_thumbnails"])
+
+
+class AppSettingsStorageTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.path = os.path.join(self.directory.name, "app_settings.json")
+        self.patch = patch.object(storage, "APP_SETTINGS_PATH", self.path)
+        self.patch.start()
+        self.addCleanup(self.patch.stop)
+
+    def test_missing_file_reads_as_empty(self):
+        self.assertEqual(storage.read_app_settings(), {})
+
+    def test_corrupt_file_is_not_fatal(self):
+        Path(self.path).write_text("{broken", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(storage.read_app_settings(), {})
+            self.assertEqual(storage.load_app_settings(), DEFAULT_WEBDRIVER_CONFIG)
+
+    def test_webdriver_section_round_trips_and_preserves_ai(self):
+        Path(self.path).write_text(
+            json.dumps({"ai_config": {"provider": "google"}}),
+            encoding="utf-8")
+        self.assertTrue(storage.save_app_settings({"browser": "Firefox"}))
+        data = json.loads(Path(self.path).read_text(encoding="utf-8"))
+        self.assertEqual(data["webdriver_config"], {"browser": "Firefox"})
+        self.assertEqual(data["ai_config"], {"provider": "google"})
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
+
+        loaded = storage.load_app_settings()
+        self.assertEqual(loaded["browser"], "Firefox")
+        self.assertEqual(loaded["profile"], DEFAULT_WEBDRIVER_CONFIG["profile"])
+
+    def test_old_flat_settings_file_is_read(self):
+        Path(self.path).write_text(
+            json.dumps({"browser": "Chromium"}), encoding="utf-8")
+        self.assertEqual(storage.load_app_settings()["browser"], "Chromium")
+
+    def test_ui_preferences_do_not_leak_into_the_webdriver_config(self):
+        Path(self.path).write_text(
+            json.dumps({"ui_preferences": {
+                "show_variable_thumbnails": False}}),
+            encoding="utf-8")
+        loaded = storage.load_app_settings()
+        self.assertEqual(loaded, DEFAULT_WEBDRIVER_CONFIG)
+        self.assertNotIn("ui_preferences", loaded)
+
+    def test_recent_projects_do_not_leak_into_the_webdriver_config(self):
+        Path(self.path).write_text(
+            json.dumps({"recent_projects": ["/tmp/demo.webstudio"]}),
+            encoding="utf-8")
+        loaded = storage.load_app_settings()
+        self.assertEqual(loaded, DEFAULT_WEBDRIVER_CONFIG)
+        self.assertNotIn("recent_projects", loaded)
+
+    def test_recent_projects_keep_an_older_flat_webdriver_config(self):
+        Path(self.path).write_text(
+            json.dumps({
+                "browser": "Chromium",
+                "recent_projects": ["/tmp/demo.webstudio"],
+            }),
+            encoding="utf-8")
+        loaded = storage.load_app_settings()
+        self.assertEqual(loaded["browser"], "Chromium")
+        self.assertNotIn("recent_projects", loaded)
+
+    def test_ui_preferences_round_trip_and_preserve_other_sections(self):
+        Path(self.path).write_text(
+            json.dumps({"ai_config": {"provider": "google"}}),
+            encoding="utf-8")
+        self.assertTrue(ui_preferences.save_ui_preferences(
+            {"show_variable_thumbnails": False}))
+        data = json.loads(Path(self.path).read_text(encoding="utf-8"))
+        self.assertEqual(
+            data["ui_preferences"], {"show_variable_thumbnails": False})
+        self.assertEqual(data["ai_config"], {"provider": "google"})
+        self.assertFalse(
+            ui_preferences.load_ui_preferences()["show_variable_thumbnails"])
+
+    def test_ui_preferences_default_when_missing_or_invalid(self):
+        self.assertTrue(
+            ui_preferences.load_ui_preferences()["show_variable_thumbnails"])
+        Path(self.path).write_text(
+            json.dumps({"ui_preferences": {"show_variable_thumbnails": "no"}}),
+            encoding="utf-8")
+        self.assertTrue(
+            ui_preferences.load_ui_preferences()["show_variable_thumbnails"])
+
+    def test_variable_thumbnail_helper_defaults_to_visible(self):
+        self.assertTrue(ui_preferences.variable_thumbnails_enabled(None))
+        self.assertTrue(ui_preferences.variable_thumbnails_enabled({}))
+        self.assertFalse(ui_preferences.variable_thumbnails_enabled(
+            {"show_variable_thumbnails": False}))
+
+    def test_ai_settings_strip_the_removed_format_setting(self):
+        self.assertTrue(ai_settings.save_ai_settings(
+            {"provider": "google", "model": "gemini", "format": "json"}))
+        data = json.loads(Path(self.path).read_text(encoding="utf-8"))
+        self.assertNotIn("format", data["ai_config"])
+        loaded = ai_settings.load_ai_settings()
+        self.assertEqual(loaded["provider"], "google")
+        self.assertEqual(loaded["model"], "gemini")
+
+
+if __name__ == "__main__":
+    unittest.main()

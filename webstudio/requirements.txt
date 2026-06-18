@@ -1,2 +1,4 @@
-selenium>=4.0.0
-urllib3
+# Pinned exactly: the Flatpak build installs the wheels listed in
+# python-modules.json with these same versions.  Bump both files together.
+selenium==4.52.0
+urllib3==2.8.0

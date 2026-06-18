@@ -1,0 +1,22 @@
+{
+  "id": "ollama",
+  "label": "Ollama",
+  "order": 10,
+  "protocol": "ollama",
+  "default_url": "http://localhost:11434",
+  "description": "Run open models locally; prompts never leave this machine.",
+  "api_key": false,
+  "auth": {"type": "none"},
+  "models": {"path": "/api/tags"},
+  "chat": {"path": "/api/chat"},
+  "generate": {"path": "/api/generate"},
+  "options": {
+    "keep_alive": true,
+    "thinking_level": false,
+    "num_ctx": true,
+    "repeat_penalty": true,
+    "top_k": true,
+    "seed": true,
+    "max_tokens": true
+  }
+}

@@ -1,0 +1,188 @@
+# -*- coding: utf-8 -*-
+"""The shape of one action and of each setting it stores.
+
+Action modules build their :class:`ActionSpec` from these classes and the
+builders below.  Nothing here registers an action or knows about GTK.
+"""
+
+from dataclasses import dataclass
+from enum import Enum
+from typing import Any, Callable, Iterable
+
+from webstudio.actions.constants import (
+    CHIP_COLORS, CHIP_COLOR_LABELS, LOCATOR_STRATEGIES,
+)
+
+class ParamType(str, Enum):
+    """What a setting holds, and therefore how it is edited.
+
+    The value is a plain string so a spec can be serialised for the palette,
+    the AI tools and (later) a plugin.
+    """
+
+    TEXT = "text"                  # one line of text, may contain @variable
+    MULTILINE = "multiline"        # several lines of text
+    CODE = "code"                  # Python / JavaScript / shell source
+    INTEGER = "integer"            # a whole number, or @variable
+    NUMBER = "number"              # a decimal number, or @variable
+    BOOLEAN = "boolean"            # True / False
+    SELECT = "select"              # one of a fixed list of words
+    KEY = "key"                    # a key name, with suggestions
+    VARIABLE = "variable"          # a variable picked from the project
+    EXPRESSION = "expression"      # "name = a + b"
+    CONDITION = "condition"        # "@count > 3"
+    JSON = "json"                  # a JSON document typed by hand
+    FIELD_LIST = "field_list"      # one "name: description" per line
+    FILE_LIST = "file_list"        # a list of variable names holding files
+    PATH = "path"                  # a file or folder path
+    COORDINATES = "coordinates"    # "x, y" or "width, height"
+
+
+# The settings that ask a dialog for a hand-written editor instead of one
+# picked from the type.  This only changes how a setting is shown; what is
+# stored stays exactly the same.
+DIALOG_WIDGETS = (
+    "math", "condition", "expression", "assignment", "subflow_arguments",
+    "variables",
+)
+
+
+@dataclass(frozen=True)
+class Param:
+    """One setting of one action."""
+
+    key: str
+    label: str
+    type: ParamType = ParamType.TEXT
+
+    # A fixed list of words, or a callable returning one (used when the list
+    # comes from the project or the provider, e.g. the AI providers).
+    options: Any = None
+    # Where a dialog asks for a live list when it cannot be known here, e.g.
+    # "ai.models" (the models the provider reports).  The builder resolves it;
+    # the palette treats such a setting as free text.
+    options_from: str = ""
+    required: bool = True
+    default: Any = ""
+    # The Python types a picked variable must hold. Empty means any type.
+    accepts: tuple = ()
+    # "@" when the stored value is written as "@variable"; "" when bare.
+    ref_prefix: str = ""
+    # A project setting that supplies the value when the action does not.
+    project_default: str = ""
+    # The name used by an older release, migrated on load.
+    aliases: tuple = ()
+    # Turns a legacy value into the current spelling.
+    upgrade: Callable[[Any], Any] | None = None
+    placeholder: str = ""
+    help: str = ""
+    advanced: bool = False
+    # Behind the scenes this may execute code, delete data or spend money.
+    danger: bool = False
+
+    # -- How a dialog shows the setting (never what is stored) -------------- #
+    # The group the setting is placed in; "" means "Settings".
+    section: str = ""
+    # A named hand-written editor; "" asks for the one the type implies.
+    widget: str = ""
+    # Show the setting only while these settings have one of these values:
+    # ((key, (value, ...)), ...).  Presentation only.
+    visible_when: tuple = ()
+    # Readable words for a fixed list of values: a dict, or a callable
+    # returning one (the AI provider names come from the AI settings).
+    option_labels: Any = None
+    # The first choice of an optional list, for the value "use the default".
+    empty_label: str = ""
+
+    @property
+    def allows_variable(self) -> bool:
+        """Whether "@variable" may be written in the field itself."""
+        if self.type is ParamType.VARIABLE:
+            # The field is itself a variable reference; its prefix says
+            # whether the stored value is written with an "@".
+            return self.ref_prefix == "@"
+        return self.type in (
+            ParamType.TEXT, ParamType.MULTILINE, ParamType.INTEGER,
+            ParamType.NUMBER, ParamType.EXPRESSION, ParamType.CONDITION,
+            ParamType.PATH, ParamType.KEY, ParamType.COORDINATES,
+        )
+
+
+@dataclass(frozen=True)
+class ActionSpec:
+    """Everything the app knows about one action."""
+
+    name: str
+    group: str
+    summary: str
+    params: tuple = ()
+    # The short line the editor and palette show; ``summary`` may carry the
+    # longer explanation for tools.
+    catalog_summary: str = ""
+    # "leaf" runs and returns; "block" holds children.
+    kind: str = "leaf"
+    # For blocks: where it sits in the flow (if / else / loop / try / catch /
+    # finally / group).  The interpreter needs this because the blocks are
+    # siblings in the action list, not parents and children.
+    block_role: str = ""
+    danger: bool = False
+    notes: str = ""
+
+    def param(self, key: str) -> Param | None:
+        for param in self.params:
+            if param.key == key:
+                return param
+        return None
+
+    @property
+    def is_block(self) -> bool:
+        return self.kind == "block"
+
+
+
+
+# --------------------------------------------------------------------------- #
+# Small builders, so each action module stays readable
+# --------------------------------------------------------------------------- #
+def chip_color(help_text: str) -> Param:
+    return Param(
+        "color", "Chip Color", ParamType.SELECT,
+        options=CHIP_COLORS,
+        option_labels=CHIP_COLOR_LABELS,
+        required=False, default="blue",
+        help=help_text,
+    )
+
+
+def locator(key: str = "locator_strategy") -> Param:
+    return Param(
+        key, "Element Selection Method", ParamType.SELECT,
+        options=LOCATOR_STRATEGIES, default="XPath",
+        project_default="default_selector",
+        help="How the element is found.",
+    )
+
+
+def locator_value(key: str = "locator_value") -> Param:
+    return Param(
+        key, "Locator Value", ParamType.TEXT,
+        placeholder=".price, //button[@id='buy']",
+        help="The selector itself, or @variable.",
+    )
+
+
+def save_to(label: str = "Save into variable name", accepts: tuple = (),
+            default: str = "", section: str = "") -> Param:
+    return Param(
+        "save_to", label, ParamType.VARIABLE,
+        required=False, accepts=accepts, default=default,
+        help="Leave empty to use the default name shown.",
+        section=section,
+    )
+
+
+def element_params(extra: Iterable[Param] = ()) -> tuple:
+    return (locator(), locator_value(), *tuple(extra))
+
+
+LOCATOR = element_params()

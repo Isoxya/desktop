@@ -1,0 +1,52 @@
+# -*- coding: utf-8 -*-
+"""The window stays a composition root, and old shell modules stay gone."""
+
+import ast
+import unittest
+from pathlib import Path
+
+from tests.support import REPO_ROOT
+
+
+class WindowStructureTest(unittest.TestCase):
+    def test_the_window_class_only_composes_mixins(self):
+        path = REPO_ROOT / "webstudio" / "app" / "window.py"
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        classes = [node for node in tree.body
+                   if isinstance(node, ast.ClassDef)]
+        self.assertEqual([node.name for node in classes], ["MyAppWindow"])
+        methods = [node.name for node in classes[0].body
+                   if isinstance(node, ast.FunctionDef)]
+        self.assertEqual(methods, ["__init__"])
+        self.assertLess(len(source.splitlines()), 250)
+
+    def test_the_old_window_and_list_modules_are_deleted(self):
+        for relative in (
+            "webstudio/ui/window.py",
+            "webstudio/ui/window_actions.py",
+            "webstudio/ui/window_runner.py",
+            "webstudio/ui/window_sidebar.py",
+            "webstudio/ui/actions_list.py",
+            "webstudio/ui/variables_list.py",
+            "webstudio/ui/ai_panel.py",
+        ):
+            self.assertFalse(
+                (REPO_ROOT / relative).exists(), f"{relative} still exists")
+
+    def test_each_shell_panel_and_browser_package_exists(self):
+        for relative in (
+            "webstudio/ui/shell/__init__.py",
+            "webstudio/ui/panels/__init__.py",
+            "webstudio/ui/editor/__init__.py",
+            "webstudio/browser/ui/__init__.py",
+            "webstudio/browser/ai/__init__.py",
+            "webstudio/ai/ui/__init__.py",
+            "webstudio/app/events.py",
+        ):
+            self.assertTrue(
+                (REPO_ROOT / relative).is_file(), f"{relative} is missing")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,11 @@
+{
+    "schema_version": 0,
+    "actions": [
+        {"name": "Set_Variable", "assignment": "count = 10"},
+        {"name": "Math_Operation", "assignment": "total = @count + 3"},
+        {"name": "Math_Operation", "assignment": "product = @count * 2"},
+        {"name": "Math_Operation", "assignment": "difference = @count - 4"}
+    ],
+    "variables": {"count": 10},
+    "webdriver_config": {}
+}

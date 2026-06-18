@@ -1,0 +1,125 @@
+# -*- coding: utf-8 -*-
+"""The API_Call action: its catalog entry and settings."""
+
+from webstudio.actions.spec import (
+    ActionSpec, Param, ParamType, save_to,
+)
+from webstudio.actions.constants import (
+    HTTP_METHODS,
+)
+from webstudio.actions.registry import action
+
+SPEC = ActionSpec(
+        "API_Call", "Scripting & Automation",
+        "Send HTTP/REST request and save response into a variable",
+        (
+            Param("method", "HTTP Method", ParamType.SELECT,
+                  options=HTTP_METHODS, default="GET"),
+            Param("url", "Request URL", ParamType.TEXT,
+                  placeholder="https://api.example.com/items"),
+            Param("headers", "Headers", ParamType.MULTILINE, required=False,
+                  placeholder="Content-Type: application/json",
+                  help="One Key: Value per line, or a JSON object."),
+            Param("body", "Request Body", ParamType.MULTILINE, required=False,
+                  help="JSON, form data, or @variable. Ignored for GET."),
+            save_to("Save response into variable name",
+                     accepts=(str, dict, list), default="api_response"),
+        ),
+    )
+
+import json
+import re
+import urllib.error
+import urllib.request
+
+from webstudio.actions.runtime.logging import log_verbose
+from webstudio.actions.runtime.process import run_interruptibly
+from webstudio.actions.runtime.values import resolve_val
+
+def _parse_headers(raw):
+    if isinstance(raw, dict):
+        return {str(key): str(value) for key, value in raw.items()}
+    text = str(raw or "").strip()
+    if not text:
+        return {}
+    if text.startswith("{"):
+        try:
+            return {str(key): str(value)
+                    for key, value in json.loads(text).items()}
+        except (json.JSONDecodeError, AttributeError):
+            pass
+    headers = {}
+    for part in re.split(r"\n|,\s*(?=[\w-]+\s*:)", text):
+        if ":" in part:
+            key, value = part.split(":", 1)
+            headers[key.strip()] = value.strip()
+    return headers
+
+
+def _build_body(raw, headers):
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, (dict, list)):
+        data, content_type = json.dumps(raw), "application/json"
+    else:
+        data = str(raw)
+        stripped = data.strip()
+        if stripped and stripped[0] in "{[":
+            content_type = "application/json"
+        elif "=" in stripped:
+            content_type = "application/x-www-form-urlencoded"
+        else:
+            content_type = "text/plain"
+    if not any(key.lower() == "content-type" for key in headers):
+        headers["Content-Type"] = content_type
+    return data.encode("utf-8")
+
+
+def run(ctx):
+    action = ctx.action
+    method = str(action.get("method", "GET")).upper()
+    url = str(resolve_val(action.get("url", ""), ctx.runtime_vars, ctx.pw))
+    destination = ctx.dest("save_to", "api_response")
+    headers = _parse_headers(
+        resolve_val(action.get("headers", ""), ctx.runtime_vars, ctx.pw))
+    body_raw = resolve_val(
+        action.get("body", ""), ctx.runtime_vars, ctx.pw)
+    body = None
+    if method in ("POST", "PUT", "DELETE", "PATCH"):
+        body = _build_body(body_raw, headers)
+    elif body_raw not in (None, ""):
+        log_verbose(ctx.pw,
+                    f"[VERBOSE] Request body ignored for {method} request.")
+    if not any(key.lower() == "user-agent" for key in headers):
+        headers["User-Agent"] = "WebStudio/1.0"
+
+    log_verbose(
+        ctx.pw,
+        f"[VERBOSE] API Call [{method}] {url} | headers={headers} | "
+        f"body={'yes' if body else 'no'}")
+    request = urllib.request.Request(
+        url, data=body, headers=headers, method=method)
+
+    def fetch():
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                charset = response.headers.get_content_charset() or "utf-8"
+                return response.read().decode(charset, "replace")
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")[:300]
+            raise RuntimeError(
+                f"HTTP {exc.code} {exc.reason} from {url}: {detail}") from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(
+                f"Request to {url} failed: {exc.reason}") from exc
+
+    response_body = run_interruptibly(ctx.pw, fetch)
+    if getattr(ctx.pw, "stop_requested", False):
+        raise RuntimeError("Stopped by user.")
+    try:
+        ctx.runtime_vars[destination] = json.loads(response_body)
+    except json.JSONDecodeError:
+        ctx.runtime_vars[destination] = response_body
+    return destination
+
+ACTION = action(SPEC, run=run)

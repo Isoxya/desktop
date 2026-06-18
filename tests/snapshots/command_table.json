@@ -1,0 +1,662 @@
+[
+  {
+    "id": "actions/add",
+    "name": "Add an action",
+    "syntax": "actions\\add\\<action name>\\<setting>=<value>",
+    "summary": "Add an action to the end of the workflow, inside a block, or beside another action with parent=/under=/above=.",
+    "params": {
+      "kind": "action_catalog",
+      "check": "action.add",
+      "steps": [
+        {
+          "key": "action",
+          "label": "Action name",
+          "required": true,
+          "source": "action_name"
+        },
+        {
+          "key": "params",
+          "label": "Action settings",
+          "dynamic": true,
+          "at_least": 0,
+          "source": "action_parameters",
+          "subject_from": "action",
+          "allow_placement": true
+        }
+      ]
+    }
+  },
+  {
+    "id": "actions/edit",
+    "name": "Edit an action",
+    "syntax": "actions\\edit\\<id>\\<setting>=<value>",
+    "summary": "Change what an action does.",
+    "params": {
+      "kind": "action_ref",
+      "check": "action.edit",
+      "steps": [
+        {
+          "key": "action",
+          "label": "Action id to edit",
+          "required": true,
+          "source": "action_ref"
+        },
+        {
+          "key": "params",
+          "label": "Action settings",
+          "dynamic": true,
+          "at_least": 1,
+          "source": "action_parameters",
+          "subject_from": "action"
+        }
+      ]
+    }
+  },
+  {
+    "id": "actions/delete",
+    "name": "Delete an action",
+    "syntax": "actions\\delete\\<id>",
+    "summary": "Take an action out of the workflow.",
+    "params": {
+      "kind": "action_ref",
+      "check": "action.delete",
+      "steps": [
+        {
+          "key": "action",
+          "label": "Action id to delete",
+          "required": true,
+          "source": "action_ref"
+        }
+      ]
+    }
+  },
+  {
+    "id": "actions/parent",
+    "name": "Nest an action",
+    "syntax": "actions\\parent\\<child id>\\<parent id>",
+    "summary": "Put an action inside another one.",
+    "params": {
+      "kind": "action_ref",
+      "check": "action.parent",
+      "steps": [
+        {
+          "key": "action",
+          "label": "Child action id",
+          "required": true,
+          "source": "action_ref"
+        },
+        {
+          "key": "parent",
+          "label": "Parent block id",
+          "required": true,
+          "source": "action_block_ref"
+        }
+      ]
+    }
+  },
+  {
+    "id": "actions/unparent",
+    "name": "Unnest an action",
+    "syntax": "actions\\unparent\\<id>",
+    "summary": "Take an action out of the one that holds it.",
+    "params": {
+      "kind": "action_ref",
+      "check": "action.unparent",
+      "steps": [
+        {
+          "key": "action",
+          "label": "Action id to unnest",
+          "required": true,
+          "source": "action_ref"
+        }
+      ]
+    }
+  },
+  {
+    "id": "actions/move_above",
+    "name": "Move an action above another",
+    "syntax": "actions\\move_above\\<id>\\<target id>",
+    "summary": "Put an action just above another one, in the same block.",
+    "params": {
+      "kind": "action_ref",
+      "check": "action.move",
+      "steps": [
+        {
+          "key": "action",
+          "label": "Action id to move",
+          "required": true,
+          "source": "action_ref"
+        },
+        {
+          "key": "target",
+          "label": "Action id to move it above",
+          "required": true,
+          "source": "action_ref"
+        }
+      ]
+    }
+  },
+  {
+    "id": "actions/move_under",
+    "name": "Move an action under another",
+    "syntax": "actions\\move_under\\<id>\\<target id>",
+    "summary": "Put an action just under another one, in the same block.",
+    "params": {
+      "kind": "action_ref",
+      "check": "action.move",
+      "steps": [
+        {
+          "key": "action",
+          "label": "Action id to move",
+          "required": true,
+          "source": "action_ref"
+        },
+        {
+          "key": "target",
+          "label": "Action id to move it under",
+          "required": true,
+          "source": "action_ref"
+        }
+      ]
+    }
+  },
+  {
+    "id": "actions/move_up",
+    "name": "Move an action up",
+    "syntax": "actions\\move_up\\<id>\\count=<count>",
+    "summary": "Move an action up; the count defaults to one place.",
+    "params": {
+      "kind": "action_ref",
+      "check": "action.move_count",
+      "steps": [
+        {
+          "key": "action",
+          "label": "Action id to move up",
+          "required": true,
+          "source": "action_ref"
+        },
+        {
+          "key": "count",
+          "label": "How many places (default 1)",
+          "source": "whole_number",
+          "insert": "count="
+        }
+      ]
+    }
+  },
+  {
+    "id": "actions/move_down",
+    "name": "Move an action down",
+    "syntax": "actions\\move_down\\<id>\\count=<count>",
+    "summary": "Move an action down; the count defaults to one place.",
+    "params": {
+      "kind": "action_ref",
+      "check": "action.move_count",
+      "steps": [
+        {
+          "key": "action",
+          "label": "Action id to move down",
+          "required": true,
+          "source": "action_ref"
+        },
+        {
+          "key": "count",
+          "label": "How many places (default 1)",
+          "source": "whole_number",
+          "insert": "count="
+        }
+      ]
+    }
+  },
+  {
+    "id": "variables/add",
+    "name": "Add a variable",
+    "syntax": "variables\\add\\path=<path>\\type=<type>\\value=<value>",
+    "summary": "Add a variable or container item at a path.",
+    "params": {
+      "kind": "variable_create",
+      "check": "variable.add",
+      "steps": [
+        {
+          "key": "path",
+          "label": "Variable path (spaces become _)",
+          "required": true,
+          "insert": "path=",
+          "source": "variable_new",
+          "accepts": [
+            "name"
+          ]
+        },
+        {
+          "key": "type",
+          "label": "Variable type",
+          "required": true,
+          "insert": "type=",
+          "source": "choice",
+          "options_from": "variable.types"
+        },
+        {
+          "key": "value",
+          "label": "Variable value",
+          "insert": "value=",
+          "source": "value",
+          "allow_empty": true,
+          "options_from": "variable.values"
+        },
+        {
+          "key": "parent",
+          "label": "Parent container (legacy)",
+          "insert": "parent=",
+          "source": "variable_ref"
+        }
+      ]
+    }
+  },
+  {
+    "id": "variables/edit",
+    "name": "Edit a variable",
+    "syntax": "variables\\edit\\<name>\\value=<value>\\rename=<new name>",
+    "summary": "Give a variable another value or name.",
+    "params": {
+      "kind": "variable_ref",
+      "check": "variable.edit",
+      "steps": [
+        {
+          "key": "name",
+          "label": "Variable name",
+          "required": true,
+          "source": "variable_ref"
+        },
+        {
+          "key": "value",
+          "label": "New value",
+          "required": true,
+          "insert": "value=",
+          "source": "value",
+          "allow_empty": true
+        },
+        {
+          "key": "rename",
+          "label": "New name",
+          "insert": "rename=",
+          "source": "variable_new"
+        }
+      ]
+    }
+  },
+  {
+    "id": "variables/delete",
+    "name": "Delete a variable",
+    "syntax": "variables\\delete\\<name>",
+    "summary": "Take a variable out of the project.",
+    "params": {
+      "kind": "variable_ref",
+      "check": "variable.delete",
+      "steps": [
+        {
+          "key": "name",
+          "label": "Variable to delete",
+          "required": true,
+          "source": "variable_ref"
+        }
+      ]
+    }
+  },
+  {
+    "id": "variables/parent",
+    "name": "Nest a variable",
+    "syntax": "variables\\parent\\<name>\\<parent variable>",
+    "summary": "Put a variable inside a dictionary or list variable.",
+    "params": {
+      "kind": "variable_ref",
+      "check": "variable.parent",
+      "steps": [
+        {
+          "key": "name",
+          "label": "Variable to nest",
+          "required": true,
+          "source": "variable_ref"
+        },
+        {
+          "key": "parent",
+          "label": "Parent container variable",
+          "required": true,
+          "source": "variable_container_ref",
+          "exclude_from": "name"
+        }
+      ]
+    }
+  },
+  {
+    "id": "variables/unparent",
+    "name": "Unnest a variable",
+    "syntax": "variables\\unparent\\<name>",
+    "summary": "Take a variable out of the one that holds it.",
+    "params": {
+      "kind": "variable_ref",
+      "check": "variable.unparent",
+      "steps": [
+        {
+          "key": "name",
+          "label": "Variable to unnest",
+          "required": true,
+          "source": "variable_ref"
+        }
+      ]
+    }
+  },
+  {
+    "id": "variables/move_above",
+    "name": "Move a variable above another",
+    "syntax": "variables\\move_above\\<name>\\<target name>",
+    "summary": "Put a variable just above another one, in that variable's container.",
+    "params": {
+      "kind": "variable_ref",
+      "check": "variable.move",
+      "steps": [
+        {
+          "key": "name",
+          "label": "Variable to move",
+          "required": true,
+          "source": "variable_ref"
+        },
+        {
+          "key": "target",
+          "label": "Variable to move it above",
+          "required": true,
+          "source": "variable_ref"
+        }
+      ]
+    }
+  },
+  {
+    "id": "variables/move_under",
+    "name": "Move a variable under another",
+    "syntax": "variables\\move_under\\<name>\\<target name>",
+    "summary": "Put a variable just under another one, in that variable's container.",
+    "params": {
+      "kind": "variable_ref",
+      "check": "variable.move",
+      "steps": [
+        {
+          "key": "name",
+          "label": "Variable to move",
+          "required": true,
+          "source": "variable_ref"
+        },
+        {
+          "key": "target",
+          "label": "Variable to move it under",
+          "required": true,
+          "source": "variable_ref"
+        }
+      ]
+    }
+  },
+  {
+    "id": "variables/move_up",
+    "name": "Move a variable up",
+    "syntax": "variables\\move_up\\<name>\\count=<count>",
+    "summary": "Move a variable up; the count defaults to one place.",
+    "params": {
+      "kind": "variable_ref",
+      "check": "variable.move_count",
+      "steps": [
+        {
+          "key": "name",
+          "label": "Variable to move up",
+          "required": true,
+          "source": "variable_ref"
+        },
+        {
+          "key": "count",
+          "label": "How many places (default 1)",
+          "source": "whole_number",
+          "insert": "count="
+        }
+      ]
+    }
+  },
+  {
+    "id": "variables/move_down",
+    "name": "Move a variable down",
+    "syntax": "variables\\move_down\\<name>\\count=<count>",
+    "summary": "Move a variable down; the count defaults to one place.",
+    "params": {
+      "kind": "variable_ref",
+      "check": "variable.move_count",
+      "steps": [
+        {
+          "key": "name",
+          "label": "Variable to move down",
+          "required": true,
+          "source": "variable_ref"
+        },
+        {
+          "key": "count",
+          "label": "How many places (default 1)",
+          "source": "whole_number",
+          "insert": "count="
+        }
+      ]
+    }
+  },
+  {
+    "id": "edit/undo",
+    "name": "Undo the last change",
+    "syntax": "edit\\undo",
+    "summary": "Undo the last action or variable change.",
+    "params": {
+      "kind": "edit",
+      "check": "edit.undo",
+      "steps": []
+    }
+  },
+  {
+    "id": "edit/redo",
+    "name": "Redo the last undone change",
+    "syntax": "edit\\redo",
+    "summary": "Put back the last change that was undone.",
+    "params": {
+      "kind": "edit",
+      "check": "edit.redo",
+      "steps": []
+    }
+  },
+  {
+    "id": "edit/save",
+    "name": "Save the project",
+    "syntax": "edit\\save",
+    "summary": "Write the current project to disk.",
+    "params": {
+      "kind": "edit",
+      "steps": []
+    }
+  },
+  {
+    "id": "edit/copy_to_clipboard",
+    "name": "Copy an action",
+    "syntax": "edit\\copy_to_clipboard\\<id>",
+    "summary": "Copy an action and everything inside it to the action clipboard.",
+    "params": {
+      "kind": "edit",
+      "check": "edit.copy",
+      "steps": [
+        {
+          "key": "action",
+          "label": "Action id to copy",
+          "required": true,
+          "source": "action_ref"
+        }
+      ]
+    }
+  },
+  {
+    "id": "edit/paste",
+    "name": "Paste the copied action",
+    "syntax": "edit\\paste, edit\\paste\\parent=<id>, edit\\paste\\under=<id> or above=<id>",
+    "summary": "Paste the copied action at the end of the workflow, inside a block, or just above or under another action.",
+    "params": {
+      "kind": "edit",
+      "check": "edit.paste",
+      "steps": [
+        {
+          "key": "placement",
+          "label": "Paste placement",
+          "dynamic": true,
+          "at_least": 0,
+          "source": "action_placement"
+        }
+      ]
+    }
+  },
+  {
+    "id": "settings/set",
+    "name": "Change project settings",
+    "syntax": "settings\\set\\<setting>=<value>",
+    "summary": "Set the project name, lock, browser, profile, verbose logging, default selector, loop limit or run timeout.",
+    "params": {
+      "kind": "project_settings",
+      "check": "settings.set",
+      "steps": [
+        {
+          "key": "values",
+          "label": "Project setting",
+          "dynamic": true,
+          "at_least": 1,
+          "source": "project_setting"
+        }
+      ]
+    }
+  },
+  {
+    "id": "subflows/add",
+    "name": "Add a subflow project",
+    "syntax": "subflows\\add\\name=<name>",
+    "summary": "Create an empty project file in the subflow library.",
+    "params": {
+      "kind": "subflow_create",
+      "check": "subflow.add",
+      "steps": [
+        {
+          "key": "name",
+          "label": "Subflow name",
+          "required": true,
+          "source": "name"
+        }
+      ]
+    }
+  },
+  {
+    "id": "subflows/rename",
+    "name": "Rename a subflow",
+    "syntax": "subflows\\rename\\<id or name>\\name=<new name>",
+    "summary": "Rename a subflow project file in the library.",
+    "params": {
+      "kind": "subflow_ref",
+      "check": "subflow.rename",
+      "steps": [
+        {
+          "key": "subflow",
+          "label": "Subflow id or name",
+          "required": true,
+          "source": "subflow_ref"
+        },
+        {
+          "key": "name",
+          "label": "New name",
+          "required": true,
+          "insert": "name="
+        }
+      ]
+    }
+  },
+  {
+    "id": "subflows/delete",
+    "name": "Delete a subflow",
+    "syntax": "subflows\\delete\\<id or name>",
+    "summary": "Remove a project file from the subflow library.",
+    "params": {
+      "kind": "subflow_ref",
+      "check": "subflow.delete",
+      "steps": [
+        {
+          "key": "subflow",
+          "label": "Subflow id or name",
+          "required": true,
+          "source": "subflow_ref"
+        }
+      ]
+    }
+  },
+  {
+    "id": "subflows/extract",
+    "name": "Extract an action into a subflow",
+    "syntax": "subflows\\extract\\<action id>\\name=<name>\\save_to=<variable>",
+    "summary": "Move an action into a new subflow project and call it in its place.",
+    "params": {
+      "kind": "action_ref",
+      "check": "subflow.extract",
+      "steps": [
+        {
+          "key": "action",
+          "label": "Action id",
+          "required": true,
+          "source": "action_ref"
+        },
+        {
+          "key": "name",
+          "label": "New subflow name",
+          "insert": "name="
+        },
+        {
+          "key": "save_to",
+          "label": "Store the returned dictionary in",
+          "insert": "save_to="
+        }
+      ]
+    }
+  },
+  {
+    "id": "subflows/import",
+    "name": "Import a subflow",
+    "syntax": "subflows\\import\\path=<file>",
+    "summary": "Add any .webstudio project file to the subflow library.",
+    "params": {
+      "kind": "subflow_import",
+      "check": "subflow.import",
+      "steps": [
+        {
+          "key": "path",
+          "label": "Project file",
+          "required": true,
+          "insert": "path="
+        }
+      ]
+    }
+  },
+  {
+    "id": "subflows/export",
+    "name": "Export a subflow",
+    "syntax": "subflows\\export\\<id or name>\\path=<file>",
+    "summary": "Copy a subflow project file out of the library.",
+    "params": {
+      "kind": "subflow_ref",
+      "check": "subflow.export",
+      "steps": [
+        {
+          "key": "subflow",
+          "label": "Subflow id or name",
+          "required": true,
+          "source": "subflow_ref"
+        },
+        {
+          "key": "path",
+          "label": "Destination file",
+          "required": true,
+          "insert": "path="
+        }
+      ]
+    }
+  }
+]

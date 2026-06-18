@@ -1,0 +1,181 @@
+# -*- coding: utf-8 -*-
+"""Import boundaries keep the domain testable without GTK.
+
+The rules are in REFACTOR_PLAN.md §2.1.  They are checked from the source tree
+(no imports, so a broken GTK stack cannot hide a violation) and by importing
+the headless domain in a subprocess where ``gi`` is unavailable.
+"""
+
+import os
+import subprocess
+import sys
+import unittest
+
+from tests.support import (
+    ACTION_BROWSER_ALLOWED, REPO_ROOT, UI_IMPORT_ROOTS, imported_modules,
+    imports_prefix, is_gtk_allowed, module_level_imports, python_files,
+    relative_path,
+)
+
+
+class ImportBoundaryTest(unittest.TestCase):
+    def test_gtk_is_confined_to_ui_files(self):
+        violations = []
+        for path in python_files():
+            names = imported_modules(path)
+            if imports_prefix(names, "gi") and not is_gtk_allowed(
+                    relative_path(path)):
+                violations.append(f"{relative_path(path)} imports gi")
+        self.assertEqual(violations, [], "\n".join(violations))
+
+    def test_domain_modules_do_not_import_ui(self):
+        violations = []
+        for path in python_files():
+            source = relative_path(path)
+            if is_gtk_allowed(source):
+                continue
+            names = imported_modules(path)
+            for root in UI_IMPORT_ROOTS:
+                if imports_prefix(names, root):
+                    violations.append(f"{source} imports {root}")
+        self.assertEqual(violations, [], "\n".join(violations))
+
+    def test_action_modules_do_not_import_browser_or_ai_at_import_time(self):
+        violations = []
+        for path in python_files():
+            source = relative_path(path)
+            if not source.startswith("webstudio/actions/"):
+                continue
+            if source.startswith("webstudio/actions/runtime/"):
+                # The runtime is allowed to drive Selenium/WebKit; the action
+                # modules themselves stay free of those imports.
+                continue
+            if is_gtk_allowed(source) or source in ACTION_BROWSER_ALLOWED:
+                continue
+            names = module_level_imports(path)
+            for root in ("webstudio.browser", "webstudio.ai"):
+                if imports_prefix(names, root):
+                    violations.append(f"{source} imports {root}")
+        self.assertEqual(violations, [], "\n".join(violations))
+
+
+class HeadlessImportTest(unittest.TestCase):
+    MODULES = (
+        "webstudio",
+        "webstudio.actions",
+        "webstudio.actions.constants",
+        "webstudio.actions.registry",
+        "webstudio.actions.spec",
+        "webstudio.actions.core_actions",
+        "webstudio.actions.runtime.interpreter",
+        "webstudio.actions.runtime.values",
+        "webstudio.actions.runtime.conditions",
+        "webstudio.actions.runtime.files",
+        "webstudio.actions.runtime.logging",
+        "webstudio.actions.runtime.process",
+        "webstudio.variables",
+        "webstudio.variables.containers",
+        "webstudio.variables.names",
+        "webstudio.variables.references",
+        "webstudio.variables.tree",
+        "webstudio.variables.types",
+        "webstudio.project",
+        "webstudio.project.asset_copy",
+        "webstudio.project.persistence",
+        "webstudio.app.application_state",
+        "webstudio.app.events",
+        "webstudio.app.logging",
+        "webstudio.app.shortcuts",
+        "webstudio.app.workers",
+        "webstudio.settings.defaults",
+        "webstudio.settings.storage",
+        "webstudio.settings.ai_settings",
+        "webstudio.settings.ui_preferences",
+        "webstudio.command_engine",
+        "webstudio.command_engine.builders",
+        "webstudio.command_engine.checks",
+        "webstudio.command_engine.definitions",
+        "webstudio.command_engine.engine",
+        "webstudio.command_engine.handlers",
+        "webstudio.command_engine.help",
+        "webstudio.command_engine.language",
+        "webstudio.command_engine.target",
+        "webstudio.command_palette",
+        "webstudio.command_palette.completions",
+        "webstudio.command_palette.sources",
+        "webstudio.command_palette.sources.actions",
+        "webstudio.command_palette.sources.browser",
+        "webstudio.command_palette.sources.project_settings",
+        "webstudio.command_palette.sources.subflows",
+        "webstudio.command_palette.sources.variables",
+        "webstudio.project.subflows",
+        "webstudio.app.session",
+        "webstudio.browser.selection",
+        "webstudio.settings.encoding",
+        "webstudio.ai",
+        "webstudio.ai.attachments",
+        "webstudio.ai.client",
+        "webstudio.ai.config",
+        "webstudio.ai.prompts",
+        "webstudio.ai.providers",
+        "webstudio.ai.providers.base",
+        "webstudio.ai.providers.google",
+        "webstudio.ai.providers.ollama",
+        "webstudio.ai.providers.openai",
+        "webstudio.ai.providers.registry",
+        "webstudio.ai.agent",
+        "webstudio.ai.agent.loop",
+        "webstudio.ai.agent.prompts",
+        "webstudio.ai.agent.tools",
+        "webstudio.ai.agent.tools.actions",
+        "webstudio.ai.agent.tools.browser",
+        "webstudio.ai.agent.tools.commands",
+        "webstudio.ai.agent.tools.common",
+        "webstudio.ai.agent.tools.interaction",
+        "webstudio.ai.agent.tools.project",
+        "webstudio.ai.agent.tools.registry",
+        "webstudio.ai.agent.tools.specs",
+        "webstudio.actions.tree",
+        "webstudio.utils.files",
+        "webstudio.utils.host",
+        "webstudio.utils.paths",
+        "webstudio.utils.text",
+        "webstudio.browser",
+        "webstudio.browser.profiles",
+        "webstudio.browser.profiles.names",
+        "webstudio.browser.profiles.paths",
+        "webstudio.browser.profiles.archive",
+        "webstudio.browser.profiles.library",
+        "webstudio.browser.profiles.discovery",
+        "webstudio.browser.profiles.sync",
+        "webstudio.browser.external",
+        "webstudio.browser.external.driver",
+        "webstudio.browser.external.shims",
+        "webstudio.projects",
+        "webstudio.projects.library",
+        "webstudio.ui",
+    )
+
+    def test_domain_imports_with_gi_blocked(self):
+        script = (
+            "import sys\n"
+            "sys.modules['gi'] = None\n"
+            "sys.modules['gi.repository'] = None\n"
+            f"for name in {self.MODULES!r}:\n"
+            "    __import__(name)\n"
+            "print('ok')\n"
+        )
+        environment = dict(os.environ)
+        environment["PYTHONPATH"] = str(REPO_ROOT)
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=REPO_ROOT, env=environment, capture_output=True, text=True,
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 0,
+                         result.stdout + result.stderr)
+        self.assertIn("ok", result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
