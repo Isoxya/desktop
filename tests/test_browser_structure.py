@@ -1,0 +1,101 @@
+# -*- coding: utf-8 -*-
+"""Phase 6 browser package layout and headless profile API."""
+
+import ast
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from tests.support import PACKAGE_ROOT, REPO_ROOT
+
+
+class BrowserStructureTest(unittest.TestCase):
+    def test_old_browser_modules_are_gone(self):
+        for relative in (
+            "webstudio/browser/builtin.py",
+            "webstudio/browser/profiles.py",
+            "webstudio/browser/driver.py",
+            "webstudio/browser/selenium_shims.py",
+            "webstudio/browser/embedded.py",
+        ):
+            self.assertFalse((REPO_ROOT / relative).exists(), relative)
+
+    def test_new_browser_packages_exist(self):
+        expected = (
+            "webstudio/browser/builtin/__init__.py",
+            "webstudio/browser/builtin/common.py",
+            "webstudio/browser/builtin/driver.py",
+            "webstudio/browser/builtin/element.py",
+            "webstudio/browser/builtin/dialogs.py",
+            "webstudio/browser/builtin/jobs.py",
+            "webstudio/browser/builtin/script.py",
+            "webstudio/browser/builtin/factory.py",
+            "webstudio/browser/external/__init__.py",
+            "webstudio/browser/external/driver.py",
+            "webstudio/browser/external/shims.py",
+            "webstudio/browser/profiles/__init__.py",
+            "webstudio/browser/profiles/names.py",
+            "webstudio/browser/profiles/archive.py",
+            "webstudio/browser/profiles/library.py",
+            "webstudio/browser/profiles/discovery.py",
+            "webstudio/browser/profiles/sync.py",
+            "webstudio/browser/ui/embedded.py",
+            "webstudio/browser/ui/session.py",
+        )
+        for relative in expected:
+            self.assertTrue((REPO_ROOT / relative).is_file(), relative)
+
+    def test_builtin_driver_is_a_composition_of_mixins(self):
+        path = PACKAGE_ROOT / "browser" / "builtin" / "driver.py"
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        cls = next(
+            node for node in tree.body
+            if isinstance(node, ast.ClassDef)
+            and node.name == "BuiltinBrowserDriver")
+        bases = {ast.unparse(base) for base in cls.bases}
+        self.assertEqual(bases, {
+            "BuiltinMainLoopMixin", "BuiltinNavigationMixin",
+            "BuiltinElementMixin", "BuiltinScreenshotMixin",
+            "BuiltinCookieMixin", "BuiltinWindowMixin",
+        })
+        self.assertTrue(any(
+            isinstance(node, ast.Assign)
+            and any(getattr(t, "id", "") == "IS_BUILTIN" for t in node.targets)
+            for node in cls.body))
+
+    def test_profile_package_forwards_mutable_roots(self):
+        from webstudio.browser import profiles
+
+        old_data = profiles.DATA_ROOT
+        old_library = profiles.LIBRARY_ROOT
+        with tempfile.TemporaryDirectory() as tmp:
+            profiles.DATA_ROOT = tmp
+            profiles.LIBRARY_ROOT = os.path.join(tmp, "library")
+            try:
+                self.assertEqual(
+                    profiles.library_root(), os.path.join(tmp, "library"))
+                self.assertEqual(profiles.profile_dirs("Default")[0],
+                                 os.path.join(tmp, "Default"))
+            finally:
+                profiles.DATA_ROOT = old_data
+                profiles.LIBRARY_ROOT = old_library
+
+    def test_public_profile_names_are_exported(self):
+        from webstudio.browser import profiles
+
+        for name in (
+            "DEFAULT_PROFILE", "BUILTIN_TOKEN", "ProfileSessionError",
+            "sanitize_profile_name", "browser_token", "token_to_label",
+            "list_library_profiles", "create_profile", "import_from_file",
+            "export_to_file", "duplicate_profile", "rename_profile",
+            "delete_profile", "clear_profile_data", "selectable_browsers",
+            "discover_browser_profiles", "prepare_external_profile",
+            "mark_dirty", "sync_dirty_profiles", "ensure_profile",
+            "library_root", "profile_dirs", "working_root", "wsp_path",
+        ):
+            self.assertTrue(hasattr(profiles, name), name)
+
+
+if __name__ == "__main__":
+    unittest.main()

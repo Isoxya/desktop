@@ -1,0 +1,108 @@
+# -*- coding: utf-8 -*-
+"""Project settings and their values for the palette."""
+
+from webstudio.command_engine.definitions import (
+    PROJECT_SETTING_KEYS, PROJECT_SETTING_LABELS,
+)
+from webstudio.command_engine.language import SEPARATOR, escape_piece
+from webstudio.command_palette.sources import browser
+from webstudio.settings.defaults import DEFAULT_SELECTORS
+
+
+def current_project_setting(palette, key, choices=None):
+    config = getattr(palette, "webdriver_config", None)
+    if not isinstance(config, dict):
+        config = {}
+    if key == "project_name":
+        getter = getattr(palette, "project_name", None)
+        return str(getter() or "") if callable(getter) else ""
+    if key == "browser":
+        selected = browser.current_browser(palette, choices)
+        return (str(selected.get("label") or "") if selected
+                else str(config.get("browser") or ""))
+    if key == "profile":
+        from webstudio.browser import profiles as browser_profiles
+        token = browser.profile_token(palette, {}, choices)
+        profile_key = ("builtin_profile"
+                       if token == browser_profiles.BUILTIN_TOKEN
+                       else "profile")
+        return str(config.get(profile_key)
+                   or browser_profiles.DEFAULT_PROFILE)
+    if key == "lock":
+        checker = getattr(palette, "edits_locked", None)
+        locked = (bool(checker()) if callable(checker)
+                  else bool(getattr(palette, "project_locked", False)))
+        return "true" if locked else "false"
+    if key == "verbose_logging":
+        return "true" if config.get("verbose_logging", False) else "false"
+    if key == "default_selector":
+        return str(config.get("default_selector")
+                   or DEFAULT_SELECTORS[0])
+    return ""
+
+
+def project_setting_key_entries(palette, typing):
+    """The project settings a ``settings\\set`` line can change."""
+    needle = str(typing or "").strip().lower()
+    labels = PROJECT_SETTING_LABELS
+    keys = [key for key in PROJECT_SETTING_KEYS
+            if not needle or needle in key.lower()
+            or needle in labels.get(key, key).lower()]
+    choices = (browser.selectable_browsers()
+               if any(key in ("browser", "profile") for key in keys)
+               else None)
+    entries = []
+    for key in keys:
+        label = PROJECT_SETTING_LABELS.get(key, key)
+        current = current_project_setting(palette, key, choices)
+        detail = label
+        if current:
+            detail += f" (now: {current})"
+        entries.append((f"{key}=", detail, f"{key}="))
+    return entries
+
+
+def project_setting_value_entries(palette, provided, key, value, more):
+    """The values one project setting accepts."""
+    needle = str(value or "").strip().lower()
+    key = str(key)
+
+    def entry(option, detail):
+        return (str(option), detail,
+                f"{key}={escape_piece(str(option))}{SEPARATOR}")
+
+    if key == "project_name":
+        return []
+
+    if key == "browser":
+        return browser.browser_value_entries(palette, key, value, more)
+
+    if key == "profile":
+        return browser.profile_value_entries(
+            palette, key, value, more, provided=provided)
+
+    if key == "lock":
+        current = current_project_setting(palette, key)
+        return [entry(option,
+                      f"Lock editing: {option}"
+                      + (" · now" if option == current else ""))
+                for option in ("true", "false")
+                if needle in option]
+
+    if key == "verbose_logging":
+        current = current_project_setting(palette, key)
+        return [entry(option,
+                      f"Verbose logging: {option}"
+                      + (" · now" if option == current else ""))
+                for option in ("true", "false")
+                if needle in option]
+
+    if key == "default_selector":
+        current = current_project_setting(palette, key)
+        return [entry(option,
+                      f"Default selector: {option}"
+                      + (" · now" if option == current else ""))
+                for option in DEFAULT_SELECTORS
+                if needle in option.lower()]
+
+    return []

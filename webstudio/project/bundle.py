@@ -1,0 +1,414 @@
+# -*- coding: utf-8 -*-
+"""Portable project exports: the project, subflow projects and a profile."""
+
+import io
+import json
+import os
+import shutil
+import tempfile
+import warnings
+import zipfile
+
+from webstudio.project.archive import (
+    ARCHIVE_FORMAT, ARCHIVE_VERSION, MANIFEST_MEMBER, is_archive,
+)
+from webstudio.utils.files import clone_file
+
+BUNDLE_SUBFLOWS = "subflows/"
+BUNDLE_PROFILE = "profile/"
+BUNDLE_VERSION = 1
+
+
+def _read_json_manifest(archive):
+    try:
+        return json.loads(
+            archive.read(MANIFEST_MEMBER).decode("utf-8") or "{}")
+    except (KeyError, ValueError):
+        return {}
+
+
+def _profile_archive(name, token):
+    """A temporary ``.wsp`` path for one profile, or ``None``."""
+    from webstudio.browser import profiles
+    from webstudio.browser.profiles.names import wsp_filename
+
+    handle, placeholder = tempfile.mkstemp(prefix=".wsp-bundle-")
+    os.close(handle)
+    path = os.path.join(os.path.dirname(placeholder),
+                        wsp_filename(name, token))
+    try:
+        os.remove(placeholder)
+    except OSError:
+        pass
+    try:
+        profiles.export_to_file(name, token, path)
+    except Exception:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        raise
+    return path
+
+
+def _normalized_project(source, destination):
+    """Write a legacy plain-JSON project as a current archive."""
+    from webstudio.project import load_app_state, save_app_state
+    from webstudio.settings.defaults import (
+        DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
+    )
+
+    (actions, variables, config, locked, chat, ai_run, ai_mode,
+     inputs, outputs) = load_app_state(
+        source, DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
+        include_run=True, include_mode=True, include_project=True)
+    if not save_app_state(
+            destination, actions, variables, config, locked=locked, chat=chat,
+            ai_run=ai_run, ai_mode=ai_mode,
+            project_inputs=inputs, project_outputs=outputs):
+        raise ValueError("The legacy project could not be converted.")
+    return destination
+
+
+def _copy_project_members(original, target):
+    """Stream a project's own members into a new bundle, skipping old extras.
+
+    Duplicate members from an incremental archive are collapsed to their last
+    version.  Assets are stored rather than deflated, so the copy never has to
+    hold a whole member in memory or spend time recompressing it.
+    """
+    seen = set()
+    for name in original.namelist():
+        if name in seen:
+            continue
+        seen.add(name)
+        if name.endswith("/") or name == MANIFEST_MEMBER \
+                or name.startswith(BUNDLE_SUBFLOWS) \
+                or name.startswith(BUNDLE_PROFILE):
+            continue
+        info = original.getinfo(name)
+        copied = zipfile.ZipInfo(info.filename, info.date_time)
+        copied.compress_type = zipfile.ZIP_STORED
+        copied.external_attr = info.external_attr
+        copied.internal_attr = info.internal_attr
+        copied.create_system = info.create_system
+        with original.open(name) as source, target.open(
+                copied, "w", force_zip64=info.file_size > 2**31 - 1) as sink:
+            shutil.copyfileobj(source, sink)
+
+
+def _append_file_member(target, name, source):
+    """Stream one existing file into an open bundle without loading it."""
+    info = zipfile.ZipInfo.from_file(
+        source, name, strict_timestamps=False)
+    info.compress_type = zipfile.ZIP_STORED
+    with open(source, "rb") as handle, target.open(
+            info, "w", force_zip64=info.file_size > 2**31 - 1) as sink:
+        shutil.copyfileobj(handle, sink)
+
+
+def _append_extras(target, source, subflow_paths, profile_path, manifest):
+    """Add selected subflow projects and the profile to an open bundle."""
+    for path in subflow_paths or []:
+        path = os.path.abspath(str(path or ""))
+        if not os.path.isfile(path) or path == source:
+            continue
+        filename = os.path.basename(path)
+        _append_file_member(
+            target, BUNDLE_SUBFLOWS + filename, path)
+        manifest["subflows"].append(filename)
+
+    if profile_path is not None:
+        filename = os.path.basename(profile_path)
+        _append_file_member(
+            target, BUNDLE_PROFILE + filename, profile_path)
+        manifest["profile"] = filename
+
+
+def export_bundle(source, destination, subflow_paths=(), profile=None):
+    """Write a zip bundle with the project and the selected extras.
+
+    ``subflow_paths`` are library project files; each is stored as a normal
+    project file under ``subflows/``.  ``profile`` is an optional
+    ``(name, token)`` pair for the browser profile archive.
+
+    A project that has no old extras is exported by cloning the archive and
+    appending a new manifest, so its large asset members are never
+    recompressed.  Bundles that must remove a previously included profile are
+    rewritten member by member.
+    """
+    source = os.path.abspath(str(source or ""))
+    destination = str(destination or "")
+    if not destination.lower().endswith(".webstudio"):
+        destination += ".webstudio"
+    if not os.path.isfile(source):
+        raise ValueError("The project file does not exist.")
+    if os.path.abspath(destination) == source:
+        raise ValueError(
+            "Export to a different file; a project cannot be exported over "
+            "itself.")
+
+    archive_source = is_archive(source)
+    old = {}
+    names = []
+    if archive_source:
+        with zipfile.ZipFile(source) as original:
+            old = _read_json_manifest(original)
+            names = original.namelist()
+    fast_path = archive_source and not any(
+        name.startswith(BUNDLE_SUBFLOWS) or name.startswith(BUNDLE_PROFILE)
+        for name in names)
+
+    manifest = {
+        "format": ARCHIVE_FORMAT,
+        "version": ARCHIVE_VERSION,
+        "project": os.path.basename(source),
+        "subflows": [],
+        "profile": None,
+        "bundle": {"version": BUNDLE_VERSION},
+    }
+    manifest.update({
+        key: value for key, value in old.items()
+        if key not in ("format", "version", "subflows", "profile", "bundle")
+    })
+    manifest["format"] = ARCHIVE_FORMAT
+    manifest["version"] = ARCHIVE_VERSION
+    manifest["project"] = os.path.basename(source)
+
+    profile_path = _profile_archive(*profile) if profile else None
+    temporary = destination + ".tmp-export"
+    try:
+        if fast_path:
+            clone_file(source, temporary)
+            with zipfile.ZipFile(
+                    temporary, "a", zipfile.ZIP_DEFLATED) as target:
+                _append_extras(
+                    target, source, subflow_paths, profile_path, manifest)
+                with warnings.catch_warnings():
+                    warnings.filterwarnings(
+                        "ignore", message="Duplicate name",
+                        category=UserWarning)
+                    target.writestr(
+                        MANIFEST_MEMBER,
+                        json.dumps(manifest, indent=2).encode("utf-8"),
+                        compress_type=zipfile.ZIP_DEFLATED)
+        else:
+            with zipfile.ZipFile(
+                    temporary, "w", zipfile.ZIP_DEFLATED) as target:
+                if archive_source:
+                    with zipfile.ZipFile(source) as original:
+                        _copy_project_members(original, target)
+                else:
+                    with tempfile.TemporaryDirectory(
+                            prefix="webstudio-normalize-") as work:
+                        normalized = _normalized_project(
+                            source, os.path.join(work, "project.webstudio"))
+                        with zipfile.ZipFile(normalized) as original:
+                            _copy_project_members(original, target)
+                _append_extras(
+                    target, source, subflow_paths, profile_path, manifest)
+                target.writestr(
+                    MANIFEST_MEMBER,
+                    json.dumps(manifest, indent=2).encode("utf-8"),
+                    compress_type=zipfile.ZIP_DEFLATED)
+        os.replace(temporary, destination)
+    except Exception:
+        try:
+            os.remove(temporary)
+        except OSError:
+            pass
+        raise
+    finally:
+        if profile_path is not None:
+            try:
+                os.remove(profile_path)
+            except OSError:
+                pass
+    return destination
+
+
+def bundle_members(path):
+    """The subflow and profile member names in a bundle."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = archive.namelist()
+    except (OSError, zipfile.BadZipFile):
+        return [], []
+    subflows = [name for name in names
+                if name.startswith(BUNDLE_SUBFLOWS)
+                and name.lower().endswith(".webstudio")]
+    profiles = [name for name in names
+                if name.startswith(BUNDLE_PROFILE)
+                and name.lower().endswith(".wsp")]
+    return subflows, profiles
+
+
+def _profile_member_token(path, member):
+    """Read the browser token stored inside an embedded profile archive."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            data = archive.read(member)
+        with zipfile.ZipFile(io.BytesIO(data)) as profile_archive:
+            manifest = json.loads(
+                profile_archive.read("manifest.json").decode("utf-8"))
+        token = str((manifest or {}).get("browser") or "").strip().lower()
+        return token or None
+    except (KeyError, OSError, ValueError, zipfile.BadZipFile):
+        return None
+
+
+def bundle_profile(path):
+    """Metadata for the first browser profile embedded in a bundle, or None."""
+    _subflows, members = bundle_members(path)
+    if not members:
+        return None
+    from webstudio.browser.profiles.names import parse_wsp_filename
+
+    member = members[0]
+    name, token = parse_wsp_filename(os.path.basename(member))
+    return {
+        "member": member,
+        "name": name or "Default",
+        "token": token or _profile_member_token(path, member),
+    }
+
+
+def _rewrite_calls(actions, renames):
+    """Point Call_Subflow blocks at the names the import actually installed."""
+    from webstudio.actions.tree import iter_actions
+
+    changed = False
+    folded = {str(key).lower(): value for key, value in renames.items()}
+    for action in iter_actions(actions):
+        if action.get("name") != "Call_Subflow":
+            continue
+        reference = str(action.get("subflow") or "")
+        replacement = folded.get(reference.lower())
+        if replacement and replacement != reference:
+            action["subflow"] = replacement
+            changed = True
+    return changed
+
+
+def _rewrite_project(path, renames, profile_renames=None):
+    """Rewrite subflow and profile references in an imported project."""
+    if not renames and not profile_renames:
+        return
+    from webstudio.project import load_app_state, save_app_state
+    from webstudio.settings.defaults import (
+        DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
+    )
+
+    (actions, variables, config, locked, chat, ai_run, ai_mode,
+     inputs, outputs) = load_app_state(
+        path, DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
+        include_run=True, include_mode=True, include_project=True)
+    changed = _rewrite_calls(actions, renames or {})
+    folded_profiles = {str(key).lower(): value
+                       for key, value in (profile_renames or {}).items()}
+    for key in ("profile", "builtin_profile"):
+        current_profile = str(config.get(key) or "")
+        replacement = folded_profiles.get(current_profile.lower())
+        if replacement:
+            config[key] = replacement
+            changed = True
+    if not changed:
+        return
+    save_app_state(
+        path, actions, variables, config, locked=locked, chat=chat,
+        ai_run=ai_run, ai_mode=ai_mode,
+        project_inputs=inputs, project_outputs=outputs)
+
+
+def install_bundle_extras(path, subflow_directory=None, project_path=None,
+                          install_subflows=True, install_profile=True):
+    """Import a bundle's subflow projects and profile into the app library.
+
+    If a subflow name is already taken, the imported copy is given a unique
+    name.  ``project_path`` is then updated, and the imported subflow projects
+    are updated too, so every call keeps pointing at the copy that belongs to
+    this bundle instead of breaking or silently using an older flow.
+
+    ``install_profile`` may be false when the caller asked the user to choose
+    an existing profile instead of importing the embedded one.
+    """
+    subflow_names, profile_names = bundle_members(path)
+    installed = {"subflows": [], "profile": None}
+    if not ((install_subflows and subflow_names)
+            or (install_profile and profile_names)):
+        return installed
+    renamed = {}
+    profile_renamed = {}
+    with tempfile.TemporaryDirectory(prefix="webstudio-bundle-") as work:
+        with zipfile.ZipFile(path) as archive:
+            if install_subflows:
+                for name in subflow_names:
+                    destination = os.path.join(work, os.path.basename(name))
+                    with archive.open(name) as source, open(destination, "wb") as target:
+                        shutil.copyfileobj(source, target)
+                    from webstudio.project.subflows import import_subflow_file
+                    record = import_subflow_file(destination, subflow_directory)
+                    installed["subflows"].append(record)
+                    original = os.path.splitext(os.path.basename(name))[0]
+                    if record.get("name") != original:
+                        renamed[original] = record.get("name")
+            if install_profile:
+                for name in profile_names:
+                    destination = os.path.join(work, os.path.basename(name))
+                    with archive.open(name) as source, open(destination, "wb") as target:
+                        shutil.copyfileobj(source, target)
+                    from webstudio.browser import profiles
+                    from webstudio.browser.profiles.names import parse_wsp_filename
+                    record = profiles.import_from_file(destination)
+                    installed["profile"] = record
+                    original = parse_wsp_filename(
+                        os.path.basename(name))[0]
+                    if original and record.get("name") != original:
+                        profile_renamed[original] = record.get("name")
+    if renamed or profile_renamed:
+        for record in installed["subflows"]:
+            _rewrite_project(record.get("path"), renamed, profile_renamed)
+        if project_path:
+            _rewrite_project(project_path, renamed, profile_renamed)
+    return installed
+
+
+def set_project_profile(path, profile_name, token=None):
+    """Rewrite a project's saved browser-profile selection.
+
+    The profile key follows the project's browser: built-in projects use
+    ``builtin_profile`` while external browsers use ``profile``.
+    """
+    name = str(profile_name or "").strip()
+    if not name:
+        raise ValueError("Choose a browser profile.")
+    from webstudio.project import load_app_state, save_app_state
+    from webstudio.settings.defaults import (
+        DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
+    )
+
+    (actions, variables, config, locked, chat, ai_run, ai_mode,
+     inputs, outputs) = load_app_state(
+        path, DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
+        include_run=True, include_mode=True, include_project=True)
+    from webstudio.browser import profiles as browser_profiles
+    token = token or browser_profiles.browser_token(
+        config.get("browser"), config.get("browser_type"))
+    key = ("builtin_profile"
+           if token == browser_profiles.BUILTIN_TOKEN else "profile")
+    if config.get(key) == name:
+        return False
+    config[key] = name
+    if not save_app_state(
+            path, actions, variables, config, locked=locked, chat=chat,
+            ai_run=ai_run, ai_mode=ai_mode,
+            project_inputs=inputs, project_outputs=outputs):
+        raise ValueError("The project's profile selection could not be saved.")
+    return True
+
+
+__all__ = [
+    "BUNDLE_PROFILE", "BUNDLE_SUBFLOWS", "BUNDLE_VERSION", "bundle_members",
+    "bundle_profile", "export_bundle", "install_bundle_extras",
+    "set_project_profile",
+]

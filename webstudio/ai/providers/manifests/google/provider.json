@@ -1,0 +1,33 @@
+{
+  "id": "google",
+  "label": "Google Gemini",
+  "order": 20,
+  "protocol": "google",
+  "default_url": "https://generativelanguage.googleapis.com/v1beta",
+  "description": "Google's hosted Gemini models.",
+  "api_key": true,
+  "api_key_env": ["GOOGLE_API_KEY", "GEMINI_API_KEY"],
+  "api_key_label": "Google API Key",
+  "api_key_tooltip": "The Google AI Studio API key. Stored in the application settings.",
+  "auth": {"type": "header", "name": "x-goog-api-key"},
+  "url_label": "API Base URL",
+  "url_tooltip": "The Gemini API base URL, usually https://generativelanguage.googleapis.com/v1beta",
+  "trim_models_suffix": true,
+  "models": {"path": "/models"},
+  "chat": {"path": "/{model}:streamGenerateContent"},
+  "generate": {"path": "/{model}:generateContent"},
+  "thinking_models": [
+    "gemini-3.8-flash",
+    "gemini-4-argon",
+    "gemini-flash-latest"
+  ],
+  "options": {
+    "keep_alive": false,
+    "thinking_level": true,
+    "num_ctx": false,
+    "repeat_penalty": false,
+    "top_k": true,
+    "seed": true,
+    "max_tokens": true
+  }
+}

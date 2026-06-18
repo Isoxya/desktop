@@ -1,0 +1,784 @@
+# WebStudio automation hardening plan
+
+Status: in progress  
+Progress: Phases 0, 1, and 2 are implemented and tested. ADR review and the
+remaining phases are still open. The subflow design was revised after Phase 2:
+subflows are now normal project files imported into an app-level library, and
+new project files are zip archives that also carry file/folder variable assets.
+The older embedded-subflow and `.wssubflow` plan text below is retained as
+history.  
+Goal: remove the architectural roadblocks that stop WebStudio from handling
+large, long-running, multi-site automations, without turning the visual editor
+into a thin wrapper around Python.
+
+This plan covers the issues found in the current action language, runtime,
+data layer, browser layer, security model, debugging tools, and delivery path.
+It is deliberately phased so every phase can ship with the app still working
+and old projects still loading.
+
+---
+
+## 1. Principles
+
+1. **Backward compatibility is mandatory.** Existing project files, action
+   names, aliases, and saved settings must keep working. New syntax is added
+   beside old syntax, then old syntax is migrated on load.
+2. **The runtime stays headless.** No `gi.repository` imports in actions,
+   expressions, execution, project, secrets, or CLI code. GTK stays in UI and
+   the built-in WebKit browser.
+3. **One action per module, except the block/control-flow home.** New leaf
+   actions get their own module. New blocks go into `core_actions.py` while it
+   stays under the 600-line cap; if it grows past that, split blocks into
+   `actions/flow/` and update the registry manifest.
+4. **Every action has a complete contract.** Catalog summary, run function,
+   validation, defaults, dialog hints, command-engine definition, palette
+   entry, and tests.
+5. **No `eval`/`exec` for the expression language.** Parse and evaluate a small
+   grammar ourselves so expressions are safe, testable, and portable.
+6. **Durable execution is opt-in.** Resume after a crash cannot magically undo
+   external side effects. It must warn, use idempotency keys where possible,
+   and be explicitly enabled by the user.
+7. **Python is an escape hatch, not the foundation.** New first-class actions
+   should cover the common cases so complex workflows do not drift into
+   unreviewable inline code.
+
+---
+
+## 2. Scope
+
+### In scope
+
+- Expression language: boolean logic, comparisons, string/list operations,
+  arithmetic, parentheses.
+- Control flow: `Else If`, `Continue`, `For Each`, value assertions, optional
+  switch-style branching.
+- Reusable subflows, project inputs/outputs, local scopes, return values.
+- Structured errors, retries, guaranteed cleanup, run timeouts, loop limits.
+- Durable run journal and resume.
+- JSON/CSV/string/list/dictionary/file actions.
+- A stronger `API_Call` with status, headers, cookies, timeout, retry, auth,
+  and multipart support.
+- Browser hardening: JS results into variables, async JS, shadow DOM locators,
+  network-idle/custom waits, built-in file uploads, download handling,
+  selector testing.
+- Debugging: structured run events, breakpoints, step controls, run reports,
+  failure screenshots/DOM snapshots, log redaction.
+- Secrets: secret variables, OS keyring storage, redaction.
+- Shell and Python hardening: timeouts, isolation, captured stderr/exit code.
+- Headless CLI, dry-run, resume, JSON reports, scheduler guidance.
+- Bounded undo, template/subflow import/export, schema migrations.
+- Tests, documentation, and migration tooling.
+
+### Out of scope for this plan
+
+- CAPTCHA solving or anti-bot evasion.
+- A built-in distributed scheduler. Use the CLI with cron/systemd/Kubernetes.
+- A full Git UI or real-time collaboration. Keep project JSON diff-friendly.
+- Native mobile automation.
+- A guarantee that arbitrary trusted Python is sandboxed. Isolated mode is the
+  default; trusted mode remains an explicit opt-in.
+- Native PostgreSQL/MySQL drivers in the first pass. SQLite is in core; other
+  databases can be added as connectors later.
+
+---
+
+## 3. Decisions to confirm before implementation
+
+Recommended defaults are listed first.
+
+| Decision | Recommendation | Why |
+| --- | --- | --- |
+| Backward compatibility | Keep old syntax and migrate on load | Users already have projects |
+| Subflow scope | Isolated locals + explicit inputs/outputs | Reuse without hidden global mutation |
+| Stop + `Finally` | Run `Finally` on error/break/continue/return; on Stop run it with a bounded cleanup budget | Cleanup should not silently disappear |
+| Python default | Subprocess isolation; trusted in-process mode opt-in | Prevent hangs/crashes and accidental app-state mutation |
+| Secret storage | libsecret/OS keyring primary; environment variables for CLI; fake store for tests | No plaintext secrets in project JSON |
+| Parallel execution | Sequential first; add parallel headless branches later | Browser and UI thread safety is a separate project |
+| External databases | SQLite in core; connectors later | Keeps dependencies and Flatpak simple |
+| Collaboration | Git-friendly JSON, no built-in merge UI | Avoid a second version-control system |
+
+---
+
+## 4. Roadmap at a glance
+
+| Phase | Outcome | Rough effort |
+| --- | --- | --- |
+| 0 | Baseline, ADRs, legacy fixtures, schema version | 2–3 days |
+| 1 | Expression engine and richer control flow | 8–10 days |
+| 2 | Subflows, parameters, local scopes, returns | 8–10 days |
+| 3 | Structured errors, retries, cleanup, durable runs | 10–15 days |
+| 4 | Data, file, and HTTP actions | 8–10 days |
+| 5 | Browser hardening | 12–15 days |
+| 6 | Debugger, run reports, observability | 8–10 days |
+| 7 | Secrets, shell hardening, Python isolation | 8–10 days |
+| 8 | Scale, templates, headless CLI, bounded undo | 8–10 days |
+| 9 | Migration, docs, full verification, release | 5 days |
+
+Estimates assume one senior engineer and no major platform surprises. Add
+30–50% contingency. Phases 4, 5, and 7 can run in parallel with the critical
+path. A two- or three-person team can compress the calendar substantially.
+
+Critical path:
+
+```text
+0 -> 1 -> 2 -> 3 -> 6 -> 8 -> 9
+              \-> 4
+              \-> 5
+              \-> 7
+```
+
+---
+
+## 5. Phase 0 — Baseline and contracts
+
+### Outcome
+
+A stable baseline and written decisions so later phases do not break existing
+projects or accidentally violate the module boundaries.
+
+### Work
+
+- Add ADRs under `docs/adr/`:
+  - expression grammar and coercion rules;
+  - execution result/control-flow model;
+  - subflow scope and parameter model;
+  - error/retry/journal model;
+  - secret storage;
+  - Python isolation.
+- Add `tests/fixtures/legacy/` projects covering:
+  - old single-comparison conditions;
+  - old `Math_Operation` expressions;
+  - `Try/Catch/Finally`;
+  - list/dictionary legacy actions;
+  - `Run_Python_Code` with `variables` and `driver`;
+  - variable references, including renamed/missing references.
+- Add golden tests that assert current behavior before changing it.
+- Add a project schema version and a migration entry point.
+- Add a “complex reference workflow” fixture used as the end-to-end target:
+  login, pagination, JSON/CSV parsing, subflow call, retry, failure recovery,
+  secret use, resume, headless run.
+- Confirm the current test command and CI shape:
+  `python3 -m unittest discover -s tests -t .`.
+
+### Acceptance
+
+- All existing tests pass.
+- Legacy fixtures load and run.
+- ADRs are reviewed.
+- No source file grows past 600 lines.
+
+---
+
+## 6. Phase 1 — Expression engine and control flow
+
+### Outcome
+
+Users can express real conditions and arithmetic without nesting `If` blocks or
+dropping into Python.
+
+### New runtime package
+
+```text
+webstudio/actions/runtime/expressions/
+    __init__.py
+    lexer.py
+    parser.py
+    nodes.py
+    evaluator.py
+    functions.py
+    errors.py
+```
+
+### Grammar
+
+Start with a small, documented grammar:
+
+```text
+expression   := or
+or           := and (("or" | "||") and)*
+and          := not (("and" | "&&") not)*
+not          := ("not" | "!")? comparison
+comparison   := additive (("==" | "!=" | ">" | "<" | ">=" | "<=" |
+                           "contains" | "startsWith" | "endsWith" |
+                           "matches" | "in") additive)?
+additive     := multiplicative (("+" | "-") multiplicative)*
+multiplicative := unary (("*" | "/" | "%") unary)*
+unary        := ("+" | "-")? primary
+primary      := literal | reference | function | "(" expression ")"
+literal      := number | string | true | false | null
+reference    := "@" path
+function     := name "(" arguments? ")"
+```
+
+Initial functions: `len`, `lower`, `upper`, `trim`, `int`, `float`, `str`,
+`bool`, `contains`, `startsWith`, `endsWith`, `matches`, `json`, `now`.
+Keep the list intentionally small and documented.
+
+### Work
+
+- Implement tokenizer, parser, AST nodes, evaluator, and typed errors.
+- Reuse `variables.references` for `@path` parsing so list/dictionary indexing
+  and folder paths behave exactly as they do today.
+- Keep `evaluate_condition()` and `run_math()` as compatibility wrappers over
+  the new engine.
+- Add `Evaluate_Expression` leaf action under `actions/logic/`.
+- Extend `Math_Operation` to support `/`, `%`, parentheses, and unary signs.
+- Add `Else_If` block to `core_actions.py` (or `actions/flow/` if the file
+  exceeds the cap).
+- Add `Continue` control flow. Introduce a `FlowResult`/`ControlFlow.CONTINUE`
+  path in the interpreter and handle it in every loop.
+- Add `Assert_Value` leaf action with expression and message.
+- Add `For_Each` block:
+  - source: list, dictionary keys/values, folder, or numeric range;
+  - `item_var`, optional `index_var`/`key_var`;
+  - iteration limit from project settings.
+- Add project settings: `max_loop_iterations`, `run_timeout`.
+- Update action dialogs: expression editor with live validation, operator
+  hints, examples, and errors that point at the bad token.
+- Update command engine definitions/checks/handlers and palette entries.
+- Update AI action/tool descriptions so the agent prefers expressions over
+  Python.
+
+### Acceptance
+
+- Old conditions and math still parse and behave identically.
+- New tests cover precedence, short-circuiting, parentheses, coercion,
+  missing variables, regex, list/dict access, and division by zero.
+- `Else_If`, `Continue`, `For_Each`, and `Assert_Value` have interpreter tests.
+- Infinite-loop guard works and is configurable.
+- All new actions appear in the catalog, palette, command engine, and AI tools.
+
+---
+
+## 7. Phase 2 — Subflows, parameters, and scopes
+
+### Outcome
+
+A user can define a reusable block once, pass inputs, get outputs, and call it
+from multiple places without copy-paste.
+
+### Project model
+
+Add to the project file:
+
+```json
+{
+  "schema_version": 2,
+  "inputs": [],
+  "outputs": [],
+  "subflows": [
+    {
+      "id": "s1",
+      "name": "Log in",
+      "params": [
+        {"name": "url", "type": "text", "required": true, "default": ""}
+      ],
+      "outputs": ["user_id"],
+      "body": []
+    }
+  ]
+}
+```
+
+### Work
+
+- Add `webstudio/project/subflows.py` for validation, defaults, and migration.
+- Introduce `RuntimeScope` in `actions/runtime/scope.py`:
+  - top-level run uses the global scope;
+  - a subflow gets a local scope containing parameters;
+  - reads fall through to parent scopes;
+  - writes go to the local scope unless explicitly global;
+  - outputs are returned explicitly.
+- Add `Call_Subflow` leaf action under `actions/subflows/call.py`:
+  - select subflow;
+  - map arguments;
+  - save return value;
+  - validate required parameters and types before the run.
+- Add `Return_Value` control-flow action.
+- Add recursion depth limit and call-stack information to errors.
+- Add project inputs/outputs for CLI and headless runs.
+- Add UI:
+  - subflow list/panel;
+  - subflow editor reusing the action-list editor;
+  - parameter/output editors;
+  - call dialog with mapping and validation;
+  - “extract selection to subflow” command.
+- Add command-engine definitions/handlers for create/rename/delete/call.
+- Add import/export of a subflow as a `.wssubflow` JSON file.
+- Update AI tools/prompts to create and call subflows instead of duplicating
+  actions.
+
+### Acceptance
+
+- Subflow calls work, return values work, and locals do not leak.
+- Missing/extra/wrong-type arguments fail before execution with clear errors.
+- Recursion is capped.
+- Project round-trip and migration tests pass.
+- Old projects load with empty `subflows`, `inputs`, and `outputs`.
+
+---
+
+## 8. Phase 3 — Structured errors, retries, cleanup, durable runs
+
+### Outcome
+
+Long-running workflows fail predictably, retry transient problems, always run
+cleanup, and can resume after a crash.
+
+### Error model
+
+Add `webstudio/actions/runtime/execution/errors.py`:
+
+```python
+@dataclass
+class ActionError(Exception):
+    code: str              # http_status, element_timeout, assertion, ...
+    message: str
+    action_id: str
+    action_name: str
+    details: dict
+    retryable: bool
+    cause: BaseException | None
+```
+
+Keep the existing string `save_to` behavior for compatibility. Add optional
+structured fields (`save_error`, `save_error_code`, `save_error_details`).
+
+### Work
+
+- Wrap every action exception at the interpreter boundary. Preserve the cause
+  and action path.
+- Add `Catch` filters by error code/pattern and a `Rethrow` action.
+- Refactor block execution so `Finally` is guaranteed on:
+  - normal completion;
+  - error;
+  - `Break`;
+  - `Continue`;
+  - `Return`;
+  - Stop, with a bounded cleanup budget.
+- Add generic per-action retry settings:
+  - attempts, delay, exponential backoff, max delay;
+  - retry-on error codes;
+  - explicit opt-in for non-idempotent actions.
+- Mark actions with an `idempotent` hint. Read-only actions can retry by
+  default; POST/click/shell/Python actions require opt-in.
+- Add `RunJournal` in `actions/runtime/execution/journal.py`:
+  - run id, project hash, action path, completed action ids;
+  - runtime variable snapshot;
+  - status, error, timestamps;
+  - atomic writes after each top-level action.
+- Add resume:
+  - UI prompt explaining side-effect risk;
+  - CLI `--resume`;
+  - hash check to refuse resuming a changed project;
+  - `run_id` and `attempt` variables available to actions;
+  - idempotency-key support in HTTP actions.
+- Add run deadline, per-action deadline, loop iteration cap, and cancellation
+  checks.
+- Add tests using a fake clock and a failing action.
+
+### Acceptance
+
+- `Finally` runs on every unwind path, including Stop (bounded).
+- Retry works with backoff and does not retry unsafe actions by default.
+- A failed run writes a journal; resume continues at the right action.
+- A changed project refuses resume with a clear message.
+- Infinite loops and timed-out runs stop with structured errors.
+
+---
+
+## 9. Phase 4 — Data, file, and HTTP actions
+
+### Outcome
+
+Common data work is visual and deterministic; Python is no longer required for
+JSON, CSV, string cleanup, list processing, or ordinary REST calls.
+
+### New actions (one module each)
+
+- `Parse_JSON`
+- `Parse_CSV`
+- `String_Operation` (trim, lower, upper, replace, split, join, substring,
+  pad)
+- `List_Operation` (length, append, insert, remove, sort, reverse, slice,
+  contains, index)
+- `Dictionary_Operation` (get, set, delete, keys, values, merge)
+- `Write_Text_File`
+- `Append_Text_File`
+- `Copy_File`
+- `Move_File`
+- `Delete_File`
+- `List_Folder`
+- `Folder_Count`
+- `Date_Time` (now, format, parse, add/subtract)
+- `SQLite_Query` and `SQLite_Execute` (stdlib `sqlite3`)
+
+Optional, if scope allows: `Parse_XML`.
+
+### `API_Call` v2
+
+Keep the existing name and fields, add optional advanced fields:
+
+- `timeout`
+- `retry` policy (or reuse the generic retry settings)
+- `save_status_to`
+- `save_headers_to`
+- `save_cookies_to`
+- `auth`: none/bearer/basic
+- `multipart` file fields
+- `idempotency_key`
+- `follow_redirects`
+
+Return the body as today by default; optionally save a full response object
+with status, headers, body, and elapsed time.
+
+Pagination stays workflow-level: `List_Operation`/`For_Each` plus URL
+expressions are enough. Add a documented pagination example rather than a
+magic action.
+
+### Work
+
+- Add shared data helpers under `actions/runtime/data/` and keep actions thin.
+- Validate file paths and prevent accidental directory traversal in actions
+  that write/delete.
+- Use atomic writes for file writes.
+- Add local HTTP test server fixtures; no live network in tests.
+- Add CSV/JSON round-trip tests with unicode, empty values, and malformed input.
+- Add file permission/error tests.
+
+### Acceptance
+
+- A workflow can read JSON/CSV, transform it, call a paginated API, and write a
+  result without Python.
+- `API_Call` exposes status/headers/cookies and handles retry/timeout.
+- All new actions have catalog, dialog, command, palette, and AI tool entries.
+- Tests do not require network access.
+
+---
+
+## 10. Phase 5 — Browser hardening
+
+### Outcome
+
+The browser layer can handle modern web apps without immediately falling back
+to Python.
+
+### Work
+
+- `Execute_JavaScript`:
+  - add `save_to` and save JSON-serializable results;
+  - add `Execute_Async_JavaScript` for external browsers;
+  - clear errors for non-serializable results.
+- Add `Wait_for_Network_Idle` and `Wait_for_Condition` (custom JS predicate,
+  poll interval, timeout).
+- Add shadow-DOM locator strategies:
+  - `Shadow CSS`;
+  - `Shadow Text`;
+  - implement traversal through open shadow roots for built-in and external
+    browsers.
+- Built-in browser:
+  - handle the WebKit file chooser so `Upload_File` works;
+  - add a download manager with `Wait_for_Download`/`Save_Download`;
+  - improve iframe handling and document cross-origin limits;
+  - add network-idle detection based on WebKit load/resource events.
+- Add a selector tester in the action dialog: run the selector against the live
+  page and show match count, first match text, and visibility.
+- Add named browser sessions:
+  - `Open_Browser_Session`, `Switch_Browser_Session`, `Close_Browser_Session`;
+  - one active driver at a time first;
+  - true parallel sessions deferred to a later phase.
+- Add browser profile/session tests with local HTML fixtures.
+- Document CAPTCHA/2FA as manual; add a clear `User_Prompt`/pause pattern.
+
+### Acceptance
+
+- JS results can be saved and used in expressions.
+- Shadow-DOM elements can be located by at least CSS and text.
+- Built-in browser can upload a file and wait for a download.
+- Selector tester reports useful results.
+- Browser tests run headless where possible; GTK tests skip cleanly.
+
+---
+
+## 11. Phase 6 — Debugger, run reports, observability
+
+### Outcome
+
+A user can debug a 200-action workflow without reading a wall of logs.
+
+### Work
+
+- Add structured run events in `app/events.py` or a new `app/run_events.py`:
+  - `RunStarted`, `ActionStarted`, `ActionFinished`, `ActionFailed`,
+    `VariableChanged`, `RunPaused`, `RunFinished`.
+- Include action id/path, attempt, duration, error code, and a redacted
+  variable snapshot.
+- Add breakpoints:
+  - toggle on an action row;
+  - pause before the action;
+  - step over / step into subflow / step out / continue.
+- Add a run report JSON:
+  - summary, per-action timings, retries, errors;
+  - failure screenshot and DOM snapshot when configured;
+  - redacted variables.
+- Add a run report dialog with “retry failed action”, “resume”, and “open
+  project folder”.
+- Persist a bounded run history (last N runs) in app data, not in the project.
+- Add log redaction hooks (full implementation in Phase 7).
+- Add tests for event order, durations, breakpoints, step behavior, and report
+  serialization.
+
+### Acceptance
+
+- Breakpoints pause at the right action.
+- Step into enters a subflow; step out returns.
+- Run report opens and contains useful failure context.
+- Logs and reports never include secret values.
+
+---
+
+## 12. Phase 7 — Secrets, shell hardening, Python isolation
+
+### Outcome
+
+Credentials are not stored in project JSON or printed in logs, and the two
+unsafe escape hatches are contained.
+
+### Secrets
+
+- Add `webstudio/secrets/`:
+  - `store.py` protocol;
+  - `libsecret.py` backend;
+  - `env.py` backend for CLI/headless;
+  - `memory.py` fake for tests;
+  - `redaction.py`.
+- Add a `Secret` variable kind/flag. Project JSON stores only a reference and
+  metadata, never the value.
+- Add secret pickers in action dialogs; values are masked.
+- Add a central redaction filter for:
+  - verbose logs;
+  - run reports;
+  - command history;
+  - AI chat/tool output;
+  - CLI output.
+- Add tests proving secrets never appear in serialized projects or logs.
+
+### Shell action
+
+- Replace `shell=True` as the default with an argv mode using `shlex.split`.
+- Add explicit `shell` mode for users who need pipes/redirection.
+- Add `cwd`, `env`, `stdin`, `timeout`, `save_stderr`, `save_exit_code`.
+- Kill the process group on timeout/stop.
+- Add tests for argv quoting, timeout, stderr, exit code, and injection
+  resistance.
+
+### Python action
+
+- Default to a subprocess:
+  - variables in/out as JSON;
+  - timeout and memory limit;
+  - no app/GTK objects;
+  - optional network policy;
+  - structured errors and stdout/stderr capture.
+- Keep an explicit `trusted` mode for driver/app access, with a warning and a
+  project-level opt-in.
+- Migrate existing projects that use `driver` to trusted mode with a clear
+  warning, or fail validation with instructions.
+- Add tests for timeout, isolation, variable round-trip, and trusted-mode
+  gating.
+
+### Acceptance
+
+- Secrets are absent from project files, logs, reports, and AI transcripts.
+- Shell commands can run without a shell and report exit code/stderr.
+- Python code cannot hang the worker indefinitely in isolated mode.
+- Trusted mode is explicit and documented.
+
+---
+
+## 13. Phase 8 — Scale, templates, headless CLI, bounded undo
+
+### Outcome
+
+Workflows can be reused, run outside the GUI, and edited without memory blowups.
+
+### Work
+
+- Bound undo:
+  - cap the stack (e.g. 50 entries);
+  - cap per-entry size;
+  - skip/summarize snapshots above the cap with a warning;
+  - long term, move to command-based inverse operations.
+- Add subflow/template import/export and a small built-in template library.
+- Add headless CLI:
+
+```text
+python -m webstudio.cli run project.webstudio \
+  --input env=prod \
+  --input tenant=acme \
+  --report report.json \
+  --resume
+```
+
+- CLI features:
+  - `--dry-run` validates the tree and variables without executing;
+  - `--json` machine-readable output;
+  - exit codes: 0 success, 1 run failure, 2 validation error, 3 stopped;
+  - `--set`/`--input` project inputs;
+  - secret values from environment variables;
+  - no GTK imports.
+- Add a `HeadlessWindow` implementing the runtime’s window protocol
+  (`check_pause_and_stop`, `ui_queue`, `log_message`, `active_driver`,
+  `active_process`).
+- Add scheduler documentation for cron/systemd/Kubernetes; no built-in
+  scheduler.
+- Add performance benchmarks:
+  - 1,000-action project load/edit/save;
+  - large variable snapshots;
+  - run event throughput.
+- Update AI tools/prompts to prefer expressions, subflows, and first-class
+  actions; use Python only as a last resort.
+
+### Acceptance
+
+- CLI runs a project headlessly and returns correct exit codes.
+- Dry-run catches invalid actions, missing variables, and bad expressions.
+- Resume works from the CLI.
+- Undo memory is bounded.
+- Template export/import round-trips.
+- Benchmarks are documented and within agreed budgets.
+
+---
+
+## 14. Phase 9 — Migration, documentation, release
+
+### Outcome
+
+Existing users upgrade without surprises, and the new capabilities are
+discoverable.
+
+### Work
+
+- Add project migrations:
+  - schema version 2;
+  - empty subflows/inputs/outputs;
+  - expression syntax upgrades;
+  - secret variable conversion;
+  - Python trusted-mode migration;
+  - API_Call new optional fields.
+- Add a migration dry-run command and a backup before migration.
+- Write documentation:
+  - expression language reference and examples;
+  - subflows and scoping;
+  - error codes and retry policy;
+  - durable resume semantics and warnings;
+  - secrets and redaction;
+  - CLI and scheduler examples;
+  - browser capability matrix (built-in vs external);
+  - migration notes.
+- Update in-app help/tooltips and AI prompts.
+- Run full verification:
+  - `python3 -m unittest discover -s tests -t .`;
+  - `ruff check .`;
+  - `python3 -m compileall -q webstudio tests`;
+  - `git diff --check`;
+  - GTK smoke tests;
+  - Meson/Flatpak build.
+- Produce release notes and a rollback plan.
+
+### Acceptance
+
+- Legacy fixtures migrate and run.
+- Full test suite passes.
+- GTK/Flatpak verification is green in an environment with working GTK.
+- Documentation covers every new action and failure mode.
+
+---
+
+## 15. Test strategy
+
+- **Unit tests:** expression lexer/parser/evaluator, coercion, error codes,
+  retry/backoff with fake clock, scope rules, journal round-trip.
+- **Interpreter tests:** every new block/control-flow path, including
+  `Finally` on break/continue/return/stop.
+- **Action tests:** one test module per new action; validation, defaults,
+  success, and failure.
+- **Integration tests:** local HTTP server, temporary files, SQLite, fake
+  browser driver, local HTML fixtures.
+- **Migration tests:** legacy project fixtures load, migrate, save, and rerun.
+- **UI tests:** GTK smoke tests for new dialogs, subflow editor, breakpoints,
+  secret fields, run report.
+- **CLI tests:** headless run, inputs, dry-run, report, exit codes, resume.
+- **Security tests:** secrets absent from JSON/logs/reports; shell injection;
+  Python timeout/isolation.
+- **Performance tests:** large action tree, large variables, event throughput.
+
+Tests must remain runnable with `python3 -m unittest` because pytest is not
+installed in the current environment.
+
+---
+
+## 16. Compatibility and migration rules
+
+- Never remove an action name or alias without a migration.
+- Keep old single-comparison conditions working through the compatibility
+  wrapper.
+- Keep old `Math_Operation` strings working; add operators without changing
+  existing results.
+- Keep `Try/Catch` string `save_to` behavior; add structured fields beside it.
+- Keep `API_Call` defaults; new fields are optional.
+- Add `schema_version`; migrate on load and save only after a backup.
+- Refuse to resume a journal if the project hash changed.
+- Keep project JSON stable and diff-friendly: stable IDs, sorted keys where
+  practical, no timestamps in the action tree.
+
+---
+
+## 17. Risk register
+
+| Risk | Mitigation |
+| --- | --- |
+| Expression engine changes old behavior | Compatibility wrappers + legacy golden tests |
+| Subflow scope refactor touches every action | Introduce `RuntimeScope` behind the existing `runtime_vars` interface; migrate incrementally |
+| Durable resume duplicates side effects | Opt-in, warnings, idempotency keys, project hash check |
+| Python isolation breaks driver access | Keep trusted mode explicit; migrate with warnings |
+| Built-in file upload/network features depend on WebKit APIs | Time-box a spike in Phase 5 before committing UI |
+| libsecret unavailable in Flatpak/headless | Backend protocol; env fallback; fake tests |
+| Parallel execution destabilizes browser/UI | Defer true parallelism; sequential named sessions first |
+| Scope creep | Ship phases independently; keep the “out of scope” list |
+
+---
+
+## 18. First sprint backlog
+
+1. Write ADRs 001–003: expression grammar, execution result model, subflow
+   scope.
+2. Add legacy project fixtures and golden tests.
+3. Implement expression lexer/parser/evaluator skeleton with tests for
+   `&&`, `||`, `!`, `contains`, parentheses, arithmetic, and `@` references.
+4. Wire `evaluate_condition()` and `run_math()` to the new engine while keeping
+   old tests green.
+5. Add `Evaluate_Expression` action and dialog.
+6. Add `Else_If` and `Continue` with interpreter tests.
+7. Add `max_loop_iterations` project setting and guard.
+8. Update catalog, command engine, palette, and AI tool descriptions.
+
+Deliverable: a shippable expression/control-flow slice with old projects still
+working.
+
+---
+
+## 19. Definition of done
+
+A phase is done only when:
+
+- the new behavior is covered by unit/integration tests;
+- old fixtures still load and run;
+- new actions are registered with catalog text, defaults, validation, dialog
+  hints, command definitions, palette entries, and AI tool descriptions;
+- headless code has no GTK imports;
+- source files stay under 600 lines, or are split with the registry manifest
+  updated;
+- documentation and migration notes are updated;
+- `unittest`, `ruff`, `compileall`, and `git diff --check` pass;
+- GTK/Flatpak checks pass in a working environment.

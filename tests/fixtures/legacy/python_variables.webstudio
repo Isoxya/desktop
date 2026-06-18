@@ -1,0 +1,11 @@
+{
+    "actions": [
+        {
+            "name": "Run_Python_Code",
+            "code": "variables['python_made'] = 40 + 2\nvariables['driver_seen'] = driver is None"
+        },
+        {"name": "Set_Variable", "assignment": "after = @python_made"}
+    ],
+    "variables": {},
+    "webdriver_config": {}
+}
