@@ -15,6 +15,7 @@ from webstudio.project import backup_state_file
 from webstudio.project.subflows import import_subflow_file, load_library
 from webstudio.projects import library as project_library
 from webstudio.projects import recent as recent_projects
+from webstudio.projects.ui.export_dialog import ProjectExportDialog
 from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui.dialog_helpers import (
     _is_safe_project_name, _plain_row, _scroll_boxed_list,
@@ -146,6 +147,15 @@ class ProjectsDialog(Adw.Window):
             popover_box.set_margin_bottom(6)
             popover_box.set_margin_start(6)
             popover_box.set_margin_end(6)
+
+            export_btn = Gtk.Button(label="Export Project…")
+            export_btn.add_css_class("flat")
+            export_btn.set_halign(Gtk.Align.FILL)
+            export_btn.connect(
+                "clicked",
+                lambda b, p=filepath, n=proj_name, pop=popover: [
+                    pop.popdown(), self.on_export_project(p, n)])
+            popover_box.append(export_btn)
 
             subflow_btn = Gtk.Button(label="Save to Subflows")
             subflow_btn.add_css_class("flat")
@@ -295,6 +305,17 @@ class ProjectsDialog(Adw.Window):
                 self.on_edit_project(path)
 
         dialog.open(self, None, on_file_selected)
+
+    def on_export_project(self, filepath, proj_name):
+        """Always ask what to include before writing a portable archive."""
+        def exported(path):
+            self.parent_window.toast_overlay.add_toast(Adw.Toast.new(
+                f"Exported '{proj_name}' to {os.path.basename(path)}."))
+
+        dialog = ProjectExportDialog(
+            self._dialog_parent(), filepath, proj_name,
+            on_exported=exported)
+        dialog.present()
 
     def on_save_to_subflows(self, filepath, proj_name):
         from webstudio.project.bundle import bundle_profile

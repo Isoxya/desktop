@@ -169,9 +169,9 @@ class SettingsModuleLayoutTest(unittest.TestCase):
         self.assertIn("Save to Subflows", source)
         self.assertIn("visible_projects", source)
         self.assertIn("document-open-symbolic", source)
+        self.assertIn("Export Project", source)
+        self.assertIn("ProjectExportDialog", source)
         self.assertNotIn("Import Project", source)
-        self.assertNotIn("Export Project", source)
-        self.assertNotIn("ProjectExportDialog", source)
 
     def test_subflow_settings_has_no_project_io_editor(self):
         source = (PACKAGE_ROOT / "settings" / "ui" / "pages" /
