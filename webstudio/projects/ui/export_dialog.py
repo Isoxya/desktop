@@ -125,12 +125,15 @@ class ProjectExportDialog(Adw.Window):
             return {}
 
     def _profile_name(self):
-        name = str((self.project_config or {}).get("profile") or "").strip()
+        config = self.project_config or {}
+        name = str(config.get("builtin_profile") or "").strip()
+        if not name:
+            name = str(config.get("profile") or "").strip()
         return name or None
 
     def _profile_pair(self):
         config = self.project_config or {}
-        name = str(config.get("profile") or "").strip()
+        name = self._profile_name()
         if not name:
             return None
         token = browser_token(config.get("browser"),
