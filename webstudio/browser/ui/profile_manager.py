@@ -190,7 +190,8 @@ class ProfileManagerDialog(Adw.Window):
                 item.add_css_class("error")
             item.connect(
                 "clicked",
-                lambda b, r=row: [self._close_row_menu(r), handler(b)])
+                lambda b, r=row: [
+                    self._close_row_menu(r), self._select_row(r), handler(b)])
             row._ws_items[label] = item
             return item
 
@@ -235,6 +236,11 @@ class ProfileManagerDialog(Adw.Window):
             pop = btn.get_popover()
             if pop is not None:
                 pop.popdown()
+
+    def _select_row(self, row):
+        """Make row actions operate on the row whose menu was clicked."""
+        if self.profile_list.get_selected_row() is not row:
+            self.profile_list.select_row(row)
 
     # -- listing -------------------------------------------------------------- #
     def refresh(self, select_name=None):
