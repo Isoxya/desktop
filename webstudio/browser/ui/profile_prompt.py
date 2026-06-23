@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
-"""Prompts for browser profiles carried inside a project bundle."""
+"""Prompts for subflow projects and browser profiles carried in a bundle."""
+
+import os
 
 import gi
 
@@ -11,45 +13,123 @@ from gi.repository import Adw, Gtk
 from webstudio.browser import profiles
 
 
-def prompt_embedded_profile(parent, profile, on_choice):
-    """Ask whether to install a bundle's profile or use an installed one.
+def prompt_bundle_extras(parent, profile, subflows, on_choice):
+    """Ask which embedded extras to install.
 
-    ``on_choice(action, name, token)`` receives one of ``install``, ``use`` or
-    ``cancel``.  For ``use``, ``name`` and ``token`` identify the selected
-    library profile.
+    ``subflows`` is a list of archive member names.  ``on_choice`` receives
+    ``None`` when cancelled, or a dictionary with ``install_profile``,
+    ``install_subflows``, ``profile_name`` and ``profile_token``.
     """
-    name = str(profile.get("name") or profiles.DEFAULT_PROFILE)
-    token = profile.get("token")
+    names = _subflow_names(subflows)
+    if profile is None and not names:
+        on_choice(None)
+        return None
+
+    profile_name = str((profile or {}).get("name") or profiles.DEFAULT_PROFILE)
+    token = (profile or {}).get("token")
     browser = profiles.token_to_label(token) if token else "browser"
 
-    dialog = Adw.MessageDialog(
-        transient_for=parent,
-        heading="Install Embedded Browser Profile?",
-        body=(f"This project includes the {browser} profile '{name}'.\n\n"
-              "Install it in the Profile Manager, or choose a profile that "
-              "is already installed?"),
-    )
-    dialog.add_response("cancel", "Cancel")
-    dialog.add_response("choose", "Use Installed Profile…")
-    dialog.add_response("install", "Install Profile")
-    dialog.set_response_appearance(
-        "install", Adw.ResponseAppearance.SUGGESTED)
-    dialog.set_default_response("install")
-    dialog.set_close_response("cancel")
+    dialog = Adw.Window(transient_for=parent, modal=True)
+    dialog.set_default_size(
+        520, 380 if profile is not None and names else 300)
+    dialog.set_title("Install Project Extras")
+    toolbar = Adw.ToolbarView()
+    dialog.set_content(toolbar)
+    toolbar.add_top_bar(Adw.HeaderBar())
 
-    def on_response(dlg, response_id):
-        if response_id == "install":
-            on_choice("install", name, token)
-        elif response_id == "choose":
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+    box.set_margin_top(20)
+    box.set_margin_bottom(20)
+    box.set_margin_start(20)
+    box.set_margin_end(20)
+
+    intro = Gtk.Label(label=_intro_text(
+        names, profile, browser, profile_name))
+    intro.set_xalign(0.0)
+    intro.set_wrap(True)
+    box.append(intro)
+
+    group = Adw.PreferencesGroup()
+    group.set_title("Embedded Content")
+    box.append(group)
+
+    subflow_switch = None
+    if names:
+        title = ("Install 1 subflow project" if len(names) == 1
+                 else f"Install {len(names)} subflow projects")
+        subflow_switch = Adw.SwitchRow(
+            title=title, subtitle=_names_summary(names))
+        subflow_switch.set_active(True)
+        group.add(subflow_switch)
+
+    profile_switch = None
+    if profile is not None:
+        profile_switch = Adw.SwitchRow(
+            title=f"Install browser profile '{profile_name}'",
+            subtitle=(f"{browser} profile, including cookies and site data. "
+                      "Turn this off to choose an installed profile instead."))
+        profile_switch.set_active(True)
+        group.add(profile_switch)
+
+    buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    buttons.set_halign(Gtk.Align.END)
+    cancel = Gtk.Button(label="Cancel")
+    proceed = Gtk.Button(label="Continue")
+    proceed.add_css_class("suggested-action")
+    buttons.append(cancel)
+    buttons.append(proceed)
+    box.append(buttons)
+    toolbar.set_content(box)
+    dialog.set_default_widget(proceed)
+
+    finished = False
+    closing = False
+
+    def finish(choice):
+        nonlocal finished
+        if finished:
+            return
+        finished = True
+        on_choice(choice)
+
+    def on_cancel(_button):
+        if finished:
+            return
+        finish(None)
+        dialog.close()
+
+    def on_proceed(_button):
+        nonlocal closing
+        if finished:
+            return
+        install_subflows = bool(
+            subflow_switch is not None and subflow_switch.get_active())
+        if profile is not None and not (
+                profile_switch is not None and profile_switch.get_active()):
+            closing = True
+            dialog.close()
             choose_installed_profile(
                 parent, token,
-                lambda record: on_choice(
-                    "use", record["name"], record["token"])
-                if record else on_choice("cancel", None, None))
-        else:
-            on_choice("cancel", None, None)
+                lambda record: finish(_choice(
+                    install_subflows=install_subflows,
+                    profile_name=record["name"] if record else None,
+                    profile_token=record["token"] if record else None,
+                )) if record else finish(None))
+            return
+        finish(_choice(
+            install_profile=profile is not None,
+            install_subflows=install_subflows,
+        ))
+        dialog.close()
 
-    dialog.connect("response", on_response)
+    def on_close(_dialog):
+        if not closing:
+            finish(None)
+        return False
+
+    cancel.connect("clicked", on_cancel)
+    proceed.connect("clicked", on_proceed)
+    dialog.connect("close-request", on_close)
     dialog.present()
     return dialog
 
@@ -134,6 +214,43 @@ def choose_installed_profile(parent, token, on_selected):
     dialog.connect("close-request", on_close)
     dialog.present()
     return dialog
+
+
+def _choice(install_profile=False, install_subflows=False,
+            profile_name=None, profile_token=None):
+    return {
+        "install_profile": bool(install_profile),
+        "install_subflows": bool(install_subflows),
+        "profile_name": profile_name,
+        "profile_token": profile_token,
+    }
+
+
+def _subflow_names(subflows):
+    names = []
+    for member in subflows or []:
+        base = os.path.splitext(os.path.basename(str(member or "")))[0]
+        if base:
+            names.append(base)
+    return names
+
+
+def _names_summary(names):
+    if len(names) <= 3:
+        return ", ".join(names)
+    return ", ".join(names[:3]) + f", and {len(names) - 3} more"
+
+
+def _intro_text(names, profile, browser, profile_name):
+    if names:
+        included = f"{len(names)} embedded subflow project"
+        if len(names) != 1:
+            included += "s"
+    if names and profile is not None:
+        included += f" and the {browser} profile '{profile_name}'"
+    elif profile is not None:
+        included = f"the {browser} profile '{profile_name}'"
+    return f"This bundle includes {included}. Choose what to install."
 
 
 def _show_no_profiles(parent, token, on_selected):

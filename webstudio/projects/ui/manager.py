@@ -15,7 +15,9 @@ from webstudio.project import backup_state_file
 from webstudio.project.subflows import import_subflow_file, load_library
 from webstudio.projects import library as project_library
 from webstudio.projects import recent as recent_projects
+from webstudio.projects.ui.confirm_replace import confirm_replace
 from webstudio.projects.ui.export_dialog import ProjectExportDialog
+from webstudio.projects.ui.import_project import ProjectImporter
 from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui.dialog_helpers import (
     _is_safe_project_name, _plain_row, _scroll_boxed_list,
@@ -54,6 +56,19 @@ class ProjectsDialog(Adw.Window):
             "Open a project file from anywhere on disk")
         self.btn_open_file.connect("clicked", self.on_open_file_clicked)
 
+        self.btn_import_project = Gtk.Button(label="Import Project…")
+        self.btn_import_project.add_css_class("pill")
+        self.btn_import_project.add_css_class("large-pill-btn")
+        self.btn_import_project.connect("clicked", self.on_import_project)
+
+        self.btn_export_project = Gtk.Button(label="Export Project…")
+        self.btn_export_project.add_css_class("pill")
+        self.btn_export_project.add_css_class("large-pill-btn")
+        self.btn_export_project.set_tooltip_text(
+            "Export the open project as a portable bundle")
+        self.btn_export_project.connect(
+            "clicked", self.on_export_active_project)
+
         # One action bar, built once: the Settings window reuses this very bar
         # rather than building a second one (a widget can only have one parent).
         toolbar_view.add_bottom_bar(self.build_bottom_bar())
@@ -79,7 +94,7 @@ class ProjectsDialog(Adw.Window):
             return existing
 
         bar = Gtk.ActionBar()
-        wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         wrap.set_halign(Gtk.Align.CENTER)
         wrap.set_margin_top(10)
         wrap.set_margin_bottom(10)
@@ -90,6 +105,11 @@ class ProjectsDialog(Adw.Window):
         inner.append(self.btn_new_project)
         inner.append(self.btn_open_file)
         wrap.append(inner)
+        extras = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        extras.set_halign(Gtk.Align.CENTER)
+        extras.append(self.btn_import_project)
+        extras.append(self.btn_export_project)
+        wrap.append(extras)
         bar.set_center_widget(wrap)
         self._bottom_bar = bar
         return bar
@@ -111,6 +131,8 @@ class ProjectsDialog(Adw.Window):
         return page
 
     def refresh_projects_list(self):
+        self.btn_export_project.set_sensitive(
+            bool(getattr(self.parent_window, "state_file_path", None)))
         while child := self.list_box.get_first_child():
             self.list_box.remove(child)
 
@@ -205,46 +227,6 @@ class ProjectsDialog(Adw.Window):
     def _show_error(self, heading, body, transient_for=None):
         self.parent_window._show_error_dialog(heading, body, transient_for=transient_for or self)
 
-    def _confirm_replace(self, path, on_replace, body, transient_for=None):
-        """Ask before replacing an existing file, keeping a backup copy."""
-        if not os.path.exists(path):
-            on_replace()
-            return
-
-        dialog = Adw.MessageDialog(
-            transient_for=transient_for or self,
-            heading="Replace Existing File?",
-            body=body,
-        )
-        dialog.add_response("cancel", "Cancel")
-        dialog.add_response("replace", "Replace")
-        dialog.set_response_appearance("replace", Adw.ResponseAppearance.DESTRUCTIVE)
-        dialog.set_default_response("cancel")
-        dialog.set_close_response("cancel")
-
-        def on_response(dlg, response_id):
-            if response_id != "replace":
-                return
-            backup = None
-            try:
-                backup = backup_state_file(path, reason="before-replace")
-            except Exception as e:
-                # Do not destroy a file we could not preserve a copy of.
-                self._show_error(
-                    "Could Not Back Up Existing File",
-                    f"The existing file was not replaced because a backup could not be made:\n\n{e}",
-                    transient_for=transient_for,
-                )
-                return
-            if backup:
-                self.parent_window.toast_overlay.add_toast(
-                    Adw.Toast.new(f"Backup saved: {os.path.basename(backup)}")
-                )
-            on_replace()
-
-        dialog.connect("response", on_response)
-        dialog.present()
-
     def _dialog_parent(self):
         """The window dialogs should sit above, usually the embedded Settings."""
         return getattr(self.parent_window, "_settings_window", None) or self
@@ -304,43 +286,62 @@ class ProjectsDialog(Adw.Window):
             if path:
                 self.on_edit_project(path)
 
-        dialog.open(self, None, on_file_selected)
+        dialog.open(self._dialog_parent(), None, on_file_selected)
+
+    def on_import_project(self, _button):
+        ProjectImporter(
+            self.parent_window, self._dialog_parent(),
+            on_done=self._after_import, on_error=self._show_error).start()
+
+    def _after_import(self, path, already):
+        self.refresh_projects_list()
+        name = project_library.project_name(path)
+        message = (f"'{name}' is already in your projects folder."
+                   if already else f"Imported project '{name}'.")
+        self.parent_window.toast_overlay.add_toast(Adw.Toast.new(message))
+
+    def on_export_active_project(self, _button):
+        path = getattr(self.parent_window, "state_file_path", None)
+        if not path:
+            self._show_error(
+                "No Project Open", "Open a project before exporting it.")
+            return
+        self.on_export_project(path, project_library.project_name(path))
 
     def on_export_project(self, filepath, proj_name):
-        """Always ask what to include before writing a portable archive."""
         def exported(path):
             self.parent_window.toast_overlay.add_toast(Adw.Toast.new(
                 f"Exported '{proj_name}' to {os.path.basename(path)}."))
-
-        dialog = ProjectExportDialog(
-            self._dialog_parent(), filepath, proj_name,
-            on_exported=exported)
-        dialog.present()
+        ProjectExportDialog(self._dialog_parent(), filepath, proj_name,
+                            on_exported=exported).present()
 
     def on_save_to_subflows(self, filepath, proj_name):
-        from webstudio.project.bundle import bundle_profile
+        from webstudio.project.bundle import bundle_extras
 
-        profile = bundle_profile(filepath)
-        if profile is None:
+        subflows, profile = bundle_extras(filepath)
+        if not subflows and profile is None:
             self._save_to_subflows(filepath, proj_name)
             return
 
-        from webstudio.browser.ui.profile_prompt import prompt_embedded_profile
+        from webstudio.browser.ui.profile_prompt import prompt_bundle_extras
 
-        def on_choice(action, name, token):
-            if action == "cancel":
+        def on_choice(choice):
+            if choice is None:
                 return
             self._save_to_subflows(
                 filepath, proj_name,
-                install_embedded_profile=action == "install",
-                profile_name=name if action == "use" else None,
-                profile_token=token if action == "use" else None,
+                install_embedded_profile=choice["install_profile"],
+                install_embedded_subflows=choice["install_subflows"],
+                profile_name=choice["profile_name"],
+                profile_token=choice["profile_token"],
             )
 
-        prompt_embedded_profile(self._dialog_parent(), profile, on_choice)
+        prompt_bundle_extras(
+            self._dialog_parent(), profile, subflows, on_choice)
 
     def _save_to_subflows(self, filepath, proj_name,
                           install_embedded_profile=True,
+                          install_embedded_subflows=True,
                           profile_name=None, profile_token=None):
         parent = self.parent_window
         active = getattr(parent, "state_file_path", None)
@@ -351,6 +352,7 @@ class ProjectsDialog(Adw.Window):
             subflow = import_subflow_file(
                 filepath,
                 install_embedded_profile=install_embedded_profile,
+                install_embedded_subflows=install_embedded_subflows,
                 profile_name=profile_name,
                 profile_token=profile_token,
             )
@@ -380,7 +382,7 @@ class ProjectsDialog(Adw.Window):
             return
 
         dialog = Adw.MessageDialog(
-            transient_for=self,
+            transient_for=self._dialog_parent(),
             heading=f"Delete Project '{proj_name}'?",
             body="This removes the project from your projects list. "
                  "A timestamped backup copy is kept next to it so it can be recovered."
@@ -423,7 +425,7 @@ class ProjectsDialog(Adw.Window):
         dialog.present()
 
     def on_rename_project(self, old_filepath, old_name):
-        dialog = Adw.Window(transient_for=self, modal=True)
+        dialog = Adw.Window(transient_for=self._dialog_parent(), modal=True)
         dialog.set_default_size(360, 200)
         dialog.set_title("Rename Project")
 
@@ -492,12 +494,11 @@ class ProjectsDialog(Adw.Window):
                     Adw.Toast.new(f"Project renamed to '{new_name}'.")
                 )
 
-            self._confirm_replace(
-                new_filepath,
-                do_rename,
+            confirm_replace(
+                self.parent_window, new_filepath, do_rename,
                 f"A project named '{new_name}' already exists.\n\n"
                 "Replacing it will permanently overwrite that project file.",
-                transient_for=dialog,
+                transient_for=dialog, on_error=self._show_error,
             )
 
         save_btn.connect("clicked", on_save)
@@ -505,7 +506,7 @@ class ProjectsDialog(Adw.Window):
         dialog.present()
 
     def on_create_new_project(self, button):
-        dialog = Adw.Window(transient_for=self, modal=True)
+        dialog = Adw.Window(transient_for=self._dialog_parent(), modal=True)
         dialog.set_default_size(360, 200)
         dialog.set_title("New Project")
 
@@ -582,13 +583,12 @@ class ProjectsDialog(Adw.Window):
                 self._finish_project_switch()
 
             def after_unsaved_guard():
-                self._confirm_replace(
-                    new_filepath,
-                    do_create,
+                confirm_replace(
+                    self.parent_window, new_filepath, do_create,
                     f"A project named '{name}' already exists.\n\n"
                     "Creating this project will replace its contents with an empty project "
                     "(a backup copy is kept first).",
-                    transient_for=dialog,
+                    transient_for=dialog, on_error=self._show_error,
                 )
 
             parent.guard_unsaved_changes(

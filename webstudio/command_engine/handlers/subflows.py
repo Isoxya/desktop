@@ -177,6 +177,8 @@ def import_subflow_file_command(target, tail, context=None):
             path,
             install_embedded_profile=context.get(
                 "install_embedded_profile", True),
+            install_embedded_subflows=context.get(
+                "install_embedded_subflows", True),
             profile_name=context.get("profile_name"),
             profile_token=context.get("profile_token"),
         )

@@ -273,6 +273,12 @@ def bundle_profile(path):
     }
 
 
+def bundle_extras(path):
+    """The embedded subflow members and profile metadata in a bundle."""
+    subflows, profiles = bundle_members(path)
+    return subflows, (bundle_profile(path) if profiles else None)
+
+
 def _rewrite_calls(actions, renames):
     """Point Call_Subflow blocks at the names the import actually installed."""
     from webstudio.actions.tree import iter_actions
@@ -321,7 +327,8 @@ def _rewrite_project(path, renames, profile_renames=None):
 
 
 def install_bundle_extras(path, subflow_directory=None, project_path=None,
-                          install_subflows=True, install_profile=True):
+                          install_subflows=True, install_profile=True,
+                          reuse_existing_subflows=False):
     """Import a bundle's subflow projects and profile into the app library.
 
     If a subflow name is already taken, the imported copy is given a unique
@@ -331,6 +338,9 @@ def install_bundle_extras(path, subflow_directory=None, project_path=None,
 
     ``install_profile`` may be false when the caller asked the user to choose
     an existing profile instead of importing the embedded one.
+    ``reuse_existing_subflows`` keeps an already-installed project under the
+    same name instead of making a renamed copy; use it when the original
+    project is opened and its calls cannot be rewritten.
     """
     subflow_names, profile_names = bundle_members(path)
     installed = {"subflows": [], "profile": None}
@@ -342,14 +352,29 @@ def install_bundle_extras(path, subflow_directory=None, project_path=None,
     with tempfile.TemporaryDirectory(prefix="webstudio-bundle-") as work:
         with zipfile.ZipFile(path) as archive:
             if install_subflows:
+                from webstudio.project.subflows import (
+                    import_subflow_file, load_library,
+                )
+                existing = {}
+                if reuse_existing_subflows:
+                    existing = {
+                        str(item.get("name") or "").lower(): item
+                        for item in load_library(subflow_directory)
+                    }
                 for name in subflow_names:
+                    original = os.path.splitext(os.path.basename(name))[0]
+                    if (reuse_existing_subflows
+                            and original.lower() in existing):
+                        installed["subflows"].append(
+                            existing[original.lower()])
+                        continue
                     destination = os.path.join(work, os.path.basename(name))
                     with archive.open(name) as source, open(destination, "wb") as target:
                         shutil.copyfileobj(source, target)
-                    from webstudio.project.subflows import import_subflow_file
                     record = import_subflow_file(destination, subflow_directory)
                     installed["subflows"].append(record)
-                    original = os.path.splitext(os.path.basename(name))[0]
+                    if reuse_existing_subflows:
+                        existing[str(record.get("name") or "").lower()] = record
                     if record.get("name") != original:
                         renamed[original] = record.get("name")
             if install_profile:
@@ -408,7 +433,7 @@ def set_project_profile(path, profile_name, token=None):
 
 
 __all__ = [
-    "BUNDLE_PROFILE", "BUNDLE_SUBFLOWS", "BUNDLE_VERSION", "bundle_members",
-    "bundle_profile", "export_bundle", "install_bundle_extras",
-    "set_project_profile",
+    "BUNDLE_PROFILE", "BUNDLE_SUBFLOWS", "BUNDLE_VERSION", "bundle_extras",
+    "bundle_members", "bundle_profile", "export_bundle",
+    "install_bundle_extras", "set_project_profile",
 ]

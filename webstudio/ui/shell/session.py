@@ -511,46 +511,30 @@ class WindowSessionMixin:
                             project_outputs=project_outputs)
         return True
 
-    def _open_project_with_profile_choice(self, filepath, on_loaded,
-                                          transient_for=None):
-        """Open a bundle, asking about its embedded profile when it has one."""
-        from webstudio.project.bundle import bundle_profile
+    def _open_project_with_extras(self, filepath, on_loaded,
+                                  transient_for=None):
+        """Open a bundle, asking about its embedded extras when it has any."""
+        from webstudio.projects.ui.bundle_open import open_bundle_project
 
-        profile = bundle_profile(filepath)
-        if profile is None:
-            if self.load_project_from_path(filepath) and on_loaded:
-                on_loaded()
-            return
-
-        from webstudio.browser.ui.profile_prompt import prompt_embedded_profile
-
-        def on_choice(action, name, token):
-            if action == "cancel":
+        def ready(choice):
+            if choice is None:
                 return
-            if action == "install":
-                from webstudio.project.bundle import install_bundle_extras
-
-                try:
-                    installed = install_bundle_extras(
-                        filepath, install_subflows=False,
-                        install_profile=True)
-                except Exception as exc:
-                    self._show_error_dialog(
-                        "Could Not Install Profile",
-                        f"The embedded browser profile could not be "
-                        f"installed:\n\n{exc}",
-                        transient_for=transient_for,
-                    )
-                    return
-                record = installed.get("profile") or {}
-                name = record.get("name") or profile.get("name")
-                token = record.get("token") or profile.get("token")
             if self.load_project_from_path(
-                    filepath, profile_name=name, profile_token=token) and on_loaded:
+                    filepath,
+                    profile_name=choice.get("profile_name"),
+                    profile_token=choice.get("profile_token")) and on_loaded:
                 on_loaded()
 
-        prompt_embedded_profile(
-            transient_for or self, profile, on_choice)
+        def failed(exc):
+            self._show_error_dialog(
+                "Could Not Install Project Extras",
+                f"The bundle's embedded content could not be "
+                f"installed:\n\n{exc}",
+                transient_for=transient_for,
+            )
+
+        open_bundle_project(
+            transient_for or self, filepath, ready, on_error=failed)
 
     def request_open_project(self, filepath, on_loaded=None, transient_for=None):
         """Open a project from the projects dialog, first protecting unsaved work."""
@@ -570,7 +554,7 @@ class WindowSessionMixin:
             return
 
         def proceed():
-            self._open_project_with_profile_choice(
+            self._open_project_with_extras(
                 filepath, on_loaded, transient_for)
 
         self.guard_unsaved_changes(proceed, "open another project", transient_for=transient_for)
