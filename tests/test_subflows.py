@@ -25,7 +25,8 @@ from webstudio.command_engine.language import CommandError
 from webstudio.project import load_app_state, save_app_state
 from webstudio.project.archive import read_archive
 from webstudio.project.bundle import (
-    bundle_members, bundle_profile, export_bundle, install_bundle_extras,
+    bundle_extras, bundle_members, bundle_profile, export_bundle,
+    install_bundle_extras,
 )
 from webstudio.project.schema import SCHEMA_VERSION, migrate_project_data
 from webstudio.project.subflows import (
@@ -452,6 +453,8 @@ class BundleTest(unittest.TestCase):
             subflows, profiles = bundle_members(bundle)
             self.assertEqual(subflows, ["subflows/login.webstudio"])
             self.assertEqual(profiles, [])
+            self.assertEqual(
+                bundle_extras(bundle), (subflows, None))
             # The exported file is still a normal project archive.
             data, manifest = read_archive(bundle)
             self.assertEqual(manifest["format"], "webstudio-project")
@@ -609,6 +612,51 @@ class BundleTest(unittest.TestCase):
             finally:
                 profiles.DATA_ROOT = old_data
                 profiles.LIBRARY_ROOT = old_library
+
+    def test_import_subflow_can_skip_embedded_subflows(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = os.path.join(directory, "demo.webstudio")
+            nested = os.path.join(directory, "login.webstudio")
+            save_app_state(project, [], {}, DEFAULT_WEBDRIVER_CONFIG)
+            save_app_state(nested, [], {}, DEFAULT_WEBDRIVER_CONFIG)
+            bundle = os.path.join(directory, "bundle.webstudio")
+            export_bundle(project, bundle, [nested])
+            library = os.path.join(directory, "subflows")
+            os.makedirs(library)
+
+            import_subflow_file(
+                bundle, directory=library,
+                install_embedded_subflows=False)
+            self.assertEqual(
+                [item["name"] for item in load_library(library)],
+                ["bundle"])
+
+            import_subflow_file(
+                bundle, directory=library,
+                install_embedded_subflows=True)
+            self.assertCountEqual(
+                [item["name"] for item in load_library(library)],
+                ["bundle", "bundle 2", "login"])
+
+    def test_install_bundle_extras_can_reuse_an_existing_subflow(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = os.path.join(directory, "demo.webstudio")
+            nested = os.path.join(directory, "login.webstudio")
+            save_app_state(project, [], {}, DEFAULT_WEBDRIVER_CONFIG)
+            save_app_state(nested, [], {}, DEFAULT_WEBDRIVER_CONFIG)
+            bundle = os.path.join(directory, "bundle.webstudio")
+            export_bundle(project, bundle, [nested])
+            library = os.path.join(directory, "subflows")
+            os.makedirs(library)
+
+            install_bundle_extras(
+                bundle, subflow_directory=library, install_profile=False)
+            reused = install_bundle_extras(
+                bundle, subflow_directory=library, install_profile=False,
+                reuse_existing_subflows=True)
+            self.assertEqual(
+                [item["name"] for item in load_library(library)], ["login"])
+            self.assertEqual(reused["subflows"][0]["name"], "login")
 
     def test_import_subflow_can_use_an_installed_profile_instead(self):
         from webstudio.browser import profiles

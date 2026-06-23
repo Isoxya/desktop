@@ -168,6 +168,10 @@ class SubflowsPage:
         button.connect("clicked", callback)
         return button
 
+    def _dialog_parent(self):
+        """Keep dialogs above the Settings window when this page is embedded."""
+        return self.settings_window or self.parent_window
+
     def _run(self, line, context=None):
         changed = self.parent_window.run_edit_command(line, context=context)
         if changed:
@@ -177,7 +181,7 @@ class SubflowsPage:
     def _on_add(self, _button):
         if self.parent_window.is_running or self.parent_window.edits_locked():
             return
-        dialog = Adw.Window(transient_for=self.parent_window, modal=True)
+        dialog = Adw.Window(transient_for=self._dialog_parent(), modal=True)
         dialog.set_default_size(380, 190)
         dialog.set_title("New Subflow Project")
         toolbar = Adw.ToolbarView()
@@ -226,7 +230,7 @@ class SubflowsPage:
             return
         name = str(subflow.get("name") or "this subflow")
         dialog = Adw.MessageDialog(
-            transient_for=self.parent_window,
+            transient_for=self._dialog_parent(),
             heading="Remove Subflow?",
             body=f'Remove "{name}" from the subflow library? Calls to it '
                  "will show as missing until the project is imported again.",
@@ -276,30 +280,32 @@ class SubflowsPage:
             if path:
                 self._import_path(path)
 
-        dialog.open(self.parent_window, None, on_open)
+        dialog.open(self._dialog_parent(), None, on_open)
 
     def _import_path(self, path):
-        from webstudio.project.bundle import bundle_profile
+        from webstudio.project.bundle import bundle_extras
 
-        profile = bundle_profile(path)
-        if profile is None:
+        subflows, profile = bundle_extras(path)
+        if not subflows and profile is None:
             self._run(subflow_import_command(path))
             return
 
-        from webstudio.browser.ui.profile_prompt import prompt_embedded_profile
+        from webstudio.browser.ui.profile_prompt import prompt_bundle_extras
 
-        def on_choice(action, name, token):
-            if action == "cancel":
+        def on_choice(choice):
+            if choice is None:
                 return
             context = {
-                "install_embedded_profile": action == "install",
-                "profile_name": name if action == "use" else None,
-                "profile_token": token if action == "use" else None,
+                "install_embedded_profile": choice["install_profile"],
+                "install_embedded_subflows": choice["install_subflows"],
+                "profile_name": choice["profile_name"],
+                "profile_token": choice["profile_token"],
             }
             self._run(subflow_import_command(path), context=context)
 
-        prompt_embedded_profile(
-            self.settings_window or self.parent_window, profile, on_choice)
+        prompt_bundle_extras(
+            self.settings_window or self.parent_window,
+            profile, subflows, on_choice)
 
     def _on_export(self, subflow):
         if self.parent_window.is_running or self.parent_window.edits_locked():
@@ -318,4 +324,4 @@ class SubflowsPage:
                 self._run(subflow_export_command(
                     str(subflow.get("id") or name), path))
 
-        dialog.save(self.parent_window, None, on_save)
+        dialog.save(self._dialog_parent(), None, on_save)

@@ -169,9 +169,10 @@ class SettingsModuleLayoutTest(unittest.TestCase):
         self.assertIn("Save to Subflows", source)
         self.assertIn("visible_projects", source)
         self.assertIn("document-open-symbolic", source)
+        self.assertIn("Import Project", source)
         self.assertIn("Export Project", source)
+        self.assertIn("ProjectImporter", source)
         self.assertIn("ProjectExportDialog", source)
-        self.assertNotIn("Import Project", source)
 
     def test_subflow_settings_has_no_project_io_editor(self):
         source = (PACKAGE_ROOT / "settings" / "ui" / "pages" /
@@ -181,6 +182,13 @@ class SettingsModuleLayoutTest(unittest.TestCase):
         self.assertFalse(
             (PACKAGE_ROOT / "settings" / "ui" / "forms" /
              "project_io.py").exists())
+
+    def test_subflow_settings_dialogs_use_settings_parent(self):
+        source = (PACKAGE_ROOT / "settings" / "ui" / "pages" /
+                  "subflows.py").read_text(encoding="utf-8")
+        self.assertIn("def _dialog_parent", source)
+        self.assertIn("dialog.open(self._dialog_parent()", source)
+        self.assertIn("dialog.save(self._dialog_parent()", source)
 
     def test_source_files_stay_under_600_lines(self):
         for path in python_files():

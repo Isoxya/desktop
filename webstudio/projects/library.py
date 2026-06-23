@@ -9,7 +9,9 @@ means the GTK dialog only deals with widgets, confirmations and toasts.
 import glob
 import os
 
-from webstudio.project.bundle import bundle_members, install_bundle_extras
+from webstudio.project.bundle import (
+    bundle_members, install_bundle_extras, set_project_profile,
+)
 from webstudio.project.naming import is_safe_project_name, strip_project_extension
 from webstudio.project.persistence import save_app_state
 from webstudio.utils.files import atomic_copy_file
@@ -53,18 +55,27 @@ def export_project(source, destination):
     return destination
 
 
-def import_project(source, destination):
+def import_project(source, destination, install_subflows=True,
+                   install_profile=True, profile_name=None,
+                   profile_token=None):
     """Copy an external project into the library at ``destination``.
 
-    A bundle's subflow projects and browser profile are installed into the
-    application libraries as well, so the imported project keeps working.
+    A bundle's selected subflow projects and browser profile are installed
+    into the application libraries as well, so the imported project keeps
+    working.  When ``install_profile`` is false, ``profile_name`` replaces the
+    bundle's profile reference instead.
     """
     if not str(source or "").lower().endswith(PROJECT_EXTENSION):
         raise ValueError("Not a WebStudio project file.")
     atomic_copy_file(source, destination)
     subflows, profiles = bundle_members(source)
     if subflows or profiles:
-        install_bundle_extras(source, project_path=destination)
+        install_bundle_extras(
+            source, project_path=destination,
+            install_subflows=install_subflows,
+            install_profile=install_profile)
+        if profiles and not install_profile and profile_name:
+            set_project_profile(destination, profile_name, profile_token)
     return destination
 
 

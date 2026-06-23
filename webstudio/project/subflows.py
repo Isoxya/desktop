@@ -187,13 +187,16 @@ def create_subflow(name, actions=None, variables=None, webdriver_config=None,
 
 
 def import_subflow_file(source, directory=None, name=None,
-                        install_embedded_profile=True, profile_name=None,
+                        install_embedded_profile=True,
+                        install_embedded_subflows=True, profile_name=None,
                         profile_token=None):
     """Copy a normal project file into the subflow library.
 
-    A bundle can carry an embedded browser profile.  ``install_embedded_profile``
-    controls whether that profile is added to the profile library; when it is
-    false, ``profile_name`` replaces the bundle's profile reference instead.
+    A bundle can carry embedded subflow projects and a browser profile.
+    ``install_embedded_subflows`` controls whether the nested projects are
+    added to the library.  ``install_embedded_profile`` controls whether the
+    profile is added to the profile library; when it is false,
+    ``profile_name`` replaces the bundle's profile reference instead.
     """
     source = os.path.abspath(os.path.expanduser(str(source or "")))
     if not os.path.isfile(source):
@@ -222,6 +225,7 @@ def import_subflow_file(source, directory=None, name=None,
     if subflows or profiles:
         install_bundle_extras(
             source, subflow_directory=directory, project_path=destination,
+            install_subflows=install_embedded_subflows,
             install_profile=install_embedded_profile)
         if profiles and not install_embedded_profile and profile_name:
             set_project_profile(destination, profile_name, profile_token)
