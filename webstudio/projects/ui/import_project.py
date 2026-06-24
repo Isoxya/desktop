@@ -8,7 +8,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Gio, Gtk
+from gi.repository import Adw
 
 from webstudio.browser.ui.profile_prompt import prompt_bundle_extras
 from webstudio.project.bundle import bundle_extras
@@ -17,7 +17,7 @@ from webstudio.projects.ui.confirm_replace import confirm_replace
 
 
 class ProjectImporter:
-    """Ask for a project file, then copy it into the project library."""
+    """Copy a chosen project file into the project library."""
 
     def __init__(self, parent_window, dialog_parent, on_done, on_error):
         self.parent_window = parent_window
@@ -25,26 +25,9 @@ class ProjectImporter:
         self.on_done = on_done
         self.on_error = on_error
 
-    def start(self):
-        dialog = Gtk.FileDialog.new()
-        dialog.set_title("Import WebStudio Project")
-        file_filter = Gtk.FileFilter()
-        file_filter.set_name("WebStudio Project Archives (*.webstudio)")
-        file_filter.add_pattern("*.webstudio")
-        filters = Gio.ListStore.new(Gtk.FileFilter)
-        filters.append(file_filter)
-        dialog.set_filters(filters)
-        dialog.set_default_filter(file_filter)
-        dialog.open(self.dialog_parent, None, self._on_file)
-
-    def _on_file(self, dialog, result):
-        try:
-            file = dialog.open_finish(result)
-        except Exception:
-            return
-        path = file.get_path() if file is not None else None
-        if path:
-            self._copy(path)
+    def start_with_path(self, path):
+        """Import a file that another dialog already chose."""
+        self._copy(path)
 
     def _copy(self, source):
         name = project_library.project_name(source)
@@ -92,6 +75,42 @@ class ProjectImporter:
             self.on_error("Import Failed", f"Could not import:\n\n{exc}")
             return
         self.on_done(destination, False)
+
+
+def open_or_import_project(parent_window, dialog_parent, path,
+                           on_open, on_error):
+    """Open a chosen file in place or copy it into the project library."""
+    active = getattr(parent_window, "state_file_path", None)
+    library_dir = os.path.abspath(project_library.projects_dir())
+    in_library = os.path.dirname(os.path.abspath(path)) == library_dir
+    if in_library or (active and os.path.abspath(path) == os.path.abspath(active)):
+        on_open(path)
+        return
+
+    dialog = Adw.MessageDialog(
+        transient_for=dialog_parent,
+        heading="Open or Import?",
+        body=(f"'{project_library.project_name(path)}' is outside your "
+              "project library."),
+    )
+    dialog.add_response("cancel", "Cancel")
+    dialog.add_response("open", "Open in Place")
+    dialog.add_response("import", "Import into Library")
+    dialog.set_response_appearance("import", Adw.ResponseAppearance.SUGGESTED)
+    dialog.set_default_response("open")
+    dialog.set_close_response("cancel")
+
+    def on_response(_dialog, response):
+        if response == "open":
+            on_open(path)
+        elif response == "import":
+            ProjectImporter(
+                parent_window, dialog_parent,
+                on_done=lambda destination, _already: on_open(destination),
+                on_error=on_error).start_with_path(path)
+
+    dialog.connect("response", on_response)
+    dialog.present()
 
 
 def _empty_choice():

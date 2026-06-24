@@ -169,10 +169,18 @@ class SettingsModuleLayoutTest(unittest.TestCase):
         self.assertIn("Save to Subflows", source)
         self.assertIn("visible_projects", source)
         self.assertIn("document-open-symbolic", source)
-        self.assertIn("Import Project", source)
+        self.assertIn("open_or_import_project", source)
         self.assertIn("Export Project", source)
-        self.assertIn("ProjectImporter", source)
         self.assertIn("ProjectExportDialog", source)
+        self.assertIn("Keep File", source)
+        self.assertIn("Delete File", source)
+
+    def test_open_file_offers_import_for_external_projects(self):
+        source = (PACKAGE_ROOT / "projects" / "ui" /
+                  "import_project.py").read_text(encoding="utf-8")
+        self.assertIn("def open_or_import_project", source)
+        self.assertIn("Open in Place", source)
+        self.assertIn("Import into Library", source)
 
     def test_subflow_settings_has_no_project_io_editor(self):
         source = (PACKAGE_ROOT / "settings" / "ui" / "pages" /
