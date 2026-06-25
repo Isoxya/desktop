@@ -17,7 +17,7 @@ from webstudio.projects import library as project_library
 from webstudio.projects import recent as recent_projects
 from webstudio.projects.ui.confirm_replace import confirm_replace
 from webstudio.projects.ui.export_dialog import ProjectExportDialog
-from webstudio.projects.ui.import_project import ProjectImporter
+from webstudio.projects.ui.import_project import open_or_import_project
 from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui.dialog_helpers import (
     _is_safe_project_name, _plain_row, _scroll_boxed_list,
@@ -53,21 +53,8 @@ class ProjectsDialog(Adw.Window):
         self.btn_open_file.add_css_class("pill")
         self.btn_open_file.add_css_class("large-pill-btn")
         self.btn_open_file.set_tooltip_text(
-            "Open a project file from anywhere on disk")
+            "Open a project file, or import a copy into your library")
         self.btn_open_file.connect("clicked", self.on_open_file_clicked)
-
-        self.btn_import_project = Gtk.Button(label="Import Project…")
-        self.btn_import_project.add_css_class("pill")
-        self.btn_import_project.add_css_class("large-pill-btn")
-        self.btn_import_project.connect("clicked", self.on_import_project)
-
-        self.btn_export_project = Gtk.Button(label="Export Project…")
-        self.btn_export_project.add_css_class("pill")
-        self.btn_export_project.add_css_class("large-pill-btn")
-        self.btn_export_project.set_tooltip_text(
-            "Export the open project as a portable bundle")
-        self.btn_export_project.connect(
-            "clicked", self.on_export_active_project)
 
         # One action bar, built once: the Settings window reuses this very bar
         # rather than building a second one (a widget can only have one parent).
@@ -94,7 +81,7 @@ class ProjectsDialog(Adw.Window):
             return existing
 
         bar = Gtk.ActionBar()
-        wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         wrap.set_halign(Gtk.Align.CENTER)
         wrap.set_margin_top(10)
         wrap.set_margin_bottom(10)
@@ -105,11 +92,6 @@ class ProjectsDialog(Adw.Window):
         inner.append(self.btn_new_project)
         inner.append(self.btn_open_file)
         wrap.append(inner)
-        extras = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        extras.set_halign(Gtk.Align.CENTER)
-        extras.append(self.btn_import_project)
-        extras.append(self.btn_export_project)
-        wrap.append(extras)
         bar.set_center_widget(wrap)
         self._bottom_bar = bar
         return bar
@@ -131,8 +113,6 @@ class ProjectsDialog(Adw.Window):
         return page
 
     def refresh_projects_list(self):
-        self.btn_export_project.set_sensitive(
-            bool(getattr(self.parent_window, "state_file_path", None)))
         while child := self.list_box.get_first_child():
             self.list_box.remove(child)
 
@@ -266,7 +246,7 @@ class ProjectsDialog(Adw.Window):
 
     def on_open_file_clicked(self, button):
         dialog = Gtk.FileDialog.new()
-        dialog.set_title("Open WebStudio Project")
+        dialog.set_title("Open or Import WebStudio Project")
 
         filter_webstudio = Gtk.FileFilter()
         filter_webstudio.set_name("WebStudio Projects (*.webstudio)")
@@ -284,29 +264,11 @@ class ProjectsDialog(Adw.Window):
                 return
             path = file.get_path() if file is not None else None
             if path:
-                self.on_edit_project(path)
+                open_or_import_project(
+                    self.parent_window, self._dialog_parent(), path,
+                    on_open=self.on_edit_project, on_error=self._show_error)
 
         dialog.open(self._dialog_parent(), None, on_file_selected)
-
-    def on_import_project(self, _button):
-        ProjectImporter(
-            self.parent_window, self._dialog_parent(),
-            on_done=self._after_import, on_error=self._show_error).start()
-
-    def _after_import(self, path, already):
-        self.refresh_projects_list()
-        name = project_library.project_name(path)
-        message = (f"'{name}' is already in your projects folder."
-                   if already else f"Imported project '{name}'.")
-        self.parent_window.toast_overlay.add_toast(Adw.Toast.new(message))
-
-    def on_export_active_project(self, _button):
-        path = getattr(self.parent_window, "state_file_path", None)
-        if not path:
-            self._show_error(
-                "No Project Open", "Open a project before exporting it.")
-            return
-        self.on_export_project(path, project_library.project_name(path))
 
     def on_export_project(self, filepath, proj_name):
         def exported(path):
@@ -383,16 +345,25 @@ class ProjectsDialog(Adw.Window):
 
         dialog = Adw.MessageDialog(
             transient_for=self._dialog_parent(),
-            heading=f"Delete Project '{proj_name}'?",
-            body="This removes the project from your projects list. "
-                 "A timestamped backup copy is kept next to it so it can be recovered."
+            heading=f"Remove Project '{proj_name}'?",
+            body="Keep the file on disk and remove it from this list, or "
+                 "delete the project file. A timestamped backup is kept "
+                 "when deleting.",
         )
         dialog.add_response("cancel", "Cancel")
-        dialog.add_response("delete", "Delete")
+        dialog.add_response("keep", "Keep File")
+        dialog.add_response("delete", "Delete File")
         dialog.set_response_appearance("delete", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response("keep")
         dialog.set_close_response("cancel")
 
         def on_response(dlg, response_id):
+            if response_id == "keep":
+                recent_projects.forget_project(filepath)
+                self.refresh_projects_list()
+                self.parent_window.toast_overlay.add_toast(Adw.Toast.new(
+                    f"Removed '{proj_name}' from the list. The file was kept."))
+                return
             if response_id != "delete":
                 return
             backup = None
@@ -416,7 +387,7 @@ class ProjectsDialog(Adw.Window):
 
             recent_projects.forget_project(filepath)
             self.refresh_projects_list()
-            message = f"Project '{proj_name}' deleted."
+            message = f"Deleted project '{proj_name}' from disk."
             if backup:
                 message += f" Backup: {os.path.basename(backup)}"
             self.parent_window.toast_overlay.add_toast(Adw.Toast.new(message))
