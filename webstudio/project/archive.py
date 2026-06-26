@@ -536,6 +536,18 @@ def write_archive(path, data):
     return path
 
 
+def read_project_json(path):
+    """Read only ``project.json`` from an archive, without restoring assets."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            data = json.loads(archive.read(PROJECT_MEMBER).decode("utf-8"))
+    except zipfile.BadZipFile as exc:
+        raise ValueError(f"The project archive is damaged: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError("The project archive does not contain an object.")
+    return data
+
+
 def read_archive(path):
     """Read a zip project and return ``(data, manifest)``."""
     try:
@@ -577,5 +589,5 @@ __all__ = [
     "ARCHIVE_FORMAT", "ARCHIVE_VERSION", "ASSET_KEY", "ASSET_ROOT",
     "BACKUP_SUFFIX", "INPUT_ASSET_TYPES", "MANIFEST_MEMBER", "PROJECT_MEMBER",
     "archive_members", "asset_root", "collect_assets", "is_archive",
-    "read_archive", "restore_assets", "write_archive",
+    "read_archive", "read_project_json", "restore_assets", "write_archive",
 ]

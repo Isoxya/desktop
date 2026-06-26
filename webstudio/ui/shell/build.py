@@ -8,10 +8,7 @@ import threading
 from gi.repository import Gtk, Adw, GLib, Gio
 
 from webstudio.app.application_state import ApplicationState
-from webstudio.project.subflows import load_library
-from webstudio.settings.defaults import (
-    DEFAULT_STATE_FILE_PATH, DEFAULT_VARIABLES,
-)
+from webstudio.settings.defaults import DEFAULT_VARIABLES
 from webstudio.ui.shell.styles import install_window_css
 from webstudio import variables as variable_module
 
@@ -81,13 +78,6 @@ class WindowBuildMixin:
         self.ai_config = self.application_state.ai_config
         self.ui_preferences = self.application_state.ui_preferences
 
-        self.actions = []
-        self.variables = copy.deepcopy(self.default_variables)
-        self.subflows = load_library()
-        self.project_inputs = []
-        self.project_outputs = []
-        self.runtime_variables = copy.deepcopy(self.variables)
-        self.webdriver_config = copy.deepcopy(self.default_webdriver_config)
         self.collapsed_vars = set()
         self.var_filter_text = ""
 
@@ -98,8 +88,6 @@ class WindowBuildMixin:
         self._command_history_seq = 0
         self.clipboard_action = None
 
-        self.state_file_path = DEFAULT_STATE_FILE_PATH
-        self._pending_load_error = None
         self._close_dialog_open = False
         self._save_error_path = None
         # Browser-profile snapshots run on a worker thread (zipping a profile
@@ -110,15 +98,13 @@ class WindowBuildMixin:
         self._profile_sync_again = False
         self._profile_sync_callbacks = []
         self._close_after_profiles = False
-        self._load_initial_state()
-        self._warn_about_missing_subflows()
+        # Start from defaults and the last project path.  The project itself is
+        # read on a worker after the window is on screen, so a large archive
+        # does not delay the first frame.
+        self._prepare_initial_load()
         # The profile the browser panel currently runs on; a settings change
         # compares against it to know when the tabs must be rebuilt.
         self._applied_builtin_profile = self.builtin_profile_name()
-        # The browser panel and its tab view were built before the project was
-        # read.  Do not seed a tab until the project's profile is known, or
-        # the first tab silently runs on Default while the avatar says youcan.
-        self._seed_browser_tab()
 
     def _build_window_header(self):
         key_controller = Gtk.EventControllerKey.new()
@@ -291,10 +277,18 @@ class WindowBuildMixin:
         self.main_stack.add_named(status_box, "empty")
         self.main_stack.add_named(scrolled, "list")
 
-        if self.actions:
-            self.main_stack.set_visible_child_name("list")
-        else:
-            self.main_stack.set_visible_child_name("empty")
+        loading_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        loading_box.set_valign(Gtk.Align.CENTER)
+        loading_box.set_halign(Gtk.Align.CENTER)
+        self.loading_spinner = Gtk.Spinner()
+        self.loading_spinner.set_size_request(36, 36)
+        loading_box.append(self.loading_spinner)
+        loading_box.append(Gtk.Label(label="Loading project…"))
+        self.main_stack.add_named(loading_box, "loading")
+
+        # The startup project is read on a worker thread.  Show the spinner
+        # until it arrives instead of blocking the first frame.
+        self.main_stack.set_visible_child_name("loading")
 
         clamp.set_child(self.main_stack)
         self.actions_view.append(clamp)
@@ -492,4 +486,7 @@ class WindowBuildMixin:
         if self._pending_load_error:
             GLib.idle_add(self._show_pending_load_error)
 
+        # The window is fully built; start reading the startup project.  The
+        # idle callback runs after the first frame is presented.
+        GLib.idle_add(self._begin_initial_load)
         GLib.timeout_add(50, self.process_ui_queue)

@@ -1,120 +1,31 @@
 # -*- coding: utf-8 -*-
 """Recording page events into actions, and the eyedropper selectors."""
 
-import json
+from gi.repository import Adw, GLib, Gdk
 
-from gi.repository import Gtk, Adw, GLib, Gdk
+from webstudio.browser.ui import frame_scripts
+from webstudio.browser.ui.recorder_actions import (
+    format_frame_path, parse_eyedropper_payload, parse_recorded_event,
+    wrap_action_with_frame,
+)
+
+
+def _script_result_text(result):
+    """Read the string payload from a WebKit script message."""
+    if hasattr(result, "to_string"):
+        try:
+            return result.to_string()
+        except Exception:
+            pass
+    if hasattr(result, "get_string"):
+        try:
+            return result.get_string()
+        except Exception:
+            pass
+    return str(result)
 
 
 class BrowserRecorderMixin:
-    RECORDER_JS = r"""
-    window.__recorderBy = '__METHOD__';
-    if (!window.__webstudioRecorderInjected) {
-        window.__webstudioRecorderInjected = true;
-
-        var getLocator = function(node, method) {
-            if (!node || node.nodeType !== 1) return '';
-            if (method === 'ID' && node.id) return node.id;
-            if (method === 'Class Name' && node.className) return String(node.className).split(' ')[0];
-            if (method === 'Name' && node.name) return node.name;
-            if (method === 'Tag Name') return node.tagName.toLowerCase();
-            if (method === 'CSS Selector') {
-                if (node.id) return '#' + node.id;
-                var cssPath = node.tagName.toLowerCase();
-                if (node.className && typeof node.className === 'string') {
-                    var cls = node.className.trim().replace(/\s+/g, '.');
-                    if (cls) cssPath += '.' + cls;
-                }
-                return cssPath;
-            }
-            if (node.id !== '') return '//*[@id="' + node.id + '"]';
-            if (node === document.body) return '/html/body';
-            var siblings = node.parentNode ? node.parentNode.childNodes : [];
-            var sameTagCount = 0, sameTagIndex = 1;
-            var tagName = node.tagName.toLowerCase();
-            for (var j = 0; j < siblings.length; j++) {
-                var sibling = siblings[j];
-                if (sibling.nodeType === 1 && sibling.tagName.toLowerCase() === tagName) {
-                    sameTagCount++;
-                    if (sibling === node) sameTagIndex = sameTagCount;
-                }
-            }
-            var path = getLocator(node.parentNode, 'XPath') + '/' + tagName;
-            return sameTagCount > 1 ? path + '[' + sameTagIndex + ']' : path;
-        };
-
-        var post = function(payload) {
-            window.webkit.messageHandlers.recorderHandler.postMessage(JSON.stringify(payload));
-        };
-
-        // Typing is recorded once per field (when it is committed), not once per keystroke.
-        var pending = null;
-        var flushPending = function() {
-            if (!pending) return;
-            var t = pending; pending = null;
-            var loc = getLocator(t, window.__recorderBy);
-            if (loc) post({type: 'type', by: window.__recorderBy, selector: loc, value: t.value || ''});
-        };
-        window.__recorderFlush = flushPending;
-
-        var isToggle = function(t) { return t.type === 'checkbox' || t.type === 'radio'; };
-
-        document.addEventListener('input', function(e) {
-            if (!window.__recorderActive) return;
-            var t = e.target;
-            if (t.tagName.toLowerCase() === 'select' || isToggle(t)) return;
-            if (pending && pending !== t) flushPending();
-            pending = t;
-        }, true);
-
-        document.addEventListener('change', function(e) {
-            if (!window.__recorderActive) return;
-            var t = e.target;
-            var loc = getLocator(t, window.__recorderBy);
-            if (!loc) return;
-            if (t.tagName.toLowerCase() === 'select') {
-                flushPending();
-                post({type: 'select', by: window.__recorderBy, selector: loc, value: t.value || ''});
-            } else if (isToggle(t)) {
-                if (t.checked) post({type: 'check', by: window.__recorderBy, selector: loc});
-            } else if (pending === t) {
-                flushPending();
-            }
-        }, true);
-
-        document.addEventListener('mousedown', function(e) {
-            if (!window.__recorderActive) return;
-            flushPending();
-            var loc = getLocator(e.target, window.__recorderBy);
-            if (!loc) return;
-            post({type: 'click', by: window.__recorderBy, selector: loc});
-        }, true);
-
-        document.addEventListener('keydown', function(e) {
-            if (!window.__recorderActive) return;
-            if (['Enter', 'Tab', 'Escape'].indexOf(e.key) === -1) return;
-            flushPending();   // keep "type" before the key press that submits it
-            var loc = getLocator(e.target, window.__recorderBy);
-            if (!loc) return;
-            post({type: 'keypress', by: window.__recorderBy, selector: loc, key: e.key.toUpperCase()});
-        }, true);
-
-        // "Scroll by Pixels" replays an offset, so record the distance moved, not the position.
-        var lastX = window.scrollX, lastY = window.scrollY, scrollTimer = null;
-        window.addEventListener('scroll', function() {
-            if (!window.__recorderActive) return;
-            clearTimeout(scrollTimer);
-            scrollTimer = setTimeout(function() {
-                flushPending();
-                var dx = Math.round(window.scrollX - lastX), dy = Math.round(window.scrollY - lastY);
-                lastX = window.scrollX; lastY = window.scrollY;
-                if (dx || dy) post({type: 'scroll', dx: dx, dy: dy});
-            }, 250);
-        }, true);
-    }
-    window.__recorderActive = true;
-    """
-
     def on_record_clicked(self, button):
         # Recording appends actions to the project, so it is an edit too.
         if not self.is_recording and self.refuse_edit():
@@ -126,57 +37,81 @@ class BrowserRecorderMixin:
             self.log_browser_message("Browser recording started")
             toast = Adw.Toast.new("Browser recording started")
             self.toast_overlay.add_toast(toast)
-            self.inject_recorder_script(enable=True)
         else:
             button.remove_css_class("destructive-action")
             button.set_label("Record Actions")
             self.log_browser_message("Browser recording stopped")
             toast = Adw.Toast.new("Browser recording stopped")
             self.toast_overlay.add_toast(toast)
-            self.inject_recorder_script(enable=False)
+        self.inject_recorder_script(enable=self.is_recording)
 
     def inject_recorder_script(self, enable, web_view=None):
-        web_view = web_view or getattr(self, "web_view", None)
-        if web_view is None:
+        self.is_recording = bool(enable)
+        self._apply_browser_capture_mode(web_view)
+
+    def inject_eyedropper_script(self, enable, web_view=None):
+        self.eyedropper_active = bool(enable)
+        self._apply_browser_capture_mode(web_view)
+
+    def _apply_browser_capture_mode(self, web_view=None):
+        """Tell every frame in the active view whether capture is active."""
+        self._send_browser_capture_mode(
+            web_view or getattr(self, "web_view", None),
+            bool(getattr(self, "is_recording", False)),
+            bool(getattr(self, "eyedropper_active", False)),
+        )
+
+    def _send_browser_capture_mode(self, web_view, recorder, eyedropper,
+                                   flush=True):
+        """Send one explicit mode to a view, used to silence old tabs."""
+        if web_view is None or not hasattr(web_view, "evaluate_javascript"):
             return
+        config = getattr(self, "webdriver_config", None) or {}
+        method = config.get("default_selector", "XPath")
+        js_code = frame_scripts.apply_mode_js(
+            recorder, eyedropper, method, flush=flush)
+        try:
+            web_view.evaluate_javascript(js_code, -1, None, None, None, None, None)
+        except Exception as exc:
+            print(f"Could not update browser recording mode: {exc}")
 
-        if enable:
-            method = self.webdriver_config.get("default_selector", "XPath")
-            js_code = self.RECORDER_JS.replace("__METHOD__", method)
-        else:
-            js_code = "if (window.__recorderFlush) window.__recorderFlush(); window.__recorderActive = false;"
-
-        web_view.evaluate_javascript(js_code, -1, None, None, None, None, None)
-
-    def _append_recorded_action(self, action_obj, message):
-        """Append one recorder action with its own undo snapshot and save."""
+    def _append_recorded_actions(self, action_objs, message):
+        """Append a recorded action group with one undo snapshot and save."""
+        action_objs = [action for action in action_objs if action]
+        if not action_objs:
+            return False
         self.push_undo_state()
-        self.actions.append(action_obj)
+        self.actions.extend(action_objs)
         self.log_browser_message(message)
         self.rebuild_list_box()
         self.main_stack.set_visible_child_name("list")
         self.save_app_state()
         return True
 
+    def _append_recorded_action(self, action_obj, message):
+        return self._append_recorded_actions([action_obj], message)
+
     def on_recorded_event_received(self, content_manager, result):
         try:
-            # Recorder events mutate the action list; a locked project must not
-            # absorb them even if recording was started before locking.
+            if getattr(self, "_shutting_down", False):
+                return
+            # A user script lives in every frame, so stale messages can arrive
+            # after recording was stopped or the project was locked.
+            data = parse_recorded_event(_script_result_text(result))
+            if data is None:
+                return
+            is_flush = data.get("type") == "type" and bool(data.get("flush"))
+            if not getattr(self, "is_recording", False) and not is_flush:
+                return
+            if getattr(self, "eyedropper_active", False):
+                return
             if self.refuse_edit():
                 return
 
-            res_str = ""
-            if hasattr(result, "to_string"):
-                res_str = result.to_string()
-            elif hasattr(result, "get_string"):
-                res_str = result.get_string()
-            else:
-                res_str = str(result)
-
-            data = json.loads(res_str)
             ev_type = data.get("type")
             by_method = data.get("by", "XPath")
             selector = data.get("selector", "")
+            frame_path = data.get("frame_path") or []
             action_obj = None
             message = None
 
@@ -250,7 +185,12 @@ class BrowserRecorderMixin:
                 message = f"Recorded scroll by ({sx}, {sy})"
 
             if action_obj is not None:
-                self._append_recorded_action(action_obj, message)
+                frame_note = format_frame_path(frame_path)
+                if frame_note:
+                    message = f"{message} in frame {frame_note}"
+                self._append_recorded_actions(
+                    wrap_action_with_frame(action_obj, frame_path), message)
+
         except Exception as e:
             print(f"Error handling recorded event: {e}")
 
@@ -261,141 +201,47 @@ class BrowserRecorderMixin:
             toast = Adw.Toast.new("Eyedropper active: Click any element in the browser")
             self.toast_overlay.add_toast(toast)
             self.log_browser_message("Eyedropper active: Click any element in the browser")
-            self.inject_eyedropper_script(enable=True)
         else:
             button.remove_css_class("suggested-action")
             toast = Adw.Toast.new("Eyedropper deactivated")
             self.toast_overlay.add_toast(toast)
             self.log_browser_message("Eyedropper deactivated")
-            self.inject_eyedropper_script(enable=False)
-
-    def inject_eyedropper_script(self, enable, web_view=None):
-        web_view = web_view or getattr(self, "web_view", None)
-        if web_view is None:
-            return
-
-        method = self.webdriver_config.get("default_selector", "XPath")
-
-        if enable:
-            js_code = f"""
-            if (!window.__webstudioEyedropperInjected) {{
-                window.__webstudioEyedropperInjected = true;
-                
-                let style = document.createElement('style');
-                style.id = '__webstudio_style';
-                style.innerHTML = `
-                    .webstudio-highlight {{
-                        outline: 3px solid #3584e4 !important;
-                        background-color: rgba(53, 132, 228, 0.2) !important;
-                        cursor: crosshair !important;
-                    }}
-                `;
-                document.head.appendChild(style);
-
-                document.addEventListener('mouseover', function(e) {{
-                    if (!window.__eyedropperEnabled) return;
-                    e.stopPropagation();
-                    if (window.__lastHovered) window.__lastHovered.classList.remove('webstudio-highlight');
-                    window.__lastHovered = e.target;
-                    e.target.classList.add('webstudio-highlight');
-                }}, true);
-
-                document.addEventListener('mouseout', function(e) {{
-                    if (!window.__eyedropperEnabled) return;
-                    e.stopPropagation();
-                    if (e.target) e.target.classList.remove('webstudio-highlight');
-                }}, true);
-
-                document.addEventListener('click', function(e) {{
-                    if (!window.__eyedropperEnabled) return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    
-                    let el = e.target;
-                    el.classList.remove('webstudio-highlight');
-                    
-                    function getLocator(node, method) {{
-                        if (method === 'ID' && node.id) return node.id;
-                        if (method === 'Class Name' && node.className) return node.className.split(' ')[0];
-                        if (method === 'Name' && node.name) return node.name;
-                        if (method === 'Tag Name') return node.tagName.toLowerCase();
-                        if (method === 'CSS Selector') {{
-                            if (node.id) return '#' + node.id;
-                            let path = node.tagName.toLowerCase();
-                            if (node.className) {{
-                                let cls = node.className.trim().replace(/\\s+/g, '.');
-                                if (cls) path += '.' + cls;
-                            }}
-                            return path;
-                        }}
-                        if (node.id !== '') {{
-                            return '//*[@id="' + node.id + '"]';
-                        }}
-                        if (node === document.body) {{
-                            return '/html/body';
-                        }}
-                        let siblings = node.parentNode ? node.parentNode.childNodes : [];
-                        for (let i = 0; i < siblings.length; i++) {{
-                            let sibling = siblings[i];
-                            if (sibling === node) {{
-                                let tagName = node.tagName.toLowerCase();
-                                let path = getLocator(node.parentNode, 'XPath') + '/' + tagName;
-                                let sameTagCount = 0;
-                                let sameTagIndex = 1;
-                                for (let j = 0; j < siblings.length; j++) {{
-                                    if (siblings[j].nodeType === 1 && siblings[j].tagName.toLowerCase() === tagName) {{
-                                        sameTagCount++;
-                                        if (siblings[j] === node) sameTagIndex = sameTagCount;
-                                    }}
-                                }}
-                                return sameTagCount > 1 ? path + '[' + sameTagIndex + ']' : path;
-                            }}
-                        }}
-                        return '';
-                    }}
-
-                    let locator = getLocator(el, '{method}');
-                    window.webkit.messageHandlers.xpathHandler.postMessage(locator);
-                    window.__eyedropperEnabled = false;
-                }}, true);
-            }}
-            window.__eyedropperEnabled = true;
-            """
-        else:
-            js_code = """
-            window.__eyedropperEnabled = false;
-            if (window.__lastHovered) {
-                window.__lastHovered.classList.remove('webstudio-highlight');
-            }
-            """
-        
-        web_view.evaluate_javascript(js_code, -1, None, None, None, None, None)
+        self.inject_eyedropper_script(enable=self.eyedropper_active)
 
     def on_xpath_received(self, content_manager, result):
         try:
-            xpath_str = ""
-            if hasattr(result, "to_string"):
-                xpath_str = result.to_string()
-            elif hasattr(result, "get_string"):
-                xpath_str = result.get_string()
-            else:
-                xpath_str = str(result)
+            if getattr(self, "_shutting_down", False):
+                return
+            if not getattr(self, "eyedropper_active", False):
+                return
+            config = getattr(self, "webdriver_config", None) or {}
+            default_method = config.get("default_selector", "XPath")
+            xpath_str, method, frame_path = parse_eyedropper_payload(
+                _script_result_text(result), default_method)
+            if not xpath_str:
+                return
 
-            if xpath_str:
-                display = Gdk.Display.get_default()
+            display = Gdk.Display.get_default()
+            if display is not None:
                 clipboard = display.get_clipboard()
                 clipboard.set(xpath_str)
 
-                self.eyedropper_active = False
-                self.eyedropper_btn.remove_css_class("suggested-action")
-                self.inject_eyedropper_script(enable=False)
+            self.eyedropper_active = False
+            self.eyedropper_btn.remove_css_class("suggested-action")
+            self.inject_eyedropper_script(enable=False)
 
-                method = self.webdriver_config.get("default_selector", "XPath")
-                msg = f"Eyedropper [{method}]: {xpath_str}"
-                self.log_browser_message(msg)
+            frame_note = format_frame_path(frame_path)
+            suffix = f" (frame {frame_note})" if frame_note else ""
+            msg = f"Eyedropper [{method}]{suffix}: {xpath_str}"
+            self.log_browser_message(msg)
 
-                toast = Adw.Toast.new(f"Copied {method} to clipboard: {xpath_str}")
-                self.toast_overlay.add_toast(toast)
+            if frame_note:
+                toast_text = (f"Copied {method} from frame {frame_note} "
+                              f"to clipboard: {xpath_str}")
+            else:
+                toast_text = f"Copied {method} to clipboard: {xpath_str}"
+            toast = Adw.Toast.new(toast_text)
+            self.toast_overlay.add_toast(toast)
         except Exception as e:
             print(f"Error handling Locator: {e}")
 

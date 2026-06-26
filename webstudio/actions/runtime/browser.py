@@ -27,6 +27,15 @@ DEFAULT_TIMEOUT = 10
 KEY_ALIASES = {"ESC": "ESCAPE", "RETURN": "ENTER", "DEL": "DELETE"}
 
 
+def get_timeout(parent_window):
+    """Seconds to wait for a browser condition, from the project config."""
+    config = getattr(parent_window, "webdriver_config", None) or {}
+    try:
+        return float(config.get("wait_timeout", DEFAULT_TIMEOUT))
+    except (AttributeError, TypeError, ValueError):
+        return DEFAULT_TIMEOUT
+
+
 def get_selenium_locator(by_str, value):
     mapping = {
         "CSS Selector": By.CSS_SELECTOR,

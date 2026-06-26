@@ -47,6 +47,31 @@ class WindowStructureTest(unittest.TestCase):
             self.assertTrue(
                 (REPO_ROOT / relative).is_file(), f"{relative} is missing")
 
+    def test_startup_project_loading_is_deferred(self):
+        build = (REPO_ROOT / "webstudio" / "ui" / "shell" / "build.py"
+                 ).read_text(encoding="utf-8")
+        loading = (REPO_ROOT / "webstudio" / "ui" / "shell" / "loading.py"
+                   ).read_text(encoding="utf-8")
+        self.assertIn("GLib.idle_add(self._begin_initial_load)", build)
+        self.assertIn("last_project(DEFAULT_STATE_FILE_PATH)", loading)
+        self.assertIn("start_daemon_thread", loading)
+
+    def test_project_import_and_export_run_off_the_ui_thread(self):
+        for relative in (
+            "webstudio/projects/ui/import_project.py",
+            "webstudio/projects/ui/export_dialog.py",
+        ):
+            source = (REPO_ROOT / relative).read_text(encoding="utf-8")
+            self.assertIn("_run_bg(", source, relative)
+
+    def test_action_delete_does_not_shadow_gio_action_map(self):
+        panel = (REPO_ROOT / "webstudio" / "ui" / "panels" / "actions.py"
+                 ).read_text(encoding="utf-8")
+        editor = (REPO_ROOT / "webstudio" / "ui" / "editor" / "actions.py"
+                  ).read_text(encoding="utf-8")
+        self.assertNotIn("def remove_action(", panel)
+        self.assertIn(".delete_action(", editor)
+
 
 if __name__ == "__main__":
     unittest.main()

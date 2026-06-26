@@ -423,7 +423,7 @@ def populate_action_level(window_self, action_list, container, level):
             del_btn.set_tooltip_text("Delete Action")
             if locked:
                 del_btn.set_sensitive(False)
-            del_btn.connect("clicked", lambda b, lst=action_list, obj=action_obj: window_self.remove_action(lst, obj))
+            del_btn.connect("clicked", lambda b, lst=action_list, obj=action_obj: window_self.delete_action(lst, obj))
             hover_btns.append(del_btn)
 
             hover_revealer = Gtk.Revealer()

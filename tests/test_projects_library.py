@@ -102,6 +102,17 @@ class RecentProjectsTest(unittest.TestCase):
         self.assertEqual(recent.recent_projects(), [second])
         self.assertNotIn(hidden, recent.recent_projects())
 
+    def test_last_project_uses_the_newest_recent_or_default(self):
+        self.assertEqual(recent.last_project("fallback"), "fallback")
+        first = self._write("first.webstudio")
+        second = self._write("second.webstudio")
+        recent.remember_project(first)
+        recent.remember_project(second)
+        self.assertEqual(recent.last_project("fallback"), second)
+        recent.forget_project(first)
+        recent.forget_project(second)
+        self.assertEqual(recent.last_project("fallback"), "fallback")
+
     def test_recent_projects_ignore_stale_and_subflow_paths(self):
         visible = self._write("visible.webstudio")
         hidden = self._write("hidden.webstudio", self.subflow_dir)
