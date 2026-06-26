@@ -466,10 +466,10 @@ class BrowserPanelMixin:
                 if is_active:
                     self.browser_status_lbl.set_text("Page load complete")
                     self.update_browser_nav_buttons()
-                if getattr(self, "is_recording", False):
-                    self.inject_recorder_script(enable=True, web_view=web_view)
-                if getattr(self, "eyedropper_active", False):
-                    self.inject_eyedropper_script(enable=True, web_view=web_view)
+                if (is_active
+                        and (getattr(self, "is_recording", False)
+                             or getattr(self, "eyedropper_active", False))):
+                    self._apply_browser_capture_mode(web_view)
                 # Manual browsing mutates the active built-in profile
                 # (cookies, logins, site storage).  Snapshot it back over its
                 # archive once the page settles, so those changes are kept
@@ -484,4 +484,7 @@ class BrowserPanelMixin:
     def on_webdriver_config_saved(self):
         """Persist browser settings; re-home the tabs on a profile change."""
         self._sync_applied_builtin_profile()
+        if (getattr(self, "is_recording", False)
+                or getattr(self, "eyedropper_active", False)):
+            self._apply_browser_capture_mode()
         return self.save_app_state()

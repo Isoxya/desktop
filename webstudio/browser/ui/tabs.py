@@ -5,6 +5,8 @@ import os
 
 from gi.repository import Gtk, Adw, GLib
 
+from webstudio.browser.ui.frame_scripts import FRAME_SCRIPT
+
 
 class BrowserTabsMixin:
     def on_web_title_changed(self, web_view, pspec):
@@ -135,14 +137,35 @@ class BrowserTabsMixin:
             child.connect("notify::uri", self.on_web_uri_changed)
             child.connect("notify::title", self.on_web_title_changed)
             child.connect("load-changed", self.on_web_load_changed)
+            content_manager = None
             try:
                 content_manager = child.get_user_content_manager()
                 content_manager.register_script_message_handler("xpathHandler")
-                content_manager.connect("script-message-received::xpathHandler", self.on_xpath_received)
+                content_manager.connect(
+                    "script-message-received::xpathHandler", self.on_xpath_received)
                 content_manager.register_script_message_handler("recorderHandler")
-                content_manager.connect("script-message-received::recorderHandler", self.on_recorded_event_received)
-            except Exception:
-                pass
+                content_manager.connect(
+                    "script-message-received::recorderHandler",
+                    self.on_recorded_event_received)
+            except Exception as exc:
+                print(f"Could not register browser script handlers: {exc}")
+            if content_manager is not None:
+                try:
+                    # User scripts are the only WebKit hook that reaches every
+                    # frame.  evaluate_javascript() only touches the top
+                    # document, which is why iframe contents used to be
+                    # invisible to the recorder and eyedropper.
+                    frame_script = WebKit.UserScript.new(
+                        FRAME_SCRIPT,
+                        WebKit.UserContentInjectedFrames.ALL_FRAMES,
+                        WebKit.UserScriptInjectionTime.END,
+                        None,
+                        None,
+                    )
+                    content_manager.add_script(frame_script)
+                    child._ws_frame_script = frame_script
+                except Exception as exc:
+                    print(f"Could not install browser frame hooks: {exc}")
         else:
             child = Gtk.Label(
                 label="WebKitGTK (WebKit 6.0) is not available.\n"
@@ -198,7 +221,14 @@ class BrowserTabsMixin:
             self.forward_btn.set_sensitive(bool(web_view is not None and web_view.can_go_forward()))
 
     def on_browser_tab_selected(self, tab_view, pspec):
+        old_view = getattr(self, "web_view", None)
         self.sync_browser_active_view()
+        if old_view is not None and old_view is not self.web_view:
+            # A background tab must never keep recording or highlighting.
+            # Do not flush here: its pending type event would arrive after the
+            # Switch_Tab action and be attributed to the new tab.
+            self._send_browser_capture_mode(
+                old_view, False, False, flush=False)
         if not getattr(self, "_tab_event_from_code", False):
             page = tab_view.get_selected_page()
             index = self._tab_index(page)
@@ -207,10 +237,9 @@ class BrowserTabsMixin:
                     {"name": "Switch_Tab", "index": str(index),
                      "children": None, "collapsed": False},
                     f"Recorded switch to tab {index}")
-        if getattr(self, "is_recording", False):
-            self.inject_recorder_script(enable=True)
-        if getattr(self, "eyedropper_active", False):
-            self.inject_eyedropper_script(enable=True)
+        if (getattr(self, "is_recording", False)
+                or getattr(self, "eyedropper_active", False)):
+            self._apply_browser_capture_mode()
 
     def on_browser_tab_close_page(self, tab_view, page):
         active_page = tab_view.get_selected_page()

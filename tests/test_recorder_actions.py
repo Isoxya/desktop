@@ -1,0 +1,143 @@
+# -*- coding: utf-8 -*-
+"""Iframe-aware recorder/eyedropper payloads and frame switch actions."""
+
+import json
+import unittest
+
+from tests.support import REPO_ROOT
+from webstudio.browser.ui import frame_scripts
+from webstudio.browser.ui.recorder_actions import (
+    format_frame_path,
+    frame_switch_actions,
+    normalize_frame_path,
+    parse_eyedropper_payload,
+    parse_recorded_event,
+    wrap_action_with_frame,
+)
+
+
+class RecorderActionsTest(unittest.TestCase):
+    def test_frame_path_uses_a_name_or_an_index(self):
+        path = normalize_frame_path([
+            {"index": 0, "name": ""},
+            {"index": 2, "name": "checkout"},
+        ])
+        self.assertEqual(path, [
+            {"index": 0, "name": ""},
+            {"index": 2, "name": "checkout"},
+        ])
+        self.assertEqual(format_frame_path(path), "0 > checkout")
+
+    def test_numeric_frame_names_use_the_index(self):
+        path = normalize_frame_path([{"index": 3, "name": "3"}])
+        self.assertEqual(format_frame_path(path), "3")
+
+    def test_invalid_frame_steps_are_ignored(self):
+        self.assertEqual(normalize_frame_path(None), [])
+        self.assertEqual(normalize_frame_path(["0"]), [])
+        self.assertEqual(normalize_frame_path([{"index": "bad"}]), [])
+        self.assertEqual(
+            normalize_frame_path([{"index": -1, "name": "  "}]), [])
+
+    def test_wrap_action_brackets_the_element_action(self):
+        action = {"name": "Press_Element", "locator_value": "//button"}
+        path = [{"index": 0, "name": ""}, {"index": 1, "name": "inner"}]
+        wrapped = wrap_action_with_frame(action, path)
+        self.assertEqual([item["name"] for item in wrapped], [
+            "Switch_to_Frame",
+            "Switch_to_Frame",
+            "Press_Element",
+            "Switch_to_Parent_Frame",
+            "Switch_to_Parent_Frame",
+        ])
+        self.assertEqual(wrapped[0]["frame"], "0")
+        self.assertEqual(wrapped[1]["frame"], "inner")
+        self.assertEqual(wrapped[2], action)
+
+    def test_no_frame_path_leaves_the_action_alone(self):
+        action = {"name": "Scroll_by_Pixels", "offset": "10, 20"}
+        self.assertEqual(wrap_action_with_frame(action, []), [action])
+        self.assertEqual(frame_switch_actions([], enter=True), [])
+
+    def test_parse_recorded_event_reads_json_objects(self):
+        raw = json.dumps({"type": "click", "selector": "#go",
+                          "frame_path": [{"index": 0, "name": ""}]})
+        data = parse_recorded_event(raw)
+        self.assertEqual(data["type"], "click")
+        self.assertEqual(data["frame_path"], [{"index": 0, "name": ""}])
+        self.assertIsNone(parse_recorded_event("not json"))
+
+    def test_parse_eyedropper_json_payload(self):
+        raw = json.dumps({
+            "locator": "//*[@id='go']",
+            "by": "XPath",
+            "frame_path": [{"index": 1, "name": "checkout"}],
+        })
+        locator, method, path = parse_eyedropper_payload(raw)
+        self.assertEqual(locator, "//*[@id='go']")
+        self.assertEqual(method, "XPath")
+        self.assertEqual(path, [{"index": 1, "name": "checkout"}])
+
+    def test_parse_eyedropper_legacy_and_double_encoded_payloads(self):
+        locator, method, path = parse_eyedropper_payload(
+            "//*[@id='legacy']", "CSS Selector")
+        self.assertEqual(locator, "//*[@id='legacy']")
+        self.assertEqual(method, "CSS Selector")
+        self.assertEqual(path, [])
+
+        quoted = json.dumps("//*[@id='quoted']")
+        self.assertEqual(parse_eyedropper_payload(quoted)[0],
+                         "//*[@id='quoted']")
+
+        double = json.dumps(json.dumps({"locator": "//*[@id='double']"}))
+        self.assertEqual(parse_eyedropper_payload(double)[0],
+                         "//*[@id='double']")
+
+    def test_apply_mode_javascript_quotes_the_selector(self):
+        js = frame_scripts.apply_mode_js(True, False, 'CSS "Selector"')
+        self.assertIn("recorder: true", js)
+        self.assertIn("eyedropper: false", js)
+        self.assertIn("flush: true", js)
+        self.assertIn(json.dumps('CSS "Selector"'), js)
+        self.assertIn("window.__webstudioApplyMode", js)
+        quiet = frame_scripts.apply_mode_js(False, False, "XPath", flush=False)
+        self.assertIn("flush: false", quiet)
+
+    def test_frame_script_carries_the_iframe_bridge(self):
+        for marker in (
+            "__webstudioFrameBridge",
+            "__webstudioApplyMode",
+            "__webstudioReady",
+            "getFramePath",
+            "frame_path",
+            "recorderHandler",
+            "xpathHandler",
+            "flush: true",
+            "__webstudioRecorderDiscardPending",
+            "__webstudioEnsureEyedropperStyle",
+        ):
+            self.assertIn(marker, frame_scripts.FRAME_SCRIPT)
+
+    def test_tabs_install_a_user_script_in_every_frame(self):
+        tabs_path = REPO_ROOT / "webstudio" / "browser" / "ui" / "tabs.py"
+        source = tabs_path.read_text(encoding="utf-8")
+        self.assertIn("FRAME_SCRIPT", source)
+        self.assertIn("WebKit.UserScript.new", source)
+        self.assertIn("UserContentInjectedFrames.ALL_FRAMES", source)
+        self.assertIn("UserScriptInjectionTime.END", source)
+        self.assertIn("content_manager.add_script(frame_script)", source)
+        self.assertIn("flush=False", source)
+
+    def test_recorder_uses_frame_switches_and_ignores_stale_events(self):
+        recorder_path = REPO_ROOT / "webstudio" / "browser" / "ui" / "recorder.py"
+        source = recorder_path.read_text(encoding="utf-8")
+        self.assertIn("wrap_action_with_frame", source)
+        self.assertIn("parse_recorded_event", source)
+        self.assertIn("_apply_browser_capture_mode", source)
+        self.assertIn('getattr(self, "is_recording", False)', source)
+        self.assertIn("is_flush", source)
+        self.assertIn("frame_path", source)
+
+
+if __name__ == "__main__":
+    unittest.main()

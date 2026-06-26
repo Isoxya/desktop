@@ -13,6 +13,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 from webstudio.browser.profiles.names import browser_token
 from webstudio.project.bundle import export_bundle
 from webstudio.projects import library as project_library
+from webstudio.ui.dialog_helpers import _run_bg
 
 
 class ProjectExportDialog(Adw.Window):
@@ -30,6 +31,7 @@ class ProjectExportDialog(Adw.Window):
         self.subflow_checks = []
         self.profile_switch = None
         self.export_button = None
+        self._exporting = False
 
         self.set_default_size(520, 450)
         self.set_title(f"Export '{project_name}'")
@@ -47,6 +49,20 @@ class ProjectExportDialog(Adw.Window):
         scroller.set_child(page)
         scroller.set_vexpand(True)
         toolbar.set_content(scroller)
+
+        self.progress_bar = Gtk.ActionBar()
+        self.progress_spinner = Gtk.Spinner()
+        self.progress_spinner.set_size_request(24, 24)
+        self.progress_label = Gtk.Label(label="Exporting project…")
+        progress_box = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        progress_box.set_halign(Gtk.Align.CENTER)
+        progress_box.append(self.progress_spinner)
+        progress_box.append(self.progress_label)
+        self.progress_bar.set_center_widget(progress_box)
+        self.progress_bar.set_visible(False)
+        toolbar.add_bottom_bar(self.progress_bar)
+        self.connect("close-request", self._on_close_request)
 
         group = Adw.PreferencesGroup()
         group.set_title("Include in the Archive")
@@ -113,16 +129,9 @@ class ProjectExportDialog(Adw.Window):
         if active and os.path.abspath(active) == os.path.abspath(self.filepath):
             return dict(getattr(self.parent_window, "webdriver_config", None)
                         or {})
-        try:
-            from webstudio.project import load_app_state
-            from webstudio.settings.defaults import (
-                DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
-            )
-            return load_app_state(
-                self.filepath, DEFAULT_VARIABLES,
-                DEFAULT_WEBDRIVER_CONFIG)[2]
-        except Exception:
-            return {}
+        from webstudio.project import load_project_config
+        from webstudio.settings.defaults import DEFAULT_WEBDRIVER_CONFIG
+        return load_project_config(self.filepath, DEFAULT_WEBDRIVER_CONFIG)
 
     def _profile_name(self):
         config = self.project_config or {}
@@ -179,14 +188,12 @@ class ProjectExportDialog(Adw.Window):
                             if row.get_active()]
                 profile = (self._profile_pair()
                            if self.profile_switch.get_active() else None)
-                try:
-                    export_bundle(self.filepath, path, selected, profile)
-                except Exception as exc:
-                    self._show_error("Export Failed", str(exc))
-                    return
-                if callable(self.on_exported):
-                    self.on_exported(path)
-                self.close()
+                self._start_export_progress()
+                _run_bg(
+                    lambda: export_bundle(
+                        self.filepath, path, selected, profile),
+                    lambda _result: self._export_finished(path),
+                    self._export_failed)
 
             if os.path.exists(path):
                 confirm = Adw.MessageDialog(
@@ -209,6 +216,32 @@ class ProjectExportDialog(Adw.Window):
                 do_export()
 
         dialog.save(self, None, on_file)
+
+    def _start_export_progress(self):
+        self._exporting = True
+        self.progress_bar.set_visible(True)
+        self.progress_spinner.start()
+        self.export_button.set_sensitive(False)
+
+    def _stop_export_progress(self):
+        self._exporting = False
+        self.progress_spinner.stop()
+        self.progress_bar.set_visible(False)
+        self.export_button.set_sensitive(True)
+
+    def _export_finished(self, path):
+        self._stop_export_progress()
+        if callable(self.on_exported):
+            self.on_exported(path)
+        self.close()
+
+    def _export_failed(self, exc):
+        self._stop_export_progress()
+        self._show_error("Export Failed", str(exc))
+
+    def _on_close_request(self, _window):
+        # The archive is being written; closing now would orphan the worker.
+        return bool(getattr(self, "_exporting", False))
 
     def _show_error(self, heading, body):
         dialog = Adw.MessageDialog(

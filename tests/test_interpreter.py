@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from webstudio.actions.registry import new_action
+from webstudio.actions.runtime.browser import DEFAULT_TIMEOUT, get_timeout
 from webstudio.actions.runtime.interpreter import execute_actions
 
 
@@ -224,6 +225,18 @@ class InterpreterTest(unittest.TestCase):
         self.run_actions([{"name": "Not_An_Action"}])
         self.assertTrue(any("not implemented" in message
                             for message in self.window.messages))
+
+
+class BrowserTimeoutTest(unittest.TestCase):
+    def test_wait_timeout_comes_from_the_project_config(self):
+        window = FakeWindow()
+        self.assertEqual(get_timeout(window), 1.0)
+        window.webdriver_config = {}
+        self.assertEqual(get_timeout(window), DEFAULT_TIMEOUT)
+        window.webdriver_config = None
+        self.assertEqual(get_timeout(window), DEFAULT_TIMEOUT)
+        window.webdriver_config = {"wait_timeout": "not-a-number"}
+        self.assertEqual(get_timeout(window), DEFAULT_TIMEOUT)
 
 
 if __name__ == "__main__":

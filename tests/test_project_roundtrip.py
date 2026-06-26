@@ -14,8 +14,8 @@ from tests.support import FIXTURES
 from webstudio import variables as variable_module
 from webstudio.actions.tree import ensure_action_ids
 from webstudio.project import (
-    StateLoadError, is_safe_project_name, load_app_state, save_app_state,
-    strip_project_extension,
+    StateLoadError, is_safe_project_name, load_app_state, load_project_config,
+    save_app_state, strip_project_extension,
 )
 from webstudio.project.archive import asset_root, is_archive, read_archive
 from webstudio.project.asset_copy import internalize_assets
@@ -71,6 +71,26 @@ class ProjectRoundTripTest(unittest.TestCase):
         self.assertEqual(config, DEFAULT_WEBDRIVER_CONFIG)
         self.assertFalse(locked)
         self.assertEqual(chat, [])
+
+    def test_load_project_config_reads_only_the_archive_settings(self):
+        config = dict(DEFAULT_WEBDRIVER_CONFIG, profile="Work")
+        self.assertTrue(save_app_state(
+            self.path, [], {}, config))
+        self.assertEqual(
+            load_project_config(self.path, DEFAULT_WEBDRIVER_CONFIG), config)
+        self.assertEqual(
+            load_project_config(
+                os.path.join(self.directory.name, "missing.webstudio"),
+                DEFAULT_WEBDRIVER_CONFIG),
+            DEFAULT_WEBDRIVER_CONFIG)
+
+    def test_load_project_config_reads_a_legacy_json_project(self):
+        legacy = os.path.join(self.directory.name, "legacy.json")
+        config = dict(DEFAULT_WEBDRIVER_CONFIG, profile="Legacy")
+        Path(legacy).write_text(
+            json.dumps({"webdriver_config": config}), encoding="utf-8")
+        self.assertEqual(
+            load_project_config(legacy, DEFAULT_WEBDRIVER_CONFIG), config)
 
     def test_previous_contents_are_kept_as_backup(self):
         first = [{"id": "a", "name": "Open_URL", "url": "https://one.example"}]

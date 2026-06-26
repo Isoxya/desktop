@@ -8,12 +8,13 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw
+from gi.repository import Adw, Gtk
 
 from webstudio.browser.ui.profile_prompt import prompt_bundle_extras
 from webstudio.project.bundle import bundle_extras
 from webstudio.projects import library as project_library
 from webstudio.projects.ui.confirm_replace import confirm_replace
+from webstudio.ui.dialog_helpers import _run_bg
 
 
 class ProjectImporter:
@@ -64,17 +65,55 @@ class ProjectImporter:
             self.dialog_parent, profile, subflows, on_choice)
 
     def _write(self, source, destination, choice):
-        try:
-            project_library.import_project(
+        self._show_progress()
+        _run_bg(
+            lambda: project_library.import_project(
                 source, destination,
                 install_subflows=choice["install_subflows"],
                 install_profile=choice["install_profile"],
                 profile_name=choice["profile_name"],
-                profile_token=choice["profile_token"])
-        except Exception as exc:
-            self.on_error("Import Failed", f"Could not import:\n\n{exc}")
-            return
+                profile_token=choice["profile_token"]),
+            self._write_finished,
+            self._write_failed)
+
+    def _show_progress(self):
+        self._progress = Adw.Window(
+            transient_for=self.dialog_parent, modal=True)
+        self._progress.set_default_size(340, 150)
+        self._progress.set_title("Importing Project")
+        self._progress.set_destroy_with_parent(True)
+        self._progress.connect("close-request", lambda _window: True)
+        toolbar = Adw.ToolbarView()
+        self._progress.set_content(toolbar)
+        toolbar.add_top_bar(Adw.HeaderBar())
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        box.set_valign(Gtk.Align.CENTER)
+        box.set_halign(Gtk.Align.CENTER)
+        self._progress_spinner = Gtk.Spinner()
+        self._progress_spinner.set_size_request(32, 32)
+        self._progress_spinner.start()
+        box.append(self._progress_spinner)
+        box.append(Gtk.Label(label="Copying project and extras…"))
+        toolbar.set_content(box)
+        self._progress.present()
+
+    def _close_progress(self):
+        spinner = getattr(self, "_progress_spinner", None)
+        if spinner is not None:
+            spinner.stop()
+            self._progress_spinner = None
+        progress = getattr(self, "_progress", None)
+        if progress is not None:
+            progress.destroy()
+            self._progress = None
+
+    def _write_finished(self, destination):
+        self._close_progress()
         self.on_done(destination, False)
+
+    def _write_failed(self, exc):
+        self._close_progress()
+        self.on_error("Import Failed", f"Could not import:\n\n{exc}")
 
 
 def open_or_import_project(parent_window, dialog_parent, path,

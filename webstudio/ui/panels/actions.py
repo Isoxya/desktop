@@ -32,7 +32,7 @@ class ActionPanelMixin:
         dialog = AddActionDialog(parent=self, on_action_selected=lambda: None)
         dialog.present()
 
-    def remove_action(self, target_list, action_obj):
+    def delete_action(self, target_list, action_obj):
         if self.is_running or self.refuse_edit():
             return
         self.push_undo_state()

@@ -53,6 +53,12 @@ def visible_projects(directory=None):
     return paths
 
 
+def last_project(default=None):
+    """The most recently opened project, or ``default`` when there is none."""
+    paths = recent_projects()
+    return paths[0] if paths else default
+
+
 def remember_project(path):
     """Move ``path`` to the front of the recent-project list."""
     path = _normalized(path)
@@ -82,6 +88,6 @@ def forget_project(path):
 
 
 __all__ = [
-    "RECENT_KEY", "RECENT_LIMIT", "forget_project", "recent_projects",
-    "remember_project", "visible_projects",
+    "RECENT_KEY", "RECENT_LIMIT", "forget_project", "last_project",
+    "recent_projects", "remember_project", "visible_projects",
 ]

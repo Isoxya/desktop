@@ -2,7 +2,6 @@
 """Opening, saving, closing and renaming the current project."""
 
 import os
-import json
 import copy
 
 from gi.repository import Gtk, Adw, GLib
@@ -73,49 +72,6 @@ class WindowSessionMixin:
             candidate = os.path.join(directory, f"{stem}.recovered-{counter}{ext}")
             counter += 1
         return candidate
-
-    def _load_initial_state(self):
-        try:
-            (self.actions, self.variables, self.webdriver_config,
-             self.project_locked, self.ai_chat,
-             self.ai_run, self.ai_mode,
-             self.project_inputs, self.project_outputs) = read_state_file(
-                self.state_file_path,
-                self.default_variables,
-                self.default_webdriver_config,
-                include_run=True,
-                include_mode=True,
-                include_project=True,
-            )
-            self.subflows = load_library()
-        except StateLoadError as exc:
-            original = self.state_file_path
-            backup = None
-            try:
-                backup = backup_state_file(original, reason="corrupt")
-            except Exception as backup_error:
-                print(f"Could not back up unreadable project: {backup_error}")
-            self.state_file_path = self._recovery_state_path(original)
-            self.actions = []
-            self.variables = copy.deepcopy(self.default_variables)
-            self.webdriver_config = copy.deepcopy(self.default_webdriver_config)
-            self.subflows = load_library()
-            self.project_inputs = []
-            self.project_outputs = []
-            self.project_locked = False
-            self.ai_run = None
-            self.ai_mode = "build"
-            self._pending_load_error = (original, backup, self.state_file_path, str(exc))
-        # Keep the project manager's recent list in step with the file the
-        # application opened at startup.
-        remember_project(self.state_file_path)
-        if not (isinstance(self.ai_run, dict)
-                and self.ai_run.get("active")
-                and not self.ai_run.get("cancelled")):
-            self.ai_run = None
-
-        self.runtime_variables = copy.deepcopy(self.variables)
-        self.has_unsaved_changes = False
 
     def _show_pending_load_error(self):
         if not self._pending_load_error:
@@ -408,6 +364,9 @@ class WindowSessionMixin:
                        chat=None, ai_run=None, ai_mode="build",
                        project_inputs=None, project_outputs=None):
         """Switch the whole editor over to a project that has already loaded."""
+        # If the startup read is still running, discard its result: this
+        # project is now the one the user asked for.
+        self._cancel_initial_load()
         # A worker from the old project must be stopped while the old project
         # is still the active file, so its cancelled run is written there and
         # not into the project we are about to open.

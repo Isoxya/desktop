@@ -142,6 +142,27 @@ def _validate_actions(actions, path="actions"):
                 raise StateLoadError(f"'{item_path}.children' is not a list.")
             _validate_actions(children, f"{item_path}.children")
 
+
+def load_project_config(state_file_path, default_webdriver_config):
+    """Read only the WebDriver config, without extracting project assets."""
+    fallback = copy.deepcopy(default_webdriver_config)
+    if not state_file_path or not os.path.exists(state_file_path):
+        return fallback
+    try:
+        if is_archive(state_file_path):
+            from webstudio.project.archive import read_project_json
+            data = read_project_json(state_file_path)
+        else:
+            with open(state_file_path, "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+    except Exception:
+        return fallback
+    if not isinstance(data, dict):
+        return fallback
+    config = data.get("webdriver_config", default_webdriver_config)
+    return copy.deepcopy(config) if isinstance(config, dict) else fallback
+
+
 def load_app_state(state_file_path, default_variables, default_webdriver_config,
                    include_run=False, include_mode=False,
                    include_project=False):
