@@ -78,11 +78,12 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
     ``locked`` records whether the project is protected against edits; it is
     part of the file so the protection survives a restart.
 
-    ``chat`` is the AI conversation; it belongs to the project, so it is
-    written next to the actions and the variables.  ``ai_run`` is the durable
-    state of an agent run that has not finished yet; it lets a crash resume
-    from the last saved step instead of treating the work as cancelled.
-    ``ai_mode`` is the project's AI mode, either ``build`` or ``agent``.
+    ``chat`` is the AI conversation; it is written to a separate ``chat.json``
+    member so it does not make every project edit rewrite the transcript.
+    ``ai_run`` is the durable state of an agent run that has not finished yet;
+    it lets a crash resume from the last saved step instead of treating the
+    work as cancelled.  ``ai_mode`` is the project's AI mode, either ``build``
+    or ``agent``.
 
     ``project_inputs`` and ``project_outputs`` describe how a headless run
     supplies values and what it reports back.
