@@ -10,7 +10,11 @@ import warnings
 import zipfile
 
 from webstudio.project.archive import (
-    ARCHIVE_FORMAT, ARCHIVE_VERSION, MANIFEST_MEMBER, is_archive,
+    ARCHIVE_FORMAT, ARCHIVE_VERSION, MANIFEST_MEMBER, PROJECT_MEMBER,
+    is_archive, read_project_json,
+)
+from webstudio.project.chat_archive import (
+    CHAT_MEMBER, read_project_chat,
 )
 from webstudio.utils.files import clone_file
 
@@ -25,6 +29,10 @@ def _read_json_manifest(archive):
             archive.read(MANIFEST_MEMBER).decode("utf-8") or "{}")
     except (KeyError, ValueError):
         return {}
+
+
+def _json_bytes(value):
+    return json.dumps(value, indent=4).encode("utf-8")
 
 
 def _profile_archive(name, token):
@@ -70,19 +78,21 @@ def _normalized_project(source, destination):
     return destination
 
 
-def _copy_project_members(original, target):
+def _copy_project_members(original, target, skip_members=()):
     """Stream a project's own members into a new bundle, skipping old extras.
 
     Duplicate members from an incremental archive are collapsed to their last
     version.  Assets are stored rather than deflated, so the copy never has to
     hold a whole member in memory or spend time recompressing it.
     """
+    skipped = set(skip_members)
     seen = set()
     for name in original.namelist():
         if name in seen:
             continue
         seen.add(name)
-        if name.endswith("/") or name == MANIFEST_MEMBER \
+        if name in skipped or name.endswith("/") \
+                or name == MANIFEST_MEMBER \
                 or name.startswith(BUNDLE_SUBFLOWS) \
                 or name.startswith(BUNDLE_PROFILE):
             continue
@@ -125,17 +135,19 @@ def _append_extras(target, source, subflow_paths, profile_path, manifest):
         manifest["profile"] = filename
 
 
-def export_bundle(source, destination, subflow_paths=(), profile=None):
+def export_bundle(source, destination, subflow_paths=(), profile=None,
+                  include_chat=True):
     """Write a zip bundle with the project and the selected extras.
 
     ``subflow_paths`` are library project files; each is stored as a normal
     project file under ``subflows/``.  ``profile`` is an optional
-    ``(name, token)`` pair for the browser profile archive.
+    ``(name, token)`` pair for the browser profile archive.  ``include_chat``
+    controls whether the project's AI conversation is copied into the bundle.
 
     A project that has no old extras is exported by cloning the archive and
     appending a new manifest, so its large asset members are never
-    recompressed.  Bundles that must remove a previously included profile are
-    rewritten member by member.
+    recompressed.  Bundles that must remove a previously included profile or
+    conversation are rewritten member by member.
     """
     source = os.path.abspath(str(source or ""))
     destination = str(destination or "")
@@ -151,13 +163,24 @@ def export_bundle(source, destination, subflow_paths=(), profile=None):
     archive_source = is_archive(source)
     old = {}
     names = []
+    project_data = None
+    has_chat_member = False
+    has_legacy_chat = False
     if archive_source:
         with zipfile.ZipFile(source) as original:
             old = _read_json_manifest(original)
             names = original.namelist()
-    fast_path = archive_source and not any(
+        project_data = read_project_json(source)
+        has_legacy_chat = "chat" in project_data
+        project_data.pop("chat", None)
+        has_chat_member = CHAT_MEMBER in names
+    chat = read_project_chat(source) if include_chat else []
+    has_old_extras = any(
         name.startswith(BUNDLE_SUBFLOWS) or name.startswith(BUNDLE_PROFILE)
         for name in names)
+    fast_path = (archive_source and not has_old_extras
+                 and not has_legacy_chat
+                 and (include_chat or not has_chat_member))
 
     manifest = {
         "format": ARCHIVE_FORMAT,
@@ -182,8 +205,13 @@ def export_bundle(source, destination, subflow_paths=(), profile=None):
             clone_file(source, temporary)
             with zipfile.ZipFile(
                     temporary, "a", zipfile.ZIP_DEFLATED) as target:
+                if include_chat and not has_chat_member:
+                    target.writestr(
+                        CHAT_MEMBER, _json_bytes(chat),
+                        compress_type=zipfile.ZIP_DEFLATED)
                 _append_extras(
                     target, source, subflow_paths, profile_path, manifest)
+                manifest["has_chat"] = bool(chat) if include_chat else False
                 with warnings.catch_warnings():
                     warnings.filterwarnings(
                         "ignore", message="Duplicate name",
@@ -197,16 +225,32 @@ def export_bundle(source, destination, subflow_paths=(), profile=None):
                     temporary, "w", zipfile.ZIP_DEFLATED) as target:
                 if archive_source:
                     with zipfile.ZipFile(source) as original:
-                        _copy_project_members(original, target)
+                        _copy_project_members(
+                            original, target,
+                            skip_members={PROJECT_MEMBER, CHAT_MEMBER})
                 else:
                     with tempfile.TemporaryDirectory(
                             prefix="webstudio-normalize-") as work:
                         normalized = _normalized_project(
                             source, os.path.join(work, "project.webstudio"))
                         with zipfile.ZipFile(normalized) as original:
-                            _copy_project_members(original, target)
+                            _copy_project_members(
+                                original, target,
+                                skip_members={PROJECT_MEMBER, CHAT_MEMBER})
+                        project_data = read_project_json(normalized)
+                        project_data.pop("chat", None)
+                        if include_chat:
+                            chat = read_project_chat(normalized)
+                target.writestr(
+                    PROJECT_MEMBER, _json_bytes(project_data),
+                    compress_type=zipfile.ZIP_DEFLATED)
+                if include_chat:
+                    target.writestr(
+                        CHAT_MEMBER, _json_bytes(chat),
+                        compress_type=zipfile.ZIP_DEFLATED)
                 _append_extras(
                     target, source, subflow_paths, profile_path, manifest)
+                manifest["has_chat"] = bool(chat) if include_chat else False
                 target.writestr(
                     MANIFEST_MEMBER,
                     json.dumps(manifest, indent=2).encode("utf-8"),

@@ -12,6 +12,7 @@ from gi.repository import Adw, Gtk
 
 from webstudio.browser.ui.profile_prompt import prompt_bundle_extras
 from webstudio.project.bundle import bundle_extras
+from webstudio.project.chat_archive import project_has_chat
 from webstudio.projects import library as project_library
 from webstudio.projects.ui.confirm_replace import confirm_replace
 from webstudio.ui.dialog_helpers import _run_bg
@@ -53,7 +54,8 @@ class ProjectImporter:
 
     def _ask_extras(self, source, destination):
         subflows, profile = bundle_extras(source)
-        if not subflows and profile is None:
+        has_chat = project_has_chat(source)
+        if not subflows and profile is None and not has_chat:
             self._write(source, destination, _empty_choice())
             return
 
@@ -62,7 +64,8 @@ class ProjectImporter:
                 self._write(source, destination, choice)
 
         prompt_bundle_extras(
-            self.dialog_parent, profile, subflows, on_choice)
+            self.dialog_parent, profile, subflows, on_choice,
+            has_chat=has_chat)
 
     def _write(self, source, destination, choice):
         self._show_progress()
@@ -72,7 +75,8 @@ class ProjectImporter:
                 install_subflows=choice["install_subflows"],
                 install_profile=choice["install_profile"],
                 profile_name=choice["profile_name"],
-                profile_token=choice["profile_token"]),
+                profile_token=choice["profile_token"],
+                include_chat=choice.get("include_chat", True)),
             self._write_finished,
             self._write_failed)
 
@@ -158,4 +162,5 @@ def _empty_choice():
         "install_subflows": False,
         "profile_name": None,
         "profile_token": None,
+        "include_chat": True,
     }

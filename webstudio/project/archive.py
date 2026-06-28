@@ -12,9 +12,9 @@ extracts the assets again and puts a working path back into the variable.  That
 keeps a project portable without changing how variables are edited or used by
 actions.
 
-Saving an unchanged project only appends a fresh ``project.json`` and
-``manifest.json`` to a copy-on-write clone of the archive.  The large asset
-members are never read or recompressed by an ordinary action edit.
+Saving an unchanged project only appends a fresh ``project.json``,
+``manifest.json`` and, when needed, ``chat.json`` to a copy-on-write clone
+of the archive.  The large asset members are never read or recompressed.
 """
 
 import copy
@@ -27,6 +27,7 @@ import time
 import warnings
 import zipfile
 
+from webstudio.project.chat_archive import read_chat_member, update_chat_member, write_chat_member
 from webstudio.utils.files import clone_file
 
 ARCHIVE_FORMAT = "webstudio-project"
@@ -300,7 +301,6 @@ def restore_assets(data, project_path, archive, manifest=None):
         if isinstance(node, list):
             return [visit(value) for value in node]
         return node
-
     restored = visit(data)
     if not any(name.startswith("assets/") for name in names):
         shutil.rmtree(root, ignore_errors=True)
@@ -397,6 +397,8 @@ def _write_archive(path, data, entries, backup=True, manifest_extra=None):
         with os.fdopen(fd, "wb") as handle:
             with zipfile.ZipFile(handle, "w", zipfile.ZIP_DEFLATED) as archive:
                 manifest = _manifest(data, entries, manifest_extra)
+                chat = data.pop("chat", [])
+                manifest["has_chat"] = bool(chat)
                 archive.writestr(
                     MANIFEST_MEMBER,
                     json.dumps(manifest, indent=2).encode("utf-8"),
@@ -405,6 +407,7 @@ def _write_archive(path, data, entries, backup=True, manifest_extra=None):
                     PROJECT_MEMBER,
                     json.dumps(data, indent=4).encode("utf-8"),
                     compress_type=zipfile.ZIP_DEFLATED)
+                write_chat_member(archive, chat)
                 for entry in entries:
                     name = _safe_relative(entry["member"])
                     source = entry["source"]
@@ -491,6 +494,8 @@ def _update_archive(path, data, entries, backup=True, manifest_extra=None):
         clone_file(path, temporary)
         with zipfile.ZipFile(temporary, "a", zipfile.ZIP_DEFLATED) as archive:
             manifest = _manifest(data, entries, manifest_extra)
+            chat = data.pop("chat", [])
+            manifest["has_chat"] = bool(chat)
             # Replacing a member means writing a second entry with the same
             # name.  Readers use the last one; the warning is expected.
             with warnings.catch_warnings():
@@ -500,6 +505,7 @@ def _update_archive(path, data, entries, backup=True, manifest_extra=None):
                     PROJECT_MEMBER,
                     json.dumps(data, indent=4).encode("utf-8"),
                     compress_type=zipfile.ZIP_DEFLATED)
+                update_chat_member(archive, chat)
                 archive.writestr(
                     MANIFEST_MEMBER,
                     json.dumps(manifest, indent=2).encode("utf-8"),
@@ -525,7 +531,6 @@ def write_archive(path, data):
         prepared.get("variables") or {}, path, prepared.get("inputs"))
     prepared["variables"] = variables
     _apply_input_defaults(prepared.get("inputs"), defaults)
-
     snapshot = _zip_snapshot(path)
     if snapshot is not None:
         manifest, infos, names = snapshot
@@ -564,6 +569,7 @@ def read_archive(path):
             data = json.loads(archive.read(PROJECT_MEMBER).decode("utf-8"))
             if not isinstance(data, dict):
                 raise ValueError("The project archive does not contain an object.")
+            data["chat"] = read_chat_member(archive, data.get("chat", []))
             payload = {
                 "variables": data.get("variables") or {},
                 "inputs": _input_defaults(data.get("inputs")),

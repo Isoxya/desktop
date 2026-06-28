@@ -30,6 +30,7 @@ class ProjectExportDialog(Adw.Window):
         self.on_exported = on_exported
         self.subflow_checks = []
         self.profile_switch = None
+        self.chat_switch = None
         self.export_button = None
         self._exporting = False
 
@@ -69,7 +70,7 @@ class ProjectExportDialog(Adw.Window):
         group.set_description(
             "The project itself and its file or folder assets are always "
             "included. Their paths are rewritten when the archive is "
-            "imported, so they keep working.")
+            "imported, so they keep working. The AI chat can be left out.")
         page.add(group)
 
         project_row = Adw.ActionRow(
@@ -81,6 +82,12 @@ class ProjectExportDialog(Adw.Window):
         checked.set_sensitive(False)
         project_row.add_suffix(checked)
         group.add(project_row)
+
+        self.chat_switch = Adw.SwitchRow(
+            title="AI chat",
+            subtitle="Include the project's saved AI conversation")
+        self.chat_switch.set_active(True)
+        group.add(self.chat_switch)
 
         subflows = list(getattr(self.parent_window, "subflows", None) or [])
         subflow_group = Adw.PreferencesGroup()
@@ -188,10 +195,12 @@ class ProjectExportDialog(Adw.Window):
                             if row.get_active()]
                 profile = (self._profile_pair()
                            if self.profile_switch.get_active() else None)
+                include_chat = self.chat_switch.get_active()
                 self._start_export_progress()
                 _run_bg(
                     lambda: export_bundle(
-                        self.filepath, path, selected, profile),
+                        self.filepath, path, selected, profile,
+                        include_chat=include_chat),
                     lambda _result: self._export_finished(path),
                     self._export_failed)
 

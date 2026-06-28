@@ -64,6 +64,20 @@ class WindowStructureTest(unittest.TestCase):
             source = (REPO_ROOT / relative).read_text(encoding="utf-8")
             self.assertIn("_run_bg(", source, relative)
 
+    def test_import_and_export_offer_an_ai_chat_choice(self):
+        export = (REPO_ROOT / "webstudio" / "projects" / "ui" /
+                  "export_dialog.py").read_text(encoding="utf-8")
+        importer = (REPO_ROOT / "webstudio" / "projects" / "ui" /
+                    "import_project.py").read_text(encoding="utf-8")
+        prompt = (REPO_ROOT / "webstudio" / "browser" / "ui" /
+                  "profile_prompt.py").read_text(encoding="utf-8")
+        self.assertIn("AI chat", export)
+        self.assertIn("include_chat", export)
+        self.assertIn("project_has_chat", importer)
+        self.assertIn("include_chat", importer)
+        self.assertIn("Import AI chat", prompt)
+        self.assertIn("has_chat", prompt)
+
     def test_action_delete_does_not_shadow_gio_action_map(self):
         panel = (REPO_ROOT / "webstudio" / "ui" / "panels" / "actions.py"
                  ).read_text(encoding="utf-8")
