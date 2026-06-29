@@ -175,6 +175,14 @@ def import_from_file(src_path):
     os.replace(tmp, dest)
     return {"name": name, "token": token, "path": dest}
 
+def import_from_bundle(src_path):
+    """Import a profile from a ``.webstudio`` exchange bundle.
+
+    Older ``.wsp`` profile files are still accepted when passed directly.
+    """
+    from webstudio.project.bundle import import_profile_bundle
+    return import_profile_bundle(src_path)
+
 def export_to_file(name, token, dest_path):
     """Copy a profile's current archive to ``dest_path``.
 
@@ -199,6 +207,11 @@ def export_to_file(name, token, dest_path):
     shutil.copy2(src, tmp)
     os.replace(tmp, dest_path)
     return dest_path
+
+def export_to_bundle(name, token, dest_path):
+    """Write a profile to a ``.webstudio`` exchange bundle."""
+    from webstudio.project.bundle import export_profile_bundle
+    return export_profile_bundle(name, token, dest_path)
 
 def duplicate_profile(token, name, new_name):
     """Copy a profile under ``new_name``; returns the name actually used."""

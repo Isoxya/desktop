@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Portable project exports: the project, subflow projects and a profile."""
+"""Portable exports: projects, subflow projects and browser profiles."""
 
 import io
 import json
@@ -271,6 +271,57 @@ def export_bundle(source, destination, subflow_paths=(), profile=None,
     return destination
 
 
+def export_profile_bundle(name, token, destination):
+    """Write one browser profile as a profile-only ``.webstudio`` bundle.
+
+    The profile is snapshotted into its normal ``.wsp`` archive and stored as
+    the bundle's only payload member.  Internal storage stays unchanged; this
+    function only changes the exchange container.
+    """
+    destination = str(destination or "")
+    if not destination.lower().endswith(".webstudio"):
+        destination += ".webstudio"
+    destination = os.path.abspath(destination)
+    parent = os.path.dirname(destination)
+    if not os.path.isdir(parent):
+        raise ValueError(f"The folder {parent} does not exist.")
+
+    profile_path = _profile_archive(name, token)
+    filename = os.path.basename(profile_path)
+    manifest = {
+        "format": ARCHIVE_FORMAT,
+        "version": ARCHIVE_VERSION,
+        "kind": "profile",
+        "project": None,
+        "subflows": [],
+        "profile": filename,
+        "bundle": {"version": BUNDLE_VERSION},
+    }
+    temporary = destination + ".tmp-export"
+    try:
+        with zipfile.ZipFile(
+                temporary, "w", zipfile.ZIP_DEFLATED) as target:
+            _append_file_member(
+                target, BUNDLE_PROFILE + filename, profile_path)
+            target.writestr(
+                MANIFEST_MEMBER,
+                json.dumps(manifest, indent=2).encode("utf-8"),
+                compress_type=zipfile.ZIP_DEFLATED)
+        os.replace(temporary, destination)
+    except Exception:
+        try:
+            os.remove(temporary)
+        except OSError:
+            pass
+        raise
+    finally:
+        try:
+            os.remove(profile_path)
+        except OSError:
+            pass
+    return destination
+
+
 def bundle_members(path):
     """The subflow and profile member names in a bundle."""
     try:
@@ -442,6 +493,30 @@ def install_bundle_extras(path, subflow_directory=None, project_path=None,
     return installed
 
 
+def import_profile_bundle(path):
+    """Import the browser profile embedded in a ``.webstudio`` bundle.
+
+    The bundle may be a profile-only exchange file or a project bundle that
+    carries a profile.  Raw ``.wsp`` files remain accepted for profiles
+    exported by older versions.
+    """
+    path = os.path.abspath(str(path or ""))
+    if not os.path.isfile(path):
+        raise ValueError("File not found.")
+    if path.lower().endswith(".wsp"):
+        from webstudio.browser import profiles
+        return profiles.import_from_file(path)
+    _subflows, profile_names = bundle_members(path)
+    if not profile_names:
+        raise ValueError("This WebStudio file contains no browser profile.")
+    installed = install_bundle_extras(
+        path, install_subflows=False, install_profile=True)
+    record = installed.get("profile")
+    if not record:
+        raise ValueError("The browser profile could not be imported.")
+    return record
+
+
 def set_project_profile(path, profile_name, token=None):
     """Rewrite a project's saved browser-profile selection.
 
@@ -479,5 +554,6 @@ def set_project_profile(path, profile_name, token=None):
 __all__ = [
     "BUNDLE_PROFILE", "BUNDLE_SUBFLOWS", "BUNDLE_VERSION", "bundle_extras",
     "bundle_members", "bundle_profile", "export_bundle",
+    "export_profile_bundle", "import_profile_bundle",
     "install_bundle_extras", "set_project_profile",
 ]

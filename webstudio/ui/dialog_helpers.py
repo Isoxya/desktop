@@ -79,21 +79,21 @@ def _run_bg(worker, on_ok, on_err):
 
     start_daemon_thread(target)
 
-def _wsp_filter():
-    filter_wsp = Gtk.FileFilter()
-    filter_wsp.set_name("WebStudio Profiles (*.wsp)")
-    filter_wsp.add_pattern("*.wsp")
+def _webstudio_filter():
+    filter_ws = Gtk.FileFilter()
+    filter_ws.set_name("WebStudio Files (*.webstudio)")
+    filter_ws.add_pattern("*.webstudio")
     filters = Gio.ListStore.new(Gtk.FileFilter)
-    filters.append(filter_wsp)
-    return filter_wsp, filters
+    filters.append(filter_ws)
+    return filter_ws, filters
 
-def _open_wsp_file(parent, on_picked):
-    """Ask for a .wsp file to import; ``on_picked(path)`` on success."""
+def _open_profile_bundle(parent, on_picked):
+    """Ask for a .webstudio profile bundle to import."""
     dialog = Gtk.FileDialog.new()
     dialog.set_title("Import Browser Profile")
-    filter_wsp, filters = _wsp_filter()
+    filter_ws, filters = _webstudio_filter()
     dialog.set_filters(filters)
-    dialog.set_default_filter(filter_wsp)
+    dialog.set_default_filter(filter_ws)
 
     def on_file_selected(dlg, res):
         try:
@@ -106,14 +106,14 @@ def _open_wsp_file(parent, on_picked):
     dialog.open(parent, None, on_file_selected)
     return dialog
 
-def _save_wsp_file(parent, initial_name, on_picked):
-    """Ask where to export a profile; ``on_picked(path)`` on success."""
+def _save_profile_bundle(parent, initial_name, on_picked):
+    """Ask where to export a profile bundle; ``on_picked(path)`` on success."""
     dialog = Gtk.FileDialog.new()
     dialog.set_title("Export Browser Profile")
     dialog.set_initial_name(initial_name)
-    filter_wsp, filters = _wsp_filter()
+    filter_ws, filters = _webstudio_filter()
     dialog.set_filters(filters)
-    dialog.set_default_filter(filter_wsp)
+    dialog.set_default_filter(filter_ws)
 
     def on_file_selected(dlg, res):
         try:
@@ -123,8 +123,8 @@ def _save_wsp_file(parent, initial_name, on_picked):
         if not file or not file.get_path():
             return
         dest = file.get_path()
-        if not dest.lower().endswith(".wsp"):
-            dest += ".wsp"
+        if not dest.lower().endswith(".webstudio"):
+            dest += ".webstudio"
         on_picked(dest)
 
     dialog.save(parent, None, on_file_selected)

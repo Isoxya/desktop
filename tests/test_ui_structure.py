@@ -78,6 +78,20 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("Import AI chat", prompt)
         self.assertIn("has_chat", prompt)
 
+    def test_profile_exchange_uses_webstudio_bundles(self):
+        manager = (REPO_ROOT / "webstudio" / "browser" / "ui" /
+                   "profile_manager.py").read_text(encoding="utf-8")
+        settings = (REPO_ROOT / "webstudio" / "settings" / "ui" / "forms" /
+                    "browser_profile" / "profiles.py").read_text(
+                        encoding="utf-8")
+        helpers = (REPO_ROOT / "webstudio" / "ui" /
+                   "dialog_helpers.py").read_text(encoding="utf-8")
+        self.assertIn("export_to_bundle", manager)
+        self.assertIn("import_from_bundle", manager)
+        self.assertIn("import_from_bundle", settings)
+        self.assertIn('add_pattern("*.webstudio")', helpers)
+        self.assertNotIn('add_pattern("*.wsp")', helpers)
+
     def test_action_delete_does_not_shadow_gio_action_map(self):
         panel = (REPO_ROOT / "webstudio" / "ui" / "panels" / "actions.py"
                  ).read_text(encoding="utf-8")
