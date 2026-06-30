@@ -24,7 +24,7 @@ from webstudio.settings.defaults import DEFAULT_SELECTORS
 from webstudio.settings.encoding import canonical_selector
 from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui.dialog_helpers import (
-    _call_on_saved, _is_safe_project_name, _open_wsp_file, _run_bg,
+    _call_on_saved, _is_safe_project_name, _open_profile_bundle, _run_bg,
     _strip_project_extension, _toast,
 )
 from webstudio.utils.files import atomic_copy_file
@@ -95,7 +95,7 @@ class BrowserProfileProfilesMixin:
         self.populate_profile_list()
 
     def populate_profile_list(self):
-        """Fill the profile selector from the .wsp profile library.
+        """Fill the profile selector from the imported profile library.
 
         The selector only shows imported profiles of the current browser plus
         sentinel entries for the import/management flows — it never lists a
@@ -120,8 +120,8 @@ class BrowserProfileProfilesMixin:
             self.profile_dropdown.set_model(Gtk.StringList.new(all_names))
             try:
                 self.profile_dropdown.set_tooltip_text(
-                    "Imported profiles (.wsp archives) for the selected "
-                    "browser:\n" + browser_profiles.library_root())
+                    "Imported profiles for the selected browser:\n"
+                    + browser_profiles.library_root())
             except Exception:
                 pass
             if curr in names:
@@ -175,14 +175,14 @@ class BrowserProfileProfilesMixin:
         return browser_profiles.selectable_browsers()
 
     def import_profile_from_file(self):
-        """Pick a .wsp file and add it to the profile library."""
-        _open_wsp_file(self, self._do_import_profile_file)
+        """Pick a .webstudio profile bundle and add it to the library."""
+        _open_profile_bundle(self, self._do_import_profile_file)
 
     def _do_import_profile_file(self, path):
         from webstudio.browser import profiles as browser_profiles
 
         def work():
-            return browser_profiles.import_from_file(path)
+            return browser_profiles.import_from_bundle(path)
 
         def done(record):
             token = self.current_browser_token()
@@ -197,7 +197,7 @@ class BrowserProfileProfilesMixin:
         _run_bg(work, done, lambda exc: self._show_profile_error("Import Failed", str(exc)))
 
     def open_import_from_browser(self):
-        """Open the dialog that zips a browser's own profile into a .wsp."""
+        """Open the dialog that copies a browser's own profile into the library."""
         dlg = ImportFromBrowserDialog(self, on_imported=self._on_browser_profile_imported)
         self._import_browser_dialog = dlg
         dlg.present()

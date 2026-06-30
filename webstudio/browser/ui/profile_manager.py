@@ -11,14 +11,14 @@ from gi.repository import Gtk, Adw, Gio
 from webstudio.browser.ui.import_from_browser import ImportFromBrowserDialog
 from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui.dialog_helpers import (
-    _fmt_mtime, _fmt_size, _open_wsp_file, _run_bg, _save_wsp_file,
-    _scroll_boxed_list, _toast,
+    _fmt_mtime, _fmt_size, _open_profile_bundle, _run_bg,
+    _save_profile_bundle, _scroll_boxed_list, _toast,
 )
 from webstudio.utils.files import atomic_copy_file
 
 
 class ProfileManagerDialog(Adw.Window):
-    """Manage the .wsp profile library: import, rename, duplicate, export, delete.
+    """Manage imported profiles: import, rename, duplicate, export, delete.
 
     Deleting a profile removes only the imported archive and its working
     copy; a browser the profile came from keeps its own directory untouched,
@@ -71,7 +71,8 @@ class ProfileManagerDialog(Adw.Window):
         self.btn_import_file = Gtk.Button(label="Import from File…")
         self.btn_import_file.add_css_class("pill")
         self.btn_import_file.add_css_class("large-pill-btn")
-        self.btn_import_file.set_tooltip_text("Open a .wsp profile archive")
+        self.btn_import_file.set_tooltip_text(
+            "Open a .webstudio profile bundle")
         self.btn_import_file.connect("clicked", self.on_import_file_clicked)
 
         toolbar_view.set_content(self.build_page())
@@ -122,8 +123,8 @@ class ProfileManagerDialog(Adw.Window):
         self.empty_state.set_icon_name("avatar-default-symbolic")
         self.empty_state.set_title("No Profiles Yet")
         self.empty_state.set_description(
-            "Import a profile from a browser, or open a .wsp archive "
-            "someone shared with you.")
+            "Import a profile from a browser, or open a .webstudio "
+            "profile bundle someone shared with you.")
         self.empty_state.set_vexpand(True)
         self.empty_state.set_visible(False)
         content_box.append(self.empty_state)
@@ -370,14 +371,14 @@ class ProfileManagerDialog(Adw.Window):
                      "Imported profile '%s'" % record.get("name"))
 
     def on_import_file_clicked(self, button):
-        _open_wsp_file(self, self._do_import_file)
+        _open_profile_bundle(self, self._do_import_file)
 
     def _do_import_file(self, path):
         from webstudio.browser import profiles as browser_profiles
         self._set_busy(True)
 
         def work():
-            return browser_profiles.import_from_file(path)
+            return browser_profiles.import_from_bundle(path)
 
         def done(record):
             self._set_busy(False)
@@ -445,20 +446,21 @@ class ProfileManagerDialog(Adw.Window):
         if not rec:
             return
         from webstudio.browser import profiles as browser_profiles
-        initial = browser_profiles.wsp_filename(rec["name"], rec["token"])
-        _save_wsp_file(self, initial, lambda path: self._do_export(rec, path))
+        initial = f"{rec['name']}.webstudio"
+        _save_profile_bundle(
+            self, initial, lambda path: self._do_export(rec, path))
 
     def _do_export(self, rec, path):
         from webstudio.browser import profiles as browser_profiles
         self._set_busy(True)
 
         def work():
-            return browser_profiles.export_to_file(
+            return browser_profiles.export_to_bundle(
                 rec["name"], rec["token"], path)
 
         def done(dest):
             self._set_busy(False)
-            _toast(self, "Exported profile to %s" % dest)
+            _toast(self, "Exported profile bundle to %s" % dest)
 
         def failed(exc):
             self._set_busy(False)

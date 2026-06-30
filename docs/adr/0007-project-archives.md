@@ -22,6 +22,9 @@ optionally a browser profile it was tested with.
   own copy and the original can be moved or deleted at once.
 - Export produces the same archive plus optional `subflows/*.webstudio`
   members and an optional `profile/*.wsp` member.
+- A profile can also be exchanged on its own as a `.webstudio` bundle with
+  only `manifest.json` and one `profile/*.wsp` member.  `.wsp` remains the
+  internal profile archive format; `.webstudio` is the exchange format.
 - The export dialog asks what to include.  The browser profile is off by
   default because it contains cookies and site sessions.
 - Importing a bundle installs its subflow projects into the app-level library.
@@ -45,6 +48,8 @@ optionally a browser profile it was tested with.
 ## Consequences
 
 - A project can move between machines with its assets and shared flows.
+- A browser profile can be shared without a project, using the same
+  `.webstudio` exchange format.
 - Legacy projects keep opening without a conversion step.
 - Asset paths are stable per project file location; importing a bundle
   rewrites them to the new project's asset directory.

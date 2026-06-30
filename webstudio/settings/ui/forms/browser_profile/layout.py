@@ -24,7 +24,7 @@ from webstudio.settings.defaults import DEFAULT_SELECTORS
 from webstudio.settings.encoding import canonical_selector
 from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui.dialog_helpers import (
-    _call_on_saved, _is_safe_project_name, _open_wsp_file, _run_bg,
+    _call_on_saved, _is_safe_project_name, _run_bg,
     _strip_project_extension, _toast,
 )
 from webstudio.utils.files import atomic_copy_file
