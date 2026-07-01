@@ -78,6 +78,15 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("Import AI chat", prompt)
         self.assertIn("has_chat", prompt)
 
+    def test_project_export_worker_captures_its_destination_path(self):
+        export = (REPO_ROOT / "webstudio" / "projects" / "ui" /
+                  "export_dialog.py").read_text(encoding="utf-8")
+        self.assertIn("def _export_to(self, path):", export)
+        self.assertIn(
+            "for row, subflow_path in self.subflow_checks", export)
+        self.assertNotIn(
+            "[path for row, path in self.subflow_checks", export)
+
     def test_profile_exchange_uses_webstudio_bundles(self):
         manager = (REPO_ROOT / "webstudio" / "browser" / "ui" /
                    "profile_manager.py").read_text(encoding="utf-8")

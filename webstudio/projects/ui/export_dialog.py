@@ -190,20 +190,6 @@ class ProjectExportDialog(Adw.Window):
                     "without making a portable copy.")
                 return
 
-            def do_export():
-                selected = [path for row, path in self.subflow_checks
-                            if row.get_active()]
-                profile = (self._profile_pair()
-                           if self.profile_switch.get_active() else None)
-                include_chat = self.chat_switch.get_active()
-                self._start_export_progress()
-                _run_bg(
-                    lambda: export_bundle(
-                        self.filepath, path, selected, profile,
-                        include_chat=include_chat),
-                    lambda _result: self._export_finished(path),
-                    self._export_failed)
-
             if os.path.exists(path):
                 confirm = Adw.MessageDialog(
                     transient_for=self,
@@ -217,14 +203,30 @@ class ProjectExportDialog(Adw.Window):
                 confirm.set_close_response("cancel")
                 confirm.connect(
                     "response",
-                    lambda _dialog, response: (do_export()
+                    lambda _dialog, response: (self._export_to(path)
                                                if response == "replace"
                                                else None))
                 confirm.present()
             else:
-                do_export()
+                self._export_to(path)
 
         dialog.save(self, None, on_file)
+
+    def _export_to(self, path):
+        """Start writing the export to ``path`` without blocking the UI."""
+        selected = [subflow_path
+                    for row, subflow_path in self.subflow_checks
+                    if row.get_active()]
+        profile = (self._profile_pair()
+                   if self.profile_switch.get_active() else None)
+        include_chat = self.chat_switch.get_active()
+        self._start_export_progress()
+        _run_bg(
+            lambda: export_bundle(
+                self.filepath, path, selected, profile,
+                include_chat=include_chat),
+            lambda _result: self._export_finished(path),
+            self._export_failed)
 
     def _start_export_progress(self):
         self._exporting = True
