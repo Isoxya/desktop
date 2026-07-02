@@ -179,7 +179,7 @@ class SettingsModuleLayoutTest(unittest.TestCase):
         self.assertIn("Open File", source)
         self.assertIn("Save to Subflows", source)
         self.assertIn("visible_projects", source)
-        self.assertIn("document-open-symbolic", source)
+        self.assertIn("document-edit-symbolic", source)
         self.assertIn("open_or_import_project", source)
         self.assertIn("Export Project", source)
         self.assertIn("ProjectExportDialog", source)
@@ -198,6 +198,8 @@ class SettingsModuleLayoutTest(unittest.TestCase):
                   "subflows.py").read_text(encoding="utf-8")
         self.assertNotIn("Project Inputs and Outputs", source)
         self.assertNotIn("ProjectIODialog", source)
+        self.assertIn("document-edit-symbolic", source)
+        self.assertIn('"Edit subflow"', source)
         self.assertFalse(
             (PACKAGE_ROOT / "settings" / "ui" / "forms" /
              "project_io.py").exists())

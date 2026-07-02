@@ -139,7 +139,7 @@ class ProjectsDialog(Adw.Window):
             row.add_suffix(play_btn)
 
             edit_btn = self._icon_button(
-                "document-open-symbolic", "Open and Edit Project",
+                "document-edit-symbolic", "Open and Edit Project",
                 lambda _b, path=filepath: self.on_edit_project(path))
             row.add_suffix(edit_btn)
 
