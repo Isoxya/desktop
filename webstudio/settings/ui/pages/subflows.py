@@ -143,7 +143,7 @@ class SubflowsPage:
         locked = (self.parent_window.is_running
                   or self.parent_window.edits_locked())
         open_button = self._icon_button(
-            "document-open-symbolic", "Open as a project",
+            "document-edit-symbolic", "Edit subflow",
             lambda _b: self._on_open(subflow))
         export = self._icon_button(
             "document-save-symbolic", "Export project",
