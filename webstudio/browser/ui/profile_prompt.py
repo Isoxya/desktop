@@ -32,29 +32,28 @@ def prompt_bundle_extras(parent, profile, subflows, on_choice,
     token = (profile or {}).get("token")
     browser = profiles.token_to_label(token) if token else "browser"
 
-    rows = int(bool(names)) + int(profile is not None) + int(bool(has_chat))
     dialog = Adw.Window(transient_for=parent, modal=True)
-    dialog.set_default_size(520, 300 + 60 * max(0, rows - 1))
-    dialog.set_title("Install Project Extras")
+    dialog.set_default_size(540, 400)
+    dialog.set_title("Project Extras")
     toolbar = Adw.ToolbarView()
     dialog.set_content(toolbar)
-    toolbar.add_top_bar(Adw.HeaderBar())
+    header = Adw.HeaderBar()
+    header.set_title_widget(Adw.WindowTitle(
+        title="Project Extras",
+        subtitle="Choose what to install"))
+    toolbar.add_top_bar(header)
 
-    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-    box.set_margin_top(20)
-    box.set_margin_bottom(20)
-    box.set_margin_start(20)
-    box.set_margin_end(20)
-
-    intro = Gtk.Label(label=_intro_text(
-        names, profile, browser, profile_name, has_chat))
-    intro.set_xalign(0.0)
-    intro.set_wrap(True)
-    box.append(intro)
+    page = Adw.PreferencesPage()
+    scroller = Gtk.ScrolledWindow()
+    scroller.set_child(page)
+    scroller.set_vexpand(True)
+    toolbar.set_content(scroller)
 
     group = Adw.PreferencesGroup()
     group.set_title("Embedded Content")
-    box.append(group)
+    group.set_description(_intro_text(
+        names, profile, browser, profile_name, has_chat))
+    page.add(group)
 
     subflow_switch = None
     if names:
@@ -62,6 +61,8 @@ def prompt_bundle_extras(parent, profile, subflows, on_choice,
                  else f"Install {len(names)} subflow projects")
         subflow_switch = Adw.SwitchRow(
             title=title, subtitle=_names_summary(names))
+        subflow_switch.add_prefix(Gtk.Image.new_from_icon_name(
+            "view-list-symbolic"))
         subflow_switch.set_active(True)
         group.add(subflow_switch)
 
@@ -70,6 +71,8 @@ def prompt_bundle_extras(parent, profile, subflows, on_choice,
         chat_switch = Adw.SwitchRow(
             title="Import AI chat",
             subtitle="Keep the project's saved AI conversation.")
+        chat_switch.add_prefix(Gtk.Image.new_from_icon_name(
+            "chat-message-new-symbolic"))
         chat_switch.set_active(True)
         group.add(chat_switch)
 
@@ -79,18 +82,18 @@ def prompt_bundle_extras(parent, profile, subflows, on_choice,
             title=f"Install browser profile '{profile_name}'",
             subtitle=(f"{browser} profile, including cookies and site data. "
                       "Turn this off to choose an installed profile instead."))
+        profile_switch.add_prefix(Gtk.Image.new_from_icon_name(
+            "web-browser-symbolic"))
         profile_switch.set_active(True)
         group.add(profile_switch)
 
-    buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    buttons.set_halign(Gtk.Align.END)
+    action_bar = Gtk.ActionBar()
     cancel = Gtk.Button(label="Cancel")
     proceed = Gtk.Button(label="Continue")
     proceed.add_css_class("suggested-action")
-    buttons.append(cancel)
-    buttons.append(proceed)
-    box.append(buttons)
-    toolbar.set_content(box)
+    action_bar.pack_start(cancel)
+    action_bar.pack_end(proceed)
+    toolbar.add_bottom_bar(action_bar)
     dialog.set_default_widget(proceed)
 
     finished = False
@@ -167,37 +170,36 @@ def choose_installed_profile(parent, token, on_selected):
         labels = [item["name"] for item in records]
 
     dialog = Adw.Window(transient_for=parent, modal=True)
-    dialog.set_default_size(420, 220)
+    dialog.set_default_size(480, 260)
     dialog.set_title("Choose a Browser Profile")
     toolbar = Adw.ToolbarView()
     dialog.set_content(toolbar)
-    toolbar.add_top_bar(Adw.HeaderBar())
+    header = Adw.HeaderBar()
+    header.set_title_widget(Adw.WindowTitle(
+        title="Choose a Browser Profile",
+        subtitle="Pick an installed profile for this project"))
+    toolbar.add_top_bar(header)
 
-    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-    box.set_margin_top(20)
-    box.set_margin_bottom(20)
-    box.set_margin_start(20)
-    box.set_margin_end(20)
+    page = Adw.PreferencesPage()
+    toolbar.set_content(page)
+    group = Adw.PreferencesGroup()
+    group.set_title("Installed Profile")
+    group.set_description(
+        "Choose an installed browser profile for this project.")
+    page.add(group)
 
-    label = Gtk.Label(
-        label="Choose an installed browser profile for this project.")
-    label.set_xalign(0.0)
-    label.set_wrap(True)
-    box.append(label)
+    dropdown = Adw.ComboRow(title="Profile")
+    dropdown.set_model(Gtk.StringList.new(labels))
+    dropdown.set_selected(0)
+    group.add(dropdown)
 
-    dropdown = Gtk.DropDown.new_from_strings(labels)
-    dropdown.set_hexpand(True)
-    box.append(dropdown)
-
-    buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    buttons.set_halign(Gtk.Align.END)
+    action_bar = Gtk.ActionBar()
     cancel = Gtk.Button(label="Cancel")
     use = Gtk.Button(label="Use Profile")
     use.add_css_class("suggested-action")
-    buttons.append(cancel)
-    buttons.append(use)
-    box.append(buttons)
-    toolbar.set_content(box)
+    action_bar.pack_start(cancel)
+    action_bar.pack_end(use)
+    toolbar.add_bottom_bar(action_bar)
     dialog.set_default_widget(use)
 
     finished = False
