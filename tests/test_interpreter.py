@@ -6,9 +6,14 @@ import queue
 import tempfile
 import unittest
 
-from webstudio.actions.registry import new_action
+from webstudio.actions.registry import (
+    _REGISTERED, action, new_action, validate_action,
+)
 from webstudio.actions.runtime.browser import DEFAULT_TIMEOUT, get_timeout
+from webstudio.actions.runtime.errors import ControlFlow
+from webstudio.actions.runtime.execution.errors import ActionError
 from webstudio.actions.runtime.interpreter import execute_actions
+from webstudio.actions.spec import ActionSpec
 
 
 class FakeWindow:
@@ -31,6 +36,11 @@ def make(name, **settings):
     action = new_action(name)
     action.update(settings)
     return action
+
+
+def _stop_now(ctx):
+    ctx.pw.stop_requested = True
+    return ControlFlow.STOP
 
 
 class InterpreterTest(unittest.TestCase):
@@ -149,18 +159,21 @@ class InterpreterTest(unittest.TestCase):
         self.assertEqual(self.variables["total"], 9)
 
     def test_assert_value_stops_on_false(self):
-        with self.assertRaises(AssertionError):
+        with self.assertRaises(ActionError) as raised:
             self.run_actions([
                 make("Assert_Value", expression="false",
                      message="not there"),
             ])
+        self.assertEqual(raised.exception.code, "assertion_failed")
+        self.assertEqual(str(raised.exception), "not there")
 
     def test_loop_guard_stops_an_infinite_while(self):
         self.window.webdriver_config["max_loop_iterations"] = 3
-        with self.assertRaises(RuntimeError):
+        with self.assertRaises(ActionError) as raised:
             self.run_actions([
                 make("While_Loop", condition="true", children=[]),
             ])
+        self.assertEqual(raised.exception.code, "runtime_error")
 
     def test_break_leaves_only_the_loop(self):
         self.run_actions([
@@ -191,6 +204,187 @@ class InterpreterTest(unittest.TestCase):
         self.assertEqual(self.variables["finished"], "yes")
         self.assertIn("problem", self.variables)
         self.assertIn("out of range", self.variables["problem"])
+        self.assertNotIn("error_code", self.variables)
+        self.assertNotIn("error_details", self.variables)
+
+    def test_try_catch_records_structured_error(self):
+        self.variables = {"items": []}
+        self.run_actions([
+            make("Try_Catch", save_to="problem",
+                 save_error_code="problem_code",
+                 save_error_details="problem_details", children=[
+                     make("Get_List_Item_by_Index", list="@items", index="0"),
+                 ]),
+            make("Catch_Block", children=[
+                make("Set_Variable", assignment="caught = yes"),
+            ]),
+        ])
+        self.assertEqual(self.variables["problem_code"],
+                         "index_out_of_range")
+        details = self.variables["problem_details"]
+        self.assertEqual(details["action"], "Get_List_Item_by_Index")
+        self.assertEqual(details["index"], 0)
+
+    def test_catch_filter_by_error_code(self):
+        self.variables = {"items": []}
+        self.run_actions([
+            make("Try_Catch", children=[
+                make("Get_List_Item_by_Index", list="@items", index="0"),
+            ]),
+            make("Catch_Block", error_code="index_out_of_range", children=[
+                make("Set_Variable", assignment="caught = yes"),
+            ]),
+            make("Finally_Block", children=[
+                make("Set_Variable", assignment="finished = yes"),
+            ]),
+        ])
+        self.assertEqual(self.variables["caught"], "yes")
+        self.assertEqual(self.variables["finished"], "yes")
+
+    def test_catch_filter_skips_other_codes_and_finally_still_runs(self):
+        self.variables = {"items": []}
+        with self.assertRaises(ActionError) as raised:
+            self.run_actions([
+                make("Try_Catch", children=[
+                    make("Get_List_Item_by_Index", list="@items", index="0"),
+                ]),
+                make("Catch_Block", error_code="timeout", children=[
+                    make("Set_Variable", assignment="caught = yes"),
+                ]),
+                make("Finally_Block", children=[
+                    make("Set_Variable", assignment="finished = yes"),
+                ]),
+            ])
+        self.assertEqual(raised.exception.code, "index_out_of_range")
+        self.assertEqual(self.variables["finished"], "yes")
+        self.assertNotIn("caught", self.variables)
+
+    def test_catch_filter_by_message_pattern(self):
+        self.variables = {"items": []}
+        self.run_actions([
+            make("Try_Catch", children=[
+                make("Get_List_Item_by_Index", list="@items", index="0"),
+            ]),
+            make("Catch_Block", message_pattern="out of range", children=[
+                make("Set_Variable", assignment="caught = yes"),
+            ]),
+        ])
+        self.assertEqual(self.variables["caught"], "yes")
+
+    def test_finally_runs_on_break(self):
+        self.run_actions([
+            make("Repeat_Loop", count="3", children=[
+                make("Try_Catch", children=[make("Break")]),
+                make("Finally_Block", children=[
+                    make("Set_Variable", assignment="finished = yes"),
+                ]),
+            ]),
+            make("Set_Variable", assignment="after = yes"),
+        ])
+        self.assertEqual(self.variables["finished"], "yes")
+        self.assertEqual(self.variables["after"], "yes")
+
+    def test_finally_runs_on_continue(self):
+        self.run_actions([
+            make("Set_Variable", assignment="n = 0"),
+            make("Repeat_Loop", count="3", children=[
+                make("Try_Catch", children=[make("Continue")]),
+                make("Finally_Block", children=[
+                    make("Math_Operation", assignment="n = @n + 1"),
+                ]),
+            ]),
+        ])
+        self.assertEqual(self.variables["n"], 3)
+
+    def test_finally_runs_on_return(self):
+        _, flow = self.run_actions([
+            make("Try_Catch", children=[make("Return")]),
+            make("Finally_Block", children=[
+                make("Set_Variable", assignment="finished = yes"),
+            ]),
+            make("Set_Variable", assignment="after = yes"),
+        ])
+        self.assertIsNotNone(flow)
+        self.assertIs(flow.kind, ControlFlow.RETURN)
+        self.assertEqual(self.variables["finished"], "yes")
+        self.assertNotIn("after", self.variables)
+
+    def test_finally_runs_on_stop_with_a_bounded_cleanup(self):
+        action(ActionSpec("Test_Stop", "Test", "Request stop"), run=_stop_now)
+        self.addCleanup(lambda: _REGISTERED.pop("Test_Stop", None))
+        _, flow = self.run_actions([
+            make("Try_Catch", children=[make("Test_Stop")]),
+            make("Finally_Block", children=[
+                make("Set_Variable", assignment="finished = yes"),
+            ]),
+            make("Set_Variable", assignment="after = yes"),
+        ])
+        self.assertIsNotNone(flow)
+        self.assertIs(flow.kind, ControlFlow.STOP)
+        self.assertEqual(self.variables["finished"], "yes")
+        self.assertNotIn("after", self.variables)
+
+    def test_rethrow_reaches_the_outer_catch(self):
+        self.variables = {"items": []}
+        self.run_actions([
+            make("Try_Catch", children=[
+                make("Try_Catch", children=[
+                    make("Get_List_Item_by_Index", list="@items", index="0"),
+                ]),
+                make("Catch_Block", children=[make("Rethrow")]),
+                make("Finally_Block", children=[
+                    make("Set_Variable", assignment="inner_finished = yes"),
+                ]),
+            ]),
+            make("Catch_Block", children=[
+                make("Set_Variable", assignment="outer_caught = yes"),
+            ]),
+            make("Finally_Block", children=[
+                make("Set_Variable", assignment="outer_finished = yes"),
+            ]),
+        ])
+        self.assertEqual(self.variables["inner_finished"], "yes")
+        self.assertEqual(self.variables["outer_caught"], "yes")
+        self.assertEqual(self.variables["outer_finished"], "yes")
+
+    def test_rethrow_outside_a_catch_reports_an_action_error(self):
+        with self.assertRaises(ActionError) as raised:
+            self.run_actions([make("Rethrow")])
+        self.assertIn("outside a Catch Block", str(raised.exception))
+
+    def test_catch_pattern_is_validated(self):
+        problems = validate_action(make("Catch_Block", message_pattern="["))
+        self.assertTrue(any("regular expression" in problem
+                            for problem in problems))
+
+    def test_standalone_catch_and_finally_warn(self):
+        self.run_actions([
+            make("Catch_Block"),
+            make("Finally_Block"),
+        ])
+        warnings = [message for message in self.window.messages
+                    if "no preceding" in message]
+        self.assertEqual(len(warnings), 2)
+
+    def test_organization_between_try_and_catch_still_runs(self):
+        self.variables = {"items": []}
+        self.run_actions([
+            make("Try_Catch", children=[
+                make("Get_List_Item_by_Index", list="@items", index="0"),
+            ]),
+            make("Action_Group", children=[
+                make("Set_Variable", assignment="between = yes"),
+            ]),
+            make("Catch_Block", children=[
+                make("Set_Variable", assignment="caught = yes"),
+            ]),
+            make("Finally_Block", children=[
+                make("Set_Variable", assignment="finished = yes"),
+            ]),
+        ])
+        self.assertEqual(self.variables["between"], "yes")
+        self.assertEqual(self.variables["caught"], "yes")
+        self.assertEqual(self.variables["finished"], "yes")
 
     def test_legacy_dictionary_actions_still_run(self):
         self.variables["data"] = {}

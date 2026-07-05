@@ -12,6 +12,7 @@ import zipfile
 from pathlib import Path
 
 from webstudio.actions.registry import new_action, validate_action
+from webstudio.actions.runtime.execution.errors import ActionError
 from webstudio.actions.runtime.interpreter import execute_actions
 from webstudio.actions.tree import ensure_action_ids
 from webstudio.app.events import VariablesUpdated
@@ -211,12 +212,12 @@ class SubflowRuntimeTest(unittest.TestCase):
         body = [new_action("Return")]
         body[0]["variables"] = "wanted"
         window = FakeWindow([_record(variables={}, body=body)])
-        with self.assertRaisesRegex(ValueError, "did not set"):
+        with self.assertRaisesRegex(ActionError, "did not set"):
             self.run_actions(window, [_call(arguments="")], {})
 
     def test_unknown_input_is_refused_before_the_body_runs(self):
         window = FakeWindow([_record(body=_add_body())])
-        with self.assertRaisesRegex(ValueError, "no variable"):
+        with self.assertRaisesRegex(ActionError, "no variable"):
             self.run_actions(window, [_call(arguments="nope=2")], {})
 
     def test_a_wrong_literal_type_is_reported_before_the_run(self):
@@ -227,13 +228,13 @@ class SubflowRuntimeTest(unittest.TestCase):
 
     def test_missing_subflow_names_the_block(self):
         window = FakeWindow([])
-        with self.assertRaisesRegex(ValueError, "missing"):
+        with self.assertRaisesRegex(ActionError, "missing"):
             self.run_actions(window, [_call(name="Gone")], {})
 
     def test_recursion_is_detected(self):
         body = [_call(name="Loop", arguments="", save_to="")]
         window = FakeWindow([_record(name="Loop", variables={}, body=body)])
-        with self.assertRaisesRegex(RuntimeError, "recursion"):
+        with self.assertRaisesRegex(ActionError, "recursion"):
             self.run_actions(window, [_call(name="Loop", arguments="")], {})
 
     def test_writing_a_parent_container_is_refused(self):

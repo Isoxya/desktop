@@ -40,7 +40,8 @@ ORDER = (
     "Wait", "Evaluate_Expression", "Assert_Value",
     "If_Condition", "Else_If", "Else_Block", "Repeat_Loop",
     "While_Loop", "For_Each",
-    "Try_Catch", "Catch_Block", "Finally_Block", "Break", "Continue",
+    "Try_Catch", "Catch_Block", "Finally_Block", "Rethrow", "Break",
+    "Continue",
     "Call_Subflow", "Return",
     "Open_URL", "Go_Back", "Go_Forward", "Refresh_Page", "Open_New_Tab",
     "Open_New_Window", "Switch_Tab", "Close_Tab", "Close_Browser",
@@ -63,6 +64,8 @@ ORDER = (
 # The modules that declare the actions above, plus runtime-only legacy actions.
 _MODULES = (
     "webstudio.actions.core_actions",
+    "webstudio.actions.flow.try_catch",
+    "webstudio.actions.flow.rethrow",
     "webstudio.actions.variables_data.get_folder_item",
     "webstudio.actions.variables_data.save_variable",
     "webstudio.actions.variables_data.open_file",

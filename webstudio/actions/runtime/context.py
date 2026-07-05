@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """Everything one action handler may use, and nothing about GTK."""
 
+import time
+
 from webstudio.actions.runtime import browser as browser_runtime
 from webstudio.actions.runtime.logging import log_ai, log_verbose, notify_vars
 from webstudio.actions.runtime.values import (
@@ -12,10 +14,27 @@ from webstudio.actions.runtime.values import (
 class FlowState:
     """State shared by the action list, not by one action."""
 
-    def __init__(self, driver=None):
+    def __init__(self, driver=None, cleanup=False, cleanup_deadline=None,
+                 caught_error=None):
         self.driver = driver
         self.prev_if = None
         self.prev_try = None
+        # A Finally block runs with cleanup=True after Stop.  It ignores the
+        # stop flag until its bounded budget expires so it can release
+        # resources, but it cannot run forever.
+        self.cleanup = bool(cleanup)
+        self.cleanup_deadline = cleanup_deadline
+        # The structured error currently handled by a Catch block.  Nested
+        # blocks inherit it so Rethrow works anywhere inside that catch.
+        self.caught_error = caught_error
+
+    def should_stop(self, parent_window):
+        """Whether this action list should stop now."""
+        if self.cleanup:
+            if self.cleanup_deadline is None:
+                return False
+            return time.monotonic() >= self.cleanup_deadline
+        return parent_window.check_pause_and_stop()
 
 
 class ActionContext:
@@ -59,6 +78,10 @@ class ActionContext:
         self.flow.prev_try = value
 
     @property
+    def caught_error(self):
+        return self.flow.caught_error
+
+    @property
     def timeout(self):
         return browser_runtime.get_timeout(self.pw)
 
@@ -97,15 +120,22 @@ class ActionContext:
         self.pw.log_message(message)
 
     def check_stop(self):
-        return self.pw.check_pause_and_stop()
+        return self.flow.should_stop(self.pw)
 
-    def run_children(self):
+    def run_children(self, cleanup=False, cleanup_deadline=None,
+                     caught_error=None):
         """Run this action's children and return their control-flow result."""
         if not self.action.get("children"):
             return None
+        if caught_error is None:
+            caught_error = self.flow.caught_error
+        if cleanup_deadline is None:
+            cleanup_deadline = self.flow.cleanup_deadline
+        cleanup = cleanup or self.flow.cleanup
         from webstudio.actions.runtime.interpreter import execute_actions
         driver, flow = execute_actions(
             self.pw, self.action["children"], self.runtime_vars,
-            self.flow.driver)
+            self.flow.driver, cleanup=cleanup,
+            cleanup_deadline=cleanup_deadline, caught_error=caught_error)
         self.flow.driver = driver
         return flow

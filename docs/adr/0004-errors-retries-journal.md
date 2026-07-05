@@ -1,6 +1,6 @@
 # ADR 0004: Errors, retries, and durable runs
 
-Status: proposed for Phase 3
+Status: accepted for Phase 3; Phase 3A implemented
 
 ## Context
 
@@ -28,3 +28,11 @@ workflow.
 - Failures become diagnosable and recoverable.
 - Unsafe actions are never retried silently.
 - Resume cannot promise exactly-once external effects.
+
+## Implementation note
+
+Phase 3A implements structured `ActionError` values, Catch filters by error
+code and message pattern, `Rethrow`, structured error variables, and guaranteed
+`Finally` execution on normal completion, errors, `Break`, `Continue`, `Return`,
+and Stop (with a bounded cleanup budget). Retry policies and the durable
+journal remain for Phase 3B and Phase 3C.
