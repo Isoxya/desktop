@@ -29,6 +29,7 @@ from webstudio.project.bundle import (
     install_bundle_extras,
 )
 from webstudio.project.schema import SCHEMA_VERSION, migrate_project_data
+from webstudio.project.subflow_usage import used_subflows
 from webstudio.project.subflows import (
     apply_input_defaults, create_subflow, find_subflow, import_subflow_file,
     input_names, load_library, missing_subflow_references, normalize_param,
@@ -296,6 +297,20 @@ class SubflowLibraryTest(unittest.TestCase):
         self.assertEqual(
             missing_subflow_references(actions, [_record(name="Gone")]),
             ["Also Gone"])
+
+    def test_used_subflows_includes_direct_and_nested_calls(self):
+        deep = _record(name="Deep")
+        nested = _record(name="Nested", body=[_call(name="Deep")])
+        direct = _record(name="Direct", body=[_call(name="Nested")])
+        unused = _record(name="Unused")
+        actions = [
+            _call(name="Direct"),
+            _call(name="Direct"),
+            _call(name="Missing"),
+        ]
+        used = used_subflows(actions, [unused, direct, nested, deep])
+        self.assertEqual(
+            [item["name"] for item in used], ["Direct", "Nested", "Deep"])
 
 
 class FakeCommandTarget:

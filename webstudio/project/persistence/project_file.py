@@ -13,7 +13,9 @@ import time
 
 from webstudio import variables as variable_module
 from webstudio.actions.tree import ensure_action_ids
-from webstudio.project.archive import is_archive, read_archive, write_archive
+from webstudio.project.archive import (
+    is_archive, read_archive, read_project_json, write_archive,
+)
 from webstudio.project.chat import _validate_ai_run, _validate_chat
 from webstudio.project.errors import StateLoadError
 from webstudio.project.migrations import _ensure_block_children
@@ -162,6 +164,22 @@ def load_project_config(state_file_path, default_webdriver_config):
         return fallback
     config = data.get("webdriver_config", default_webdriver_config)
     return copy.deepcopy(config) if isinstance(config, dict) else fallback
+
+
+def load_project_actions(state_file_path):
+    """Read only the action list, without extracting project assets."""
+    if not state_file_path or not os.path.exists(state_file_path):
+        return []
+    try:
+        if is_archive(state_file_path):
+            data = read_project_json(state_file_path)
+        else:
+            with open(state_file_path, "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+    except Exception:
+        return []
+    actions = data.get("actions") if isinstance(data, dict) else None
+    return actions if isinstance(actions, list) else []
 
 
 def load_app_state(state_file_path, default_variables, default_webdriver_config,
