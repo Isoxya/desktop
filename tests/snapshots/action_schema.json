@@ -137,6 +137,10 @@
           "Always executed final block"
         ],
         [
+          "Rethrow",
+          "Rethrow the current error"
+        ],
+        [
           "Break",
           "Break out of current loop or exit block"
         ],
@@ -395,6 +399,7 @@
     "Try_Catch": "Logic & Control Flow",
     "Catch_Block": "Logic & Control Flow",
     "Finally_Block": "Logic & Control Flow",
+    "Rethrow": "Logic & Control Flow",
     "Break": "Logic & Control Flow",
     "Continue": "Logic & Control Flow",
     "Call_Subflow": "Subflows",
@@ -2306,6 +2311,58 @@
           "option_labels": null,
           "empty_label": "",
           "allows_variable": false
+        },
+        {
+          "key": "save_error_code",
+          "label": "Save error code into variable name",
+          "type": "variable",
+          "options": null,
+          "options_from": "",
+          "required": false,
+          "default": "",
+          "accepts": [
+            "str"
+          ],
+          "ref_prefix": "",
+          "project_default": "",
+          "aliases": [],
+          "upgrade": null,
+          "placeholder": "error_code",
+          "help": "Optional. Stores a stable code such as index_out_of_range. Leave empty to skip.",
+          "advanced": false,
+          "danger": false,
+          "section": "",
+          "widget": "",
+          "visible_when": [],
+          "option_labels": null,
+          "empty_label": "",
+          "allows_variable": false
+        },
+        {
+          "key": "save_error_details",
+          "label": "Save error details into variable name",
+          "type": "variable",
+          "options": null,
+          "options_from": "",
+          "required": false,
+          "default": "",
+          "accepts": [
+            "dict"
+          ],
+          "ref_prefix": "",
+          "project_default": "",
+          "aliases": [],
+          "upgrade": null,
+          "placeholder": "error_details",
+          "help": "Optional. Stores a dictionary with the failing action and index. Leave empty to skip.",
+          "advanced": false,
+          "danger": false,
+          "section": "",
+          "widget": "",
+          "visible_when": [],
+          "option_labels": null,
+          "empty_label": "",
+          "allows_variable": false
         }
       ]
     },
@@ -2318,7 +2375,56 @@
       "danger": false,
       "notes": "",
       "is_block": true,
-      "params": []
+      "params": [
+        {
+          "key": "error_code",
+          "label": "Error Codes (optional)",
+          "type": "text",
+          "options": null,
+          "options_from": "",
+          "required": false,
+          "default": "",
+          "accepts": [],
+          "ref_prefix": "",
+          "project_default": "",
+          "aliases": [],
+          "upgrade": null,
+          "placeholder": "index_out_of_range, http_*",
+          "help": "Comma-separated codes; * matches any suffix. Leave empty to catch every error.",
+          "advanced": false,
+          "danger": false,
+          "section": "",
+          "widget": "",
+          "visible_when": [],
+          "option_labels": null,
+          "empty_label": "",
+          "allows_variable": true
+        },
+        {
+          "key": "message_pattern",
+          "label": "Message Pattern (optional)",
+          "type": "text",
+          "options": null,
+          "options_from": "",
+          "required": false,
+          "default": "",
+          "accepts": [],
+          "ref_prefix": "",
+          "project_default": "",
+          "aliases": [],
+          "upgrade": null,
+          "placeholder": "timeout",
+          "help": "A regular expression the error message must match.",
+          "advanced": false,
+          "danger": false,
+          "section": "",
+          "widget": "",
+          "visible_when": [],
+          "option_labels": null,
+          "empty_label": "",
+          "allows_variable": true
+        }
+      ]
     },
     {
       "name": "Finally_Block",
@@ -2329,6 +2435,17 @@
       "danger": false,
       "notes": "",
       "is_block": true,
+      "params": []
+    },
+    {
+      "name": "Rethrow",
+      "group": "Logic & Control Flow",
+      "summary": "Raise the caught error again",
+      "kind": "leaf",
+      "block_role": "",
+      "danger": false,
+      "notes": "Only valid inside a Catch Block.",
+      "is_block": false,
       "params": []
     },
     {

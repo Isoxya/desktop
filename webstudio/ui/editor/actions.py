@@ -218,6 +218,16 @@ def populate_action_level(window_self, action_list, container, level):
         elif name == "Try_Catch":
             dest = action_obj.get("save_to", "error_message")
             chips_box.append(create_chip(f"Catch Save: @{dest}", "variable"))
+            code_dest = action_obj.get("save_error_code", "")
+            if code_dest:
+                chips_box.append(create_chip(f"Code: @{code_dest}", "variable"))
+        elif name == "Catch_Block":
+            code_filter = action_obj.get("error_code", "")
+            pattern = action_obj.get("message_pattern", "")
+            if code_filter:
+                chips_box.append(create_chip(f"Codes: {code_filter}", "string"))
+            if pattern:
+                chips_box.append(create_chip(f"Message: {pattern}", "string"))
         elif name == "API_Call":
             method = action_obj.get("method", "GET")
             url = action_obj.get("url", "")

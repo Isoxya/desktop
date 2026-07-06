@@ -188,26 +188,6 @@ SPECS = (
         kind="block", block_role="loop",
     ),
     ActionSpec(
-        "Try_Catch", "Logic & Control Flow",
-        "Try-catch block for error handling and recovery",
-        (
-            save_to("Save error message into variable name", accepts=(str,),
-                     default="error_message"),
-        ),
-        kind="block", block_role="try",
-        notes="The old unused 'condition' setting was removed from the schema.",
-    ),
-    ActionSpec(
-        "Catch_Block", "Logic & Control Flow",
-        "Fallback error handler block",
-        (), kind="block", block_role="catch",
-    ),
-    ActionSpec(
-        "Finally_Block", "Logic & Control Flow",
-        "Always executed final block",
-        (), kind="block", block_role="finally",
-    ),
-    ActionSpec(
         "Break", "Logic & Control Flow",
         "Break out of current loop or exit block",
         (),
@@ -456,37 +436,6 @@ def _for_each(ctx):
             return result
 
 
-def _try_catch(ctx):
-    state = {"error": None}
-    try:
-        result = ctx.run_children()
-        if result is not None:
-            return result
-    except Exception as exc:
-        ctx.driver = getattr(ctx.pw, "active_driver", None) or ctx.driver
-        state["error"] = exc
-        ctx.runtime_vars[ctx.dest("save_to", "error_message")] = str(exc)
-        ctx.notify()
-        ctx.log(f"[VERBOSE] Caught exception in Try/Catch: {exc}")
-    ctx.prev_try = state
-
-
-def _catch_block(ctx):
-    if ctx.prev_try is None:
-        ctx.warn("WARNING: 'Catch Block' has no preceding 'Try / Catch'; skipped.")
-        return None
-    if ctx.prev_try["error"] is not None:
-        return ctx.run_children()
-    return None
-
-
-def _finally_block(ctx):
-    if ctx.prev_try is None:
-        ctx.warn("WARNING: 'Finally Block' has no preceding 'Try / Catch'; skipped.")
-        return None
-    return ctx.run_children()
-
-
 def _break(ctx):
     ctx.log("[VERBOSE] Break executed.")
     return ControlFlow.BREAK
@@ -578,9 +527,6 @@ _RUNNERS = {
     "Repeat_Loop": _repeat_loop,
     "While_Loop": _while_loop,
     "For_Each": _for_each,
-    "Try_Catch": _try_catch,
-    "Catch_Block": _catch_block,
-    "Finally_Block": _finally_block,
     "Break": _break,
     "Continue": _continue,
     "Return": _return_value,
