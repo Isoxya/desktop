@@ -12,7 +12,9 @@ from webstudio.actions.registry import (
 from webstudio.actions.runtime.browser import DEFAULT_TIMEOUT, get_timeout
 from webstudio.actions.runtime.errors import ControlFlow
 from webstudio.actions.runtime.execution.errors import ActionError
-from webstudio.actions.runtime.interpreter import execute_actions
+from webstudio.actions.runtime.interpreter import (
+    execute_actions, execute_skipped_action,
+)
 from webstudio.actions.spec import ActionSpec
 
 
@@ -384,6 +386,81 @@ class InterpreterTest(unittest.TestCase):
         ])
         self.assertEqual(self.variables["between"], "yes")
         self.assertEqual(self.variables["caught"], "yes")
+        self.assertEqual(self.variables["finished"], "yes")
+
+    def test_start_index_resumes_in_the_middle(self):
+        actions = [
+            make("Math_Operation", assignment="n = @n + 1"),
+            make("Math_Operation", assignment="n = @n + 1"),
+            make("Math_Operation", assignment="n = @n + 1"),
+        ]
+        self.variables = {"n": 0}
+        execute_actions(
+            self.window, actions, self.variables, None, start_index=1)
+        self.assertEqual(self.variables["n"], 2)
+
+    def test_recovery_snapshot_precedes_the_failed_action(self):
+        actions = [
+            make("Set_Variable", assignment="step = one"),
+            make("Set_Variable", assignment="partial = yes"),
+            make("Assert_Value", expression="false", message="boom"),
+            make("Set_Variable", assignment="after = yes"),
+        ]
+        with self.assertRaises(ActionError) as raised:
+            execute_actions(
+                self.window, actions, self.variables, None,
+                track_recovery=True)
+        error = raised.exception
+        self.assertEqual(error.top_index, 2)
+        self.assertEqual(error.pre_snapshot,
+                         {"step": "one", "partial": "yes"})
+        self.assertNotIn("after", self.variables)
+
+    def test_recovery_reports_the_top_level_index_for_a_nested_failure(self):
+        actions = [
+            make("Set_Variable", assignment="step = one"),
+            make("Action_Group", children=[
+                make("Assert_Value", expression="false", message="inner"),
+            ]),
+        ]
+        with self.assertRaises(ActionError) as raised:
+            execute_actions(
+                self.window, actions, self.variables, None,
+                track_recovery=True)
+        self.assertEqual(raised.exception.top_index, 1)
+        self.assertEqual(raised.exception.pre_snapshot, {"step": "one"})
+
+    def test_skipping_a_plain_action_advances_without_running_it(self):
+        actions = [
+            make("Set_Variable", assignment="first = yes"),
+            make("Set_Variable", assignment="second = yes"),
+        ]
+        driver, next_index = execute_skipped_action(
+            self.window, actions, 0, self.variables)
+        self.assertIsNone(driver)
+        self.assertEqual(next_index, 1)
+        self.assertNotIn("first", self.variables)
+
+    def test_skipping_a_try_catch_still_runs_its_finally(self):
+        actions = [
+            make("Try_Catch", children=[
+                make("Set_Variable", assignment="body = yes"),
+            ]),
+            make("Catch_Block", children=[
+                make("Set_Variable", assignment="caught = yes"),
+            ]),
+            make("Finally_Block", children=[
+                make("Set_Variable", assignment="finished = yes"),
+            ]),
+            make("Set_Variable", assignment="after = yes"),
+        ]
+        error = ActionError("boom", code="runtime_error")
+        driver, next_index = execute_skipped_action(
+            self.window, actions, 0, self.variables, error=error)
+        self.assertIsNone(driver)
+        self.assertEqual(next_index, 3)
+        self.assertNotIn("body", self.variables)
+        self.assertNotIn("caught", self.variables)
         self.assertEqual(self.variables["finished"], "yes")
 
     def test_legacy_dictionary_actions_still_run(self):

@@ -108,6 +108,48 @@ class Param:
         )
 
 
+# Every action shares the same optional retry settings.  They are kept out of
+# ActionSpec.params so old project files and the schema snapshot stay small;
+# the editor, palette and command engine add them with params_with_retry.
+RETRY_PARAMS = (
+    Param(
+        "retry_attempts", "Retry Attempts", ParamType.INTEGER,
+        required=False, default=0, advanced=True, section="Retry",
+        placeholder="0",
+        help="Extra attempts after a failure. 0 disables automatic retries.",
+    ),
+    Param(
+        "retry_delay", "Retry Delay (seconds)", ParamType.NUMBER,
+        required=False, default=1.0, advanced=True, section="Retry",
+        help="Wait before the first retry.",
+    ),
+    Param(
+        "retry_backoff", "Retry Backoff", ParamType.NUMBER,
+        required=False, default=2.0, advanced=True, section="Retry",
+        help="Multiply the wait after each failed attempt.",
+    ),
+    Param(
+        "retry_max_delay", "Retry Max Delay (seconds)", ParamType.NUMBER,
+        required=False, default=30.0, advanced=True, section="Retry",
+        help="The longest wait between retries.",
+    ),
+    Param(
+        "retry_on", "Retry On", ParamType.TEXT,
+        required=False, default="", advanced=True, section="Retry",
+        placeholder="http_5*, connection_error",
+        help="Comma-separated error codes or globs. Empty retries every "
+             "error marked retryable.",
+    ),
+    Param(
+        "retry_unsafe", "Retry Unsafe Actions", ParamType.BOOLEAN,
+        required=False, default=False, advanced=True, section="Retry",
+        help="Allow retrying an action that is not marked idempotent. "
+             "Use only when repeating it is safe.",
+    ),
+)
+RETRY_KEYS = tuple(param.key for param in RETRY_PARAMS)
+
+
 @dataclass(frozen=True)
 class ActionSpec:
     """Everything the app knows about one action."""
@@ -127,12 +169,19 @@ class ActionSpec:
     block_role: str = ""
     danger: bool = False
     notes: str = ""
+    # Whether running this action again is safe after a failure.
+    idempotent: bool = False
 
     def param(self, key: str) -> Param | None:
-        for param in self.params:
+        for param in self.params_with_retry:
             if param.key == key:
                 return param
         return None
+
+    @property
+    def params_with_retry(self) -> tuple:
+        """The action's own settings plus the shared retry settings."""
+        return tuple(self.params) + RETRY_PARAMS
 
     @property
     def is_block(self) -> bool:

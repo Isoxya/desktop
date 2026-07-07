@@ -32,6 +32,7 @@ import re
 import urllib.error
 import urllib.request
 
+from webstudio.actions.runtime.execution.errors import ActionError
 from webstudio.actions.runtime.logging import log_verbose
 from webstudio.actions.runtime.process import run_interruptibly
 from webstudio.actions.runtime.values import resolve_val
@@ -107,11 +108,34 @@ def run(ctx):
                 return response.read().decode(charset, "replace")
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "replace")[:300]
-            raise RuntimeError(
-                f"HTTP {exc.code} {exc.reason} from {url}: {detail}") from exc
+            # 408 (timeout) and 429 (rate limit) are transient by definition;
+            # 5xx responses may be temporary server trouble.  Everything else
+            # (notably 4xx client errors) needs a changed request.
+            retryable = (
+                exc.code in (408, 429) or 500 <= exc.code < 600)
+            raise ActionError(
+                f"HTTP {exc.code} {exc.reason} from {url}: {detail}",
+                code="http_status",
+                details={"status": exc.code, "url": url},
+                retryable=retryable,
+                cause=exc,
+            ) from exc
         except urllib.error.URLError as exc:
-            raise RuntimeError(
-                f"Request to {url} failed: {exc.reason}") from exc
+            raise ActionError(
+                f"Request to {url} failed: {exc.reason}",
+                code="connection_error",
+                details={"url": url},
+                retryable=True,
+                cause=exc,
+            ) from exc
+        except TimeoutError as exc:
+            raise ActionError(
+                f"Request to {url} timed out.",
+                code="timeout",
+                details={"url": url},
+                retryable=True,
+                cause=exc,
+            ) from exc
 
     response_body = run_interruptibly(ctx.pw, fetch)
     if getattr(ctx.pw, "stop_requested", False):

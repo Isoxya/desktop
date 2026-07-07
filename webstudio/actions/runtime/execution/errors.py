@@ -21,6 +21,24 @@ _ERROR_CODES = (
     (RuntimeError, "runtime_error"),
 )
 
+# Selenium's exceptions do not share a base class outside the WebDriver
+# package, so their class names are the stable, import-free way to map them.
+_SELENIUM_CODES = {
+    "TimeoutException": "timeout",
+    "WebDriverTimeoutException": "timeout",
+    "NoSuchElementException": "element_not_found",
+    "StaleElementReferenceException": "stale_element",
+    "ElementClickInterceptedException": "element_click_intercepted",
+    "ElementNotInteractableException": "element_not_interactable",
+    "InvalidSelectorException": "invalid_selector",
+    "WebDriverException": "webdriver_error",
+}
+
+_RETRYABLE_CODES = frozenset({
+    "timeout", "connection_error", "io_error", "stale_element",
+    "element_click_intercepted",
+})
+
 
 class ActionError(Exception):
     """One action's failure, with enough detail to catch and report it."""
@@ -43,9 +61,12 @@ class ActionError(Exception):
 
 
 def error_code(exc):
-    """A stable code for a built-in exception."""
+    """A stable code for a built-in or Selenium exception."""
     if isinstance(exc, ActionError):
         return exc.code
+    selenium_code = _SELENIUM_CODES.get(type(exc).__name__)
+    if selenium_code is not None:
+        return selenium_code
     for error_type, code in _ERROR_CODES:
         if isinstance(exc, error_type):
             return code
@@ -63,13 +84,14 @@ def as_action_error(exc, action=None, index=None):
     }
     if index is not None:
         details["index"] = index
+    code = error_code(exc)
     return ActionError(
         str(exc) or type(exc).__name__,
-        code=error_code(exc),
+        code=code,
         action_id=str(action.get("id") or ""),
         action_name=str(action.get("name") or ""),
         details=details,
-        retryable=False,
+        retryable=code in _RETRYABLE_CODES,
         cause=exc,
     )
 

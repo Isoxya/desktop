@@ -46,7 +46,8 @@ class ActionDialog(Adw.Window):
                 name=name, group="", summary="This action is not in the catalog.")
         self.initial_action = action_with_settings(
             parent, self.action_item, {})
-        for param in self.spec.params:
+        self.params = self.spec.params_with_retry
+        for param in self.params:
             if param.key not in self.initial_action:
                 self.initial_action[param.key] = copy.deepcopy(param.default)
 
@@ -122,8 +123,27 @@ class ActionDialog(Adw.Window):
 
     def _build_form(self):
         groups = {}
-        for param in self.spec.params:
+        retry_expander = None
+        for param in self.params:
             section = param.section or "Settings"
+            if section == "Retry":
+                if retry_expander is None:
+                    group = Adw.PreferencesGroup()
+                    group.set_title("Reliability")
+                    retry_expander = Adw.ExpanderRow()
+                    retry_expander.set_title("Retry (optional)")
+                    retry_expander.set_subtitle(
+                        "Automatically retry this action after a transient "
+                        "failure. Off by default.")
+                    retry_expander.set_expanded(False)
+                    group.add(retry_expander)
+                    self.content.append(group)
+                view = self._make_view(
+                    param, self.initial_action.get(param.key))
+                self.views[param.key] = view
+                retry_expander.add_row(view.row)
+                view.connect_changed(self._on_changed)
+                continue
             if section not in groups:
                 group = Adw.PreferencesGroup()
                 group.set_title(section)
@@ -144,7 +164,7 @@ class ActionDialog(Adw.Window):
         if callable(bind):
             bind(self.views.get("subflow"))
 
-        if not self.spec.params:
+        if not self.params:
             group = Adw.PreferencesGroup()
             row = Adw.ActionRow(title="No configuration needed")
             row.set_subtitle(self.spec.summary)
@@ -281,7 +301,7 @@ class ActionDialog(Adw.Window):
     # -- showing and hiding ------------------------------------------------- #
     def _refresh_visibility(self):
         values = {key: view.get() for key, view in self.views.items()}
-        for param in self.spec.params:
+        for param in self.params:
             if not param.visible_when:
                 continue
             visible = True
@@ -346,7 +366,7 @@ class ActionDialog(Adw.Window):
             action["id"] = str(
                 self.initial_action.get("id")
                 or self.action_item.get("id") or "")
-        for param in self.spec.params:
+        for param in self.params:
             view = self.views.get(param.key)
             action[param.key] = (
                 view.get() if view is not None

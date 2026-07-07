@@ -365,12 +365,6 @@ class VariablePanelMixin:
         self.var_sidebar_header.set_show_title(True)
         self.var_sidebar_header.set_title_widget(Gtk.Label(label="Variables"))
 
-        self.var_reset_btn = Gtk.Button(icon_name="view-refresh-symbolic")
-        self.var_reset_btn.set_tooltip_text("Reset runtime variables to initial state")
-        self.var_reset_btn.connect("clicked", self.on_reset_runtime_variables)
-        self.var_reset_btn.set_visible(False)
-        self.var_sidebar_header.pack_start(self.var_reset_btn)
-
         # The variables list overlays only part of the editor, but it can still
         # hide the left edge of the actions, so it gets the same panel-exit
         # affordance as the browser panel.  Shown only while overlaying.
@@ -392,10 +386,3 @@ class VariablePanelMixin:
 
         self.var_content_widget = self.create_variables_content_widget()
         self.var_sidebar_toolbar.set_content(self.var_content_widget)
-
-    def on_reset_runtime_variables(self, button):
-        self.runtime_variables = dict(self.variables)
-        self.rebuild_var_list(animate=True)
-        self.var_reset_btn.set_visible(False)
-        toast = Adw.Toast.new("Runtime variables reset successfully.")
-        self.toast_overlay.add_toast(toast)

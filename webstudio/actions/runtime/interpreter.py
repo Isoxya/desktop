@@ -1,13 +1,20 @@
 # -*- coding: utf-8 -*-
 """The action loop: dispatch each action to its own module."""
 
+import time
+import uuid
+
 from webstudio.actions.registry import get_definition
+from webstudio.actions.retry import retry_policy, should_retry
 from webstudio.actions.runtime.context import ActionContext, FlowState
 from webstudio.actions.runtime.errors import ControlFlow, FlowResult
 from webstudio.actions.runtime.execution.errors import (
     ActionError, as_action_error,
 )
-from webstudio.actions.runtime.logging import log_verbose
+from webstudio.actions.runtime.logging import (
+    interruptible_sleep, log_verbose, snapshot_vars,
+)
+from webstudio.actions.runtime.scope import RunMetaScope
 from webstudio.app.events import Highlight
 
 _EXEC_DEPTH = 0
@@ -17,7 +24,9 @@ _TRY_ORGANIZATION = ("Action_Group", "Comment", "Comment_Note")
 
 
 def execute_actions(parent_window, actions_list, runtime_vars, driver=None,
-                    cleanup=False, cleanup_deadline=None, caught_error=None):
+                    cleanup=False, cleanup_deadline=None, caught_error=None,
+                    start_index=0, track_recovery=False, run_id="",
+                    run_deadline=None):
     """Run an action list and write mutated browser profiles back afterwards.
 
     Returns ``(driver, flow)`` where ``flow`` is ``None`` for normal
@@ -25,14 +34,23 @@ def execute_actions(parent_window, actions_list, runtime_vars, driver=None,
     return.  Nested blocks recurse through this wrapper, so the profile
     snapshot runs exactly once per outermost run -- on success, stop and error
     alike.
+
+    ``start_index`` resumes in the middle of a list after a failed run.
+    ``track_recovery`` asks the outermost list to remember the action index
+    and the variable snapshot taken just before each top-level action; the
+    window uses them for Retry/Skip.  ``run_id`` stays the same across a
+    retry or skip, and ``run_deadline`` is inherited by nested blocks.
     """
     global _EXEC_DEPTH
+    top_level = _EXEC_DEPTH == 0
     _EXEC_DEPTH += 1
     try:
         return _execute_actions_impl(
             parent_window, actions_list, runtime_vars, driver,
             cleanup=cleanup, cleanup_deadline=cleanup_deadline,
-            caught_error=caught_error)
+            caught_error=caught_error, start_index=start_index,
+            track_recovery=track_recovery and top_level,
+            top_level=top_level, run_id=run_id, run_deadline=run_deadline)
     finally:
         _EXEC_DEPTH -= 1
         if _EXEC_DEPTH == 0:
@@ -45,46 +63,79 @@ def execute_actions(parent_window, actions_list, runtime_vars, driver=None,
 
 def _execute_actions_impl(parent_window, actions_list, runtime_vars, driver=None,
                           cleanup=False, cleanup_deadline=None,
-                          caught_error=None):
+                          caught_error=None, start_index=0,
+                          track_recovery=False, top_level=False, run_id="",
+                          run_deadline=None):
     pw = parent_window
+    run_id = str(run_id or "")
+    if not run_id:
+        run_id = uuid.uuid4().hex
+    timeout = 0
+    if top_level:
+        config = getattr(pw, "webdriver_config", None) or {}
+        try:
+            timeout = int(config.get("run_timeout", 0) or 0)
+        except (TypeError, ValueError):
+            timeout = 0
+        if run_deadline is None and timeout > 0:
+            run_deadline = time.monotonic() + timeout
     flow = FlowState(
         driver or getattr(pw, "active_driver", None),
         cleanup=cleanup, cleanup_deadline=cleanup_deadline,
-        caught_error=caught_error)
+        caught_error=caught_error, run_id=run_id,
+        run_deadline=run_deadline, run_timeout=timeout)
     total = len(actions_list)
-    index = 0
-    while index < total:
-        action = actions_list[index]
-        if flow.should_stop(pw):
-            log_verbose(pw, "[VERBOSE] Execution paused or stopped by user.")
-            return flow.driver, FlowResult(ControlFlow.STOP)
+    index = max(0, min(int(start_index or 0), total))
+    try:
+        while index < total:
+            action = actions_list[index]
+            if flow.should_stop(pw):
+                log_verbose(pw, "[VERBOSE] Execution paused or stopped by user.")
+                return flow.driver, FlowResult(ControlFlow.STOP)
 
-        name = action.get("name", "")
-        if name not in ("If_Condition", "Else_If", "Else_Block",
-                        "Action_Group", "Comment", "Comment_Note"):
-            flow.prev_if = None
-        if name not in ("Try_Catch", "Catch_Block", "Finally_Block",
-                        "Action_Group", "Comment", "Comment_Note"):
-            flow.prev_try = None
+            if track_recovery:
+                flow.top_index = index
+                flow.pre_snapshot = _recovery_snapshot(runtime_vars)
 
-        if name == "Try_Catch":
-            try:
-                index, result = _run_try_group(
-                    pw, actions_list, index, runtime_vars, flow)
-            except ActionError:
-                raise
-            except Exception as exc:
-                raise as_action_error(exc, action, index) from exc
+            if top_level and flow.run_deadline is not None \
+                    and time.monotonic() >= flow.run_deadline:
+                raise ActionError(
+                    f"The run exceeded its {flow.run_timeout}-second time limit.",
+                    code="run_timeout",
+                    details={"timeout": flow.run_timeout},
+                )
+
+            name = action.get("name", "")
+            if name not in ("If_Condition", "Else_If", "Else_Block",
+                            "Action_Group", "Comment", "Comment_Note"):
+                flow.prev_if = None
+            if name not in ("Try_Catch", "Catch_Block", "Finally_Block",
+                            "Action_Group", "Comment", "Comment_Note"):
+                flow.prev_try = None
+
+            if name == "Try_Catch":
+                try:
+                    index, result = _run_try_group(
+                        pw, actions_list, index, runtime_vars, flow)
+                except ActionError:
+                    raise
+                except Exception as exc:
+                    raise as_action_error(exc, action, index) from exc
+                if result is not None:
+                    return flow.driver, result
+                continue
+
+            _announce_action(pw, action, index, total)
+            result = _dispatch(pw, action, runtime_vars, flow, index, total)
+            result = _normalize_flow(result)
             if result is not None:
                 return flow.driver, result
-            continue
-
-        _announce_action(pw, action, index, total)
-        result = _dispatch(pw, action, runtime_vars, flow, index, total)
-        result = _normalize_flow(result)
-        if result is not None:
-            return flow.driver, result
-        index += 1
+            index += 1
+    except ActionError as exc:
+        if track_recovery:
+            exc.top_index = flow.top_index
+            exc.pre_snapshot = flow.pre_snapshot
+        raise
 
     return flow.driver, None
 
@@ -97,23 +148,66 @@ def _announce_action(pw, action, index, total):
         f"'{action.get('name', '')}' | Details: {action}")
 
 
+def _recovery_snapshot(runtime_vars):
+    """A variable snapshot without the run's own read-only bookkeeping."""
+    snapshot = snapshot_vars(runtime_vars)
+    if isinstance(snapshot, dict):
+        snapshot = dict(snapshot)
+        snapshot.pop("run_id", None)
+        snapshot.pop("attempt", None)
+    return snapshot
+
+
 def _dispatch(pw, action, runtime_vars, flow, index, total):
-    """Run one action, converting raw failures into structured errors."""
+    """Run one action, retrying it when its policy allows, and wrap failures."""
     name = action.get("name", "")
     definition = get_definition(name)
     if definition is None or definition.run is None:
         pw.log_message(
             f"WARNING: action '{name}' is not implemented and was skipped.")
         return None
-    ctx = ActionContext(pw, action, runtime_vars, flow, index, total)
-    try:
-        return definition.run(ctx)
-    except ActionError:
-        raise
-    except Exception as exc:
-        log_verbose(
-            pw, f"[VERBOSE ERROR] Error executing action '{name}': {exc}")
-        raise as_action_error(exc, action, index) from exc
+    policy = retry_policy(action)
+    spec = getattr(definition, "spec", None)
+    attempt = 0
+    while True:
+        attempt += 1
+        flow.attempt = attempt
+        # The view adds @run_id and @attempt without storing them in the
+        # project variables or leaking them into a subflow's Return value.
+        ctx_vars = RunMetaScope(runtime_vars, flow.run_id, attempt)
+        ctx = ActionContext(pw, action, ctx_vars, flow, index, total)
+        try:
+            return definition.run(ctx)
+        except ActionError as exc:
+            if flow.should_stop(pw):
+                return FlowResult(ControlFlow.STOP)
+            if not should_retry(policy, exc, action, spec, attempt):
+                raise
+            _wait_for_retry(pw, policy, attempt, name, exc)
+            if flow.should_stop(pw):
+                return FlowResult(ControlFlow.STOP)
+        except Exception as exc:
+            error = as_action_error(exc, action, index)
+            if flow.should_stop(pw):
+                return FlowResult(ControlFlow.STOP)
+            if not should_retry(policy, error, action, spec, attempt):
+                log_verbose(
+                    pw,
+                    f"[VERBOSE ERROR] Error executing action '{name}': {exc}")
+                raise error from exc
+            _wait_for_retry(pw, policy, attempt, name, error)
+            if flow.should_stop(pw):
+                return FlowResult(ControlFlow.STOP)
+
+
+def _wait_for_retry(pw, policy, attempt, name, error):
+    delay = policy.delay_for(attempt)
+    log_verbose(
+        pw,
+        f"[VERBOSE] Action '{name}' failed ({error.code}); retrying in "
+        f"{delay:g}s (attempt {attempt + 1} of {1 + policy.attempts}).")
+    if delay > 0:
+        interruptible_sleep(pw, delay)
 
 
 def _normalize_flow(result):
@@ -250,3 +344,37 @@ def _run_try_group(pw, actions, start, runtime_vars, flow):
         if state.get("error") is not None:
             raise state["error"]
     return end, None
+
+
+def execute_skipped_action(parent_window, actions, index, runtime_vars,
+                           driver=None, error=None, run_id=""):
+    """Skip one top-level action, still running a Try_Catch's Finally.
+
+    Returns ``(driver, next_index)``.  Skipping a Try_Catch group does not
+    re-run its body or its Catch; only the Finally cleanup runs, preserving
+    the guarantee that cleanup blocks execute on every unwind path.
+    """
+    if index is None or index < 0 or index >= len(actions):
+        return (driver or getattr(parent_window, "active_driver", None),
+                (index + 1) if index is not None else 0)
+    action = actions[index]
+    flow = FlowState(
+        driver or getattr(parent_window, "active_driver", None),
+        run_id=run_id)
+    if action.get("name") != "Try_Catch":
+        return flow.driver, index + 1
+
+    _, finally_index, _, _, end = _find_try_group(actions, index)
+    if finally_index is None:
+        return flow.driver, end
+
+    flow.prev_try = {"error": error, "flow": None, "handled": True}
+    finally_action = actions[finally_index]
+    _announce_action(parent_window, finally_action, finally_index, len(actions))
+    try:
+        _dispatch(
+            parent_window, finally_action, runtime_vars, flow, finally_index,
+            len(actions))
+    finally:
+        flow.prev_try = None
+    return flow.driver, end
