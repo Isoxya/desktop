@@ -264,12 +264,16 @@ class CommandEngineTest(unittest.TestCase):
 
     def test_execution_limits_are_project_settings(self):
         self.run_line(
-            r"settings\set\max_loop_iterations=250\run_timeout=120")
+            r"settings\set\max_loop_iterations=250\run_timeout=120"
+            r"\run_journal=true")
         self.assertEqual(
             self.target.webdriver_config["max_loop_iterations"], 250)
         self.assertEqual(self.target.webdriver_config["run_timeout"], 120)
+        self.assertTrue(self.target.webdriver_config["run_journal"])
         with self.assertRaises(CommandError):
             self.run_line(r"settings\set\max_loop_iterations=-1")
+        with self.assertRaises(CommandError):
+            self.run_line(r"settings\set\run_journal=maybe")
 
     def test_settings_rename_moves_to_a_new_project_file(self):
         self.run_line(r"settings\set\project_name=renamed")

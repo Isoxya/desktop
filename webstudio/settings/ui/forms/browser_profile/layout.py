@@ -180,7 +180,8 @@ class BrowserProfileLayoutMixin:
         execution_group = Adw.PreferencesGroup()
         execution_group.set_title("Execution")
         execution_group.set_description(
-            "Safety limits for long-running workflows. 0 means unlimited.")
+            "Safety and recovery options for long-running workflows. "
+            "0 means unlimited.")
         self.execution_group = execution_group
 
         self.max_loop_row = Adw.SpinRow.new_with_range(0, 1000000, 1000)
@@ -200,7 +201,7 @@ class BrowserProfileLayoutMixin:
         self.run_timeout_row.set_digits(0)
         self.run_timeout_row.set_title("Run Timeout (seconds)")
         self.run_timeout_row.set_subtitle(
-            "Reserved for the workflow deadline; 0 means no deadline")
+            "Stops a run that exceeds this many seconds; 0 means no deadline")
         try:
             self.run_timeout_row.set_value(int(
                 self.config_dict.get("run_timeout", 0)))
@@ -208,6 +209,18 @@ class BrowserProfileLayoutMixin:
             self.run_timeout_row.set_value(0)
         self.run_timeout_row.connect("notify::value", self._on_setting_changed)
         execution_group.add(self.run_timeout_row)
+
+        journal_row = Adw.SwitchRow()
+        journal_row.set_title("Save Run Journal")
+        journal_row.set_subtitle(
+            "Allow resuming after a crash. Off by default; journals are "
+            "written after every completed action and can contain variable "
+            "values, including secrets.")
+        self.run_journal_row = journal_row
+        journal_row.set_active(bool(
+            self.config_dict.get("run_journal", False)))
+        journal_row.connect("notify::active", self._on_setting_changed)
+        execution_group.add(journal_row)
         page.add(execution_group)
 
         if self.mode == self.MODE_APP and self.ui_config is not None:

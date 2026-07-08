@@ -26,7 +26,7 @@ _TRY_ORGANIZATION = ("Action_Group", "Comment", "Comment_Note")
 def execute_actions(parent_window, actions_list, runtime_vars, driver=None,
                     cleanup=False, cleanup_deadline=None, caught_error=None,
                     start_index=0, track_recovery=False, run_id="",
-                    run_deadline=None):
+                    run_deadline=None, journal=None):
     """Run an action list and write mutated browser profiles back afterwards.
 
     Returns ``(driver, flow)`` where ``flow`` is ``None`` for normal
@@ -40,6 +40,8 @@ def execute_actions(parent_window, actions_list, runtime_vars, driver=None,
     and the variable snapshot taken just before each top-level action; the
     window uses them for Retry/Skip.  ``run_id`` stays the same across a
     retry or skip, and ``run_deadline`` is inherited by nested blocks.
+    ``journal``, when given, records each completed top-level action so an
+    opt-in run can be resumed after a crash.
     """
     global _EXEC_DEPTH
     top_level = _EXEC_DEPTH == 0
@@ -49,8 +51,10 @@ def execute_actions(parent_window, actions_list, runtime_vars, driver=None,
             parent_window, actions_list, runtime_vars, driver,
             cleanup=cleanup, cleanup_deadline=cleanup_deadline,
             caught_error=caught_error, start_index=start_index,
-            track_recovery=track_recovery and top_level,
-            top_level=top_level, run_id=run_id, run_deadline=run_deadline)
+            track_recovery=(track_recovery or journal is not None)
+            and top_level,
+            top_level=top_level, run_id=run_id, run_deadline=run_deadline,
+            journal=journal)
     finally:
         _EXEC_DEPTH -= 1
         if _EXEC_DEPTH == 0:
@@ -65,7 +69,7 @@ def _execute_actions_impl(parent_window, actions_list, runtime_vars, driver=None
                           cleanup=False, cleanup_deadline=None,
                           caught_error=None, start_index=0,
                           track_recovery=False, top_level=False, run_id="",
-                          run_deadline=None):
+                          run_deadline=None, journal=None):
     pw = parent_window
     run_id = str(run_id or "")
     if not run_id:
@@ -114,6 +118,7 @@ def _execute_actions_impl(parent_window, actions_list, runtime_vars, driver=None
                 flow.prev_try = None
 
             if name == "Try_Catch":
+                group_index = index
                 try:
                     index, result = _run_try_group(
                         pw, actions_list, index, runtime_vars, flow)
@@ -123,6 +128,9 @@ def _execute_actions_impl(parent_window, actions_list, runtime_vars, driver=None
                     raise as_action_error(exc, action, index) from exc
                 if result is not None:
                     return flow.driver, result
+                _record_journal_action(
+                    pw, journal, group_index, action, runtime_vars, flow,
+                    next_index=index)
                 continue
 
             _announce_action(pw, action, index, total)
@@ -130,6 +138,8 @@ def _execute_actions_impl(parent_window, actions_list, runtime_vars, driver=None
             result = _normalize_flow(result)
             if result is not None:
                 return flow.driver, result
+            _record_journal_action(
+                pw, journal, index, action, runtime_vars, flow)
             index += 1
     except ActionError as exc:
         if track_recovery:
@@ -158,6 +168,19 @@ def _recovery_snapshot(runtime_vars):
     return snapshot
 
 
+def _record_journal_action(pw, journal, index, action, runtime_vars, flow,
+                           next_index=None):
+    """Record one completed top-level action; a journal must never stop a run."""
+    if journal is None:
+        return
+    try:
+        journal.record_action(
+            index, action, _recovery_snapshot(runtime_vars),
+            attempt=getattr(flow, "attempt", 1), next_index=next_index)
+    except Exception as exc:
+        log_verbose(pw, f"[VERBOSE] Journal write failed: {exc}")
+
+
 def _dispatch(pw, action, runtime_vars, flow, index, total):
     """Run one action, retrying it when its policy allows, and wrap failures."""
     name = action.get("name", "")
@@ -182,6 +205,7 @@ def _dispatch(pw, action, runtime_vars, flow, index, total):
             if flow.should_stop(pw):
                 return FlowResult(ControlFlow.STOP)
             if not should_retry(policy, exc, action, spec, attempt):
+                exc.attempt = attempt
                 raise
             _wait_for_retry(pw, policy, attempt, name, exc)
             if flow.should_stop(pw):
@@ -191,6 +215,7 @@ def _dispatch(pw, action, runtime_vars, flow, index, total):
             if flow.should_stop(pw):
                 return FlowResult(ControlFlow.STOP)
             if not should_retry(policy, error, action, spec, attempt):
+                error.attempt = attempt
                 log_verbose(
                     pw,
                     f"[VERBOSE ERROR] Error executing action '{name}': {exc}")
@@ -369,12 +394,33 @@ def execute_skipped_action(parent_window, actions, index, runtime_vars,
         return flow.driver, end
 
     flow.prev_try = {"error": error, "flow": None, "handled": True}
+    flow.top_index = index
+    flow.pre_snapshot = _recovery_snapshot(runtime_vars)
     finally_action = actions[finally_index]
     _announce_action(parent_window, finally_action, finally_index, len(actions))
     try:
         _dispatch(
             parent_window, finally_action, runtime_vars, flow, finally_index,
             len(actions))
+    except ActionError as exc:
+        # A failure while skipping belongs to the skipped action, not index 0.
+        exc.top_index = index
+        exc.pre_snapshot = flow.pre_snapshot
+        raise
     finally:
         flow.prev_try = None
     return flow.driver, end
+
+
+def next_index_after_skip(actions, index):
+    """Where the run continues when a top-level action is skipped.
+
+    A skipped Try_Catch still consumes its Catch and Finally siblings, so the
+    journal must not point at them after the skip.
+    """
+    if index is None or index < 0 or index >= len(actions):
+        return (index + 1) if index is not None else 0
+    if actions[index].get("name") != "Try_Catch":
+        return index + 1
+    _, _, _, _, end = _find_try_group(actions, index)
+    return end

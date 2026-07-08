@@ -112,6 +112,10 @@ class BrowserProfileConfigMixin:
             if value != current:
                 settings.append((key, str(value)))
 
+        journal = bool(self.run_journal_row.get_active())
+        if journal != bool(live.get("run_journal", False)):
+            settings.append(("run_journal", "true" if journal else "false"))
+
         if not settings:
             return True
         return self._run_project_settings(settings)
@@ -175,6 +179,10 @@ class BrowserProfileConfigMixin:
                     (live or {}).get("run_timeout", 0)))
             except (TypeError, ValueError):
                 self.run_timeout_row.set_value(0)
+            journal_row = getattr(self, "run_journal_row", None)
+            if journal_row is not None:
+                journal_row.set_active(bool(
+                    (live or {}).get("run_journal", False)))
             ui_live = getattr(parent, "ui_preferences", None)
             thumbnail_switch = getattr(self, "thumbnail_switch", None)
             if thumbnail_switch is not None and isinstance(ui_live, dict):
@@ -221,6 +229,7 @@ class BrowserProfileConfigMixin:
         cfg["verbose_logging"] = self.verbose_switch.get_active()
         cfg["max_loop_iterations"] = int(self.max_loop_row.get_value())
         cfg["run_timeout"] = int(self.run_timeout_row.get_value())
+        cfg["run_journal"] = bool(self.run_journal_row.get_active())
 
         # Both browser families select imported .wsp profiles; the key differs
         # so switching browsers never leaves a stale profile behind.  A

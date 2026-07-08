@@ -5,8 +5,9 @@ import queue
 import time
 import traceback
 import uuid
+from webstudio.actions.runtime.execution.journal import discard_journal
 from webstudio.actions.runtime.interpreter import (
-    execute_actions, execute_skipped_action,
+    execute_actions, execute_skipped_action, next_index_after_skip,
 )
 from webstudio.actions.runtime.logging import snapshot_vars
 from webstudio.actions.runtime.process import stop_process
@@ -108,39 +109,15 @@ class WindowRunnerMixin:
                     )
                     dialog.present()
                 elif isinstance(event, RunFailed):
-                    # Keep run mode alive: the editor stays locked, the failed
-                    # row stays highlighted, and the red button still stops.
-                    self.is_running = True
-                    self.run_complete = False
-                    self.run_failed_pending = True
-                    self.failed_run_index = event.failed_index
-                    self.failed_run_action = event.failed_action
-                    self.failed_run_snapshot = event.snapshot
-                    self.failed_run_error = event.error
-                    self.active_process = None
-                    self.pause_btn.set_visible(True)
-                    self.pause_btn.set_sensitive(False)
-                    self.pause_btn.set_icon_name("media-playback-pause-symbolic")
-                    self.play_again_btn.set_visible(False)
-                    with self.pause_cond:
-                        self.is_paused = False
-                        self.pause_cond.notify_all()
-                    self.play_btn.set_label("Stop Automation")
-                    self.play_btn.set_icon_name("media-playback-stop-symbolic")
-                    self.play_btn.set_tooltip_text(
-                        "Stop the run and return to edit mode")
-                    self.play_btn.remove_css_class("suggested-action")
-                    self.play_btn.add_css_class("destructive-action")
                     # Retrying or skipping cannot recover an exhausted run
                     # budget; Stop is the only useful exit.
                     timed_out = getattr(event.error, "code", "") == "run_timeout"
-                    self._set_recovery_buttons(not timed_out)
+                    self._enter_failed_state(
+                        event.failed_index, event.failed_action,
+                        event.snapshot, event.error, event.message,
+                        timed_out=timed_out)
                     if event.failed_action is not None:
-                        self.current_running_action = event.failed_action
                         rebuild_list = True
-                    first_line = event.message.splitlines()[0] if event.message else ""
-                    self.status_label.set_text(first_line)
-                    self.toast_overlay.add_toast(Adw.Toast.new(event.message))
                 elif isinstance(event, RunFinished):
                     self.run_failed_pending = False
                     self._set_recovery_buttons(False)
@@ -180,9 +157,41 @@ class WindowRunnerMixin:
         if box is not None:
             box.set_visible(bool(visible))
 
+    def _enter_failed_state(self, index, action, snapshot, error, message,
+                            timed_out=False):
+        """Keep run mode alive with the failed action ready for Retry/Skip."""
+        self.is_running = True
+        self.run_complete = False
+        self.run_failed_pending = True
+        self.failed_run_index = index
+        self.failed_run_action = action
+        self.failed_run_snapshot = snapshot
+        self.failed_run_error = error
+        self.active_process = None
+        self.pause_btn.set_visible(True)
+        self.pause_btn.set_sensitive(False)
+        self.pause_btn.set_icon_name("media-playback-pause-symbolic")
+        self.play_again_btn.set_visible(False)
+        with self.pause_cond:
+            self.is_paused = False
+            self.pause_cond.notify_all()
+        self.play_btn.set_label("Stop Automation")
+        self.play_btn.set_icon_name("media-playback-stop-symbolic")
+        self.play_btn.set_tooltip_text(
+            "Stop the run and return to edit mode")
+        self.play_btn.remove_css_class("suggested-action")
+        self.play_btn.add_css_class("destructive-action")
+        self._set_recovery_buttons(not timed_out)
+        if action is not None:
+            self.current_running_action = action
+        first_line = message.splitlines()[0] if message else ""
+        self.status_label.set_text(first_line)
+        self._sync_status_bar_mode()
+        self.toast_overlay.add_toast(Adw.Toast.new(message))
+
     def worker_thread_func(self, initial_vars_snapshot, start_index=0,
                            apply_defaults=True, skip_index=None,
-                           skip_error=None, reuse_driver=False):
+                           skip_error=None, reuse_driver=False, journal=None):
         # Deep copy: list/dict actions mutate in place and must never touch the saved variables.
         self.runtime_variables = copy.deepcopy(initial_vars_snapshot)
         if apply_defaults:
@@ -207,11 +216,15 @@ class WindowRunnerMixin:
                     self.active_driver, skip_error,
                     run_id=getattr(self, "run_id", ""))
                 self.active_driver = driver
+                if journal is not None:
+                    journal.record_variables(
+                        snapshot_vars(self.runtime_variables))
             driver, _ = execute_actions(
                 self, self.actions, self.runtime_variables, driver,
                 start_index=start_index, track_recovery=True,
                 run_id=getattr(self, "run_id", ""),
-                run_deadline=getattr(self, "run_deadline", None))
+                run_deadline=getattr(self, "run_deadline", None),
+                journal=journal)
             if self.stop_requested:
                 finish_msg = "Automation stopped by user."
             else:
@@ -235,6 +248,8 @@ class WindowRunnerMixin:
                 self.runtime_variables = copy.deepcopy(self.variables)
                 self.ui_queue.put(VariablesUpdated(snapshot_vars(self.runtime_variables)))
                 finish_msg = "Automation stopped. Runtime state reset."
+                if journal is not None:
+                    journal.finish("stopped")
 
         if failure is not None:
             failed_index = getattr(failure, "top_index", None)
@@ -246,6 +261,11 @@ class WindowRunnerMixin:
             failed_action = None
             if 0 <= failed_index < len(self.actions):
                 failed_action = self.actions[failed_index]
+            if journal is not None:
+                journal.record_failure(
+                    failed_index, failed_action, failure, snapshot,
+                    snapshot_vars(self.runtime_variables),
+                    attempt=getattr(failure, "attempt", 1))
             self.ui_queue.put(RunFailed(
                 message=finish_msg,
                 failed_index=failed_index,
@@ -255,6 +275,8 @@ class WindowRunnerMixin:
             ))
             return
 
+        if journal is not None and not self.stop_requested:
+            journal.finish("success")
         self.log_message("--- Execution Complete ---")
         self.ui_queue.put(RunFinished(
             finish_msg, stopped=bool(self.stop_requested)))
@@ -278,7 +300,6 @@ class WindowRunnerMixin:
             self.toast_overlay.add_toast(Adw.Toast.new(
                 "Cannot skip: the failed action was not recorded."))
             return
-        self.skipped_count = getattr(self, "skipped_count", 0) + 1
         self._start_recovery(
             self.failed_run_index, self.failed_run_snapshot,
             skip_index=self.failed_run_index,
@@ -311,10 +332,26 @@ class WindowRunnerMixin:
         self.play_btn.add_css_class("destructive-action")
         self.current_running_action = None
         self.rebuild_list_box()
+        journal = getattr(self, "run_journal", None)
+        if skip_index is None:
+            if journal is not None:
+                journal.prepare_retry(index, snapshot, self.runtime_variables)
+        else:
+            if journal is not None:
+                action = (self.actions[index]
+                          if 0 <= index < len(self.actions) else {})
+                journal.prepare_skip(
+                    index, action, snapshot, self.runtime_variables,
+                    next_index=next_index_after_skip(self.actions, index))
+                self.skipped_count = journal.skipped_count
+            else:
+                self.skipped_count = getattr(self, "skipped_count", 0) + 1
         start_index = index if skip_index is None else index + 1
         start_daemon_thread(
-            self.worker_thread_func, copy.deepcopy(snapshot), start_index,
-            False, skip_index, skip_error, True)
+            self.worker_thread_func, copy.deepcopy(snapshot),
+            start_index=start_index, apply_defaults=False,
+            skip_index=skip_index, skip_error=skip_error,
+            reuse_driver=True, journal=journal)
 
     def _finish_run_success(self, message):
         """Stay in run mode after a successful run until the user leaves."""
@@ -330,6 +367,9 @@ class WindowRunnerMixin:
         self.active_process = None
         self.stop_requested = False
         self.is_paused = False
+        # The worker already wrote the terminal success status and removed
+        # the journal; just release our reference.
+        self.run_journal = None
         with self.pause_cond:
             self.pause_cond.notify_all()
         self.pause_btn.set_visible(False)
@@ -360,6 +400,12 @@ class WindowRunnerMixin:
         self.current_running_action = None
         self.active_process = None
         self._force_stop_active_work()
+        journal = getattr(self, "run_journal", None)
+        if journal is not None:
+            # The worker may have already written the terminal status.
+            if journal.status not in ("success", "stopped"):
+                journal.finish("stopped")
+            self.run_journal = None
         self.runtime_variables = copy.deepcopy(self.variables)
         self.runtime_snapshot = None
         self.run_deadline = None
@@ -417,6 +463,15 @@ class WindowRunnerMixin:
             return
         if self.has_unsaved_changes and not self.save_app_state():
             return
+        journal = self._resumable_journal()
+        if journal is not None:
+            self._present_resume_dialog(journal)
+            return
+        self._begin_new_run()
+
+    def _begin_new_run(self, discard_existing=True):
+        if discard_existing:
+            discard_journal(getattr(self, "state_file_path", None))
         if self.is_running:
             # A finished run may have left its browser open.
             self._force_stop_active_work()
@@ -431,7 +486,10 @@ class WindowRunnerMixin:
         self.skipped_count = 0
         self.run_id = uuid.uuid4().hex
         self.run_deadline = self._compute_run_deadline()
-        self.runtime_variables = copy.deepcopy(self.variables)
+        initial_variables = apply_input_defaults(
+            copy.deepcopy(self.variables),
+            getattr(self, "project_inputs", []))
+        self.runtime_variables = copy.deepcopy(initial_variables)
         self.runtime_snapshot = copy.deepcopy(self.runtime_variables)
         self.status_label.set_text("Starting automation...")
         self._sync_status_bar_mode()
@@ -449,8 +507,15 @@ class WindowRunnerMixin:
         self.pause_btn.set_icon_name("media-playback-pause-symbolic")
         self.play_again_btn.set_visible(False)
         self.set_app_interactive(False)
+        self.run_journal = self._new_journal()
+        if self.run_journal is not None:
+            if not self.run_journal.start(
+                    snapshot_vars(self.runtime_variables)):
+                self.run_journal = None
         start_daemon_thread(
-            self.worker_thread_func, copy.deepcopy(self.variables))
+            self.worker_thread_func, initial_variables,
+            apply_defaults=False, journal=getattr(
+                self, "run_journal", None))
 
     def on_play_stop_clicked(self, button):
         if self.run_complete:

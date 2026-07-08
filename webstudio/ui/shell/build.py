@@ -491,6 +491,8 @@ class WindowBuildMixin:
         self.failed_run_error = None
         self.skipped_count = 0
         self.run_deadline = None
+        self.run_journal = None
+        self._resume_dialog_open = False
         self._sync_status_bar_mode()
         self.runtime_snapshot = None
         self.active_driver = None

@@ -22,6 +22,13 @@ SPEC = ActionSpec(
                   help="One Key: Value per line, or a JSON object."),
             Param("body", "Request Body", ParamType.MULTILINE, required=False,
                   help="JSON, form data, or @variable. Ignored for GET."),
+            Param("idempotency_key", "Idempotency Key", ParamType.TEXT,
+                  required=False,
+                  placeholder="Leave empty to use run_id + action id",
+                  help="Sent as Idempotency-Key for POST, PUT, PATCH and "
+                       "DELETE. The default stays the same across retries, "
+                       "so a server that supports the header can ignore "
+                       "duplicate requests."),
             save_to("Save response into variable name",
                      accepts=(str, dict, list), default="api_response"),
         ),
@@ -93,6 +100,19 @@ def run(ctx):
                     f"[VERBOSE] Request body ignored for {method} request.")
     if not any(key.lower() == "user-agent" for key in headers):
         headers["User-Agent"] = "WebStudio/1.0"
+
+    # Retries must reuse the same key so a server can deduplicate the request.
+    # ``run_id`` and the action identity stay fixed across attempts.
+    key = str(resolve_val(
+        action.get("idempotency_key", ""), ctx.runtime_vars, ctx.pw) or "")
+    key = key.strip()
+    if not key and method not in ("GET", "HEAD", "OPTIONS"):
+        run_id = str(getattr(ctx.flow, "run_id", "") or "")
+        action_id = str(action.get("id") or "") or str(ctx.index)
+        key = ":".join(part for part in (run_id, action_id) if part)
+    if key and not any(
+            name.lower() == "idempotency-key" for name in headers):
+        headers["Idempotency-Key"] = key
 
     log_verbose(
         ctx.pw,
