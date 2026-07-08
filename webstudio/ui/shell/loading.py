@@ -158,6 +158,15 @@ class WindowLoadingMixin:
 
         self.runtime_variables = copy.deepcopy(self.variables)
         self.runtime_snapshot = None
+        self.run_failed_pending = False
+        self.run_complete = False
+        self.failed_run_index = None
+        self.failed_run_action = None
+        self.failed_run_snapshot = None
+        self.failed_run_error = None
+        self.skipped_count = 0
+        self.run_deadline = None
+        self._set_recovery_buttons(False)
         self.current_running_action = None
         self.flash_action = None
         self.last_focused_action = None

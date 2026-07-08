@@ -325,7 +325,7 @@ def _has_default_value(value):
 
 def _spec_parameters(spec):
     params = []
-    for param in spec.params:
+    for param in spec.params_with_retry:
         try:
             options = action_registry.param_options(param)
         except Exception:

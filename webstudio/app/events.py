@@ -53,9 +53,26 @@ class RunFinished:
     """The workflow stopped, successfully or otherwise."""
 
     message: str
+    stopped: bool = False
+
+
+@dataclass(frozen=True)
+class RunFailed:
+    """The run stopped on an action and waits for Retry or Skip.
+
+    ``failed_index`` is the top-level action that failed, ``snapshot`` is the
+    variables just before that action started, and ``error`` is the structured
+    failure.  The window keeps run mode active until the user chooses.
+    """
+
+    message: str
+    failed_index: int | None = None
+    failed_action: dict | None = None
+    snapshot: Any = None
+    error: BaseException | None = None
 
 
 UiEvent = (
     Highlight | StatusUpdate | LogAppend | VariablesUpdated | UserPrompt
-    | RunFinished
+    | RunFinished | RunFailed
 )

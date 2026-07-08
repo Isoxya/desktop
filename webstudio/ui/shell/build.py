@@ -353,6 +353,37 @@ class WindowBuildMixin:
         self.pause_btn.connect("clicked", self.on_pause_clicked)
         self.status_bar_box.append(self.pause_btn)
 
+        # After a successful run the pause button is replaced by this one,
+        # while the red stop button turns into the "finish" button.
+        self.play_again_btn = Gtk.Button(label="Play Again")
+        self.play_again_btn.set_icon_name("media-playback-start-symbolic")
+        self.play_again_btn.set_tooltip_text("Run the workflow again from the start")
+        self.play_again_btn.add_css_class("pill")
+        self.play_again_btn.connect("clicked", self.on_play_again_clicked)
+        self.play_again_btn.set_visible(False)
+        self.status_bar_box.append(self.play_again_btn)
+
+        # Recovery choices sit beside Pause and Stop, where the user is
+        # already looking when a run stops.  They stay hidden until needed.
+        self.recovery_box = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.recovery_box.set_visible(False)
+        self.retry_failed_btn = Gtk.Button(label="Retry")
+        self.retry_failed_btn.set_icon_name("view-refresh-symbolic")
+        self.retry_failed_btn.set_tooltip_text(
+            "Retry from the action that failed")
+        self.retry_failed_btn.add_css_class("suggested-action")
+        self.retry_failed_btn.connect(
+            "clicked", self.on_retry_failed_clicked)
+        self.recovery_box.append(self.retry_failed_btn)
+        self.skip_failed_btn = Gtk.Button(label="Skip")
+        self.skip_failed_btn.set_icon_name("media-skip-forward-symbolic")
+        self.skip_failed_btn.set_tooltip_text(
+            "Skip the failed action and continue the run")
+        self.skip_failed_btn.connect("clicked", self.on_skip_failed_clicked)
+        self.recovery_box.append(self.skip_failed_btn)
+        self.status_bar_box.append(self.recovery_box)
+
         self.status_label = Gtk.Label(label="Ready")
         self.status_label.set_halign(Gtk.Align.START)
         self.status_label.set_hexpand(True)
@@ -452,12 +483,20 @@ class WindowBuildMixin:
         self._shutting_down = False
 
         self.is_running = False
+        self.run_failed_pending = False
+        self.run_complete = False
+        self.failed_run_index = None
+        self.failed_run_action = None
+        self.failed_run_snapshot = None
+        self.failed_run_error = None
+        self.skipped_count = 0
+        self.run_deadline = None
         self._sync_status_bar_mode()
         self.runtime_snapshot = None
         self.active_driver = None
         self.active_process = None
         self._driver_quit_lock = threading.Lock()
-        self._driver_quit_started = False
+        self._driver_quit_target = None
         self.is_paused = False
         self.stop_requested = False
         self.pause_cond = threading.Condition()

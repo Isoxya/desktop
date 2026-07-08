@@ -2,9 +2,10 @@
 
 Status: in progress  
 Progress: Phases 0, 1, and 2 are implemented and tested. Phase 3A
-(structured errors, Catch filters, `Rethrow`, and guaranteed `Finally`) is
-implemented; retry policies and durable runs remain. ADR review and the
-remaining phases are still open. The subflow design was revised after Phase 2:
+(structured errors, Catch filters, `Rethrow`, and guaranteed `Finally`) and
+Phase 3B (per-action retries with backoff, run deadlines, and in-run
+Retry/Skip recovery) are implemented; durable runs (Phase 3C) remain. ADR
+review and the remaining phases are still open. The subflow design was revised after Phase 2:
 subflows are now normal project files imported into an app-level library, and
 new project files are zip archives that also carry file/folder variable assets.
 The older embedded-subflow and `.wssubflow` plan text below is retained as

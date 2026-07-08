@@ -11,6 +11,7 @@ import importlib
 from dataclasses import dataclass
 
 from webstudio.actions.constants import ACTION_NAME_ALIASES
+from webstudio.actions.retry import RETRY_KEYS, validate_retry
 from webstudio.actions.spec import (
     DIALOG_WIDGETS, ActionSpec, Param, ParamType,
 )
@@ -224,7 +225,7 @@ def action_parameters(name):
     spec = get_spec(name)
     if spec is None:
         return []
-    return [_param_triple(param) for param in spec.params]
+    return [_param_triple(param) for param in spec.params_with_retry]
 
 
 def get_spec(name) -> ActionSpec | None:
@@ -351,7 +352,7 @@ def validate_action(action: dict, only=None, variables=None,
         return wanted is None or key in wanted
 
     problems = []
-    for param in spec.params:
+    for param in spec.params_with_retry:
         if not wanted_key(param.key):
             continue
         raw = action.get(param.key, "")
@@ -421,6 +422,9 @@ def validate_action(action: dict, only=None, variables=None,
                 float(text)
             except ValueError:
                 problems.append(f'"{param.label}" must be a number.')
+
+    if wanted is None or any(key in wanted for key in RETRY_KEYS):
+        problems.extend(validate_retry(action))
 
     if definition.validate is not None:
         problems.extend(

@@ -6,6 +6,7 @@ escapes the separator in exactly one place.
 """
 
 from webstudio.actions.registry import get_spec, normalize_action
+from webstudio.actions.spec import RETRY_PARAMS
 from webstudio.command_engine.language import (
     SEPARATOR, CommandError, escape_piece,
 )
@@ -110,6 +111,10 @@ def action_command(action, is_new=False):
     for param in spec.params:
         value = action.get(param.key, param.default)
         pieces.append(f"{param.key}={encode_setting(param, value)}")
+    for param in RETRY_PARAMS:
+        if param.key in action:
+            value = action.get(param.key, param.default)
+            pieces.append(f"{param.key}={encode_setting(param, value)}")
     return SEPARATOR.join(escape_piece(piece) for piece in pieces)
 
 
@@ -145,7 +150,7 @@ def action_with_settings(project, action, settings):
     for key, value in settings.items():
         param = spec.param(key) if spec is not None else None
         if param is None and spec is not None:
-            for candidate in spec.params:
+            for candidate in spec.params_with_retry:
                 if key in candidate.aliases:
                     param = candidate
                     break
@@ -159,7 +164,7 @@ def setting_keys(name, settings):
     keys = set(settings)
     spec = get_spec(name)
     if spec is not None:
-        for param in spec.params:
+        for param in spec.params_with_retry:
             if param.key in settings or any(
                     alias in settings for alias in param.aliases):
                 keys.add(param.key)

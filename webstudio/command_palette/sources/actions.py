@@ -84,7 +84,7 @@ def param_key_entries(palette, reference, provided, typing="",
         return []
     needle = str(typing or "").strip().lower()
     entries = []
-    for param in spec.params:
+    for param in spec.params_with_retry:
         if needle and needle not in param.key.lower() \
                 and needle not in param.label.lower():
             continue

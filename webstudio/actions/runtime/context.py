@@ -15,7 +15,8 @@ class FlowState:
     """State shared by the action list, not by one action."""
 
     def __init__(self, driver=None, cleanup=False, cleanup_deadline=None,
-                 caught_error=None):
+                 caught_error=None, run_id="", run_deadline=None,
+                 run_timeout=0):
         self.driver = driver
         self.prev_if = None
         self.prev_try = None
@@ -27,6 +28,19 @@ class FlowState:
         # The structured error currently handled by a Catch block.  Nested
         # blocks inherit it so Rethrow works anywhere inside that catch.
         self.caught_error = caught_error
+        # Recovery bookkeeping for the outermost action list.  ``top_index``
+        # is the action that failed; ``pre_snapshot`` is the variables just
+        # before it started, so Retry/Skip can discard partial changes.
+        self.top_index = 0
+        self.pre_snapshot = None
+        # One id for the whole run, shared by subflows and recovery, and the
+        # attempt number of the action currently running.
+        self.run_id = str(run_id or "")
+        self.attempt = 1
+        # The run-level deadline is checked only at the top level so a Catch
+        # cannot swallow a timeout and keep running.
+        self.run_deadline = run_deadline
+        self.run_timeout = int(run_timeout or 0)
 
     def should_stop(self, parent_window):
         """Whether this action list should stop now."""
@@ -85,6 +99,14 @@ class ActionContext:
     def timeout(self):
         return browser_runtime.get_timeout(self.pw)
 
+    @property
+    def run_id(self):
+        return self.flow.run_id
+
+    @property
+    def attempt(self):
+        return self.flow.attempt
+
     def res(self, expr):
         return resolve_val(expr, self.runtime_vars, self.pw)
 
@@ -136,6 +158,7 @@ class ActionContext:
         driver, flow = execute_actions(
             self.pw, self.action["children"], self.runtime_vars,
             self.flow.driver, cleanup=cleanup,
-            cleanup_deadline=cleanup_deadline, caught_error=caught_error)
+            cleanup_deadline=cleanup_deadline, caught_error=caught_error,
+            run_id=self.flow.run_id, run_deadline=self.flow.run_deadline)
         self.flow.driver = driver
         return flow
