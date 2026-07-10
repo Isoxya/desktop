@@ -170,6 +170,7 @@ class WindowLoadingMixin:
         self._resume_dialog_open = False
         self._set_recovery_buttons(False)
         self.current_running_action = None
+        self.clear_journal_view()
         self.flash_action = None
         self.last_focused_action = None
         self.active_parent_list = None

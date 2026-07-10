@@ -17,8 +17,8 @@ from webstudio.ui.animation import flash
 from gi.repository import Adw, GLib
 
 from webstudio.app.events import (
-    Highlight, LogAppend, RunFailed, RunFinished, StatusUpdate, UserPrompt,
-    VariablesUpdated,
+    Highlight, JournalMessage, RunFailed, RunFinished, StatusUpdate,
+    UserPrompt, VariablesUpdated,
 )
 from webstudio.app.workers import start_daemon_thread
 
@@ -78,6 +78,7 @@ class WindowRunnerMixin:
         # workflow does not trigger one full list rebuild per executed action.
         rebuild_list = False
         rebuild_vars = False
+        rebuild_journal = False
         while True:
             try:
                 event = self.ui_queue.get_nowait()
@@ -87,12 +88,12 @@ class WindowRunnerMixin:
                 if isinstance(event, Highlight):
                     self.current_running_action = event.action
                     rebuild_list = True
+                    rebuild_journal = True
                 elif isinstance(event, StatusUpdate):
                     first_line = event.text.splitlines()[0] if event.text else ""
                     self.status_label.set_text(first_line)
-                elif isinstance(event, LogAppend):
-                    end_iter = self.log_buffer.get_end_iter()
-                    self.log_buffer.insert(end_iter, event.text + "\n")
+                elif isinstance(event, JournalMessage):
+                    self.add_journal_message(event.text)
                     first_line = event.text.splitlines()[0] if event.text else ""
                     self.status_label.set_text(first_line)
                 elif isinstance(event, VariablesUpdated):
@@ -142,6 +143,8 @@ class WindowRunnerMixin:
             self.rebuild_var_list()
             if self.is_running:
                 flash(self.var_list_box, "ws-soft-flash")
+        if rebuild_journal:
+            self.refresh_journal_view()
         return True
 
     def check_pause_and_stop(self):
@@ -187,6 +190,7 @@ class WindowRunnerMixin:
         first_line = message.splitlines()[0] if message else ""
         self.status_label.set_text(first_line)
         self._sync_status_bar_mode()
+        self.refresh_journal_view()
         self.toast_overlay.add_toast(Adw.Toast.new(message))
 
     def worker_thread_func(self, initial_vars_snapshot, start_index=0,
@@ -346,6 +350,7 @@ class WindowRunnerMixin:
                 self.skipped_count = journal.skipped_count
             else:
                 self.skipped_count = getattr(self, "skipped_count", 0) + 1
+        self.refresh_journal_view()
         start_index = index if skip_index is None else index + 1
         start_daemon_thread(
             self.worker_thread_func, copy.deepcopy(snapshot),
@@ -367,9 +372,6 @@ class WindowRunnerMixin:
         self.active_process = None
         self.stop_requested = False
         self.is_paused = False
-        # The worker already wrote the terminal success status and removed
-        # the journal; just release our reference.
-        self.run_journal = None
         with self.pause_cond:
             self.pause_cond.notify_all()
         self.pause_btn.set_visible(False)
@@ -385,6 +387,7 @@ class WindowRunnerMixin:
         self.rebuild_list_box()
         first_line = message.splitlines()[0] if message else ""
         self.status_label.set_text(first_line)
+        self.refresh_journal_view()
         self.toast_overlay.add_toast(Adw.Toast.new(message))
 
     def _exit_run_mode(self, message):
@@ -405,7 +408,6 @@ class WindowRunnerMixin:
             # The worker may have already written the terminal status.
             if journal.status not in ("success", "stopped"):
                 journal.finish("stopped")
-            self.run_journal = None
         self.runtime_variables = copy.deepcopy(self.variables)
         self.runtime_snapshot = None
         self.run_deadline = None
@@ -426,6 +428,7 @@ class WindowRunnerMixin:
         self.set_app_interactive(True)
         first_line = message.splitlines()[0] if message else ""
         self.status_label.set_text(first_line)
+        self.refresh_journal_view()
         self.toast_overlay.add_toast(Adw.Toast.new(message))
 
     def _stop_failed_run(self):
@@ -496,7 +499,7 @@ class WindowRunnerMixin:
         self.is_paused = False
         self.stop_requested = False
         self.active_process = None
-        self.log_buffer.set_text("")
+        self.clear_journal_view()
         self.play_btn.set_label("Stop Automation")
         self.play_btn.set_icon_name("media-playback-stop-symbolic")
         self.play_btn.set_tooltip_text("Stop the running automation")
@@ -512,6 +515,7 @@ class WindowRunnerMixin:
             if not self.run_journal.start(
                     snapshot_vars(self.runtime_variables)):
                 self.run_journal = None
+        self.refresh_journal_view()
         start_daemon_thread(
             self.worker_thread_func, initial_variables,
             apply_defaults=False, journal=getattr(

@@ -7,7 +7,7 @@ import unittest
 
 from webstudio.actions.registry import new_action
 from webstudio.actions.runtime.execution.errors import ActionError
-from webstudio.app.events import LogAppend, RunFailed, RunFinished
+from webstudio.app.events import RunFailed, RunFinished
 from webstudio.ui.shell.runner import WindowRunnerMixin
 
 
@@ -132,9 +132,8 @@ class RunRecoveryTest(unittest.TestCase):
         self.assertEqual(len(finished), 1)
         self.assertEqual(runner.runtime_variables, {"second": "yes"})
         self.assertNotIn("first", runner.runtime_variables)
-        self.assertFalse(any(isinstance(event, LogAppend)
-                             and "Execution Error" in event.text
-                             for event in events))
+        self.assertFalse(any("Execution Error" in message
+                             for message in runner.messages))
 
 
 if __name__ == "__main__":

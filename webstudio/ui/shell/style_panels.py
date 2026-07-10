@@ -135,6 +135,46 @@ WINDOW_CSS_PANELS = """
                 padding: 0px;
                 font-family: monospace;
             }
+            /* The run journal replaces the raw execution log. */
+            .journal-panel {
+                background-color: rgba(0, 0, 0, 0.04);
+                border-top: 1px solid rgba(0, 0, 0, 0.1);
+            }
+            .journal-title {
+                font-weight: bold;
+            }
+            .journal-status {
+                font-size: 11px;
+                font-weight: bold;
+            }
+            .journal-scroll {
+                background: transparent;
+            }
+            .journal-entry-completed image {
+                color: @success_color;
+            }
+            .journal-entry-skipped image {
+                color: @warning_color;
+            }
+            .journal-entry-running image {
+                color: @accent_color;
+            }
+            .journal-entry-failed image {
+                color: @error_color;
+            }
+            .journal-messages-header {
+                font-size: 11px;
+                font-weight: bold;
+                color: alpha(currentColor, 0.7);
+            }
+            .journal-message-row image {
+                color: alpha(currentColor, 0.55);
+            }
+            .journal-message {
+                font-family: monospace;
+                font-size: 11px;
+                color: alpha(currentColor, 0.85);
+            }
             .browser-sidebar {
                 border-left: 1px solid rgba(0, 0, 0, 0.12);
                 padding: 0px;
