@@ -149,12 +149,13 @@ def set_project_settings(target, tail, context=None):
     elif "browser" in values:
         _settle_profile(new_config, _browser_token(new_config))
 
-    if "verbose_logging" in values:
-        try:
-            new_config["verbose_logging"] = variable_module.parse_value(
-                "boolean", values["verbose_logging"])
-        except variable_module.VariableError as exc:
-            raise CommandError(str(exc)) from exc
+    for key in ("verbose_logging", "run_journal"):
+        if key in values:
+            try:
+                new_config[key] = variable_module.parse_value(
+                    "boolean", values[key])
+            except variable_module.VariableError as exc:
+                raise CommandError(str(exc)) from exc
     if "default_selector" in values:
         selector = canonical_selector(values["default_selector"])
         if selector is None:

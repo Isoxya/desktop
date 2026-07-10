@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """API_Call reports HTTP and connection failures as structured errors."""
 
+import email.message
 import io
 import queue
 import unittest
@@ -27,6 +28,27 @@ class FakeWindow:
         pass
 
 
+class FakeResponse:
+    def __init__(self, body=b'{"ok": true}'):
+        self._body = body
+        self.headers = email.message.EmailMessage()
+        self.headers["Content-Type"] = "application/json; charset=utf-8"
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+def request_headers(call):
+    request = call.call_args.args[0]
+    return {key.lower(): value for key, value in request.headers.items()}
+
+
 def api_action(**settings):
     action = new_action("API_Call")
     action.update({
@@ -42,9 +64,9 @@ class ApiCallErrorTest(unittest.TestCase):
     def setUp(self):
         self.window = FakeWindow()
 
-    def run_api(self, action):
+    def run_api(self, action, run_id=""):
         return execute_actions(
-            self.window, [action], {}, None)
+            self.window, [action], {}, None, run_id=run_id)
 
     def test_retryable_server_error_keeps_its_status_code(self):
         error = urllib.error.HTTPError(
@@ -83,6 +105,64 @@ class ApiCallErrorTest(unittest.TestCase):
         self.assertEqual(raised.exception.code, "connection_error")
         self.assertTrue(raised.exception.retryable)
         self.assertEqual(call.call_count, 2)
+
+    def test_post_gets_a_stable_idempotency_key(self):
+        with mock.patch(
+                "urllib.request.urlopen",
+                return_value=FakeResponse()) as call:
+            self.run_api(
+                api_action(method="POST", body="{}"), run_id="run-1")
+        self.assertEqual(
+            request_headers(call)["idempotency-key"], "run-1:0")
+
+    def test_a_retry_reuses_the_idempotency_key(self):
+        error = urllib.error.HTTPError(
+            "https://example.test/data", 503, "Service Unavailable",
+            {}, io.BytesIO(b"try later"))
+        self.addCleanup(error.close)
+        with mock.patch(
+                "urllib.request.urlopen",
+                side_effect=[error, FakeResponse()]) as call:
+            self.run_api(
+                api_action(method="POST", body="{}",
+                           retry_attempts=1, retry_delay=0,
+                           retry_unsafe=True),
+                run_id="run-1")
+        keys = [
+            {key.lower(): value for key, value in item.args[0].headers.items()}
+            ["idempotency-key"]
+            for item in call.call_args_list
+        ]
+        self.assertEqual(keys, ["run-1:0", "run-1:0"])
+
+    def test_get_does_not_get_an_automatic_key(self):
+        with mock.patch(
+                "urllib.request.urlopen",
+                return_value=FakeResponse()) as call:
+            self.run_api(api_action(method="GET"), run_id="run-1")
+        self.assertNotIn("idempotency-key", request_headers(call))
+
+    def test_a_user_key_is_used_as_written(self):
+        with mock.patch(
+                "urllib.request.urlopen",
+                return_value=FakeResponse()) as call:
+            self.run_api(
+                api_action(method="POST", body="{}",
+                           idempotency_key="order-42"),
+                run_id="run-1")
+        self.assertEqual(
+            request_headers(call)["idempotency-key"], "order-42")
+
+    def test_a_manual_header_is_not_overridden(self):
+        with mock.patch(
+                "urllib.request.urlopen",
+                return_value=FakeResponse()) as call:
+            self.run_api(
+                api_action(method="POST", body="{}",
+                           headers="Idempotency-Key: manual"),
+                run_id="run-1")
+        self.assertEqual(
+            request_headers(call)["idempotency-key"], "manual")
 
 
 if __name__ == "__main__":

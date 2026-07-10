@@ -4,9 +4,9 @@
 import threading
 
 
-def start_daemon_thread(target, *args, name=None):
-    """Start a daemon thread and hand it the arguments positionally."""
+def start_daemon_thread(target, *args, name=None, **kwargs):
+    """Start a daemon thread and hand it the arguments."""
     thread = threading.Thread(
-        target=target, args=args, daemon=True, name=name)
+        target=target, args=args, kwargs=kwargs, daemon=True, name=name)
     thread.start()
     return thread

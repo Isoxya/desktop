@@ -22,6 +22,7 @@ from webstudio.ui.shell.lock import WindowLockMixin
 from webstudio.ui.shell.session import WindowSessionMixin
 from webstudio.ui.shell.status import WindowStatusMixin
 from webstudio.ui.shell.history import WindowHistoryMixin
+from webstudio.ui.shell.journal import WindowJournalMixin
 from webstudio.ui.shell.loading import WindowLoadingMixin
 from webstudio.ui.shell.runner import WindowRunnerMixin
 from webstudio.ui.shell.sidebar import WindowSidebarMixin
@@ -46,6 +47,7 @@ class MyAppWindow(
         BrowserProfilesMixin,
         BrowserRecorderMixin,
         BrowserTabsMixin,
+        WindowJournalMixin,
         WindowRunnerMixin,
         WindowSidebarMixin,
         WindowHistoryMixin,

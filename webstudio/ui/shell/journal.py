@@ -1,0 +1,169 @@
+# -*- coding: utf-8 -*-
+"""Resume prompts and journal-backed recovery for the run window.
+
+The runner owns the run state machine; this mixin owns the small amount of
+UI that decides whether an unfinished run can be resumed.  Keeping it apart
+keeps the runner focused and under the project's source-size budget.
+"""
+
+import copy
+import uuid
+
+import gi
+gi.require_version("Adw", "1")
+from gi.repository import Adw
+
+from webstudio.actions.runtime.execution.journal import (
+    RunJournal, canonical_project_hash, discard_journal, load_journal,
+)
+from webstudio.app.workers import start_daemon_thread
+
+
+class WindowJournalMixin:
+    def _journal_enabled(self):
+        config = getattr(self, "webdriver_config", None) or {}
+        return bool(config.get("run_journal", False))
+
+    def _project_hash(self):
+        return canonical_project_hash(
+            self.actions, self.variables,
+            getattr(self, "webdriver_config", None),
+            getattr(self, "project_inputs", None),
+            getattr(self, "project_outputs", None),
+            getattr(self, "subflows", None))
+
+    def _new_journal(self):
+        path = getattr(self, "state_file_path", None)
+        if not path or not self._journal_enabled():
+            return None
+        try:
+            return RunJournal(
+                path, self._project_hash(), self.run_id, len(self.actions))
+        except Exception as exc:
+            self.log_message(f"Could not create the run journal: {exc}")
+            return None
+
+    def _resumable_journal(self):
+        path = getattr(self, "state_file_path", None)
+        if not path:
+            return None
+        if not self._journal_enabled():
+            # Resume is opt-in with the journal itself.  A journal left from
+            # an earlier opt-in must not surprise a project that turned it off.
+            discard_journal(path)
+            return None
+        journal = load_journal(path)
+        if journal is None:
+            return None
+        if not journal.is_resumable():
+            discard_journal(path)
+            return None
+        return journal
+
+    def _present_resume_dialog(self, journal):
+        if getattr(self, "_resume_dialog_open", False):
+            return
+        self._resume_dialog_open = True
+        matches = journal.matches(self._project_hash())
+        body = journal.summary()
+        if matches:
+            body += (
+                "\n\nResuming skips the actions that already finished. Any "
+                "external side effects they caused (sent messages, changed "
+                "files, purchases) cannot be undone. Start over to run every "
+                "action again.")
+        else:
+            body += (
+                "\n\nThe project has changed since this journal was written, "
+                "so it cannot be resumed safely. Start over to run the "
+                "current project from the beginning.")
+        dialog = Adw.MessageDialog(
+            transient_for=self,
+            modal=True,
+            heading="Resume Unfinished Run?",
+            body=body,
+        )
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("start_over", "Start Over")
+        dialog.set_response_appearance(
+            "start_over", Adw.ResponseAppearance.DESTRUCTIVE)
+        if matches:
+            dialog.add_response("resume", "Resume")
+            dialog.set_response_appearance(
+                "resume", Adw.ResponseAppearance.SUGGESTED)
+            dialog.set_default_response("resume")
+        else:
+            dialog.set_default_response("start_over")
+        dialog.set_close_response("cancel")
+
+        def on_response(dialog, response):
+            self._resume_dialog_open = False
+            try:
+                if response == "resume":
+                    self._resume_journal(journal)
+                elif response == "start_over":
+                    discard_journal(getattr(self, "state_file_path", None))
+                    self._begin_new_run(discard_existing=False)
+            finally:
+                dialog.destroy()
+
+        dialog.connect("response", on_response)
+        dialog.present()
+
+    def _resume_journal(self, journal):
+        self.run_journal = journal
+        self.run_id = journal.run_id or uuid.uuid4().hex
+        self.run_deadline = self._compute_run_deadline()
+        self.skipped_count = journal.skipped_count
+        self.stop_requested = False
+        self.is_paused = False
+        self.active_process = None
+        self.runtime_variables = copy.deepcopy(journal.variables)
+        self.runtime_snapshot = copy.deepcopy(self.runtime_variables)
+        self.log_buffer.set_text("")
+        self.log_message("--- Resuming Unfinished Run ---")
+        if journal.status == "failed" and journal.failed_index is not None:
+            index = journal.failed_index
+            action = (self.actions[index]
+                      if 0 <= index < len(self.actions) else None)
+            snapshot = journal.pre_snapshot
+            if snapshot is None:
+                snapshot = journal.variables
+            self._enter_failed_state(
+                index, action, snapshot, journal.error(),
+                f"Resuming the run that failed at action {index + 1}. "
+                "Choose Retry or Skip, or Stop to return to editing.",
+                timed_out=False)
+            self.set_app_interactive(False)
+            return
+        start_index = min(journal.next_index, len(self.actions))
+        self.is_running = True
+        self.run_complete = False
+        self.run_failed_pending = False
+        self._set_recovery_buttons(False)
+        self.failed_run_index = None
+        self.failed_run_action = None
+        self.failed_run_snapshot = None
+        self.failed_run_error = None
+        self.current_running_action = None
+        self.status_label.set_text("Resuming automation...")
+        self._sync_status_bar_mode()
+        self.is_paused = False
+        self.stop_requested = False
+        self.active_process = None
+        self.play_btn.set_label("Stop Automation")
+        self.play_btn.set_icon_name("media-playback-stop-symbolic")
+        self.play_btn.set_tooltip_text("Stop the running automation")
+        self.play_btn.remove_css_class("suggested-action")
+        self.play_btn.add_css_class("destructive-action")
+        self.pause_btn.set_visible(True)
+        self.pause_btn.set_sensitive(True)
+        self.pause_btn.set_icon_name("media-playback-pause-symbolic")
+        self.play_again_btn.set_visible(False)
+        self.set_app_interactive(False)
+        self.log_message(f"--- Resuming from action {start_index + 1} ---")
+        journal.mark_running()
+        start_daemon_thread(
+            self.worker_thread_func, copy.deepcopy(journal.variables),
+            start_index=start_index, apply_defaults=False,
+            reuse_driver=True, journal=journal)

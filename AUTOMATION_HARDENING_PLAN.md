@@ -2,10 +2,12 @@
 
 Status: in progress  
 Progress: Phases 0, 1, and 2 are implemented and tested. Phase 3A
-(structured errors, Catch filters, `Rethrow`, and guaranteed `Finally`) and
+(structured errors, Catch filters, `Rethrow`, and guaranteed `Finally`),
 Phase 3B (per-action retries with backoff, run deadlines, and in-run
-Retry/Skip recovery) are implemented; durable runs (Phase 3C) remain. ADR
-review and the remaining phases are still open. The subflow design was revised after Phase 2:
+Retry/Skip recovery), and Phase 3C (durable run journals, opt-in resume,
+project-hash checks, and HTTP idempotency keys) are implemented. The CLI
+`--resume` flag waits for the Phase 6 headless CLI. ADR review and the
+remaining phases are still open. The subflow design was revised after Phase 2:
 subflows are now normal project files imported into an app-level library, and
 new project files are zip archives that also carry file/folder variable assets.
 The older embedded-subflow and `.wssubflow` plan text below is retained as
@@ -387,6 +389,26 @@ structured fields (`save_error`, `save_error_code`, `save_error_details`).
 - A failed run writes a journal; resume continues at the right action.
 - A changed project refuses resume with a clear message.
 - Infinite loops and timed-out runs stop with structured errors.
+
+### Phase 3C implementation notes
+
+- Journals are opt-in per project through the `run_journal` Execution setting
+  (default off) and `settings\set\run_journal=true`.
+- Journals live in
+  `~/.config/webstudio/journals/<sha256(abs project path)[:24]>.json` and are
+  written atomically after every completed top-level action.
+- Statuses are `running`, `failed`, `success`, and `stopped`. Success and stop
+  remove the file; running and failed journals stay resumable.
+- The project hash is canonical JSON over actions, variables,
+  execution-relevant config, inputs, outputs, and normalized subflows. Chat,
+  verbose logging, and `run_journal` itself do not invalidate a journal.
+- Pressing Run with a resumable journal shows a side-effect warning. A changed
+  project disables Resume and offers Start Over. A failed journal re-enters the
+  existing failure-pending Retry/Skip/Stop state; a running journal continues
+  from `next_index`.
+- `API_Call` sends an `Idempotency-Key` for unsafe methods using `run_id` and
+  the action id/index unless the user supplies a key or header.
+- The CLI `--resume` flag remains part of the Phase 6 headless CLI.
 
 ---
 

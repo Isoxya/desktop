@@ -166,6 +166,8 @@ class WindowLoadingMixin:
         self.failed_run_error = None
         self.skipped_count = 0
         self.run_deadline = None
+        self.run_journal = None
+        self._resume_dialog_open = False
         self._set_recovery_buttons(False)
         self.current_running_action = None
         self.flash_action = None

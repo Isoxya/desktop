@@ -39,7 +39,7 @@ PLACEMENT_LABELS = {
 # Project Settings page offers, so the two paths cannot drift apart.
 PROJECT_SETTING_KEYS = (
     "project_name", "lock", "browser", "profile", "verbose_logging",
-    "default_selector", "max_loop_iterations", "run_timeout",
+    "default_selector", "max_loop_iterations", "run_timeout", "run_journal",
 )
 PROJECT_SETTING_LABELS = {
     "project_name": "Project name",
@@ -50,6 +50,7 @@ PROJECT_SETTING_LABELS = {
     "default_selector": "Default selector",
     "max_loop_iterations": "Maximum loop iterations",
     "run_timeout": "Run timeout (seconds)",
+    "run_journal": "Save run journal",
 }
 
 # Every command, in the order the palette shows its kinds.

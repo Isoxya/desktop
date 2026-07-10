@@ -22,6 +22,9 @@ DEFAULT_WEBDRIVER_CONFIG = {
     # Safety limits for long-running workflows.  0 means unlimited for both.
     "max_loop_iterations": 10000,
     "run_timeout": 0,
+    # Durable recovery is opt-in: a journal is written after each action only
+    # when the project asks for it.
+    "run_journal": False,
 }
 
 # Application-wide presentation choices.  These are deliberately separate from

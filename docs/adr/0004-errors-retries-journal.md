@@ -1,6 +1,6 @@
 # ADR 0004: Errors, retries, and durable runs
 
-Status: accepted for Phase 3; Phase 3A implemented
+Status: accepted for Phase 3; Phases 3A, 3B, and 3C implemented
 
 ## Context
 
@@ -34,5 +34,7 @@ workflow.
 Phase 3A implements structured `ActionError` values, Catch filters by error
 code and message pattern, `Rethrow`, structured error variables, and guaranteed
 `Finally` execution on normal completion, errors, `Break`, `Continue`, `Return`,
-and Stop (with a bounded cleanup budget). Retry policies and the durable
-journal remain for Phase 3B and Phase 3C.
+and Stop (with a bounded cleanup budget). Phase 3B adds per-action retries with
+backoff, run deadlines, and in-run Retry/Skip recovery. Phase 3C adds the
+opt-in durable journal, project-hash-checked resume, and HTTP idempotency keys.
+The CLI `--resume` flag ships with the Phase 6 headless CLI.
