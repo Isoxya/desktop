@@ -136,13 +136,22 @@ def _action_data(index, action, attempt=1, skipped=False):
 
 
 class RunJournal:
-    """One project's durable run record, written atomically after each action."""
+    """One project's run record, written atomically after each action.
+
+    A journal is always created for the run-journal view.  ``durable``
+    controls whether it is also written to disk for crash recovery.
+    """
 
     def __init__(self, project_path, project_hash, run_id, action_count,
-                 path=None):
+                 path=None, durable=True):
         self.project_path = (
             os.path.abspath(os.fspath(project_path)) if project_path else "")
-        self.path = path or journal_path_for(self.project_path)
+        # The run-journal view always needs a journal, even when durable
+        # recovery is off.  ``durable`` decides whether it is written to disk.
+        self.durable = bool(durable)
+        self.path = (
+            (path or journal_path_for(self.project_path))
+            if self.durable else None)
         self._lock = threading.RLock()
         self.data = {
             "version": JOURNAL_VERSION,
@@ -209,6 +218,30 @@ class RunJournal:
         value = self.data.get("pre_snapshot")
         return value if isinstance(value, dict) else None
 
+    def view_snapshot(self):
+        """The small slice of journal data the run-journal view needs.
+
+        The full variable snapshots stay out of the view: they can be large,
+        and the variables sidebar already shows the live values.
+        """
+        with self._lock:
+            completed = [
+                dict(entry) for entry in self.data.get("completed", [])
+                if isinstance(entry, dict)
+            ]
+            failed_action = self.data.get("failed_action")
+            error = self.data.get("error")
+            return {
+                "status": str(self.data.get("status") or ""),
+                "completed": completed,
+                "failed_index": self.failed_index,
+                "failed_action": (
+                    dict(failed_action)
+                    if isinstance(failed_action, dict) else {}),
+                "error": dict(error) if isinstance(error, dict) else {},
+                "skipped_count": self.skipped_count,
+            }
+
     def is_resumable(self):
         """A journal worth offering to the user.
 
@@ -217,7 +250,7 @@ class RunJournal:
         """
         if self.status not in ("running", "failed"):
             return False
-        if not self.path or not os.path.exists(self.path):
+        if not self.durable or not self.path or not os.path.exists(self.path):
             return False
         return self.next_index < self.action_count or self.failed_index is not None
 
@@ -371,6 +404,8 @@ class RunJournal:
     # ---- file helpers ----------------------------------------------------
 
     def _write_locked(self):
+        if not self.durable:
+            return True
         if not self.path:
             return False
         try:
@@ -384,7 +419,7 @@ class RunJournal:
             return False
 
     def _remove_locked(self):
-        if not self.path:
+        if not self.durable or not self.path:
             return True
         try:
             os.unlink(self.path)

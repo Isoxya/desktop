@@ -18,6 +18,7 @@ from webstudio.actions.runtime.interpreter import (
     execute_actions, next_index_after_skip,
 )
 from webstudio.ui.shell.journal import WindowJournalMixin
+from webstudio.ui.shell.journal_view import WindowJournalViewMixin
 
 
 class FakeWindow:
@@ -203,11 +204,17 @@ class JournalOptInTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_a_new_journal_is_opt_in(self):
+    def test_a_new_journal_is_in_memory_unless_opted_in(self):
         off = FakeJournalWindow(self.project, {})
-        self.assertIsNone(off._new_journal())
+        journal = off._new_journal()
+        self.assertIsNotNone(journal)
+        self.assertFalse(journal.durable)
+        self.assertIsNone(journal.path)
         on = FakeJournalWindow(self.project, {"run_journal": True})
-        self.assertIsNotNone(on._new_journal())
+        journal = on._new_journal()
+        self.assertIsNotNone(journal)
+        self.assertTrue(journal.durable)
+        self.assertIsNotNone(journal.path)
 
     def test_a_disabled_journal_is_not_offered_and_is_discarded(self):
         journal = RunJournal(self.project, "hash-1", "run-1", 2)
@@ -223,6 +230,58 @@ class JournalOptInTest(unittest.TestCase):
         loaded = window._resumable_journal()
         self.assertIsNotNone(loaded)
         self.assertEqual(loaded.run_id, "run-1")
+
+
+class JournalViewTest(unittest.TestCase):
+    def test_view_snapshot_omits_variable_snapshots(self):
+        journal = RunJournal("", "hash-1", "run-1", 2, durable=False)
+        journal.start({"secret": "x"})
+        journal.record_action(
+            0, {"id": "a1", "name": "Wait"}, {"secret": "y"})
+        snapshot = journal.view_snapshot()
+        self.assertEqual(snapshot["status"], "running")
+        self.assertEqual(snapshot["completed"][0]["name"], "Wait")
+        self.assertNotIn("variables", snapshot)
+        self.assertNotIn("pre_snapshot", snapshot)
+
+    def test_entries_show_completed_skipped_running_and_failed(self):
+        class FakeView(WindowJournalViewMixin):
+            def __init__(self):
+                self.actions = [
+                    {"name": "One"}, {"name": "Two"},
+                    {"name": "Three"}, {"name": "Four"},
+                ]
+                self.current_running_action = self.actions[2]
+
+        view = FakeView()
+        entries = view._journal_entries({
+            "completed": [
+                {"index": 0, "name": "One", "skipped": False},
+                {"index": 1, "name": "Two", "skipped": True},
+            ],
+            "failed_index": 3,
+            "failed_action": {"name": "Four"},
+            "error": {"message": "boom"},
+        })
+        self.assertEqual(
+            [entry["state"] for entry in entries],
+            ["completed", "skipped", "running", "failed"])
+        self.assertEqual(entries[-1]["error"], "boom")
+
+    def test_a_failed_action_is_not_also_shown_as_running(self):
+        class FakeView(WindowJournalViewMixin):
+            def __init__(self):
+                self.actions = [{"name": "One"}, {"name": "Two"}]
+                self.current_running_action = self.actions[1]
+
+        view = FakeView()
+        entries = view._journal_entries({
+            "completed": [],
+            "failed_index": 1,
+            "failed_action": {"name": "Two"},
+            "error": {"message": "boom"},
+        })
+        self.assertEqual([entry["state"] for entry in entries], ["failed"])
 
 
 class FakeMessageDialog:

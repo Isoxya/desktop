@@ -26,8 +26,8 @@ class StatusUpdate:
 
 
 @dataclass(frozen=True)
-class LogAppend:
-    """A line for the execution log."""
+class JournalMessage:
+    """A line for the run-journal view."""
 
     text: str
 
@@ -73,6 +73,6 @@ class RunFailed:
 
 
 UiEvent = (
-    Highlight | StatusUpdate | LogAppend | VariablesUpdated | UserPrompt
+    Highlight | StatusUpdate | JournalMessage | VariablesUpdated | UserPrompt
     | RunFinished | RunFailed
 )

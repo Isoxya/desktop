@@ -34,11 +34,13 @@ class WindowJournalMixin:
 
     def _new_journal(self):
         path = getattr(self, "state_file_path", None)
-        if not path or not self._journal_enabled():
-            return None
+        # The view always gets a journal; only an enabled, saved project
+        # writes it to disk for crash recovery.
+        durable = bool(path and self._journal_enabled())
         try:
             return RunJournal(
-                path, self._project_hash(), self.run_id, len(self.actions))
+                path or "", self._project_hash(), self.run_id,
+                len(self.actions), durable=durable)
         except Exception as exc:
             self.log_message(f"Could not create the run journal: {exc}")
             return None
@@ -120,7 +122,8 @@ class WindowJournalMixin:
         self.active_process = None
         self.runtime_variables = copy.deepcopy(journal.variables)
         self.runtime_snapshot = copy.deepcopy(self.runtime_variables)
-        self.log_buffer.set_text("")
+        self.clear_journal_view()
+        self.refresh_journal_view()
         self.log_message("--- Resuming Unfinished Run ---")
         if journal.status == "failed" and journal.failed_index is not None:
             index = journal.failed_index

@@ -293,27 +293,74 @@ class WindowBuildMixin:
         clamp.set_child(self.main_stack)
         self.actions_view.append(clamp)
 
-        self.log_buffer = Gtk.TextBuffer()
-        self.log_text_view = Gtk.TextView(buffer=self.log_buffer)
-        self.log_text_view.set_editable(False)
-        self.log_text_view.set_monospace(True)
-        self.log_text_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        # The run journal replaces the old raw log console.  It is a
+        # structured view of the durable journal: completed, skipped,
+        # running, and failed top-level actions plus the run's messages.
+        self.journal_messages = []
+        self.journal_panel = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.journal_panel.add_css_class("journal-panel")
 
-        self.log_scrolled = Gtk.ScrolledWindow()
-        self.log_scrolled.set_child(self.log_text_view)
-        self.log_scrolled.set_size_request(-1, 160)
-        self.log_scrolled.add_css_class("log-console")
+        journal_header = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        journal_header.set_margin_top(8)
+        journal_header.set_margin_start(12)
+        journal_header.set_margin_end(12)
+        self.journal_title_label = Gtk.Label(label="Run Journal")
+        self.journal_title_label.add_css_class("journal-title")
+        self.journal_title_label.set_halign(Gtk.Align.START)
+        journal_header.append(self.journal_title_label)
+        self.journal_status_label = Gtk.Label(label="No run yet")
+        self.journal_status_label.add_css_class("journal-status")
+        self.journal_status_label.add_css_class("dim-label")
+        self.journal_status_label.set_halign(Gtk.Align.END)
+        self.journal_status_label.set_hexpand(True)
+        journal_header.append(self.journal_status_label)
+        self.journal_panel.append(journal_header)
 
-        # Revealer so expanding/collapsing the console slides instead of snapping.
-        self.log_revealer = Gtk.Revealer()
-        self.log_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
-        self.log_revealer.set_transition_duration(250)
-        self.log_revealer.set_reveal_child(False)
-        self.log_revealer.set_child(self.log_scrolled)
-        self.actions_view.append(self.log_revealer)
+        self.journal_content = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.journal_content.set_margin_bottom(6)
 
-        # The command history is deliberately the same console as the log:
-        # monospace, wrapping lines, and the same bottom panel revealer.
+        self.journal_actions_box = Gtk.ListBox()
+        self.journal_actions_box.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.journal_actions_box.add_css_class("boxed-list")
+        self.journal_actions_box.add_css_class("journal-actions")
+        self.journal_content.append(self.journal_actions_box)
+
+        self.journal_messages_header = Gtk.Label(label="Details")
+        self.journal_messages_header.add_css_class("journal-messages-header")
+        self.journal_messages_header.set_halign(Gtk.Align.START)
+        self.journal_messages_header.set_margin_start(12)
+        self.journal_messages_header.set_margin_top(4)
+        self.journal_messages_header.set_visible(False)
+        self.journal_content.append(self.journal_messages_header)
+
+        self.journal_messages_box = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self.journal_messages_box.set_margin_start(8)
+        self.journal_messages_box.set_margin_end(8)
+        self.journal_content.append(self.journal_messages_box)
+
+        self.journal_scrolled = Gtk.ScrolledWindow()
+        self.journal_scrolled.set_child(self.journal_content)
+        self.journal_scrolled.set_size_request(-1, 180)
+        self.journal_scrolled.set_policy(
+            Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.journal_scrolled.add_css_class("journal-scroll")
+        self.journal_panel.append(self.journal_scrolled)
+
+        # Revealer so expanding/collapsing the journal slides instead of snapping.
+        self.journal_revealer = Gtk.Revealer()
+        self.journal_revealer.set_transition_type(
+            Gtk.RevealerTransitionType.SLIDE_DOWN)
+        self.journal_revealer.set_transition_duration(250)
+        self.journal_revealer.set_reveal_child(False)
+        self.journal_revealer.set_child(self.journal_panel)
+        self.actions_view.append(self.journal_revealer)
+
+        # The command history is deliberately a monospace console, like the
+        # browser log: wrapping lines and the same bottom panel revealer.
         self.command_history_buffer = Gtk.TextBuffer()
         self.command_history_text_view = Gtk.TextView(
             buffer=self.command_history_buffer)
@@ -349,6 +396,7 @@ class WindowBuildMixin:
 
         self.pause_btn = Gtk.Button(icon_name="media-playback-pause-symbolic")
         self.pause_btn.set_tooltip_text("Pause/Resume Execution")
+        self.pause_btn.add_css_class("circular")
         self.pause_btn.set_sensitive(False)
         self.pause_btn.connect("clicked", self.on_pause_clicked)
         self.status_bar_box.append(self.pause_btn)
@@ -368,18 +416,19 @@ class WindowBuildMixin:
         self.recovery_box = Gtk.Box(
             orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self.recovery_box.set_visible(False)
-        self.retry_failed_btn = Gtk.Button(label="Retry")
-        self.retry_failed_btn.set_icon_name("view-refresh-symbolic")
+        self.retry_failed_btn = Gtk.Button(icon_name="view-refresh-symbolic")
         self.retry_failed_btn.set_tooltip_text(
             "Retry from the action that failed")
         self.retry_failed_btn.add_css_class("suggested-action")
+        self.retry_failed_btn.add_css_class("circular")
         self.retry_failed_btn.connect(
             "clicked", self.on_retry_failed_clicked)
         self.recovery_box.append(self.retry_failed_btn)
-        self.skip_failed_btn = Gtk.Button(label="Skip")
-        self.skip_failed_btn.set_icon_name("media-skip-forward-symbolic")
+        self.skip_failed_btn = Gtk.Button(
+            icon_name="media-skip-forward-symbolic")
         self.skip_failed_btn.set_tooltip_text(
             "Skip the failed action and continue the run")
+        self.skip_failed_btn.add_css_class("circular")
         self.skip_failed_btn.connect("clicked", self.on_skip_failed_clicked)
         self.recovery_box.append(self.skip_failed_btn)
         self.status_bar_box.append(self.recovery_box)
@@ -407,11 +456,12 @@ class WindowBuildMixin:
             "Commands run by you, the AI, or a dialog appear here.")
         self.status_bar_box.append(self.command_status_label)
 
-        self.expand_log_btn = Gtk.Button(icon_name="go-up-symbolic")
-        self.expand_log_btn.add_css_class("flat")
-        self.expand_log_btn.set_tooltip_text("Expand Log")
-        self.expand_log_btn.connect("clicked", self.on_expand_log_clicked)
-        self.status_bar_box.append(self.expand_log_btn)
+        self.expand_journal_btn = Gtk.Button(icon_name="go-up-symbolic")
+        self.expand_journal_btn.add_css_class("flat")
+        self.expand_journal_btn.set_tooltip_text("Expand Journal")
+        self.expand_journal_btn.connect(
+            "clicked", self.on_expand_journal_clicked)
+        self.status_bar_box.append(self.expand_journal_btn)
 
         self.history_btn = Gtk.Button(icon_name="view-list-ordered-symbolic")
         self.history_btn.add_css_class("flat")
