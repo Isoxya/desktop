@@ -150,6 +150,21 @@ WINDOW_CSS_PANELS = """
             .journal-scroll {
                 background: transparent;
             }
+            .journal-timeline row {
+                padding: 0;
+                border-radius: 6px;
+            }
+            .journal-row-content,
+            .journal-message-content {
+                padding: 2px 8px;
+            }
+            .journal-row-title {
+                font-size: 12px;
+            }
+            .journal-row-subtitle {
+                font-size: 10px;
+                color: alpha(currentColor, 0.65);
+            }
             .journal-entry-completed image {
                 color: @success_color;
             }
@@ -162,18 +177,16 @@ WINDOW_CSS_PANELS = """
             .journal-entry-failed image {
                 color: @error_color;
             }
-            .journal-messages-header {
-                font-size: 11px;
-                font-weight: bold;
-                color: alpha(currentColor, 0.7);
+            .journal-entry-stopped image {
+                color: @warning_color;
             }
             .journal-message-row image {
-                color: alpha(currentColor, 0.55);
+                color: alpha(currentColor, 0.5);
             }
             .journal-message {
                 font-family: monospace;
-                font-size: 11px;
-                color: alpha(currentColor, 0.85);
+                font-size: 10px;
+                color: alpha(currentColor, 0.8);
             }
             .browser-sidebar {
                 border-left: 1px solid rgba(0, 0, 0, 0.12);
