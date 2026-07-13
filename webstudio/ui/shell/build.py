@@ -346,28 +346,36 @@ class WindowBuildMixin:
         self.journal_revealer.set_child(self.journal_panel)
         self.actions_view.append(self.journal_revealer)
 
-        # The command history is deliberately a monospace console, like the
-        # browser log: wrapping lines and the same bottom panel revealer.
-        self.command_history_buffer = Gtk.TextBuffer()
-        self.command_history_text_view = Gtk.TextView(
-            buffer=self.command_history_buffer)
-        self.command_history_text_view.set_editable(False)
-        self.command_history_text_view.set_monospace(True)
-        self.command_history_text_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        # The command history uses the same compact timeline styling as the
+        # run journal: a boxed list of small rows inside a bottom panel.
+        self.command_history_list = Gtk.ListBox()
+        self.command_history_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.command_history_list.add_css_class("boxed-list")
+        self.command_history_list.add_css_class("command-history-list")
+        self.command_history_list.set_margin_start(12)
+        self.command_history_list.set_margin_end(12)
+        self.command_history_list.set_margin_top(6)
+        self.command_history_list.set_margin_bottom(6)
 
         self.command_history_scrolled = Gtk.ScrolledWindow()
-        self.command_history_scrolled.set_child(
-            self.command_history_text_view)
+        self.command_history_scrolled.set_child(self.command_history_list)
         self.command_history_scrolled.set_size_request(-1, 160)
-        self.command_history_scrolled.add_css_class("log-console")
+        self.command_history_scrolled.set_policy(
+            Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.command_history_scrolled.add_css_class(
+            "command-history-scroll")
+
+        self.command_history_panel = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.command_history_panel.add_css_class("command-history-panel")
+        self.command_history_panel.append(self.command_history_scrolled)
 
         self.command_history_revealer = Gtk.Revealer()
         self.command_history_revealer.set_transition_type(
             Gtk.RevealerTransitionType.SLIDE_DOWN)
         self.command_history_revealer.set_transition_duration(250)
         self.command_history_revealer.set_reveal_child(False)
-        self.command_history_revealer.set_child(
-            self.command_history_scrolled)
+        self.command_history_revealer.set_child(self.command_history_panel)
         self.actions_view.append(self.command_history_revealer)
 
         self.status_bar_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)

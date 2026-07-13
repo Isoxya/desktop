@@ -188,6 +188,38 @@ WINDOW_CSS_PANELS = """
                 font-size: 10px;
                 color: alpha(currentColor, 0.8);
             }
+            /* The command history shares the journal's compact styling. */
+            .command-history-panel {
+                background-color: rgba(0, 0, 0, 0.04);
+                border-top: 1px solid rgba(0, 0, 0, 0.1);
+            }
+            .command-history-scroll {
+                background: transparent;
+            }
+            .command-history-list row {
+                padding: 0;
+                border-radius: 6px;
+            }
+            .command-history-content {
+                padding: 2px 8px;
+            }
+            .command-history-time {
+                font-family: monospace;
+                font-size: 10px;
+                color: alpha(currentColor, 0.55);
+            }
+            .command-history-text {
+                font-family: monospace;
+                font-size: 11px;
+            }
+            .command-history-message {
+                font-size: 10px;
+                color: alpha(currentColor, 0.65);
+            }
+            .command-history-empty {
+                font-size: 11px;
+                color: alpha(currentColor, 0.65);
+            }
             .browser-sidebar {
                 border-left: 1px solid rgba(0, 0, 0, 0.12);
                 padding: 0px;

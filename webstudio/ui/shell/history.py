@@ -3,7 +3,7 @@
 
 import copy
 
-from gi.repository import Adw, Gdk
+from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
 from webstudio.actions.tree import walk_actions
 from webstudio.app.logging import command_timestamp
@@ -40,6 +40,61 @@ def _restore_collapsed(actions, states):
             continue
         action_id = str(action.get("id") or "")
         action["collapsed"] = bool(states.get(action_id, False))
+
+
+class CommandHistoryRow(Gtk.ListBoxRow):
+    """One compact row for a successful command."""
+
+    def __init__(self, entry):
+        super().__init__()
+        self.set_activatable(False)
+        self.set_selectable(False)
+        self.add_css_class("command-history-row")
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        box.add_css_class("command-history-content")
+
+        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        stamp = Gtk.Label(label=f"[{entry.get('time') or '--:--:--'}]")
+        stamp.set_valign(Gtk.Align.START)
+        stamp.add_css_class("command-history-time")
+        top.append(stamp)
+
+        text = str(entry.get("text") or "")
+        command = Gtk.Label(label=text)
+        command.set_xalign(0)
+        command.set_hexpand(True)
+        command.set_ellipsize(Pango.EllipsizeMode.END)
+        command.add_css_class("command-history-text")
+        command.set_tooltip_text(text)
+        top.append(command)
+        box.append(top)
+
+        message = str(entry.get("message") or "")
+        if message:
+            note = Gtk.Label(label=f"→ {message}")
+            note.set_xalign(0)
+            note.set_ellipsize(Pango.EllipsizeMode.END)
+            note.add_css_class("command-history-message")
+            note.set_tooltip_text(message)
+            box.append(note)
+
+        self.set_child(box)
+
+
+def _empty_command_history_row():
+    row = Gtk.ListBoxRow()
+    row.set_activatable(False)
+    row.set_selectable(False)
+    row.add_css_class("command-history-row")
+    box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+    box.add_css_class("command-history-content")
+    label = Gtk.Label(label="No commands in session.")
+    label.set_xalign(0)
+    label.add_css_class("command-history-empty")
+    box.append(label)
+    row.set_child(box)
+    return row
 
 
 class WindowHistoryMixin:
@@ -130,30 +185,41 @@ class WindowHistoryMixin:
         label.remove_css_class("dim-label")
 
     def _refresh_command_history_console(self):
-        """Redraw the history console after a command, undo or redo."""
-        buffer = getattr(self, "command_history_buffer", None)
-        view = getattr(self, "command_history_text_view", None)
-        if buffer is None or view is None:
+        """Redraw the compact command-history list after a command, undo or redo."""
+        list_box = getattr(self, "command_history_list", None)
+        if list_box is None:
             return
+
+        child = list_box.get_first_child()
+        while child is not None:
+            next_child = child.get_next_sibling()
+            list_box.remove(child)
+            child = next_child
 
         entries = list(getattr(self, "command_history", None) or [])
         if not entries:
-            buffer.set_text("No commands in session.\n")
+            list_box.append(_empty_command_history_row())
         else:
-            lines = []
             for entry in entries:
-                stamp = f"[{entry.get('time') or '--:--:--'}] "
-                line = stamp + str(entry.get("text") or "")
-                message = str(entry.get("message") or "")
-                if message:
-                    line += "  ->  " + message
-                lines.append(line + "\n")
-            buffer.set_text("".join(lines))
+                if isinstance(entry, dict):
+                    list_box.append(CommandHistoryRow(entry))
+        self._scroll_command_history_to_bottom()
 
-        # Keep the newest line in view, exactly as a console would.
-        end_iter = buffer.get_end_iter()
-        buffer.place_cursor(end_iter)
-        view.scroll_to_mark(buffer.get_insert(), 0.0, False, 0.0, 0.0)
+    def _scroll_command_history_to_bottom(self):
+        """Keep the newest command in view after the list is laid out."""
+        scrolled = getattr(self, "command_history_scrolled", None)
+        if scrolled is None:
+            return
+
+        def scroll():
+            adjustment = scrolled.get_vadjustment()
+            if adjustment is not None:
+                adjustment.set_value(max(
+                    0.0,
+                    adjustment.get_upper() - adjustment.get_page_size()))
+            return False
+
+        GLib.idle_add(scroll)
 
     def on_command_history_clicked(self, button):
         """Show or hide the command history console below the action list."""
