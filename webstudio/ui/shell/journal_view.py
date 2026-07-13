@@ -1,12 +1,10 @@
 # -*- coding: utf-8 -*-
-# -*- coding: utf-8 -*-
-"""The structured run-journal view that replaced the raw log console.
+"""The compact run-journal timeline that replaced the raw log console.
 
-The durable journal records the top-level actions of a run.  This mixin turns
-that data into rows, adds the action that is currently running, and keeps the
-run's messages in a separate "Details" section so they do not bury the action
-timeline.  The journal exists in memory for every run; the durable setting only
-decides whether it is also written to disk.
+The timeline interleaves the run's messages with its top-level actions, so
+the opening "Executing Automation Sequence" message sits above the first
+action and the completion message sits below the last one.  Action rows are
+updated in place as the journal advances.
 """
 
 import gi
@@ -14,7 +12,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Gtk, Adw
+from gi.repository import Gtk, Pango
 
 MAX_JOURNAL_MESSAGES = 500
 
@@ -23,54 +21,165 @@ _ACTION_ICONS = {
     "skipped": "media-skip-forward-symbolic",
     "running": "media-playback-start-symbolic",
     "failed": "dialog-warning-symbolic",
+    "stopped": "media-playback-stop-symbolic",
 }
+
+
+class JournalActionRow(Gtk.ListBoxRow):
+    """One compact row for a top-level action."""
+
+    def __init__(self):
+        super().__init__()
+        self.set_activatable(False)
+        self.set_selectable(False)
+        self._state = None
+        self.action_name = ""
+
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        box.add_css_class("journal-row-content")
+        self.icon = Gtk.Image()
+        self.icon.set_pixel_size(14)
+        self.icon.set_valign(Gtk.Align.START)
+        box.append(self.icon)
+
+        text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        text_box.set_hexpand(True)
+        self.title_label = Gtk.Label()
+        self.title_label.set_xalign(0)
+        self.title_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.title_label.add_css_class("journal-row-title")
+        text_box.append(self.title_label)
+        self.subtitle_label = Gtk.Label()
+        self.subtitle_label.set_xalign(0)
+        self.subtitle_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.subtitle_label.add_css_class("journal-row-subtitle")
+        text_box.append(self.subtitle_label)
+        box.append(text_box)
+        self.set_child(box)
+
+    @property
+    def state(self):
+        return self._state
+
+    def update(self, entry):
+        state = entry.get("state", "completed")
+        if self._state is not None and self._state != state:
+            self.remove_css_class(f"journal-entry-{self._state}")
+        self.add_css_class(f"journal-entry-{state}")
+        self._state = state
+        self.icon.set_from_icon_name(
+            _ACTION_ICONS.get(state, "dialog-information-symbolic"))
+        index = entry.get("index")
+        name = entry.get("name") or "Action"
+        self.action_name = name
+        title = f"{index + 1}. {name}" if isinstance(index, int) else name
+        self.title_label.set_text(title)
+        self.title_label.set_tooltip_text(title)
+        subtitle = _action_subtitle(entry, state)
+        self.subtitle_label.set_text(subtitle)
+        self.subtitle_label.set_visible(bool(subtitle))
+        self.set_tooltip_text(subtitle or None)
+
+
+class JournalMessageRow(Gtk.ListBoxRow):
+    """One compact line in the journal's message timeline."""
+
+    def __init__(self, text):
+        super().__init__()
+        self.set_activatable(False)
+        self.set_selectable(False)
+        self.add_css_class("journal-message-row")
+
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        box.add_css_class("journal-message-content")
+        icon = Gtk.Image.new_from_icon_name("utilities-terminal-symbolic")
+        icon.set_pixel_size(12)
+        icon.set_valign(Gtk.Align.START)
+        box.append(icon)
+        label = Gtk.Label(label=str(text))
+        label.set_wrap(True)
+        label.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        label.set_xalign(0)
+        label.set_hexpand(True)
+        label.add_css_class("journal-message")
+        box.append(label)
+        self.set_child(box)
+
+
+def _action_subtitle(entry, state):
+    if state == "completed":
+        attempt = entry.get("attempt", 1)
+        if isinstance(attempt, int) and attempt > 1:
+            return f"Attempt {attempt}"
+        return ""
+    if state == "skipped":
+        return "Skipped"
+    if state == "running":
+        return "Running"
+    if state == "failed":
+        error = str(entry.get("error") or "")
+        return f"Failed: {error}" if error else "Failed"
+    if state == "stopped":
+        return "Stopped"
+    return ""
 
 
 class WindowJournalViewMixin:
     def clear_journal_view(self):
-        """Reset the view and its message list for a new run."""
-        self.journal_messages = []
-        if hasattr(self, "journal_actions_box"):
-            self._clear_box(self.journal_actions_box)
-        if hasattr(self, "journal_messages_box"):
-            self._clear_box(self.journal_messages_box)
+        """Reset the timeline and its row bookkeeping for a new run."""
+        if hasattr(self, "journal_timeline"):
+            self._clear_box(self.journal_timeline)
+        self.journal_action_rows = {}
+        self.journal_message_rows = []
         if hasattr(self, "journal_status_label"):
             self.journal_status_label.set_text("No run yet")
             self._set_journal_status_class(None)
-        self._sync_journal_messages_header()
 
     def add_journal_message(self, text):
-        """Append one message to the journal's Details section."""
-        messages = getattr(self, "journal_messages", None)
-        if messages is None:
-            messages = self.journal_messages = []
-        messages.append(text)
-        if len(messages) > MAX_JOURNAL_MESSAGES:
-            del messages[:len(messages) - MAX_JOURNAL_MESSAGES]
-            self._rebuild_journal_messages()
-        elif hasattr(self, "journal_messages_box"):
-            self.journal_messages_box.append(self._journal_message_row(text))
-        self._sync_journal_messages_header()
+        """Append one message to the timeline in arrival order."""
+        if not hasattr(self, "journal_timeline"):
+            return
+        row = JournalMessageRow(text)
+        self.journal_timeline.append(row)
+        rows = getattr(self, "journal_message_rows", None)
+        if rows is None:
+            rows = self.journal_message_rows = []
+        rows.append(row)
+        while len(rows) > MAX_JOURNAL_MESSAGES:
+            oldest = rows.pop(0)
+            self.journal_timeline.remove(oldest)
 
     def refresh_journal_view(self):
-        """Rebuild the action timeline from the current journal."""
-        if not hasattr(self, "journal_actions_box"):
+        """Synchronize action rows with the current journal data."""
+        if not hasattr(self, "journal_timeline"):
             return
-        self._clear_box(self.journal_actions_box)
         journal = getattr(self, "run_journal", None)
         data = journal.view_snapshot() if journal is not None else {}
         entries = self._journal_entries(data)
+        rows = getattr(self, "journal_action_rows", None)
+        if rows is None:
+            rows = self.journal_action_rows = {}
+        desired = set()
         for entry in entries:
-            self.journal_actions_box.append(self._journal_action_row(entry))
-        if not entries:
-            empty = Adw.ActionRow(
-                title="No actions recorded yet",
-                subtitle="Start a run to record each action here.")
-            empty.set_activatable(False)
-            empty.add_css_class("dim-label")
-            self.journal_actions_box.append(empty)
+            index = entry.get("index")
+            if not isinstance(index, int):
+                continue
+            desired.add(index)
+            row = rows.get(index)
+            if row is None:
+                row = JournalActionRow()
+                rows[index] = row
+                self.journal_timeline.append(row)
+            row.update(entry)
+        # A run stopped mid-action leaves a running row with no journal entry.
+        for index, row in rows.items():
+            if index not in desired and row.state == "running":
+                row.update({
+                    "index": index,
+                    "name": row.action_name,
+                    "state": "stopped",
+                })
         self._set_journal_status(data.get("status") or "")
-        self._sync_journal_messages_header()
 
     def _journal_entries(self, data):
         """Completed, skipped, running and failed actions in index order."""
@@ -122,74 +231,6 @@ class WindowJournalViewMixin:
             if candidate is action:
                 return index
         return None
-
-    def _journal_action_row(self, entry):
-        state = entry.get("state", "completed")
-        row = Adw.ActionRow()
-        index = entry.get("index")
-        name = entry.get("name") or "Action"
-        if isinstance(index, int):
-            row.set_title(f"{index + 1}. {name}")
-        else:
-            row.set_title(name)
-
-        if state == "completed":
-            attempt = entry.get("attempt", 1)
-            subtitle = (f"Completed on attempt {attempt}"
-                        if isinstance(attempt, int) and attempt > 1 else "")
-        elif state == "skipped":
-            subtitle = "Skipped"
-        elif state == "running":
-            subtitle = "Running now"
-        elif state == "failed":
-            error_text = str(entry.get("error") or "")
-            subtitle = f"Failed: {error_text}" if error_text else "Failed"
-        else:
-            subtitle = ""
-        row.set_subtitle(subtitle)
-
-        icon = Gtk.Image.new_from_icon_name(
-            _ACTION_ICONS.get(state, "dialog-information-symbolic"))
-        row.add_prefix(icon)
-        row.set_activatable(False)
-        row.set_selectable(False)
-        row.add_css_class(f"journal-entry-{state}")
-        return row
-
-    def _journal_message_row(self, text):
-        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        row.add_css_class("journal-message-row")
-        row.set_margin_top(3)
-        row.set_margin_bottom(3)
-        row.set_margin_start(4)
-        row.set_margin_end(4)
-        icon = Gtk.Image.new_from_icon_name("utilities-terminal-symbolic")
-        icon.set_valign(Gtk.Align.START)
-        row.append(icon)
-        label = Gtk.Label(label=str(text))
-        label.set_wrap(True)
-        label.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-        label.set_xalign(0)
-        label.set_hexpand(True)
-        label.add_css_class("journal-message")
-        row.append(label)
-        return row
-
-    def _rebuild_journal_messages(self):
-        if not hasattr(self, "journal_messages_box"):
-            return
-        self._clear_box(self.journal_messages_box)
-        for message in getattr(self, "journal_messages", []):
-            self.journal_messages_box.append(
-                self._journal_message_row(message))
-
-    def _sync_journal_messages_header(self):
-        if not hasattr(self, "journal_messages_header"):
-            return
-        has_messages = (
-            hasattr(self, "journal_messages_box")
-            and self.journal_messages_box.get_first_child() is not None)
-        self.journal_messages_header.set_visible(has_messages)
 
     def _set_journal_status(self, status):
         if not hasattr(self, "journal_status_label"):

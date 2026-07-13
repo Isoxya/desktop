@@ -499,6 +499,7 @@ class WindowRunnerMixin:
         self.is_paused = False
         self.stop_requested = False
         self.active_process = None
+        self.current_running_action = None
         self.clear_journal_view()
         self.play_btn.set_label("Stop Automation")
         self.play_btn.set_icon_name("media-playback-stop-symbolic")

@@ -294,16 +294,18 @@ class WindowBuildMixin:
         self.actions_view.append(clamp)
 
         # The run journal replaces the old raw log console.  It is a
-        # structured view of the durable journal: completed, skipped,
-        # running, and failed top-level actions plus the run's messages.
-        self.journal_messages = []
+        # compact timeline of the run's messages and top-level actions:
+        # the opening execution message sits above the first action and the
+        # completion message sits below the last one.
+        self.journal_action_rows = {}
+        self.journal_message_rows = []
         self.journal_panel = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self.journal_panel.add_css_class("journal-panel")
 
         journal_header = Gtk.Box(
             orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        journal_header.set_margin_top(8)
+        journal_header.set_margin_top(6)
         journal_header.set_margin_start(12)
         journal_header.set_margin_end(12)
         self.journal_title_label = Gtk.Label(label="Run Journal")
@@ -318,32 +320,17 @@ class WindowBuildMixin:
         journal_header.append(self.journal_status_label)
         self.journal_panel.append(journal_header)
 
-        self.journal_content = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        self.journal_content.set_margin_bottom(6)
-
-        self.journal_actions_box = Gtk.ListBox()
-        self.journal_actions_box.set_selection_mode(Gtk.SelectionMode.NONE)
-        self.journal_actions_box.add_css_class("boxed-list")
-        self.journal_actions_box.add_css_class("journal-actions")
-        self.journal_content.append(self.journal_actions_box)
-
-        self.journal_messages_header = Gtk.Label(label="Details")
-        self.journal_messages_header.add_css_class("journal-messages-header")
-        self.journal_messages_header.set_halign(Gtk.Align.START)
-        self.journal_messages_header.set_margin_start(12)
-        self.journal_messages_header.set_margin_top(4)
-        self.journal_messages_header.set_visible(False)
-        self.journal_content.append(self.journal_messages_header)
-
-        self.journal_messages_box = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        self.journal_messages_box.set_margin_start(8)
-        self.journal_messages_box.set_margin_end(8)
-        self.journal_content.append(self.journal_messages_box)
+        self.journal_timeline = Gtk.ListBox()
+        self.journal_timeline.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.journal_timeline.add_css_class("boxed-list")
+        self.journal_timeline.add_css_class("journal-timeline")
+        self.journal_timeline.set_margin_start(12)
+        self.journal_timeline.set_margin_end(12)
+        self.journal_timeline.set_margin_top(2)
+        self.journal_timeline.set_margin_bottom(6)
 
         self.journal_scrolled = Gtk.ScrolledWindow()
-        self.journal_scrolled.set_child(self.journal_content)
+        self.journal_scrolled.set_child(self.journal_timeline)
         self.journal_scrolled.set_size_request(-1, 180)
         self.journal_scrolled.set_policy(
             Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
