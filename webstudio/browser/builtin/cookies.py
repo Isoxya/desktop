@@ -240,11 +240,9 @@ class BuiltinCookieMixin:
             )
             left = self._run_on(view, _wrap(body), None, "delete cookies")
             if left:
-                try:
-                    self.window.log_message(
-                        "WARNING: %d cookie(s) survived the built-in browser's delete-all sweep." % left)
-                except Exception:
-                    pass
+                print(
+                    "WARNING: %d cookie(s) survived the built-in browser's "
+                    "delete-all sweep." % left)
             return True
 
         return self._submit(job, "delete cookies")

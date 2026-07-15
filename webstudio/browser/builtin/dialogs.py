@@ -45,11 +45,7 @@ class DialogBroker(object):
 
     def _log(self, msg):
         try:
-            log = getattr(self.window, "log_message", None)
-            if callable(log):
-                log(msg)
-            else:
-                print(msg)
+            print(msg)
         except Exception:
             pass
 

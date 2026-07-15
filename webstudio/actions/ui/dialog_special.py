@@ -159,7 +159,7 @@ class MathView(_View):
         content = _ExpanderRows(self.row)
 
         self.target_row = Adw.ActionRow(title="Save into variable")
-        self.target_row.set_subtitle("A whole number or a decimal")
+        self.target_row.set_subtitle("A whole number or a decimal number")
         self.target_button = Gtk.Button()
         self.target_button.add_css_class("flat")
         self.target_button.set_valign(Gtk.Align.CENTER)

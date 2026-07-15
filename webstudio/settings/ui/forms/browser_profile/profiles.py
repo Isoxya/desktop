@@ -110,6 +110,11 @@ class BrowserProfileProfilesMixin:
         else:
             sentinels = [self.IMPORT_BROWSER_ITEM, self.IMPORT_FILE_ITEM]
         all_names = names + sentinels
+        # Replacing the model destroys the dropdown's internal list view.
+        # When only the selection changed there is no reason to do that, and
+        # avoiding it keeps a click inside the popup from invalidating the
+        # widget GTK is still activating.
+        model_changed = getattr(self, "_profile_names", None) != all_names
         self._profile_names = all_names
         curr = (self.config_dict.get("builtin_profile")
                 if token == browser_profiles.BUILTIN_TOKEN
@@ -117,7 +122,8 @@ class BrowserProfileProfilesMixin:
             or browser_profiles.DEFAULT_PROFILE
         self._ignore_profile_select = True
         try:
-            self.profile_dropdown.set_model(Gtk.StringList.new(all_names))
+            if model_changed:
+                self.profile_dropdown.set_model(Gtk.StringList.new(all_names))
             try:
                 self.profile_dropdown.set_tooltip_text(
                     "Imported profiles for the selected browser:\n"

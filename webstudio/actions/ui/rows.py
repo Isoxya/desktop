@@ -6,6 +6,9 @@ import json
 from gi.repository import Adw
 
 from webstudio import variables as variable_module
+from webstudio.secrets import (
+    decode_secret_values, encode_secret_values, is_secret, secret_key,
+)
 
 
 _NEW_ROW = object()
@@ -18,17 +21,21 @@ def _plain_row(title="", subtitle=""):
     return row
 
 def _short(value, limit=80):
-    text = str(value)
+    text = variable_module.secret_display(value)
     return text if len(text) <= limit else text[:limit - 3] + "..."
 
 def _row_text(value):
     """How a list/dictionary row shows an existing value.
 
     Containers are shown as JSON so nested lists and dictionaries keep
-    their shape instead of becoming Python's repr of a string.
+    their shape instead of becoming Python's repr of a string.  A secret is
+    shown by its reference key, never by its value, so editing a row does
+    not turn the secret into a literal.
     """
+    if is_secret(value):
+        return secret_key(value)
     if isinstance(value, (dict, list)):
-        return json.dumps(value, ensure_ascii=False)
+        return json.dumps(encode_secret_values(value), ensure_ascii=False)
     return "" if value is None else str(value)
 
 def _new_row_value(text):
@@ -60,5 +67,7 @@ def _new_row_value(text):
 def _row_value(text, original):
     """The value a row now holds, keeping an existing value's kind."""
     if original is _NEW_ROW:
-        return _new_row_value(text)
-    return variable_module.parse_like(text, original)
+        value = _new_row_value(text)
+    else:
+        value = variable_module.parse_like(text, original)
+    return decode_secret_values(value)

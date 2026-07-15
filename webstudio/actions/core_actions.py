@@ -19,8 +19,9 @@ from webstudio.actions.runtime.values import (
     coerce_container_key, detach, resolve_reference_keys, resolve_typed,
     set_variable_target, split_set_assignment,
 )
+from webstudio.settings.execution import execution_config
 from webstudio.utils.paths import folder_entries
-from webstudio.variables import reference_parts
+from webstudio.variables import reference_parts, type_label
 from webstudio.variables.references import split_var_path
 from webstudio.variables.tree import walk_path
 
@@ -212,14 +213,13 @@ SPECS = (
 )
 
 def _action_group(ctx):
-    ctx.log(f"[VERBOSE] Action group: {ctx.action.get('note', '')}")
     result = ctx.run_children()
     if result is not None:
         return result
 
 
 def _comment(ctx):
-    ctx.log(f"[VERBOSE] Comment: {ctx.action.get('note', '')}")
+    pass
 
 
 def _set_variable(ctx):
@@ -232,7 +232,6 @@ def _set_variable(ctx):
     value = detach(resolve_typed(expression, ctx.runtime_vars, ctx.pw))
     set_variable_target(target, value, ctx.runtime_vars, ctx.pw)
     ctx.notify()
-    ctx.log(f"[VERBOSE] @{target.lstrip('@')} = {value!r}")
 
 
 def _delete_variable(ctx):
@@ -254,15 +253,12 @@ def _delete_variable(ctx):
         key = coerce_container_key(container, resolved_keys[-1])
         del container[key]
     ctx.notify()
-    shown = "".join(f"[{key!r}]" for key in keys)
-    ctx.log(f"[VERBOSE] Deleted '@{base}{shown}'")
 
 
 def _math_operation(ctx):
     target, result = run_math(
         ctx.action.get("assignment", ""), ctx.runtime_vars, ctx.pw)
     ctx.notify()
-    ctx.log(f"[VERBOSE] Math result -> @{target} = {result}")
 
 
 def _if_condition(ctx):
@@ -300,7 +296,7 @@ def _else_block(ctx):
 
 
 def _loop_limit(ctx):
-    config = getattr(ctx.pw, "webdriver_config", None) or {}
+    config = execution_config(ctx.pw)
     try:
         return max(0, int(config.get("max_loop_iterations", 10000)))
     except (TypeError, ValueError):
@@ -311,7 +307,7 @@ def _check_loop_limit(ctx, iterations, limit):
     if limit and iterations >= limit:
         raise RuntimeError(
             f"Loop iteration limit ({limit}) reached. Increase "
-            "max_loop_iterations in Project Settings, or use 0 for no limit.")
+            "Maximum Loop Iterations in Preferences, or use 0 for no limit.")
 
 
 def _repeat_loop(ctx):
@@ -319,7 +315,6 @@ def _repeat_loop(ctx):
     limit = _loop_limit(ctx)
     for iteration in range(count):
         _check_loop_limit(ctx, iteration, limit)
-        ctx.log(f"[VERBOSE] Repeat Loop iteration {iteration + 1}/{count}")
         if ctx.check_stop():
             return ControlFlow.STOP
         result = ctx.run_children()
@@ -437,12 +432,10 @@ def _for_each(ctx):
 
 
 def _break(ctx):
-    ctx.log("[VERBOSE] Break executed.")
     return ControlFlow.BREAK
 
 
 def _continue(ctx):
-    ctx.log("[VERBOSE] Continue executed.")
     return ControlFlow.CONTINUE
 
 
@@ -452,7 +445,6 @@ def _return_value(ctx):
     value = return_dictionary(
         ctx.runtime_vars, ctx.action.get("variables") or "")
     value = ctx.detach(value)
-    ctx.log(f"[VERBOSE] Return from subflow with {value!r}")
     return FlowResult(ControlFlow.RETURN, value)
 
 
@@ -486,8 +478,8 @@ def _validate_math(action, wanted, variables, subflows=None):
         value = None
     if value is not None and not isinstance(value, (int, float, str)):
         return [
-            f'"Assignment" needs a text, whole number, or decimal '
-            f'variable, but "@{target}" is {type(value).__name__}.']
+            f'"Assignment" needs a text, whole number, or decimal number '
+            f'variable, but "@{target}" has type {type_label(value)}.']
     return []
 
 

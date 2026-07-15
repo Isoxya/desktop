@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """The action loop and the split action modules, without a browser."""
 
+import contextlib
+import io
 import os
 import queue
 import tempfile
@@ -21,17 +23,15 @@ from webstudio.actions.spec import ActionSpec
 class FakeWindow:
     def __init__(self):
         self.webdriver_config = {"wait_timeout": 1}
+        self.default_webdriver_config = {"max_loop_iterations": 10000}
         self.ui_queue = queue.Queue()
         self.active_driver = None
         self.active_process = None
         self.stop_requested = False
-        self.messages = []
 
     def check_pause_and_stop(self):
         return self.stop_requested
 
-    def log_message(self, message):
-        self.messages.append(message)
 
 
 def make(name, **settings):
@@ -170,7 +170,9 @@ class InterpreterTest(unittest.TestCase):
         self.assertEqual(str(raised.exception), "not there")
 
     def test_loop_guard_stops_an_infinite_while(self):
-        self.window.webdriver_config["max_loop_iterations"] = 3
+        # Execution limits come from the application settings, not the project.
+        self.window.webdriver_config["max_loop_iterations"] = 0
+        self.window.default_webdriver_config["max_loop_iterations"] = 3
         with self.assertRaises(ActionError) as raised:
             self.run_actions([
                 make("While_Loop", condition="true", children=[]),
@@ -360,12 +362,14 @@ class InterpreterTest(unittest.TestCase):
                             for problem in problems))
 
     def test_standalone_catch_and_finally_warn(self):
-        self.run_actions([
-            make("Catch_Block"),
-            make("Finally_Block"),
-        ])
-        warnings = [message for message in self.window.messages
-                    if "no preceding" in message]
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.run_actions([
+                make("Catch_Block"),
+                make("Finally_Block"),
+            ])
+        warnings = [line for line in output.getvalue().splitlines()
+                    if "no preceding" in line]
         self.assertEqual(len(warnings), 2)
 
     def test_organization_between_try_and_catch_still_runs(self):
@@ -493,9 +497,10 @@ class InterpreterTest(unittest.TestCase):
 
     def test_no_run_handler_warns_instead_of_raising(self):
         # A legacy/unknown name skips with a warning, as the old executor did.
-        self.run_actions([{"name": "Not_An_Action"}])
-        self.assertTrue(any("not implemented" in message
-                            for message in self.window.messages))
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.run_actions([{"name": "Not_An_Action"}])
+        self.assertIn("not implemented", output.getvalue())
 
 
 class BrowserTimeoutTest(unittest.TestCase):

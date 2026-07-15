@@ -5,9 +5,8 @@ import json
 
 from gi.repository import Gtk, Adw, GLib, Pango
 
+from webstudio.secrets import redact_text, redact_value
 from webstudio.ui.a11y import describe_icon_controls
-
-
 
 
 class AIToolsMixin:
@@ -116,7 +115,7 @@ class AIToolsMixin:
     @staticmethod
     def _ai_tool_detail(message):
         """The exact request, not just the short summary of the call."""
-        detail = str(message.get("detail") or "").strip()
+        detail = redact_text(str(message.get("detail") or "")).strip()
         if detail:
             return detail
         if str(message.get("name") or "") == "ask_user":
@@ -132,7 +131,8 @@ class AIToolsMixin:
             return ""
         arguments = message.get("arguments")
         if isinstance(arguments, dict) and arguments:
-            return json.dumps(arguments, ensure_ascii=False, sort_keys=True)
+            return redact_text(json.dumps(
+                redact_value(arguments), ensure_ascii=False, sort_keys=True))
         return ""
 
     def _build_ai_tool_call(self, message, parts):
@@ -144,7 +144,7 @@ class AIToolsMixin:
         # labels at their full line width, which would stretch the window to
         # fit a long command or result.  Prose wraps on word boundaries and
         # command/result text breaks at any character.
-        summary = Gtk.Label(label=self._ai_tool_summary(message))
+        summary = Gtk.Label(label=redact_text(self._ai_tool_summary(message)))
         summary.set_xalign(0.0)
         summary.set_wrap(True)
         summary.set_wrap_mode(Gtk.WrapMode.WORD)
@@ -153,7 +153,7 @@ class AIToolsMixin:
         summary.add_css_class("ai-tool-summary")
         card.append(summary)
 
-        detail_text = self._ai_tool_detail(message)
+        detail_text = redact_text(self._ai_tool_detail(message))
         detail = Gtk.Label(label=detail_text)
         detail.set_xalign(0.0)
         detail.set_wrap(True)
@@ -165,14 +165,15 @@ class AIToolsMixin:
         detail.set_visible(bool(detail_text))
         card.append(detail)
 
-        warning = Gtk.Label(label=str(message.get("warning") or ""))
+        warning_text = redact_text(str(message.get("warning") or ""))
+        warning = Gtk.Label(label=warning_text)
         warning.set_xalign(0.0)
         warning.set_wrap(True)
         warning.set_wrap_mode(Gtk.WrapMode.WORD)
         warning.set_max_width_chars(40)
         warning.set_hexpand(True)
         warning.add_css_class("ai-tool-warning")
-        warning.set_visible(bool(str(message.get("warning") or "").strip()))
+        warning.set_visible(bool(warning_text.strip()))
         card.append(warning)
 
         column.append(card)
@@ -331,7 +332,7 @@ class AIToolsMixin:
         status.set_halign(Gtk.Align.END)
         card = self._ai_tool_card(message, status)
 
-        result = Gtk.Label(label=str(message.get("content") or ""))
+        result = Gtk.Label(label=redact_text(str(message.get("content") or "")))
         result.set_xalign(0.0)
         result.set_wrap(True)
         result.set_wrap_mode(Gtk.WrapMode.CHAR)
@@ -357,7 +358,7 @@ class AIToolsMixin:
     def _ai_question_choices(message):
         gate = message.get("gate")
         if isinstance(gate, dict) and isinstance(gate.get("choices"), list):
-            return [str(item).strip() for item in gate["choices"]
+            return [redact_text(str(item)).strip() for item in gate["choices"]
                     if str(item).strip()]
         arguments = message.get("arguments")
         if not isinstance(arguments, dict):
@@ -369,7 +370,7 @@ class AIToolsMixin:
         for item in choices:
             if item is None or isinstance(item, (dict, list)):
                 continue
-            choice = str(item).strip()
+            choice = redact_text(str(item)).strip()
             if choice and choice not in result:
                 result.append(choice)
         return result
@@ -377,13 +378,14 @@ class AIToolsMixin:
     @staticmethod
     def _ai_tool_summary(message):
         """The one-line description of a tool call."""
-        summary = str(message.get("summary") or "").strip()
+        summary = redact_text(str(message.get("summary") or "")).strip()
         if summary:
             return summary
         name = str(message.get("name") or "tool").strip() or "tool"
         arguments = message.get("arguments")
         if not isinstance(arguments, dict):
             arguments = {}
+        arguments = redact_value(arguments)
         if name == "ask_user":
             return (str(arguments.get("question") or "").strip()
                     or "Ask the user")
@@ -443,7 +445,7 @@ class AIToolsMixin:
         status_label.set_label(self._ai_tool_status_text(status))
         self._ai_style_tool_status(status_label, status)
 
-        content = str(message.get("content") or "")
+        content = redact_text(str(message.get("content") or ""))
         result = parts["result"]
         result.set_label(content)
         expander = parts["result_expander"]
@@ -463,11 +465,11 @@ class AIToolsMixin:
         answer_box = parts.get("answer_box")
         if answer_box is not None:
             answer_box.set_visible(status == "awaiting_answer")
-        parts["summary"].set_label(self._ai_tool_summary(message))
-        detail = self._ai_tool_detail(message)
+        parts["summary"].set_label(redact_text(self._ai_tool_summary(message)))
+        detail = redact_text(self._ai_tool_detail(message))
         parts["detail"].set_label(detail)
         parts["detail"].set_visible(bool(detail))
-        warning = str(message.get("warning") or "")
+        warning = redact_text(str(message.get("warning") or ""))
         parts["warning"].set_label(warning)
         parts["warning"].set_visible(bool(warning.strip()))
 
@@ -478,8 +480,9 @@ class AIToolsMixin:
         message = {
             "role": "tool",
             "name": name or "tool",
-            "arguments": arguments if isinstance(arguments, dict) else {},
-            "content": str(content or ""),
+            "arguments": redact_value(
+                arguments if isinstance(arguments, dict) else {}),
+            "content": redact_text(str(content or "")),
             "status": status,
             "time": self._ai_now(),
         }
@@ -489,13 +492,16 @@ class AIToolsMixin:
         if signature:
             message["thought_signature"] = signature
         if isinstance(prepared, dict):
-            summary = str(prepared.get("summary") or "").strip()
+            summary = redact_text(
+                str(prepared.get("summary") or "")).strip()
             if summary:
                 message["summary"] = summary
-            detail = str(prepared.get("detail") or "").strip()
+            detail = redact_text(
+                str(prepared.get("detail") or "")).strip()
             if detail:
                 message["detail"] = detail
-            warning = str(prepared.get("warning") or "").strip()
+            warning = redact_text(
+                str(prepared.get("warning") or "")).strip()
             if warning:
                 message["warning"] = warning
             gate = prepared.get("gate")
@@ -510,7 +516,7 @@ class AIToolsMixin:
             if prepared.get("kind") == "browser_gate":
                 question = str(prepared.get("question") or "").strip()
                 if question:
-                    message["summary"] = question
+                    message["summary"] = redact_text(question)
         return message
 
     def _ai_add_tool_message_to_chat(self, message):
@@ -532,7 +538,7 @@ class AIToolsMixin:
             return
         message["status"] = status
         if content is not None:
-            message["content"] = str(content)
+            message["content"] = redact_text(str(content))
         self._ai_update_tool_message(message)
         if status == "awaiting_answer":
             self._ai_set_run_status("question")

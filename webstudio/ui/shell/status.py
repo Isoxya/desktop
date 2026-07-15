@@ -1,17 +1,9 @@
 # -*- coding: utf-8 -*-
 """The status bar and the run-journal revealer."""
 
-from webstudio.app.events import JournalMessage
-from webstudio.app.logging import log_timestamp
-
 
 class WindowStatusMixin:
-    def log_message(self, msg):
-        full_line = log_timestamp() + msg
-        self.ui_queue.put(JournalMessage(full_line))
-
     def on_expand_journal_clicked(self, button):
-        self.show_center_view("actions")
         current_vis = self.journal_revealer.get_reveal_child()
         self.journal_revealer.set_reveal_child(not current_vis)
         if not current_vis:

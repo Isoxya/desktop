@@ -11,24 +11,22 @@ from webstudio.actions.retry import (
 )
 from webstudio.actions.runtime.execution.errors import ActionError
 from webstudio.actions.runtime.interpreter import execute_actions
-from webstudio.actions.runtime.logging import snapshot_vars
+from webstudio.actions.runtime.support import snapshot_vars
 from webstudio.actions.spec import ActionSpec
 
 
 class FakeWindow:
     def __init__(self, run_timeout=0):
-        self.webdriver_config = {"wait_timeout": 1, "run_timeout": run_timeout}
+        self.webdriver_config = {"wait_timeout": 1}
+        self.default_webdriver_config = {"run_timeout": run_timeout}
         self.ui_queue = queue.Queue()
         self.active_driver = None
         self.active_process = None
         self.stop_requested = False
-        self.messages = []
 
     def check_pause_and_stop(self):
         return self.stop_requested
 
-    def log_message(self, message):
-        self.messages.append(message)
 
 
 def make(name, **settings):

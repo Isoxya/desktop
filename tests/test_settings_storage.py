@@ -12,20 +12,34 @@ from unittest.mock import patch
 
 from webstudio.settings import ai_settings, storage, ui_preferences
 from webstudio.settings.defaults import (
-    APP_SETTINGS_PATH, DEFAULT_SELECTORS, DEFAULT_UI_PREFERENCES,
-    DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
+    APP_SETTINGS_PATH, DEFAULT_EXECUTION_CONFIG, DEFAULT_PROJECT_CONFIG,
+    DEFAULT_SELECTORS, DEFAULT_UI_PREFERENCES, DEFAULT_VARIABLES,
+    DEFAULT_WEBDRIVER_CONFIG,
 )
+from webstudio.settings.execution import strip_execution_settings
 
 
 class DefaultsTest(unittest.TestCase):
     def test_defaults_are_complete(self):
-        self.assertEqual(DEFAULT_WEBDRIVER_CONFIG["browser"], "Chrome")
-        self.assertIn("default_selector", DEFAULT_WEBDRIVER_CONFIG)
+        self.assertEqual(DEFAULT_PROJECT_CONFIG["browser"], "Builtin")
+        self.assertEqual(DEFAULT_PROJECT_CONFIG["browser_type"], "builtin")
+        self.assertEqual(DEFAULT_PROJECT_CONFIG["builtin_profile"], "Default")
+        self.assertIn("default_selector", DEFAULT_PROJECT_CONFIG)
+        for key in (
+                "max_loop_iterations", "run_timeout", "run_journal",
+                "failure_snapshots"):
+            self.assertIn(key, DEFAULT_EXECUTION_CONFIG)
+            self.assertIn(key, DEFAULT_WEBDRIVER_CONFIG)
+        self.assertNotIn("browser", DEFAULT_EXECUTION_CONFIG)
+        self.assertEqual(
+            strip_execution_settings(DEFAULT_WEBDRIVER_CONFIG),
+            DEFAULT_PROJECT_CONFIG)
         self.assertIn("XPath", DEFAULT_SELECTORS)
         self.assertIn("target_url", DEFAULT_VARIABLES)
         self.assertTrue(APP_SETTINGS_PATH.endswith("app_settings.json"))
         self.assertTrue(
             DEFAULT_UI_PREFERENCES["show_variable_thumbnails"])
+        self.assertTrue(DEFAULT_UI_PREFERENCES["debug_options"])
 
 
 class AppSettingsStorageTest(unittest.TestCase):
@@ -44,26 +58,47 @@ class AppSettingsStorageTest(unittest.TestCase):
         Path(self.path).write_text("{broken", encoding="utf-8")
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(storage.read_app_settings(), {})
-            self.assertEqual(storage.load_app_settings(), DEFAULT_WEBDRIVER_CONFIG)
+            self.assertEqual(storage.load_app_settings(),
+                             DEFAULT_EXECUTION_CONFIG)
 
-    def test_webdriver_section_round_trips_and_preserves_ai(self):
+    def test_execution_section_round_trips_and_preserves_ai(self):
         Path(self.path).write_text(
             json.dumps({"ai_config": {"provider": "google"}}),
             encoding="utf-8")
-        self.assertTrue(storage.save_app_settings({"browser": "Firefox"}))
+        self.assertTrue(storage.save_app_settings({
+            "browser": "Firefox", "run_timeout": 30}))
         data = json.loads(Path(self.path).read_text(encoding="utf-8"))
-        self.assertEqual(data["webdriver_config"], {"browser": "Firefox"})
+        self.assertEqual(data["webdriver_config"], {"run_timeout": 30})
         self.assertEqual(data["ai_config"], {"provider": "google"})
         self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
 
         loaded = storage.load_app_settings()
-        self.assertEqual(loaded["browser"], "Firefox")
-        self.assertEqual(loaded["profile"], DEFAULT_WEBDRIVER_CONFIG["profile"])
+        self.assertEqual(loaded["run_timeout"], 30)
+        self.assertNotIn("browser", loaded)
 
-    def test_old_flat_settings_file_is_read(self):
+    def test_old_flat_settings_file_keeps_only_execution_keys(self):
         Path(self.path).write_text(
-            json.dumps({"browser": "Chromium"}), encoding="utf-8")
-        self.assertEqual(storage.load_app_settings()["browser"], "Chromium")
+            json.dumps({"browser": "Chromium", "run_timeout": 45}),
+            encoding="utf-8")
+        loaded = storage.load_app_settings()
+        self.assertEqual(loaded["run_timeout"], 45)
+        self.assertNotIn("browser", loaded)
+
+    def test_removed_verbose_logging_setting_is_stripped(self):
+        Path(self.path).write_text(
+            json.dumps({"webdriver_config": {
+                "browser": "Chromium", "verbose_logging": True}}),
+            encoding="utf-8")
+        loaded = storage.load_app_settings()
+        self.assertNotIn("verbose_logging", loaded)
+        self.assertNotIn("browser", loaded)
+        self.assertTrue(storage.save_app_settings({
+            "browser": "Chromium", "run_timeout": 20,
+            "verbose_logging": True}))
+        data = json.loads(Path(self.path).read_text(encoding="utf-8"))
+        self.assertNotIn("verbose_logging", data["webdriver_config"])
+        self.assertNotIn("browser", data["webdriver_config"])
+        self.assertEqual(data["webdriver_config"]["run_timeout"], 20)
 
     def test_ui_preferences_do_not_leak_into_the_webdriver_config(self):
         Path(self.path).write_text(
@@ -71,49 +106,82 @@ class AppSettingsStorageTest(unittest.TestCase):
                 "show_variable_thumbnails": False}}),
             encoding="utf-8")
         loaded = storage.load_app_settings()
-        self.assertEqual(loaded, DEFAULT_WEBDRIVER_CONFIG)
+        self.assertEqual(loaded, DEFAULT_EXECUTION_CONFIG)
         self.assertNotIn("ui_preferences", loaded)
 
-    def test_recent_projects_do_not_leak_into_the_webdriver_config(self):
+    def test_recent_projects_do_not_leak_into_the_execution_config(self):
         Path(self.path).write_text(
             json.dumps({"recent_projects": ["/tmp/demo.webstudio"]}),
             encoding="utf-8")
         loaded = storage.load_app_settings()
-        self.assertEqual(loaded, DEFAULT_WEBDRIVER_CONFIG)
+        self.assertEqual(loaded, DEFAULT_EXECUTION_CONFIG)
         self.assertNotIn("recent_projects", loaded)
 
-    def test_recent_projects_keep_an_older_flat_webdriver_config(self):
+    def test_recent_projects_keep_older_flat_execution_settings(self):
         Path(self.path).write_text(
             json.dumps({
                 "browser": "Chromium",
+                "run_timeout": 45,
                 "recent_projects": ["/tmp/demo.webstudio"],
             }),
             encoding="utf-8")
         loaded = storage.load_app_settings()
-        self.assertEqual(loaded["browser"], "Chromium")
+        self.assertEqual(loaded["run_timeout"], 45)
+        self.assertNotIn("browser", loaded)
         self.assertNotIn("recent_projects", loaded)
+
+    def test_saving_removes_old_flat_browser_and_execution_keys(self):
+        Path(self.path).write_text(
+            json.dumps({
+                "browser": "Firefox",
+                "run_timeout": 45,
+                "recent_projects": ["/tmp/demo.webstudio"],
+            }),
+            encoding="utf-8")
+        self.assertTrue(storage.save_app_settings({"run_timeout": 60}))
+        data = json.loads(Path(self.path).read_text(encoding="utf-8"))
+        self.assertNotIn("browser", data)
+        self.assertNotIn("run_timeout", data)
+        self.assertEqual(data["webdriver_config"]["run_timeout"], 60)
+        self.assertEqual(data["recent_projects"],
+                         ["/tmp/demo.webstudio"])
 
     def test_ui_preferences_round_trip_and_preserve_other_sections(self):
         Path(self.path).write_text(
             json.dumps({"ai_config": {"provider": "google"}}),
             encoding="utf-8")
         self.assertTrue(ui_preferences.save_ui_preferences(
-            {"show_variable_thumbnails": False}))
+            {"show_variable_thumbnails": False, "debug_options": False}))
         data = json.loads(Path(self.path).read_text(encoding="utf-8"))
         self.assertEqual(
-            data["ui_preferences"], {"show_variable_thumbnails": False})
+            data["ui_preferences"],
+            {"show_variable_thumbnails": False, "debug_options": False})
         self.assertEqual(data["ai_config"], {"provider": "google"})
         self.assertFalse(
             ui_preferences.load_ui_preferences()["show_variable_thumbnails"])
+        self.assertFalse(
+            ui_preferences.load_ui_preferences()["debug_options"])
 
     def test_ui_preferences_default_when_missing_or_invalid(self):
         self.assertTrue(
             ui_preferences.load_ui_preferences()["show_variable_thumbnails"])
         Path(self.path).write_text(
-            json.dumps({"ui_preferences": {"show_variable_thumbnails": "no"}}),
+            json.dumps({"ui_preferences": {
+                "show_variable_thumbnails": "no",
+                "debug_options": "no",
+            }}),
             encoding="utf-8")
-        self.assertTrue(
-            ui_preferences.load_ui_preferences()["show_variable_thumbnails"])
+        loaded = ui_preferences.load_ui_preferences()
+        self.assertTrue(loaded["show_variable_thumbnails"])
+        self.assertTrue(loaded["debug_options"])
+
+    def test_debug_options_default_to_visible(self):
+        self.assertTrue(ui_preferences.debug_options_enabled(None))
+        self.assertTrue(ui_preferences.debug_options_enabled({}))
+        self.assertFalse(ui_preferences.debug_options_enabled(
+            {"debug_options": False}))
+        self.assertTrue(ui_preferences.debug_options_enabled(
+            {"debug_options": True}))
 
     def test_variable_thumbnail_helper_defaults_to_visible(self):
         self.assertTrue(ui_preferences.variable_thumbnails_enabled(None))

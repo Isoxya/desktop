@@ -16,18 +16,31 @@ from gi.repository import Adw
 from webstudio.actions.runtime.execution.journal import (
     RunJournal, canonical_project_hash, discard_journal, load_journal,
 )
+from webstudio.actions.runtime.support import snapshot_vars
 from webstudio.app.workers import start_daemon_thread
+from webstudio.settings.execution import (
+    EXECUTION_SETTING_KEYS, execution_config,
+)
 
 
 class WindowJournalMixin:
     def _journal_enabled(self):
-        config = getattr(self, "webdriver_config", None) or {}
+        config = execution_config(self)
         return bool(config.get("run_journal", False))
 
     def _project_hash(self):
+        project_config = getattr(self, "webdriver_config", None)
+        if isinstance(project_config, dict):
+            # Execution limits are application-wide, but they change what a
+            # run does, so keep them in the resume fingerprint.
+            project_config = dict(project_config)
+            app_config = execution_config(self)
+            for key in EXECUTION_SETTING_KEYS:
+                if key in app_config:
+                    project_config[key] = app_config[key]
         return canonical_project_hash(
             self.actions, self.variables,
-            getattr(self, "webdriver_config", None),
+            project_config,
             getattr(self, "project_inputs", None),
             getattr(self, "project_outputs", None),
             getattr(self, "subflows", None))
@@ -42,7 +55,7 @@ class WindowJournalMixin:
                 path or "", self._project_hash(), self.run_id,
                 len(self.actions), durable=durable)
         except Exception as exc:
-            self.log_message(f"Could not create the run journal: {exc}")
+            print(f"Could not create the run journal: {exc}")
             return None
 
     def _resumable_journal(self):
@@ -122,9 +135,13 @@ class WindowJournalMixin:
         self.active_process = None
         self.runtime_variables = copy.deepcopy(journal.variables)
         self.runtime_snapshot = copy.deepcopy(self.runtime_variables)
+        self.run_report = self._new_run_report()
+        if self.run_report is not None:
+            self.run_report.start(snapshot_vars(self.runtime_variables))
+            self.run_report.import_completed(
+                journal.data.get("completed", []))
         self.clear_journal_view()
         self.refresh_journal_view()
-        self.log_message("--- Resuming Unfinished Run ---")
         if journal.status == "failed" and journal.failed_index is not None:
             index = journal.failed_index
             action = (self.actions[index]
@@ -137,6 +154,9 @@ class WindowJournalMixin:
                 f"Resuming the run that failed at action {index + 1}. "
                 "Choose Retry or Skip, or Stop to return to editing.",
                 timed_out=False)
+            add_status = getattr(self, "add_journal_status", None)
+            if callable(add_status):
+                add_status("failed")
             self.set_app_interactive(False)
             return
         start_index = min(journal.next_index, len(self.actions))
@@ -164,9 +184,9 @@ class WindowJournalMixin:
         self.pause_btn.set_icon_name("media-playback-pause-symbolic")
         self.play_again_btn.set_visible(False)
         self.set_app_interactive(False)
-        self.log_message(f"--- Resuming from action {start_index + 1} ---")
         journal.mark_running()
         start_daemon_thread(
             self.worker_thread_func, copy.deepcopy(journal.variables),
             start_index=start_index, apply_defaults=False,
-            reuse_driver=True, journal=journal)
+            reuse_driver=True, journal=journal,
+            report=getattr(self, "run_report", None))

@@ -153,38 +153,11 @@ def _check_variable_delete(provided, project, command):
     return True
 
 
-def _check_variable_move_count(provided, project, command):
-    """Whether an up/down move stays inside the variable's container."""
-    if project is None or project_is_locked(project):
-        return False
-    try:
-        parent, key, _value = find_variable(project.variables,
-                                            provided.get("name"))
-    except VariablePathError:
-        return False
-    try:
-        count = int(str(provided.get("count") or "1").strip())
-    except (TypeError, ValueError):
-        return False
-    if count < 1:
-        return False
-    keys = (list(parent.keys()) if isinstance(parent, dict)
-            else list(range(len(parent))))
-    try:
-        index = keys.index(key)
-    except ValueError:
-        return False
-    direction = 1 if str(command.get("id", "")).endswith("down") else -1
-    target = index + direction * count
-    return 0 <= target < len(keys)
-
-
 CHECKS = {
     "variable.add": _check_variable_add,
     "variable.edit": _check_variable_edit,
     "variable.delete": _check_variable_delete,
     "variable.move": _check_variable_move,
-    "variable.move_count": _check_variable_move_count,
     "variable.parent": _check_variable_parent,
     "variable.unparent": _check_variable_unparent,
 }

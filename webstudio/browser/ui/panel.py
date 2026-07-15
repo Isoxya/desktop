@@ -3,7 +3,7 @@
 
 from gi.repository import Gtk, Adw, GLib, Gdk, Gio
 
-from webstudio.app.logging import log_timestamp
+from webstudio.app.timestamps import log_timestamp
 
 from webstudio.browser.ui.embedded import create_browser_sidebar_widget
 

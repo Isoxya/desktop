@@ -33,6 +33,5 @@ def run(ctx):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     if not driver.save_screenshot(path):
         raise RuntimeError(f"Could not save screenshot to {path}")
-    ctx.log(f"[VERBOSE] Screenshot saved to {path}")
 
 ACTION = action(SPEC, run=run)

@@ -19,7 +19,6 @@ def run(ctx):
         element = WebDriverWait(driver, 2).until(
             EC.presence_of_element_located(locator))
     except TimeoutException:
-        ctx.log("[VERBOSE] Element is already gone; nothing to wait for.")
         return
     WebDriverWait(driver, ctx.timeout).until(EC.staleness_of(element))
 

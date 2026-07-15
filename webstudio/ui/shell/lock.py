@@ -9,6 +9,7 @@ from gi.repository import Gtk, Adw, GLib
 from webstudio.command_engine.builders import settings_command
 from webstudio.project import backup_state_file
 from webstudio.project.subflows import load_library
+from webstudio.settings.defaults import DEFAULT_PROJECT_CONFIG
 
 
 class WindowLockMixin:
@@ -20,6 +21,9 @@ class WindowLockMixin:
         settings_btn = getattr(self, "settings_btn", None)
         if settings_btn is not None:
             settings_btn.set_sensitive(interactive)
+        search_btn = getattr(self, "search_btn", None)
+        if search_btn is not None:
+            search_btn.set_sensitive(interactive)
         self.var_type_dropdown.set_sensitive(editable)
         self.add_var_btn.set_sensitive(editable)
         self.rebuild_var_list()
@@ -161,7 +165,8 @@ class WindowLockMixin:
         self.project_inputs = []
         self.project_outputs = []
         self.runtime_variables = copy.deepcopy(self.variables)
-        self.webdriver_config = copy.deepcopy(self.default_webdriver_config)
+        self.webdriver_config = copy.deepcopy(getattr(
+            self, "default_project_config", DEFAULT_PROJECT_CONFIG))
 
         self.rebuild_var_list(animate=True)
         self.rebuild_list_box()

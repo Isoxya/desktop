@@ -15,6 +15,8 @@ def _ensure_block_children(actions):
     """
     from webstudio.actions.constants import ACTION_NAME_ALIASES
     from webstudio.actions.registry import get_spec, normalize_action
+    from webstudio.actions.runtime.python_safety import needs_trusted
+    from webstudio.actions.runtime.shell_safety import looks_like_shell
 
     def walk(items):
         for action in items:
@@ -29,6 +31,17 @@ def _ensure_block_children(actions):
                 name = str(action.get("name") or "")
             else:
                 name = raw_name
+            if name == "Run_Python_Code" and "trusted" not in action \
+                    and needs_trusted(action.get("code", "")):
+                # Older projects used driver directly in Python.  Trusted
+                # mode is the explicit, visible compatibility path.
+                action["trusted"] = True
+            if name == "Run_Shell_Command_Script" \
+                    and "shell" not in action \
+                    and looks_like_shell(action.get("command", "")):
+                # The old action always used a shell.  Keep projects with
+                # pipes or builtins working while new actions use argv.
+                action["shell"] = True
             spec = get_spec(name)
             if spec is not None and spec.is_block \
                     and not isinstance(action.get("children"), list):

@@ -13,7 +13,9 @@ from webstudio.project import (
 )
 from webstudio.project.subflows import load_library
 from webstudio.projects.recent import last_project, remember_project
-from webstudio.settings.defaults import DEFAULT_STATE_FILE_PATH
+from webstudio.settings.defaults import (
+    DEFAULT_PROJECT_CONFIG, DEFAULT_STATE_FILE_PATH,
+)
 
 
 class WindowLoadingMixin:
@@ -24,7 +26,9 @@ class WindowLoadingMixin:
         self.state_file_path = last_project(DEFAULT_STATE_FILE_PATH)
         self.actions = []
         self.variables = copy.deepcopy(self.default_variables)
-        self.webdriver_config = copy.deepcopy(self.default_webdriver_config)
+        project_config = getattr(
+            self, "default_project_config", DEFAULT_PROJECT_CONFIG)
+        self.webdriver_config = copy.deepcopy(project_config)
         self.subflows = []
         self.project_inputs = []
         self.project_outputs = []
@@ -54,10 +58,11 @@ class WindowLoadingMixin:
         # Snapshot the defaults before leaving the UI thread.  The worker must
         # not read objects the settings window may replace while it runs.
         default_variables = copy.deepcopy(self.default_variables)
-        default_webdriver_config = copy.deepcopy(self.default_webdriver_config)
+        default_project_config = copy.deepcopy(
+            getattr(self, "default_project_config", DEFAULT_PROJECT_CONFIG))
         start_daemon_thread(
             self._initial_load_worker, self._load_generation,
-            self.state_file_path, default_variables, default_webdriver_config,
+            self.state_file_path, default_variables, default_project_config,
             name="webstudio-project-load")
         return False
 
@@ -71,14 +76,14 @@ class WindowLoadingMixin:
             return []
 
     def _initial_load_worker(self, generation, path, default_variables,
-                             default_webdriver_config):
+                             default_project_config):
         try:
             (actions, variables, webdriver_config, locked, chat,
              ai_run, ai_mode, project_inputs,
              project_outputs) = read_state_file(
                 path,
                 default_variables,
-                default_webdriver_config,
+                default_project_config,
                 include_run=True,
                 include_mode=True,
                 include_project=True,
@@ -97,7 +102,7 @@ class WindowLoadingMixin:
             path = self._recovery_state_path(original)
             actions = []
             variables = copy.deepcopy(default_variables)
-            webdriver_config = copy.deepcopy(default_webdriver_config)
+            webdriver_config = copy.deepcopy(default_project_config)
             subflows = self._load_subflows_safely()
             project_inputs = []
             project_outputs = []
@@ -167,6 +172,8 @@ class WindowLoadingMixin:
         self.skipped_count = 0
         self.run_deadline = None
         self.run_journal = None
+        self.run_report = None
+        self._close_run_report()
         self._resume_dialog_open = False
         self._set_recovery_buttons(False)
         self.current_running_action = None

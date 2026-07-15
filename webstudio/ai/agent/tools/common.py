@@ -6,6 +6,7 @@ import os
 
 from webstudio.actions import registry as action_registry
 from webstudio.command_engine.language import SEPARATOR, escape_piece
+from webstudio.secrets import is_secret, redact_value
 
 
 class ToolError(Exception):
@@ -20,8 +21,6 @@ AGENT_COMMAND_IDS = (
     "actions/unparent",
     "actions/move_above",
     "actions/move_under",
-    "actions/move_up",
-    "actions/move_down",
     "variables/add",
     "variables/edit",
     "variables/delete",
@@ -29,8 +28,6 @@ AGENT_COMMAND_IDS = (
     "variables/unparent",
     "variables/move_above",
     "variables/move_under",
-    "variables/move_up",
-    "variables/move_down",
     "edit/undo",
     "edit/redo",
     "edit/save",
@@ -93,7 +90,8 @@ def _internal_command_id(command_id):
 def _json_result(value, limit=_JSON_LIMIT):
     """Encode a tool result, keeping a very large answer readable."""
     try:
-        text = json.dumps(value, ensure_ascii=False, default=str)
+        text = json.dumps(
+            redact_value(value), ensure_ascii=False, default=str)
     except Exception as exc:
         return json.dumps(
             {"error": f"The result could not be encoded: {exc}"},
@@ -240,6 +238,8 @@ def _trim_tree_result(result, limit=_JSON_LIMIT):
     return best
 
 def _value_kind(value):
+    if is_secret(value):
+        return "secret"
     if isinstance(value, dict):
         return "dictionary"
     if isinstance(value, list):

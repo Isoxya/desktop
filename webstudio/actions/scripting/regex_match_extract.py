@@ -36,6 +36,5 @@ def run(ctx):
         output = match.group(0) if match else ""
     ctx.runtime_vars[destination] = output
     ctx.notify()
-    ctx.log(f"[VERBOSE] RegEx extracted -> @{destination} = {output!r}")
 
 ACTION = action(SPEC, run=run)

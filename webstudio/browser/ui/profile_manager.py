@@ -90,47 +90,29 @@ class ProfileManagerDialog(Adw.Window):
         if existing is not None:
             return existing
 
-        content_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        content_box.set_margin_top(18)
-        content_box.set_margin_bottom(18)
-        # Line the heading/hint up with the list's text, not its shadow inset.
-        content_box.set_margin_start(18)
-        content_box.set_margin_end(18)
+        # Use the same PreferencesPage/PreferencesGroup structure as every
+        # other Settings destination.  That gives the page libadwaita's
+        # standard centered content width and margins instead of the old
+        # hand-set 18 px box margins.
+        page = Adw.PreferencesPage()
+        self.page = page
 
-        self.section_label = Gtk.Label(label="Profiles")
-        self.section_label.set_halign(Gtk.Align.START)
-        self.section_label.add_css_class("heading")
-        content_box.append(self.section_label)
-
-        self.hint_label = Gtk.Label()
-        self.hint_label.set_halign(Gtk.Align.START)
-        self.hint_label.set_wrap(True)
-        self.hint_label.set_xalign(0)
-        self.hint_label.add_css_class("dim-label")
-        self.hint_label.add_css_class("caption")
-        self.hint_label.set_label(
+        self.profiles_group = Adw.PreferencesGroup()
+        self.profiles_group.set_title("Profiles")
+        self.profiles_group.set_description(
             "Each entry is an imported copy with its own cookies and logins. "
             "Removing one leaves the browser it came from untouched.")
-        content_box.append(self.hint_label)
+        page.add(self.profiles_group)
 
         self.profile_list = Gtk.ListBox()
         self.profile_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self.profile_list.add_css_class("boxed-list")
+        self.profile_list.set_valign(Gtk.Align.START)
         self.profile_list.connect("row-selected", self.on_row_selected)
-        content_box.append(_scroll_boxed_list(self.profile_list))
+        self.profiles_group.add(_scroll_boxed_list(self.profile_list))
 
-        self.empty_state = Adw.StatusPage()
-        self.empty_state.set_icon_name("avatar-default-symbolic")
-        self.empty_state.set_title("No Profiles Yet")
-        self.empty_state.set_description(
-            "Import a profile from a browser, or open a .webstudio "
-            "profile bundle someone shared with you.")
-        self.empty_state.set_vexpand(True)
-        self.empty_state.set_visible(False)
-        content_box.append(self.empty_state)
-
-        self._page = content_box
-        return content_box
+        self._page = page
+        return page
 
     def build_bottom_bar(self):
         """The import action bar, reusable by the Settings window.
@@ -260,6 +242,16 @@ class ProfileManagerDialog(Adw.Window):
             self.profile_list.append(row)
             if rec["name"] == select_name:
                 select_row = row
+        if not records:
+            empty = Adw.ActionRow(
+                title="No Profiles Yet",
+                subtitle="Import a profile from a browser, or open a "
+                         ".webstudio profile bundle someone shared with you.")
+            empty.set_activatable(False)
+            empty.set_selectable(False)
+            empty.add_prefix(Gtk.Image.new_from_icon_name(
+                "avatar-default-symbolic"))
+            self.profile_list.append(empty)
         if select_row is None and records:
             select_row = self.profile_list.get_row_at_index(0)
         if select_row is not None:
@@ -296,15 +288,6 @@ class ProfileManagerDialog(Adw.Window):
             if delete is not None:
                 delete.set_sensitive(editable)
             child = child.get_next_sibling()
-        self._sync_empty_state(has_row)
-
-    def _sync_empty_state(self, has_row):
-        """Swap between the list and the friendly empty-state page."""
-        empty = not has_row
-        self.empty_state.set_visible(empty)
-        self.section_label.set_visible(not empty)
-        self.hint_label.set_visible(not empty)
-        self.profile_list.set_visible(not empty)
 
     def _set_busy(self, busy):
         self._busy = busy

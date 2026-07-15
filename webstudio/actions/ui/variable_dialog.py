@@ -15,6 +15,9 @@ from webstudio import variables as variable_module
 from webstudio.actions.ui.rows import (
     _NEW_ROW, _new_row_value, _row_text, _row_value,
 )
+from webstudio.secrets import (
+    SecretError, SecretRef, is_secret, secret_key, set_secret,
+)
 from webstudio.command_engine.builders import (
     variable_add_command, variable_edit_command,
 )
@@ -76,21 +79,21 @@ class AddOrEditVariableDialog(Adw.Window):
             self.val_entry.set_text(str(var_val) if var_val is not None else "")
             content_box.append(self.val_entry)
 
-        elif var_type_idx == 1:  # Int
-            lbl_val = Gtk.Label(label="Integer Value:")
+        elif var_type_idx == 1:  # Whole number
+            lbl_val = Gtk.Label(label="Whole number value:")
             lbl_val.set_halign(Gtk.Align.START)
             content_box.append(lbl_val)
             self.val_entry = Gtk.Entry()
-            self.val_entry.set_placeholder_text("(int)")
+            self.val_entry.set_placeholder_text("(whole number)")
             self.val_entry.set_text(str(var_val) if var_val is not None else "")
             content_box.append(self.val_entry)
 
-        elif var_type_idx == 7:  # Number
-            lbl_val = Gtk.Label(label="Number Value:")
+        elif var_type_idx == 7:  # Decimal number
+            lbl_val = Gtk.Label(label="Decimal number value:")
             lbl_val.set_halign(Gtk.Align.START)
             content_box.append(lbl_val)
             self.val_entry = Gtk.Entry()
-            self.val_entry.set_placeholder_text("(number)")
+            self.val_entry.set_placeholder_text("(decimal number)")
             self.val_entry.set_text(str(var_val) if var_val is not None else "")
             content_box.append(self.val_entry)
 
@@ -150,6 +153,40 @@ class AddOrEditVariableDialog(Adw.Window):
                     self.add_dict_row(str(k), _row_text(v), original=v)
             if not self.dict_row_entries:
                 self.add_dict_row("", "", placeholder=True)
+
+        elif var_type_idx == 8:  # Secret
+            lbl_val = Gtk.Label(label="Secret Name:")
+            lbl_val.set_halign(Gtk.Align.START)
+            content_box.append(lbl_val)
+            self.val_entry = Gtk.Entry()
+            self.val_entry.set_placeholder_text("api_key")
+            self.val_entry.set_text(secret_key(var_val) if is_secret(var_val) else "")
+            content_box.append(self.val_entry)
+
+            note = Gtk.Label(
+                label="The project stores only this name. The value lives in "
+                      "the operating-system keyring or an environment "
+                      "variable.")
+            note.set_xalign(0)
+            note.set_wrap(True)
+            note.add_css_class("dim-label")
+            content_box.append(note)
+
+            lbl_secret = Gtk.Label(label="Secret Value:")
+            lbl_secret.set_halign(Gtk.Align.START)
+            content_box.append(lbl_secret)
+            self.secret_entry = Gtk.PasswordEntry()
+            self.secret_entry.set_show_peek_icon(True)
+            self.secret_entry.set_tooltip_text(
+                "Leave empty to keep the stored value")
+            content_box.append(self.secret_entry)
+
+            secret_hint = Gtk.Label(
+                label="Leave empty to keep the stored value")
+            secret_hint.set_xalign(0)
+            secret_hint.set_wrap(True)
+            secret_hint.add_css_class("dim-label")
+            content_box.append(secret_hint)
 
         elif var_type_idx in [5, 6]:  # File or Folder
             lbl_val = Gtk.Label(label="File Path:" if var_type_idx == 5 else "Folder Path:")
@@ -293,9 +330,9 @@ class AddOrEditVariableDialog(Adw.Window):
         try:
             if self.var_type_idx == 0:  # String
                 parsed_val = str(self.val_entry.get_text())
-            elif self.var_type_idx == 1:  # Int
+            elif self.var_type_idx == 1:  # Whole number
                 parsed_val = int(self.val_entry.get_text().strip())
-            elif self.var_type_idx == 7:  # Number
+            elif self.var_type_idx == 7:  # Decimal number
                 parsed_val = float(self.val_entry.get_text().strip())
             elif self.var_type_idx == 2:  # Boolean
                 parsed_val = (self.bool_dropdown.get_selected() == 0)
@@ -328,6 +365,15 @@ class AddOrEditVariableDialog(Adw.Window):
                         raise variable_module.VariableError(
                             f'Dictionary key "{key}" is used more than once.')
                     parsed_val[key] = _row_value(txt, original)
+            elif self.var_type_idx == 8:  # Secret
+                key = self.val_entry.get_text().strip()
+                if not key:
+                    raise variable_module.VariableError(
+                        "A secret variable needs a secret name.")
+                typed_value = self.secret_entry.get_text()
+                if typed_value:
+                    set_secret(key, typed_value)
+                parsed_val = SecretRef(key)
             elif self.var_type_idx in [5, 6]:  # File or Folder
                 parsed_val = str(self.val_entry.get_text())
             else:
@@ -336,6 +382,14 @@ class AddOrEditVariableDialog(Adw.Window):
             if self.on_saved:
                 self.on_saved(self.old_name, name, parsed_val)
             self.close()
+        except SecretError as e:
+            dialog = Adw.MessageDialog(
+                transient_for=self,
+                heading="Secret Storage",
+                body=str(e),
+            )
+            dialog.add_response("ok", "OK")
+            dialog.present()
         except Exception as e:
             dialog = Adw.MessageDialog(
                 transient_for=self,

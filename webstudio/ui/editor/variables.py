@@ -40,10 +40,14 @@ def add_type_chip(row, val, is_folder):
     """Attach a value-type chip matching the action-list chip language."""
     if is_folder:
         text, kind = "Folder", "variable"
+    elif variable_module.is_secret(val):
+        text, kind = "Secret", "variable"
     elif isinstance(val, bool):
         text, kind = "Boolean", "bool"
-    elif isinstance(val, (int, float)):
-        text, kind = "Number", "number"
+    elif isinstance(val, int):
+        text, kind = "Whole number", "number"
+    elif isinstance(val, float):
+        text, kind = "Decimal number", "number"
     elif isinstance(val, str) and os.path.isfile(val):
         ext = os.path.splitext(val.lower())[1]
         if ext in IMAGE_EXTS:
@@ -72,7 +76,10 @@ def handle_drop_action(window, source_payload, target_segments, place="above"):
     try:
         source_segments = json.loads(source_payload)
     except Exception:
-        return False
+        # A file drag can arrive as a URI string on a row that accepts text.
+        return handle_external_drop(window, source_payload)
+    if not isinstance(source_segments, list):
+        return handle_external_drop(window, source_payload)
 
     if source_segments == target_segments:
         return False
@@ -89,26 +96,67 @@ def handle_drop_action(window, source_payload, target_segments, place="above"):
     return window.run_variable_command(line)
 
 
+def _drop_items(value):
+    """The files and URI strings carried by one external drop value."""
+    if value is None:
+        return []
+    if hasattr(value, "get_files"):
+        try:
+            return list(value.get_files())
+        except Exception:
+            return []
+    if isinstance(value, Gio.File):
+        return [value]
+    if isinstance(value, str):
+        # A file drop may arrive as a text/uri-list payload.
+        return [line.strip() for line in value.splitlines()
+                if line.strip() and not line.lstrip().startswith("#")]
+    if isinstance(value, (list, tuple, set)):
+        items = []
+        for item in value:
+            items.extend(_drop_items(item))
+        return items
+    return [value]
+
+
+def _drop_path(item):
+    """The local path behind a dropped file or URI, or None."""
+    if isinstance(item, Gio.File):
+        try:
+            return item.get_path()
+        except Exception:
+            return None
+    text = str(item or "").strip()
+    if not text:
+        return None
+    if text.startswith("file:") or "://" in text:
+        try:
+            return Gio.File.new_for_uri(text).get_path()
+        except Exception:
+            return None
+    return text
+
+
 def handle_external_drop(window, files):
-    if window.refuse_edit():
+    """Add dropped files and folders as file/folder variables."""
+    if getattr(window, "is_running", False) or window.refuse_edit():
         return False
-    reserved = set(window.variables.keys()) if isinstance(window.variables, dict) else set()
+
+    variables = getattr(window, "variables", None)
+    reserved = set(variables.keys()) if isinstance(variables, dict) else set()
     added = False
 
-    for gfile in files:
-        path = None
-        if hasattr(gfile, "get_path"):
-            path = gfile.get_path()
-        elif isinstance(gfile, str):
-            path = gfile.replace("file://", "")
-
-        if not path or not os.path.exists(path):
+    for item in _drop_items(files):
+        path = _drop_path(item)
+        if not path:
+            continue
+        path = os.path.abspath(os.path.expanduser(path))
+        if not os.path.exists(path):
             continue
 
-        base_name = os.path.basename(path)
-        var_name = "".join(c if c.isalnum() else "_" for c in base_name).lower()
-        if not var_name or var_name[0].isdigit():
-            var_name = f"var_{var_name}"
+        is_folder = os.path.isdir(path)
+        var_name = variable_module.name_from_path(
+            path, "folder" if is_folder else "file")
 
         base_var = var_name
         counter = 1
@@ -119,8 +167,7 @@ def handle_external_drop(window, files):
 
         added = window.run_variable_command(
             variable_add_command(
-                var_name,
-                "folder" if os.path.isdir(path) else "file",
+                var_name, "folder" if is_folder else "file",
                 path, path=var_name)) or added
     return added
 
@@ -137,37 +184,6 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path
     if not hasattr(window, "collapsed_vars"):
         window.collapsed_vars = set()
 
-    # Attach safe external file drop target to the root list_box
-    if level == 0 and not getattr(list_box, "_has_external_drop", False):
-        try:
-            file_list_gtype = Gdk.FileList.__gtype__
-        except AttributeError:
-            file_list_gtype = GObject.TYPE_STRING
-
-        external_drop_target = Gtk.DropTarget.new(file_list_gtype, Gdk.DragAction.COPY | Gdk.DragAction.MOVE)
-        
-        def on_external_drop(target, value, x, y):
-            files = []
-            try:
-                if hasattr(value, "get_files"):
-                    files = value.get_files()
-                elif isinstance(value, Gio.File):
-                    files = [value]
-                elif isinstance(value, list):
-                    files = value
-                elif isinstance(value, str):
-                    files = [value]
-            except Exception as e:
-                print(f"External drop parsing error: {e}")
-            
-            if files:
-                return handle_external_drop(window, files)
-            return False
-
-        external_drop_target.connect("drop", on_external_drop)
-        list_box.add_controller(external_drop_target)
-        list_box._has_external_drop = True
-
     items = list(var_dict.items() if isinstance(var_dict, dict) else enumerate(var_dict))
 
     image_exts = IMAGE_EXTS
@@ -178,7 +194,9 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path
         current_segments = path_segments + [key]
         full_path_str = ".".join(str(s) for s in current_segments)
 
-        is_folder = isinstance(val, str) and os.path.exists(val) and os.path.isdir(val)
+        is_secret_val = variable_module.is_secret(val)
+        is_folder = (not is_secret_val and isinstance(val, str)
+                     and os.path.exists(val) and os.path.isdir(val))
 
         # Folders start collapsed (listing them is the expensive part); so do top-level
         # containers the first time a project is shown.
@@ -203,7 +221,8 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path
             except Exception:
                 display_val = {}
 
-        if filter_txt and filter_txt not in str(key).lower() and filter_txt not in str(val).lower():
+        shown_val = variable_module.secret_display(val)
+        if filter_txt and filter_txt not in str(key).lower() and filter_txt not in shown_val.lower():
             if not isinstance(display_val, (dict, list)):
                 continue
 
@@ -222,6 +241,8 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path
             add_type_chip(row, val, is_folder)
 
         # The drag handle and the drop zones are shared with the actions list.
+        # Run mode is read-only, so the reorder handle is not built there.
+        run_mode = getattr(window, "is_running", False)
         payload_json = json.dumps(current_segments)
 
         def prepare_variable_drag():
@@ -231,8 +252,10 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path
                 return None
             return Gdk.ContentProvider.new_for_value(payload_json)
 
-        drag_handle = attach_drag_handle(
-            row, prepare_variable_drag, "Drag to reorder or move")
+        drag_handle = None
+        if not run_mode:
+            drag_handle = attach_drag_handle(
+                row, prepare_variable_drag, "Drag to reorder or move")
 
         def make_drop_handler(segments):
             return lambda value, place: handle_drop_action(
@@ -248,7 +271,12 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path
         subtitle_text = ""
         preview_widget = None
 
-        if is_folder:
+        if is_secret_val:
+            subtitle_text = "Stored in the OS keyring"
+            row.set_activatable(True)
+            row.connect("activated", lambda r, k=key, v=val, c=var_dict, s=path_segments: window.open_edit_variable_dialog(k, v, c, s))
+
+        elif is_folder:
             is_collapsed = full_path_str in window.collapsed_vars
             try:
                 item_count = len(os.listdir(val))
@@ -352,7 +380,7 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path
             row.add_suffix(add_child_btn)
 
         else:
-            val_repr = str(val)
+            val_repr = variable_module.secret_display(val)
             if len(val_repr) > 60:
                 val_repr = val_repr[:57] + "..."
             subtitle_text = val_repr
@@ -361,42 +389,57 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path
 
         row.set_subtitle(subtitle_text)
 
-        # Position drag handle strictly as the left-most item before preview widget
+        # Position drag handle strictly as the left-most item before preview
+        # widget.  In run mode there is no handle, but previews stay visible.
         if preview_widget:
-            prefix_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            prefix_box = Gtk.Box(
+                orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             prefix_box.set_valign(Gtk.Align.CENTER)
-            prefix_box.append(drag_handle)
+            if drag_handle is not None:
+                prefix_box.append(drag_handle)
             prefix_box.append(preview_widget)
             row.add_prefix(prefix_box)
-        else:
+        elif drag_handle is not None:
             row.add_prefix(drag_handle)
 
-        # Delete works at every level now, matching the actions list.
-        del_btn = Gtk.Button(icon_name="user-trash-symbolic")
-        del_btn.add_css_class("flat")
-        del_btn.add_css_class("error")
-        del_btn.add_css_class("variable-delete-btn")  # hover-only visibility
-        del_btn.set_valign(Gtk.Align.CENTER)
-        del_btn.set_tooltip_text("Delete variable")
-        if locked:
-            del_btn.set_sensitive(False)
-            del_btn.set_tooltip_text("Unlock the project to delete variables")
-        del_btn.connect("clicked", lambda b, k=key, c=var_dict, s=path_segments: window.delete_variable_item(c, k, s))
+        # Delete works at every level in edit mode, matching the actions list.
+        # Run mode is read-only for project variables, so the trash control is
+        # not built at all; there is nothing to reveal on hover.
+        if not run_mode:
+            del_btn = Gtk.Button(icon_name="user-trash-symbolic")
+            del_btn.add_css_class("flat")
+            del_btn.add_css_class("error")
+            # hover-only visibility
+            del_btn.add_css_class("variable-delete-btn")
+            del_btn.set_valign(Gtk.Align.CENTER)
+            del_btn.set_tooltip_text("Delete variable")
+            if locked:
+                del_btn.set_sensitive(False)
+                del_btn.set_tooltip_text(
+                    "Unlock the project to delete variables")
+            del_btn.connect(
+                "clicked",
+                lambda b, k=key, c=var_dict, s=path_segments:
+                window.delete_variable_item(c, k, s))
 
-        # A revealer collapses to zero width while hidden, so the trash button
-        # never reserves space in the row.  Hovering the row slides it in.
-        del_revealer = Gtk.Revealer()
-        del_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_LEFT)
-        del_revealer.set_transition_duration(160)
-        del_revealer.set_reveal_child(False)
-        del_revealer.set_valign(Gtk.Align.CENTER)
-        del_revealer.set_child(del_btn)
-        row.add_suffix(del_revealer)
+            # A revealer collapses to zero width while hidden, so the trash
+            # button never reserves space in the row.  Hovering the row slides
+            # it in.
+            del_revealer = Gtk.Revealer()
+            del_revealer.set_transition_type(
+                Gtk.RevealerTransitionType.SLIDE_LEFT)
+            del_revealer.set_transition_duration(160)
+            del_revealer.set_reveal_child(False)
+            del_revealer.set_valign(Gtk.Align.CENTER)
+            del_revealer.set_child(del_btn)
+            row.add_suffix(del_revealer)
 
-        hover = Gtk.EventControllerMotion()
-        hover.connect("enter", lambda *_, r=del_revealer: r.set_reveal_child(True))
-        hover.connect("leave", lambda *_, r=del_revealer: r.set_reveal_child(False))
-        row.add_controller(hover)
+            hover = Gtk.EventControllerMotion()
+            hover.connect(
+                "enter", lambda *_, r=del_revealer: r.set_reveal_child(True))
+            hover.connect(
+                "leave", lambda *_, r=del_revealer: r.set_reveal_child(False))
+            row.add_controller(hover)
 
         describe_icon_controls(row)
         list_box.append(row)

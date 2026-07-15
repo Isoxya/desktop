@@ -6,6 +6,7 @@ live and how a project file is copied, renamed or deleted.  Keeping that here
 means the GTK dialog only deals with widgets, confirmations and toasts.
 """
 
+import copy
 import glob
 import os
 
@@ -15,6 +16,7 @@ from webstudio.project.bundle import (
 from webstudio.project.chat_archive import rewrite_project_chat
 from webstudio.project.naming import is_safe_project_name, strip_project_extension
 from webstudio.project.persistence import save_app_state
+from webstudio.settings.defaults import DEFAULT_PROJECT_CONFIG
 from webstudio.utils.files import atomic_copy_file
 
 PROJECT_EXTENSION = ".webstudio"
@@ -98,9 +100,15 @@ def delete_project(path):
     os.remove(path)
 
 
-def create_project(path, variables, webdriver_config):
-    """Write a new empty project; returns ``True`` on success."""
-    return bool(save_app_state(path, [], variables, webdriver_config))
+def create_project(path, variables, webdriver_config=None):
+    """Write a new empty project; returns ``True`` on success.
+
+    A new project that is not given an explicit project config starts from
+    the built-in browser and its Default profile.  Browser choices from the
+    application settings or another project are never inherited here.
+    """
+    config = copy.deepcopy(webdriver_config or DEFAULT_PROJECT_CONFIG)
+    return bool(save_app_state(path, [], variables, config))
 
 
 __all__ = [

@@ -12,7 +12,6 @@ import re
 from webstudio.actions.runtime.expressions import (
     ExpressionError, ExpressionSyntaxError, evaluate_expression,
 )
-from webstudio.actions.runtime.logging import log_verbose
 from webstudio.actions.runtime.values import (
     auto_cast, classify_expr, resolve_val, set_variable_target,
     split_set_assignment,
@@ -77,7 +76,6 @@ def _legacy_evaluate_condition(condition, runtime_vars, parent_window):
     except TypeError:
         raise TypeError(f"Cannot compare {type(left).__name__} {op} {type(right).__name__}: {left!r} {op} {right!r}")
 
-    log_verbose(parent_window, f"[VERBOSE] Condition: {left!r} [{type(left).__name__}] {op} {right!r} [{type(right).__name__}] -> {result}")
     return result
 
 

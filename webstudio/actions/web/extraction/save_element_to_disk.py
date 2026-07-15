@@ -46,7 +46,5 @@ def run(ctx):
         destination = os.path.join(destination, name)
     os.makedirs(os.path.dirname(os.path.abspath(destination)), exist_ok=True)
     download(file_url, destination, ctx.pw)
-    ctx.log(
-        f"[VERBOSE] Saved element file from {file_url} to {destination}")
 
 ACTION = action(SPEC, run=run)

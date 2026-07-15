@@ -18,6 +18,7 @@ from webstudio.projects import recent as recent_projects
 from webstudio.projects.ui.confirm_replace import confirm_replace
 from webstudio.projects.ui.export_dialog import ProjectExportDialog
 from webstudio.projects.ui.import_project import open_or_import_project
+from webstudio.settings.defaults import DEFAULT_PROJECT_CONFIG
 from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui.dialog_helpers import (
     _is_safe_project_name, _plain_row, _scroll_boxed_list,
@@ -532,9 +533,12 @@ class ProjectsDialog(Adw.Window):
 
             def do_create():
                 variables = copy.deepcopy(parent.default_variables)
-                # New projects inherit from the application-wide settings, not
-                # from whatever the currently open project uses.
-                config = copy.deepcopy(parent.default_webdriver_config)
+                # New projects always start with the embedded browser and its
+                # Default profile.  Browser choices are project-only, so they
+                # are neither inherited from the open project nor from app
+                # settings.  Execution settings stay app-wide.
+                config = copy.deepcopy(getattr(
+                    parent, "default_project_config", DEFAULT_PROJECT_CONFIG))
                 # Write the new project *before* switching the editor over, so a
                 # disk error leaves the currently open project untouched.
                 if not project_library.create_project(

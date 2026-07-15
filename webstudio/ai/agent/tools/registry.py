@@ -4,6 +4,7 @@
 from webstudio.app.session import command_target
 from webstudio.command_engine.engine import carry_out
 from webstudio.command_engine.language import CommandError
+from webstudio.secrets import redact_value
 from webstudio.ai.agent.tools.common import (
     _BROWSER_TOOL_NAMES, _THOUGHT_LIMIT, ToolError, _json_result,
 )
@@ -100,7 +101,7 @@ def prepare_tool(window, name, arguments, browser_anchor=None):
         return _prepare_run_command(window, arguments)
     raise ToolError(f"There is no tool called \"{name}\".")
 
-def execute_tool(window, prepared):
+def _execute_tool_impl(window, prepared):
     """Carry out a prepared tool.  Write tools must be approved first."""
     name = str(prepared.get("tool") or "")
     arguments = prepared.get("arguments")
@@ -155,4 +156,9 @@ def execute_tool(window, prepared):
     except ToolError as exc:
         return {"ok": False, "content": str(exc)}
     return {"ok": True, "content": _json_result(result)}
+
+
+def execute_tool(window, prepared):
+    """Carry out a tool and redact every value that leaves it."""
+    return redact_value(_execute_tool_impl(window, prepared))
 

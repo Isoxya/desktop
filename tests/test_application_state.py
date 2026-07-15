@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from webstudio.app.application_state import ApplicationState
 from webstudio.settings import storage
-from webstudio.settings.defaults import DEFAULT_WEBDRIVER_CONFIG
+from webstudio.settings.defaults import DEFAULT_EXECUTION_CONFIG
 
 
 class ApplicationStateTest(unittest.TestCase):
@@ -24,20 +24,24 @@ class ApplicationStateTest(unittest.TestCase):
 
     def test_starts_from_defaults_when_no_file_exists(self):
         state = ApplicationState()
-        self.assertEqual(state.webdriver_config, DEFAULT_WEBDRIVER_CONFIG)
+        self.assertEqual(state.webdriver_config, DEFAULT_EXECUTION_CONFIG)
+        self.assertNotIn("browser", state.webdriver_config)
         self.assertIn("provider", state.ai_config)
         self.assertTrue(
             state.ui_preferences["show_variable_thumbnails"])
 
-    def test_webdriver_changes_are_saved_and_keep_dict_identity(self):
+    def test_execution_changes_are_saved_and_keep_dict_identity(self):
         state = ApplicationState()
         live = state.webdriver_config
-        self.assertTrue(state.save_webdriver_config({"browser": "Firefox"}))
+        self.assertTrue(state.save_webdriver_config({
+            "browser": "Firefox", "run_timeout": 30}))
         self.assertIs(state.webdriver_config, live)
-        self.assertEqual(live["browser"], "Firefox")
+        self.assertNotIn("browser", live)
+        self.assertEqual(live["run_timeout"], 30)
 
         data = json.loads(Path(self.path).read_text(encoding="utf-8"))
-        self.assertEqual(data["webdriver_config"]["browser"], "Firefox")
+        self.assertNotIn("browser", data["webdriver_config"])
+        self.assertEqual(data["webdriver_config"]["run_timeout"], 30)
 
     def test_ui_preferences_are_saved_and_keep_dict_identity(self):
         state = ApplicationState()
@@ -66,12 +70,14 @@ class ApplicationStateTest(unittest.TestCase):
 
     def test_a_second_instance_reads_what_the_first_saved(self):
         first = ApplicationState()
-        first.save_webdriver_config({"browser": "Chromium"})
+        first.save_webdriver_config({"browser": "Chromium",
+                                     "run_timeout": 45})
         first.save_ai_config({"provider": "google", "model": "gemini"})
         first.save_ui_preferences({"show_variable_thumbnails": False})
 
         second = ApplicationState()
-        self.assertEqual(second.webdriver_config["browser"], "Chromium")
+        self.assertNotIn("browser", second.webdriver_config)
+        self.assertEqual(second.webdriver_config["run_timeout"], 45)
         self.assertEqual(second.ai_config["model"], "gemini")
         self.assertFalse(
             second.ui_preferences["show_variable_thumbnails"])

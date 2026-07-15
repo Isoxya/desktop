@@ -38,19 +38,14 @@ PLACEMENT_LABELS = {
 # The project settings a command may change.  These are the same controls the
 # Project Settings page offers, so the two paths cannot drift apart.
 PROJECT_SETTING_KEYS = (
-    "project_name", "lock", "browser", "profile", "verbose_logging",
-    "default_selector", "max_loop_iterations", "run_timeout", "run_journal",
+    "project_name", "lock", "browser", "profile", "default_selector",
 )
 PROJECT_SETTING_LABELS = {
     "project_name": "Project name",
     "lock": "Lock editing",
     "browser": "Browser",
     "profile": "Profile",
-    "verbose_logging": "Verbose logging",
     "default_selector": "Default selector",
-    "max_loop_iterations": "Maximum loop iterations",
-    "run_timeout": "Run timeout (seconds)",
-    "run_journal": "Save run journal",
 }
 
 # Every command, in the order the palette shows its kinds.

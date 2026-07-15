@@ -9,6 +9,7 @@ from gi.repository import GLib
 from webstudio.ai.agent.prompts import build_system_prompt
 from webstudio.ai.agent.tools.specs import tool_specs
 from webstudio.app.workers import start_daemon_thread
+from webstudio.secrets import redact_text
 
 
 
@@ -168,7 +169,7 @@ class AIResumeMixin:
         if (run_id is not None
                 and run_id != getattr(self, "_ai_run_id", None)):
             return False
-        text = str(text or "")
+        text = redact_text(str(text or ""))
         message["content"] = text
         if run_id is not None and not message.get("run_id"):
             message["run_id"] = str(run_id)

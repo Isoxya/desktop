@@ -33,7 +33,6 @@ def run(ctx):
             expression, ctx.runtime_vars, ctx.pw, strict=True):
         message = str(ctx.action.get("message") or "").strip() or expression
         raise AssertionError(message)
-    ctx.log(f"[VERBOSE] Assertion passed: {expression}")
 
 
 def validate(action, wanted, variables, subflows=None):

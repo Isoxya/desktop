@@ -26,7 +26,5 @@ def run(ctx):
         ])
     ctx.runtime_vars[destination] = rows
     ctx.notify()
-    ctx.log(
-        f"[VERBOSE] Extracted {len(rows)} table rows into @{destination}")
 
 ACTION = action(SPEC, run=run)

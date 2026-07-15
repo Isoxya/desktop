@@ -120,8 +120,6 @@ _ACTION_REF_COMMANDS = frozenset({
     "actions/unparent",
     "actions/move_above",
     "actions/move_under",
-    "actions/move_up",
-    "actions/move_down",
 })
 
 

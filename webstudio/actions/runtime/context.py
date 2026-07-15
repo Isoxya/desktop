@@ -4,7 +4,8 @@
 import time
 
 from webstudio.actions.runtime import browser as browser_runtime
-from webstudio.actions.runtime.logging import log_ai, log_verbose, notify_vars
+from webstudio.secrets import redact_text
+from webstudio.actions.runtime.support import notify_vars
 from webstudio.actions.runtime.values import (
     destination, detach, get_container, resolve_path, resolve_typed, resolve_val,
     to_int,
@@ -16,7 +17,8 @@ class FlowState:
 
     def __init__(self, driver=None, cleanup=False, cleanup_deadline=None,
                  caught_error=None, run_id="", run_deadline=None,
-                 run_timeout=0):
+                 run_timeout=0, debug=None, depth=0, path_prefix="",
+                 run_report=None):
         self.driver = driver
         self.prev_if = None
         self.prev_try = None
@@ -41,6 +43,19 @@ class FlowState:
         # cannot swallow a timeout and keep running.
         self.run_deadline = run_deadline
         self.run_timeout = int(run_timeout or 0)
+        # Debug state is shared by every nested action list in this run.
+        self.debug = debug
+        self.depth = int(depth or 0)
+        self.path_prefix = str(path_prefix or "")
+        self.action_started = 0.0
+        # Reports are shared by nested lists, so child actions keep their
+        # timings, retries, and errors instead of only recording the parent.
+        self.run_report = run_report
+
+    def child_path(self, index):
+        """The dotted path of one action below this list."""
+        return (f"{self.path_prefix}.{index}"
+                if self.path_prefix else str(index))
 
     def should_stop(self, parent_window):
         """Whether this action list should stop now."""
@@ -132,14 +147,9 @@ class ActionContext:
     def notify(self):
         notify_vars(self.pw, self.runtime_vars)
 
-    def log(self, message):
-        log_verbose(self.pw, message)
-
-    def ai(self, message):
-        log_ai(self.pw, message)
-
     def warn(self, message):
-        self.pw.log_message(message)
+        # Console output is an output boundary; a warning may quote a value.
+        print(redact_text(str(message)))
 
     def check_stop(self):
         return self.flow.should_stop(self.pw)
@@ -159,6 +169,9 @@ class ActionContext:
             self.pw, self.action["children"], self.runtime_vars,
             self.flow.driver, cleanup=cleanup,
             cleanup_deadline=cleanup_deadline, caught_error=caught_error,
-            run_id=self.flow.run_id, run_deadline=self.flow.run_deadline)
+            run_id=self.flow.run_id, run_deadline=self.flow.run_deadline,
+            debug=self.flow.debug, depth=self.flow.depth + 1,
+            path_prefix=self.flow.child_path(self.index),
+            run_report=self.flow.run_report)
         self.flow.driver = driver
         return flow

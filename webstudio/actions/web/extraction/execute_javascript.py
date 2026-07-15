@@ -13,14 +13,13 @@ SPEC = ActionSpec(
             Param("code", "JavaScript Code", ParamType.CODE,
                   placeholder="return document.title;"),
         ),
-        notes="The result is logged, not stored in a variable.",
+        notes="The result is not stored in a variable.",
     )
 
 from webstudio.actions.runtime.browser import require_driver
 
 def run(ctx):
     driver = require_driver(ctx.driver, ctx.name)
-    result = driver.execute_script(ctx.action.get("code", ""))
-    ctx.log(f"[VERBOSE] JS execution result: {result}")
+    driver.execute_script(ctx.action.get("code", ""))
 
 ACTION = action(SPEC, run=run)

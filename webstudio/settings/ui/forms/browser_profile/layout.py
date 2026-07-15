@@ -107,9 +107,13 @@ class BrowserProfileLayoutMixin:
 
             page.add(project_group)
 
+        # Browser, profile and selector choices belong to the open project.
+        # Preferences only edits application-wide execution and UI behavior,
+        # so it neither displays nor persists these controls.
         browser_group = Adw.PreferencesGroup()
         browser_group.set_title("Browser")
-        page.add(browser_group)
+        if self.mode == self.MODE_PROJECT:
+            page.add(browser_group)
         self.browser_group = browser_group
 
         # The built-in browser ships with WebStudio and needs no driver, so it
@@ -167,61 +171,68 @@ class BrowserProfileLayoutMixin:
         selector_row.connect("notify::selected", self._on_setting_changed)
         self.browser_group.add(selector_row)
 
-        verbose_row = Adw.SwitchRow()
-        verbose_row.set_title("Verbose Logging")
-        verbose_row.set_subtitle(
-            "Show detailed step-by-step execution and variable/subscript "
-            "lookups in the log")
-        self.verbose_switch = verbose_row
-        verbose_row.set_active(self.config_dict.get("verbose_logging", False))
-        verbose_row.connect("notify::active", self._on_setting_changed)
-        self.browser_group.add(verbose_row)
+        self.execution_group = None
+        if self.mode == self.MODE_APP:
+            execution_group = Adw.PreferencesGroup()
+            execution_group.set_title("Execution")
+            execution_group.set_description(
+                "Safety and recovery options for long-running workflows. "
+                "These apply to every project. 0 means unlimited.")
+            self.execution_group = execution_group
 
-        execution_group = Adw.PreferencesGroup()
-        execution_group.set_title("Execution")
-        execution_group.set_description(
-            "Safety and recovery options for long-running workflows. "
-            "0 means unlimited.")
-        self.execution_group = execution_group
+            self.max_loop_row = Adw.SpinRow.new_with_range(0, 1000000, 1000)
+            self.max_loop_row.set_digits(0)
+            self.max_loop_row.set_title("Maximum Loop Iterations")
+            self.max_loop_row.set_subtitle(
+                "Stops Repeat, While, and For Each loops that run too long")
+            try:
+                self.max_loop_row.set_value(int(
+                    self.config_dict.get("max_loop_iterations", 10000)))
+            except (TypeError, ValueError):
+                self.max_loop_row.set_value(10000)
+            self.max_loop_row.connect(
+                "notify::value", self._on_setting_changed)
+            execution_group.add(self.max_loop_row)
 
-        self.max_loop_row = Adw.SpinRow.new_with_range(0, 1000000, 1000)
-        self.max_loop_row.set_digits(0)
-        self.max_loop_row.set_title("Maximum Loop Iterations")
-        self.max_loop_row.set_subtitle(
-            "Stops Repeat, While, and For Each loops that run too long")
-        try:
-            self.max_loop_row.set_value(int(
-                self.config_dict.get("max_loop_iterations", 10000)))
-        except (TypeError, ValueError):
-            self.max_loop_row.set_value(10000)
-        self.max_loop_row.connect("notify::value", self._on_setting_changed)
-        execution_group.add(self.max_loop_row)
+            self.run_timeout_row = Adw.SpinRow.new_with_range(0, 86400, 60)
+            self.run_timeout_row.set_digits(0)
+            self.run_timeout_row.set_title("Run Timeout (seconds)")
+            self.run_timeout_row.set_subtitle(
+                "Stops a run that exceeds this many seconds; 0 means no "
+                "deadline")
+            try:
+                self.run_timeout_row.set_value(int(
+                    self.config_dict.get("run_timeout", 0)))
+            except (TypeError, ValueError):
+                self.run_timeout_row.set_value(0)
+            self.run_timeout_row.connect(
+                "notify::value", self._on_setting_changed)
+            execution_group.add(self.run_timeout_row)
 
-        self.run_timeout_row = Adw.SpinRow.new_with_range(0, 86400, 60)
-        self.run_timeout_row.set_digits(0)
-        self.run_timeout_row.set_title("Run Timeout (seconds)")
-        self.run_timeout_row.set_subtitle(
-            "Stops a run that exceeds this many seconds; 0 means no deadline")
-        try:
-            self.run_timeout_row.set_value(int(
-                self.config_dict.get("run_timeout", 0)))
-        except (TypeError, ValueError):
-            self.run_timeout_row.set_value(0)
-        self.run_timeout_row.connect("notify::value", self._on_setting_changed)
-        execution_group.add(self.run_timeout_row)
+            journal_row = Adw.SwitchRow()
+            journal_row.set_title("Save Run Journal")
+            journal_row.set_subtitle(
+                "Allow resuming after a crash. Off by default; journals are "
+                "written after every completed action and can contain "
+                "variable values, including secrets.")
+            self.run_journal_row = journal_row
+            journal_row.set_active(bool(
+                self.config_dict.get("run_journal", False)))
+            journal_row.connect("notify::active", self._on_setting_changed)
+            execution_group.add(journal_row)
 
-        journal_row = Adw.SwitchRow()
-        journal_row.set_title("Save Run Journal")
-        journal_row.set_subtitle(
-            "Allow resuming after a crash. Off by default; journals are "
-            "written after every completed action and can contain variable "
-            "values, including secrets.")
-        self.run_journal_row = journal_row
-        journal_row.set_active(bool(
-            self.config_dict.get("run_journal", False)))
-        journal_row.connect("notify::active", self._on_setting_changed)
-        execution_group.add(journal_row)
-        page.add(execution_group)
+            self.failure_snapshots_row = Adw.SwitchRow()
+            self.failure_snapshots_row.set_title("Capture Failure Snapshot")
+            self.failure_snapshots_row.set_subtitle(
+                "Save a screenshot and page HTML with the run report when an "
+                "action fails. Off by default; snapshots can contain "
+                "secrets.")
+            self.failure_snapshots_row.set_active(bool(
+                self.config_dict.get("failure_snapshots", False)))
+            self.failure_snapshots_row.connect(
+                "notify::active", self._on_setting_changed)
+            execution_group.add(self.failure_snapshots_row)
+            page.add(execution_group)
 
         if self.mode == self.MODE_APP and self.ui_config is not None:
             variables_group = Adw.PreferencesGroup()
@@ -242,6 +253,26 @@ class BrowserProfileLayoutMixin:
             self.thumbnail_switch = thumbnail_row
             variables_group.add(thumbnail_row)
             page.add(variables_group)
+
+            debug_group = Adw.PreferencesGroup()
+            debug_group.set_title("Debugging")
+            debug_group.set_description(
+                "Applies to every project; the open project is not changed.")
+            self.debug_group = debug_group
+
+            debug_row = Adw.SwitchRow()
+            debug_row.set_title("Debug Options")
+            debug_row.set_subtitle(
+                "Show breakpoint toggles, the paused-run step toolbar, and "
+                "run reports. Turning this off hides them and stops writing "
+                "run reports.")
+            debug_row.set_active(bool(
+                self.ui_config.get("debug_options", True)))
+            debug_row.connect(
+                "notify::active", self._on_debug_options_toggled)
+            self.debug_options_row = debug_row
+            debug_group.add(debug_row)
+            page.add(debug_group)
 
         # ---- Flatpak helper (only relevant to a flatpak Firefox) ----------- #
         self.override_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -301,7 +332,8 @@ class BrowserProfileLayoutMixin:
         flatpak_group.set_title("Firefox Flatpak Helper")
         flatpak_group.add(self.override_box)
         self.flatpak_group = flatpak_group
-        page.add(flatpak_group)
+        if self.mode == self.MODE_PROJECT:
+            page.add(flatpak_group)
 
         if self.mode == self.MODE_APP:
             # Only the application-wide defaults can be reset; a single project
@@ -338,5 +370,13 @@ class BrowserProfileLayoutMixin:
         if getattr(self, "_loading", False) or self.ui_config is None:
             return
         self.ui_config["show_variable_thumbnails"] = bool(row.get_active())
+        if callable(self.on_ui_saved):
+            self.on_ui_saved(copy.deepcopy(self.ui_config), None)
+
+    def _on_debug_options_toggled(self, row, _pspec):
+        """Save the application-wide debug visibility preference."""
+        if getattr(self, "_loading", False) or self.ui_config is None:
+            return
+        self.ui_config["debug_options"] = bool(row.get_active())
         if callable(self.on_ui_saved):
             self.on_ui_saved(copy.deepcopy(self.ui_config), None)

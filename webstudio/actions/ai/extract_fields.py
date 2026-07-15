@@ -51,10 +51,8 @@ SPEC = ActionSpec(
 import os
 import shutil
 import tempfile
-import threading
 
 from webstudio.actions.runtime.browser import require_driver
-from webstudio.actions.runtime.logging import log_ai, preview
 from webstudio.actions.runtime.process import run_interruptibly
 from webstudio.actions.runtime.values import resolve_val
 
@@ -142,35 +140,11 @@ def run(ctx):
                 "variable that holds the content.")
 
         destination = ctx.dest("save_to", "ai_fields")
-        log_ai(
-            ctx.pw,
-            f"Extract Fields -> {config.get('provider')}/{config.get('model')}"
-            f" - {len(fields)} field(s) - source: {source}")
-        if cut:
-            log_ai(
-                ctx.pw,
-                "The content was cut before it was sent to the model.")
-        cancelled = threading.Event()
-
-        def on_answer(answer):
-            if (cancelled.is_set()
-                    or getattr(ctx.pw, "stop_requested", False)):
-                return
-            log_ai(ctx.pw, f"Answer: {preview(answer, 1000)}")
-
-        try:
-            result = run_interruptibly(
-                ctx.pw, extract_fields,
-                config, fields, content, attachments, on_answer=on_answer)
-        except BaseException:
-            cancelled.set()
-            raise
+        result = run_interruptibly(
+            ctx.pw, extract_fields,
+            config, fields, content, attachments)
         if getattr(ctx.pw, "stop_requested", False):
-            cancelled.set()
             raise RuntimeError("Stopped by user.")
-        for key, value in result.items():
-            log_ai(ctx.pw, f"  {key} = {preview(value, 120)}")
-        log_ai(ctx.pw, f"Saved to @{destination}")
         ctx.runtime_vars[destination] = result
         return destination
     finally:

@@ -41,7 +41,7 @@ class CompletionTest(unittest.TestCase):
         self.assertEqual(
             [entry[0] for entry in self.palette._command_entries(["actions"])],
             ["add", "edit", "delete", "parent", "unparent",
-             "move_above", "move_under", "move_up", "move_down"])
+             "move_above", "move_under"])
         self.assertIn(
             "Open_URL",
             [entry[0] for entry in self.palette._command_entries(

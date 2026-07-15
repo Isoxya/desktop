@@ -12,6 +12,7 @@ from webstudio.ai import client as ai_client
 from webstudio.ai.agent.prompts import build_system_prompt
 from webstudio.ai.agent.tools.specs import tool_specs
 from webstudio.app.workers import start_daemon_thread
+from webstudio.secrets import redact_value
 
 
 
@@ -216,6 +217,7 @@ class AIModelMixin:
             arguments = call.get("arguments")
             if not isinstance(arguments, dict):
                 arguments = {}
+            arguments = redact_value(arguments)
             call_id = str(call.get("id") or "").strip()
             signature = str(call.get("thought_signature") or "").strip()
             message = self._ai_pending_tool_message(call_id)
@@ -235,7 +237,7 @@ class AIModelMixin:
                 self._add_ai_tool_message(message)
             else:
                 message["name"] = name
-                message["arguments"] = arguments
+                message["arguments"] = redact_value(arguments)
                 if signature:
                     message["thought_signature"] = signature
                 message["run_id"] = str(run_id)
