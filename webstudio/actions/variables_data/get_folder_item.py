@@ -5,7 +5,8 @@ from webstudio.actions.spec import (
     ActionSpec, Param, ParamType, save_to,
 )
 from webstudio.actions.constants import (
-    FOLDER_SORT_FIELDS, FOLDER_SORT_ORDERS, _upgrade_sort_field, _upgrade_sort_order,
+    FOLDER_SORT_FIELDS, FOLDER_SORT_ORDERS, _upgrade_sort_field,
+    _upgrade_sort_order,
 )
 from webstudio.actions.registry import action
 
@@ -34,23 +35,25 @@ SPEC = ActionSpec(
 import os
 
 from webstudio.actions.runtime.values import resolve_path
-from webstudio.utils.paths import folder_entries
 
 def run(ctx):
     action = ctx.action
     folder = resolve_path(action.get("folder", ""), ctx.runtime_vars, ctx.pw)
-    if not isinstance(folder, str) or not os.path.isdir(folder):
+    if isinstance(folder, str):
+        folder = ctx.vfs.runtime_read_path(folder)
+    if not isinstance(folder, str) or not ctx.vfs.isdir(folder):
         raise NotADirectoryError(f"'{folder}' is not a valid directory")
     sort_by = action.get("sort_by", "Name")
     reverse = "Descending" in action.get("sort_order", "")
-    paths = folder_entries(folder)
+    paths = ctx.vfs.entries(folder, include_folders=True)
     if sort_by == "Size":
         paths.sort(
-            key=lambda path: os.path.getsize(path)
-            if os.path.isfile(path) else 0,
+            key=lambda path: ctx.vfs.info(path).get("size", 0),
             reverse=reverse)
     elif sort_by == "Modification Time":
-        paths.sort(key=os.path.getmtime, reverse=reverse)
+        paths.sort(
+            key=lambda path: os.path.getmtime(ctx.vfs.source(path)),
+            reverse=reverse)
     elif reverse:
         paths.reverse()
     index = ctx.to_int(ctx.res(action.get("index", "0")))

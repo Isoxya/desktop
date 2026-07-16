@@ -53,6 +53,7 @@ def _call_subflow(ctx):
         from webstudio.actions.runtime.interpreter import execute_actions
         driver, result = execute_actions(
             ctx.pw, subflow.get("actions") or [], scope, ctx.driver,
+            run_id=ctx.flow.run_id, run_deadline=ctx.flow.run_deadline,
             debug=ctx.flow.debug, depth=ctx.flow.depth + 1,
             path_prefix=ctx.flow.child_path(ctx.index),
             run_report=ctx.flow.run_report)

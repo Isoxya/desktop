@@ -91,7 +91,7 @@ class CommandParsingTest(unittest.TestCase):
         self.assertEqual(read_action_name(r"open_url\url=x"),
                          ("Open_URL", "url=x"))
         self.assertEqual(canonical_action_name("save_dictionary_as_json"),
-                         "Save_Variable")
+                         "Save_as_JSON")
 
 
 class CommandReadinessTest(unittest.TestCase):

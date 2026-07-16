@@ -486,7 +486,7 @@ class InterpreterTest(unittest.TestCase):
         self.assertEqual(self.variables["made"], 42)
         self.assertEqual(self.variables["number"], "42")
 
-        with tempfile.TemporaryDirectory() as folder:
+        with tempfile.TemporaryDirectory(dir=os.path.expanduser("~")) as folder:
             source = os.path.join(folder, "note.txt")
             with open(source, "w", encoding="utf-8") as handle:
                 handle.write("hello")

@@ -367,7 +367,7 @@ class LegacyProjectTest(unittest.TestCase):
         group = actions[0]
         self.assertEqual(group["name"], "Action_Group")
         self.assertIsInstance(group["children"], list)
-        self.assertEqual(group["children"][0]["name"], "Save_Variable")
+        self.assertEqual(group["children"][0]["name"], "Save_as_JSON")
         self.assertEqual(group["children"][0]["variable"], "@data")
 
         legacy = actions[1]

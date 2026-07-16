@@ -71,6 +71,7 @@ class HeadlessImportTest(unittest.TestCase):
         "webstudio.actions.runtime.values",
         "webstudio.actions.runtime.conditions",
         "webstudio.actions.runtime.files",
+        "webstudio.actions.runtime.vfs",
         "webstudio.actions.runtime.support",
         "webstudio.actions.runtime.process",
         "webstudio.actions.runtime.python_safety",

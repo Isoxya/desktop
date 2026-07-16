@@ -122,6 +122,12 @@ class ActionContext:
     def attempt(self):
         return self.flow.attempt
 
+    @property
+    def vfs(self):
+        """The run's virtual filesystem."""
+        from webstudio.actions.runtime.vfs import for_run
+        return for_run(self.flow.run_id)
+
     def res(self, expr):
         return resolve_val(expr, self.runtime_vars, self.pw)
 

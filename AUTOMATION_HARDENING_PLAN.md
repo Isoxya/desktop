@@ -12,8 +12,10 @@ implemented. Phase 7 (secret variables and stores, centralized redaction for
 projects/history/AI/reports, argv-by-default shell execution, and isolated
 Python with an explicit Trusted Mode) is also implemented; the optional Python
 network policy and CLI-output redaction wait for the Phase 8 CLI. The CLI
-`--resume` flag waits for the Phase 8 headless CLI. Phases 4, 5, 8, and 9 remain
-open. The subflow design was revised after Phase 2:
+`--resume` flag waits for the Phase 8 headless CLI. Phase 4 (virtual file
+runtime, disk bridges, JSON/CSV/string/list/dictionary/date actions, HTTP v2,
+and SQLite) is implemented. Phases 5, 8, and 9 remain open. The subflow design
+was revised after Phase 2:
 subflows are now normal project files imported into an app-level library, and
 new project files are zip archives that also carry file/folder variable assets.
 The older embedded-subflow and `.wssubflow` plan text below is retained as
@@ -421,64 +423,92 @@ structured fields (`save_error`, `save_error_code`, `save_error_details`).
 
 ---
 
-## 9. Phase 4 — Data, file, and HTTP actions
+## 9. Phase 4 — Data, file, and HTTP actions (implemented)
 
 ### Outcome
 
 Common data work is visual and deterministic; Python is no longer required for
 JSON, CSV, string cleanup, list processing, or ordinary REST calls.
 
-### New actions (one module each)
+### Virtual filesystem model
 
-- `Parse_JSON`
-- `Parse_CSV`
+Runtime file operations never touch the user's disk or the project's loaded
+files. They read and write `vfs:///` paths in a scratch directory owned by the
+current run (`~/.config/webstudio/run_tmp/<run-id>`). The scratch tree is
+removed when the next run starts, at the end of one-off calls, or after it
+becomes stale (24 hours), so a crash cannot leave a permanent working tree.
+
+Only two bridge actions may resolve a real path:
+
+- `Save_to_Disk` copies a run file or folder to the user's computer. Paths are
+  rooted at the home directory (`/` means the home folder). Missing folders are
+  created. Existing files are never edited, overwritten or deleted; the action
+  can error, rename, or skip when the target exists.
+- `Load_from_Disk` explicitly imports a real file or folder into the run, or
+  reads its text/base64 content into a variable.
+
+Project assets (`~/.config/webstudio/project_assets/...`) are read-only inputs.
+Runtime actions may copy from them but never edit or delete them; a write,
+append, move or delete aimed at a real asset operates on a run copy. The legacy
+`Open_File` name is a hidden compatibility action that reads a home file.
+`Save_Variable` is retained as a hidden legacy action; new workflows use
+`Save_as_JSON` / `Save_as_CSV`. Both write only inside the run.
+
+Browser artifacts are redirected into the run: screenshots,
+`Save_Element_to_Disk` downloads, and API downloads save virtual paths and are
+copied out with `Save_to_Disk`.
+
+### New actions (implemented)
+
+- `Parse_JSON` (text, variable, or run/imported file; optional path)
+- `Parse_CSV` (text, variable, or file; delimiter, header, encoding)
 - `String_Operation` (trim, lower, upper, replace, split, join, substring,
-  pad)
+  pad, URL/base64 encode/decode)
 - `List_Operation` (length, append, insert, remove, sort, reverse, slice,
-  contains, index)
-- `Dictionary_Operation` (get, set, delete, keys, values, merge)
-- `Write_Text_File`
-- `Append_Text_File`
-- `Copy_File`
-- `Move_File`
-- `Delete_File`
-- `List_Folder`
-- `Folder_Count`
-- `Date_Time` (now, format, parse, add/subtract)
-- `SQLite_Query` and `SQLite_Execute` (stdlib `sqlite3`)
+  unique, contains, index, sum)
+- `Dictionary_Operation` (get, keys, values, merge, has key, length)
+- `Date_Time` (now, format, parse, add, subtract, difference)
+- `Save_as_JSON` / `Save_as_CSV`
+- `Write_Text_File`, `Write_Binary_File`, `Append_Text_File`
+- `Copy_File`, `Move_File`, `Delete_File`, `Create_Folder`
+- `List_Folder` (pattern, recursive, optional count), `File_Info`
+- `Path_Operation` (join, basename, dirname, extension, stem)
+- `Load_from_Disk`, `Save_to_Disk`
+- `SQLite_Query` and `SQLite_Execute` on a database in the run
+- `API_Call` v2
 
-Optional, if scope allows: `Parse_XML`.
+`Folder_Count` is folded into `List_Folder` (its optional `count_to` variable).
+`Parse_XML`, archive handling, and hash/UUID helpers are deferred.
 
 ### `API_Call` v2
 
-Keep the existing name and fields, add optional advanced fields:
+The existing name and fields remain. New optional advanced fields:
 
 - `timeout`
-- `retry` policy (or reuse the generic retry settings)
-- `save_status_to`
-- `save_headers_to`
-- `save_cookies_to`
-- `auth`: none/bearer/basic
-- `multipart` file fields
-- `idempotency_key`
+- `response_format` (auto, text, JSON, base64)
+- `download_to` (raw response into the run)
+- `auth_type`, `token`, `username`, `password` (none/bearer/basic)
 - `follow_redirects`
+- `files` (`field=@file_variable` multipart lines)
+- `save_response_to`, `save_status_to`, `save_headers_to`,
+  `save_cookies_to`
+- `idempotency_key` and the generic retry settings
 
-Return the body as today by default; optionally save a full response object
-with status, headers, body, and elapsed time.
+Return the body as before by default; optionally save a full response object
+with status, headers, cookies, body, URL and elapsed time. Pagination stays
+workflow-level: `List_Operation`/`For_Each` plus URL expressions are enough.
 
-Pagination stays workflow-level: `List_Operation`/`For_Each` plus URL
-expressions are enough. Add a documented pagination example rather than a
-magic action.
+### Work completed
 
-### Work
-
-- Add shared data helpers under `actions/runtime/data/` and keep actions thin.
-- Validate file paths and prevent accidental directory traversal in actions
-  that write/delete.
-- Use atomic writes for file writes.
-- Add local HTTP test server fixtures; no live network in tests.
-- Add CSV/JSON round-trip tests with unicode, empty values, and malformed input.
-- Add file permission/error tests.
+- `actions/runtime/vfs.py` owns the run sandbox, virtual path rules, home-rooted
+  bridges, atomic writes, artifact redirection, and stale cleanup.
+- Every writable file action uses the virtual filesystem; only the bridge
+  actions (and the hidden `Open_File` compatibility action) resolve real paths.
+- Legacy action names keep loading; the catalog exposes the new names.
+- SQLite databases live in the run and are exported with `Save_to_Disk`.
+- Tests cover path confinement, copy-in isolation, create-only export, JSON/CSV
+  parsing, string/list/dictionary/date operations, SQLite, and existing action
+  compatibility.
 
 ### Acceptance
 
@@ -486,6 +516,7 @@ magic action.
   result without Python.
 - `API_Call` exposes status/headers/cookies and handles retry/timeout.
 - All new actions have catalog, dialog, command, palette, and AI tool entries.
+- Runtime file operations cannot edit or delete files outside the run.
 - Tests do not require network access.
 
 ---
