@@ -21,6 +21,5 @@ def run(ctx):
     url = ctx.res(ctx.action.get("url", ""))
     ctx.driver = start_driver(ctx.pw, ctx.driver)
     ctx.driver.get(str(url))
-    ctx.log(f"[VERBOSE] Opened URL: {url}")
 
 ACTION = action(SPEC, run=run)

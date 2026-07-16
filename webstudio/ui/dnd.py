@@ -4,13 +4,14 @@
 Both lists show the same drop feedback: the top and bottom edges of a row
 move the dragged item above or below it, while the middle nests it when the
 row can hold children.  Keeping the zones and the visual classes here means
-the two lists cannot drift apart.
+the two lists cannot drift apart.  File lists dropped from other applications
+use the same helper, so accepting them is not tied to one panel.
 """
 import gi
 
 gi.require_version("Gtk", "4.0")
 
-from gi.repository import Gdk, Gtk
+from gi.repository import Gdk, GObject, Gtk
 
 DROP_ZONES = ("above", "under", "inside")
 
@@ -65,6 +66,40 @@ def attach_drag_handle(row, prepare, tooltip="Drag to reorder or move"):
         lambda _source, _drag, _delete, r=row: r.remove_css_class("dragging"))
     handle.add_controller(source)
     return handle
+
+
+def attach_file_drop_target(widget, on_drop):
+    """Accept files and folders dragged in from other applications.
+
+    GTK exposes a file drag as a ``Gdk.FileList`` (its ``text/uri-list``
+    payload).  Some stacks expose the list as a boxed GType instead of a
+    Python class, and a plain URI string is the last fallback.  ``on_drop``
+    receives the raw drop value and should return a bool.
+    """
+    candidates = []
+    file_list = getattr(Gdk, "FileList", None)
+    if file_list is not None:
+        candidates.append(file_list)
+        gtype = getattr(file_list, "__gtype__", None)
+        if gtype is not None:
+            candidates.append(gtype)
+    candidates.append(GObject.TYPE_STRING)
+
+    actions = Gdk.DragAction.COPY | Gdk.DragAction.MOVE
+    target = None
+    for candidate in candidates:
+        try:
+            target = Gtk.DropTarget.new(candidate, actions)
+        except (TypeError, ValueError):
+            continue
+        break
+    if target is None:
+        return None
+
+    target.connect(
+        "drop", lambda _target, value, _x, _y: bool(on_drop(value)))
+    widget.add_controller(target)
+    return target
 
 
 def attach_row_drop_target(row, value_type, can_hold, on_drop,

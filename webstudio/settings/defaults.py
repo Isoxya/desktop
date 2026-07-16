@@ -12,19 +12,38 @@ DEFAULT_VARIABLES = {
     "user_profile": {"name": "Alice", "role": "admin"},
 }
 
-DEFAULT_WEBDRIVER_CONFIG = {
-    "browser": "Chrome",
-    "browser_type": "system",
-    "browser_app_id": "com.google.Chrome",
-    "browser_exec": "google-chrome",
-    "profile": "Default",
+# Browser and profile choices are project settings.  A new project always
+# starts with the embedded browser and its Default profile, regardless of the
+# browser/profile selected by any other project.
+DEFAULT_PROJECT_CONFIG = {
+    "browser": "Builtin",
+    "browser_type": "builtin",
+    "browser_app_id": "",
+    "browser_exec": "",
+    "builtin_profile": "Default",
     "default_selector": "XPath",
+}
+
+# Application-wide execution safety and recovery settings.  They live in the
+# app settings file; projects never store their own copy.
+DEFAULT_EXECUTION_CONFIG = {
     # Safety limits for long-running workflows.  0 means unlimited for both.
     "max_loop_iterations": 10000,
     "run_timeout": 0,
     # Durable recovery is opt-in: a journal is written after each action only
-    # when the project asks for it.
+    # when Preferences > Execution enables it.
     "run_journal": False,
+    # Failure artifacts are opt-in because a DOM snapshot can contain
+    # sensitive page data.  Only the report directory ever receives them.
+    "failure_snapshots": False,
+}
+
+# Backwards-compatible combined defaults.  Project persistence strips the
+# execution keys, and application settings strip the browser keys, so the two
+# scopes never bleed into one another.
+DEFAULT_WEBDRIVER_CONFIG = {
+    **DEFAULT_PROJECT_CONFIG,
+    **DEFAULT_EXECUTION_CONFIG,
 }
 
 # Application-wide presentation choices.  These are deliberately separate from
@@ -32,6 +51,10 @@ DEFAULT_WEBDRIVER_CONFIG = {
 # if it were a browser setting.
 DEFAULT_UI_PREFERENCES = {
     "show_variable_thumbnails": True,
+    # Debug options add breakpoint toggles, the paused-run step toolbar, and
+    # the run-report button.  They are application-wide because they are
+    # presentation choices, not part of a project's automation.
+    "debug_options": True,
 }
 
 # The selectors a project may use by default.  The action catalog offers more
@@ -43,8 +66,8 @@ DEFAULT_SELECTORS = (
 DEFAULT_STATE_FILE_PATH = os.path.expanduser(
     "~/.config/webstudio/projects/default_project.webstudio")
 
-# Application-wide settings live next to the projects.  They are the template
-# a brand-new project starts from: editing *Project Settings* only touches the
-# open project, while *Configuration & Settings* edits these app-wide defaults.
+# Application-wide settings live next to the projects.  They hold execution
+# and interface preferences, not browser choices: editing *Project Settings*
+# only touches the open project, while *Preferences* edits shared behavior.
 APP_SETTINGS_PATH = os.path.expanduser(
     "~/.config/webstudio/app_settings.json")

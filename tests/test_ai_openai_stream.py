@@ -42,8 +42,6 @@ class _GroqStreamHandler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
         self.wfile.flush()
 
-    def log_message(self, *_args):
-        pass
 
 
 class _GroqPromptHandler(BaseHTTPRequestHandler):
@@ -71,8 +69,6 @@ class _GroqPromptHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, *_args):
-        pass
 
 
 class OpenAIStreamTest(unittest.TestCase):

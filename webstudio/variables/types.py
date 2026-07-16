@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from webstudio.secrets.values import SecretRef, SecretStr
 from webstudio.variables.errors import VariableError
 
 def _parse_text(text):
@@ -23,7 +24,7 @@ def _parse_integer(text):
             return int(text, 2)
         return int(text)
     except (ValueError, TypeError) as exc:
-        raise VariableError(f'"{text}" is not an integer.') from exc
+        raise VariableError(f'"{text}" is not a whole number.') from exc
 
 
 def _parse_float(text):
@@ -31,7 +32,7 @@ def _parse_float(text):
     try:
         return float(text)
     except (ValueError, TypeError) as exc:
-        raise VariableError(f'"{text}" is not a number.') from exc
+        raise VariableError(f'"{text}" is not a decimal number.') from exc
 
 
 TRUE_WORDS = ("true", "1", "yes", "on")
@@ -70,6 +71,16 @@ def _parse_list(text):
     return _container_from_json(text, list, "list")
 
 
+def _parse_secret(text):
+    """A secret variable stores a key, never the secret itself."""
+    if isinstance(text, (SecretRef, SecretStr)):
+        return SecretRef(text.key, getattr(text, "label", ""))
+    key = str(text or "").strip()
+    if not key:
+        raise VariableError("A secret variable needs a secret name.")
+    return SecretRef(key)
+
+
 # --------------------------------------------------------------------------- #
 # The types
 # --------------------------------------------------------------------------- #
@@ -94,12 +105,16 @@ VARIABLE_TYPES = (
     VariableType("string", "Text", (str,), "", (), True, _parse_text),
     VariableType("integer", "Whole number", (int,), 0, (), True,
                  _parse_integer),
-    VariableType("float", "Number", (float,), 0.0, (), True, _parse_float),
+    VariableType("float", "Decimal number", (float,), 0.0, (), True,
+                 _parse_float),
     VariableType("boolean", "True or false", (bool,), False,
                  ("true", "false"), True, _parse_boolean),
     VariableType("dictionary", "Dictionary", (dict,), {}, (), False,
                  _parse_dictionary),
     VariableType("list", "List", (list,), [], (), False, _parse_list),
+    # Appended at the end so every existing menu position stays stable.
+    VariableType("secret", "Secret", (SecretRef, SecretStr), None, (), True,
+                 _parse_secret),
 )
 
 BY_NAME = {kind.name: kind for kind in VARIABLE_TYPES}
@@ -110,12 +125,13 @@ TYPE_NAMES = tuple(kind.name for kind in VARIABLE_TYPES)
 # language must accept those words as well.
 FILE_TYPE_NAMES = ("file", "folder")
 COMMAND_TYPE_NAMES = TYPE_NAMES + FILE_TYPE_NAMES
-# The variables editor offers these in one menu.  Number is last so the
-# older file/folder positions stay where callers already expect them.
+# The variables editor offers these in one menu.  New kinds go at the end so
+# the older file/folder positions stay where callers already expect them.
 FILE_TYPE_MENU = ("string", "integer", "boolean", "list", "dictionary",
-                  "file", "folder", "float")
-TYPE_MENU_LABELS = ("String", "Int", "Boolean", "List", "Dictionary",
-                    "File", "Folder", "Number")
+                  "file", "folder", "float", "secret")
+TYPE_MENU_LABELS = ("String", "Whole number", "Boolean", "List",
+                    "Dictionary", "File", "Folder", "Decimal number",
+                    "Secret")
 
 
 def type_names(provided=None):
@@ -166,6 +182,8 @@ def parse_value(type_name, text):
 
 def parse_like(text, old_value):
     """Make a value of the same kind as one that already exists."""
+    if isinstance(old_value, (SecretRef, SecretStr)):
+        return _parse_secret(text)
     if isinstance(old_value, bool):
         return _parse_boolean(text)
     if isinstance(old_value, int):
@@ -197,11 +215,47 @@ def parses_like(text, old_value):
     return True
 
 
+_TYPE_CLASS_NAMES = (
+    (SecretRef, "secret"), (SecretStr, "secret"), (bool, "boolean"),
+    (int, "integer"), (float, "float"), (str, "string"),
+    (dict, "dictionary"), (list, "list"),
+)
+
+
+def type_class_label(kind):
+    """The menu label for a value class, for validation messages."""
+    for candidate, name in _TYPE_CLASS_NAMES:
+        if kind is candidate:
+            return BY_NAME[name].label
+    return getattr(kind, "__name__", str(kind))
+
+
+def type_label(value):
+    """The menu label for the kind of an existing value."""
+    if isinstance(value, (SecretRef, SecretStr)):
+        return BY_NAME["secret"].label
+    if isinstance(value, bool):
+        return BY_NAME["boolean"].label
+    if isinstance(value, int):
+        return BY_NAME["integer"].label
+    if isinstance(value, float):
+        return BY_NAME["float"].label
+    if isinstance(value, dict):
+        return BY_NAME["dictionary"].label
+    if isinstance(value, list):
+        return BY_NAME["list"].label
+    if isinstance(value, str):
+        return BY_NAME["string"].label
+    return type(value).__name__
+
+
 def describe(value):
     """What a value holds, in a few words."""
     if isinstance(value, dict):
         return f"a dictionary of {len(value)}"
     if isinstance(value, list):
         return f"a list of {len(value)}"
+    if isinstance(value, (SecretRef, SecretStr)):
+        return "***"
     text = str(value)
     return text if len(text) <= 40 else text[:37] + "..."

@@ -5,7 +5,6 @@ import copy
 import os
 import re
 
-from webstudio.actions.runtime.logging import log_verbose
 from webstudio.variables import VariableRef, reference_parts
 from webstudio.variables.references import split_var_path
 from webstudio.variables.tree import walk_path
@@ -107,17 +106,11 @@ def resolve_val(val_str, runtime_vars, parent_window=None, strict=False):
 
     # A legacy name may itself hold a dot; an exact match wins over a path.
     if var_expr in runtime_vars:
-        resolved = runtime_vars[var_expr]
-        if parent_window:
-            log_verbose(parent_window, f"[VERBOSE RESOLVE] Lookup variable '@{var_expr}' -> {repr(resolved)} [Type: {type(resolved).__name__}]")
-        return resolved
+        return runtime_vars[var_expr]
 
     # quoted literal strings
     if is_quoted(clean_val):
-        lit_val = clean_val[1:-1]
-        if parent_window:
-            log_verbose(parent_window, f"[VERBOSE RESOLVE] Literal string '{val_str}' -> {repr(lit_val)}")
-        return lit_val
+        return clean_val[1:-1]
 
     # Paths through dictionaries, lists, and folders: cfg.key, items[0],
     # items[0].name, @data['a'][0], @folder[1][1].  A subscript that starts
@@ -134,14 +127,10 @@ def resolve_val(val_str, runtime_vars, parent_window=None, strict=False):
                     runtime_vars[base], resolved_keys)
             except (KeyError, IndexError, TypeError, OSError) as e:
                 raise ValueError(f"Cannot resolve '{val_str}': {e!r}") from e
-            if parent_window:
-                log_verbose(parent_window, f"[VERBOSE RESOLVE] Lookup path '{val_str}' -> {repr(resolved)} [Type: {type(resolved).__name__}]")
             return resolved
         if strict and clean_val.startswith("@"):
             raise ValueError(f"Variable '{clean_val}' does not exist.")
 
-    if parent_window:
-        log_verbose(parent_window, f"[VERBOSE RESOLVE] Unresolved literal/value '{val_str}'")
     return val_str
 
 def resolve_path(value, runtime_vars, parent_window=None):

@@ -55,6 +55,5 @@ def run(ctx):
     else:
         payload = json.dumps(value, indent=4, ensure_ascii=False, default=str)
     atomic_write_text(file_path, payload)
-    ctx.log(f"[VERBOSE] Saved {file_format} to {file_path}")
 
 ACTION = action(SPEC, run=run)

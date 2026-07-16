@@ -41,7 +41,7 @@ class SettingsWindow(Adw.Window):
         ("profile_manager", "Profile Manager", "Imported browser profiles",
          "avatar-default-symbolic"),
         ("preferences", "Preferences",
-         "Browser defaults and variable thumbnails",
+         "Execution, variables and debugging defaults",
          "preferences-system-symbolic"),
         ("ai_settings", "AI Settings", "Provider, model and request options",
          "chat-message-new-symbolic"),

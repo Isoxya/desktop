@@ -5,7 +5,7 @@ import threading
 import time
 import unittest
 
-from webstudio.app.logging import command_timestamp, log_timestamp
+from webstudio.app.timestamps import command_timestamp, log_timestamp
 from webstudio.app.shortcuts import edit_command_for_key
 from webstudio.app.workers import start_daemon_thread
 

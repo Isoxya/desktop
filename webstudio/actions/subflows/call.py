@@ -5,6 +5,7 @@ from webstudio.actions.registry import action
 from webstudio.actions.runtime.errors import ControlFlow, FlowResult
 from webstudio.actions.runtime.scope import RuntimeScope
 from webstudio.actions.spec import ActionSpec, Param, ParamType
+from webstudio.secrets import resolve_secret_refs
 from webstudio.project.subflows import (
     apply_subflow_inputs, call_argument_problems, find_subflow,
     parse_argument_lines,
@@ -44,15 +45,17 @@ def _call_subflow(ctx):
         raise RuntimeError(
             f"Subflow recursion limit ({MAX_SUBFLOW_DEPTH}) reached: {stack}. "
             "Check that the subflow does not call itself without a stop.")
-    local = _call_arguments(ctx, subflow)
+    local = resolve_secret_refs(_call_arguments(ctx, subflow))
     scope = RuntimeScope(local, ctx.runtime_vars, name=name)
-    ctx.log(f"[VERBOSE] Calling subflow '{name}' with {local!r}")
 
     _CALL_STACK.append(name)
     try:
         from webstudio.actions.runtime.interpreter import execute_actions
         driver, result = execute_actions(
-            ctx.pw, subflow.get("actions") or [], scope, ctx.driver)
+            ctx.pw, subflow.get("actions") or [], scope, ctx.driver,
+            debug=ctx.flow.debug, depth=ctx.flow.depth + 1,
+            path_prefix=ctx.flow.child_path(ctx.index),
+            run_report=ctx.flow.run_report)
     finally:
         _CALL_STACK.pop()
     ctx.flow.driver = driver
@@ -79,7 +82,6 @@ def _call_subflow(ctx):
         # returned name must not overwrite an unrelated project variable.
         ctx.runtime_vars[destination] = value
         ctx.notify()
-    ctx.log(f"[VERBOSE] Subflow '{name}' returned {value!r}")
     return None
 
 

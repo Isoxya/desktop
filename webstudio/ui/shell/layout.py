@@ -141,11 +141,24 @@ class WindowLayoutMixin:
 
         `collapsed` says how the panel is placed -- beside the content or on
         top of it -- and `show-sidebar` says whether it is there at all.
+
+        Order matters: hiding an overlay must only hide the sidebar.  Leaving
+        the collapsed state while hiding can briefly make the window fit a
+        side-by-side panel at the narrow width, which forces the window wider
+        and leaves it that way after the overlay is gone.  The layout is
+        corrected on the next show instead, before the sidebar becomes
+        visible.
         """
-        if bool(split.get_collapsed()) != bool(overlays):
-            split.set_collapsed(bool(overlays))
-        if bool(split.get_show_sidebar()) != bool(shown):
-            split.set_show_sidebar(bool(shown))
+        show_sidebar = bool(shown)
+        collapse = bool(overlays)
+        if not show_sidebar:
+            if bool(split.get_show_sidebar()):
+                split.set_show_sidebar(False)
+            return
+        if bool(split.get_collapsed()) != collapse:
+            split.set_collapsed(collapse)
+        if not bool(split.get_show_sidebar()):
+            split.set_show_sidebar(True)
 
     def _apply_panel_overlay_geometry(self):
         """Give each panel the width that suits its role in the current layout.
@@ -178,11 +191,20 @@ class WindowLayoutMixin:
 
         # The variables list is a narrow column either way: side by side it
         # takes its own width, and as an overlay it covers just that much of
-        # the actions.
+        # the actions.  While overlaying or hidden it drops its minimum width:
+        # a collapsed sidebar must never force the window to stay wide enough
+        # for the editor and the variables list side by side.
         vars_split = getattr(self, "main_split_view", None)
         if vars_split is not None:
-            vars_split.set_min_sidebar_width(self.VAR_SIDEBAR_MIN_WIDTH)
-            vars_split.set_max_sidebar_width(float(self.VAR_SIDEBAR_MAX_WIDTH))
+            overlay = vars_split.get_collapsed()
+            shown = vars_split.get_show_sidebar()
+            if shown and not overlay:
+                vars_split.set_min_sidebar_width(
+                    self.VAR_SIDEBAR_MIN_WIDTH)
+            else:
+                vars_split.set_min_sidebar_width(0)
+            vars_split.set_max_sidebar_width(
+                float(self.VAR_SIDEBAR_MAX_WIDTH))
 
     def _sync_sidebar_back_buttons(self):
         """Re-apply the per-panel overlay geometry and each panel-exit button.

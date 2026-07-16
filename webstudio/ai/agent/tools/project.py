@@ -64,8 +64,7 @@ def _project_overview(window):
     config = getattr(window, "webdriver_config", {}) or {}
     settings = {}
     if isinstance(config, dict):
-        for key in ("browser", "profile", "default_selector",
-                    "verbose_logging"):
+        for key in ("browser", "profile", "default_selector"):
             if key in config:
                 settings[key] = config[key]
 
@@ -246,6 +245,14 @@ def _get_variable(window, arguments):
         value = _resolve_variable_value(variables, path)
     except (VariablePathError, CommandError) as exc:
         raise ToolError(str(exc)) from exc
+    if variable_module.is_secret(value):
+        return {
+            "path": path,
+            "type": "secret",
+            "value": "***",
+            "masked": True,
+            "note": "The value is stored outside the project file.",
+        }
     result = {
         "path": path,
         "type": _value_kind(value),

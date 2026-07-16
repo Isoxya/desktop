@@ -151,8 +151,8 @@ class ProjectExportDialog(Adw.Window):
             return dict(getattr(self.parent_window, "webdriver_config", None)
                         or {})
         from webstudio.project import load_project_config
-        from webstudio.settings.defaults import DEFAULT_WEBDRIVER_CONFIG
-        return load_project_config(self.filepath, DEFAULT_WEBDRIVER_CONFIG)
+        from webstudio.settings.defaults import DEFAULT_PROJECT_CONFIG
+        return load_project_config(self.filepath, DEFAULT_PROJECT_CONFIG)
 
     def _load_project_actions(self):
         """The exported project's actions, including unsaved active edits."""

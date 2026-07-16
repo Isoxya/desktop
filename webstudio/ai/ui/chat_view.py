@@ -6,6 +6,7 @@ import time
 from gi.repository import Gtk, Adw, Gdk, GLib, Gio, Pango
 
 from webstudio.app.workers import start_daemon_thread
+from webstudio.secrets import redact_text
 from webstudio.ui.a11y import describe_icon_controls
 
 
@@ -323,6 +324,7 @@ class AIChatViewMixin:
         buf = self.ai_input.get_buffer()
         buf.set_text("")
         stamp = self._ai_now()
+        text = redact_text(text)
         message = {"role": "user", "content": text, "time": stamp}
         self.ai_chat.append(message)
         self._add_ai_message("user", text, stamp, message=message)

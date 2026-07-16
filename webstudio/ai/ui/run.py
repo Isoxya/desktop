@@ -5,6 +5,7 @@ import threading
 import time
 
 from gi.repository import Gtk, GLib
+from webstudio.secrets import redact_text, redact_value
 
 
 
@@ -163,18 +164,19 @@ class AIRunMixin:
         if not isinstance(message, dict) or not isinstance(prepared, dict):
             return
         for key in ("summary", "detail", "warning"):
-            value = str(prepared.get(key) or "").strip()
+            value = redact_text(str(prepared.get(key) or "")).strip()
             if value:
                 message[key] = value
             else:
                 message.pop(key, None)
         if prepared.get("kind") == "browser_gate":
-            message["gate"] = {
+            message["gate"] = redact_value({
                 "reason": prepared.get("reason"),
                 "choices": prepared.get("choices") or [],
                 "question": prepared.get("question") or "",
-            }
-            question = str(prepared.get("question") or "").strip()
+            })
+            question = redact_text(
+                str(prepared.get("question") or "")).strip()
             if question:
                 message["summary"] = question
         else:

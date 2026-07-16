@@ -11,7 +11,6 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Gtk, Adw, Gdk, Gio, GLib
 
-from webstudio.browser.config import BROWSER_TYPE as BUILTIN_BROWSER_TYPE
 from webstudio.browser.ui.import_from_browser import ImportFromBrowserDialog
 from webstudio.command_engine.builders import settings_command
 from webstudio.project import (
@@ -20,7 +19,6 @@ from webstudio.project import (
     save_app_state as write_state_file,
     strip_project_extension,
 )
-from webstudio.settings.defaults import DEFAULT_SELECTORS
 from webstudio.settings.encoding import canonical_selector
 from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui.dialog_helpers import (
@@ -57,14 +55,34 @@ class BrowserProfileConfigMixin:
         return getattr(parent, "default_webdriver_config", None)
 
     def _run_project_settings(self, settings):
-        """Apply project settings through ``settings\\set`` and re-sync."""
+        """Apply project settings through ``settings\\set`` and re-sync.
+
+        The re-sync is deferred to the idle loop.  A profile change can be
+        started from inside a ``GtkDropDown`` popup: rebuilding that dropdown
+        (and its internal ListView) synchronously while the activation signal
+        is still running leaves GTK handling a destroyed list view, which
+        crashes the process.  Letting the current event finish first keeps the
+        widget tree intact.
+        """
         runner = getattr(self.parent_window, "run_edit_command", None)
         if not callable(runner):
             return False
         line = settings_command(settings)
         ok = runner(line, context={"from_settings_dialog": True})
-        self._sync_from_window()
+        self._schedule_sync_from_window()
         return bool(ok)
+
+    def _schedule_sync_from_window(self):
+        """Coalesce a re-sync until the current GTK signal has finished."""
+        if getattr(self, "_sync_from_window_id", None) is not None:
+            return
+        self._sync_from_window_id = GLib.idle_add(
+            self._sync_from_window_idle)
+
+    def _sync_from_window_idle(self):
+        self._sync_from_window_id = None
+        self._sync_from_window()
+        return False
 
     def _apply_project_config(self):
         """Turn the changed project widgets into one ``settings\\set`` line."""
@@ -96,26 +114,8 @@ class BrowserProfileConfigMixin:
         if selector != live_selector:
             settings.append(("default_selector", selector))
 
-        verbose = bool(self.verbose_switch.get_active())
-        if verbose != bool(live.get("verbose_logging", False)):
-            settings.append(("verbose_logging",
-                             "true" if verbose else "false"))
-
-        for key, row in (
-                ("max_loop_iterations", self.max_loop_row),
-                ("run_timeout", self.run_timeout_row)):
-            value = int(row.get_value())
-            try:
-                current = int(live.get(key, 0))
-            except (TypeError, ValueError):
-                current = 0
-            if value != current:
-                settings.append((key, str(value)))
-
-        journal = bool(self.run_journal_row.get_active())
-        if journal != bool(live.get("run_journal", False)):
-            settings.append(("run_journal", "true" if journal else "false"))
-
+        # Execution limits and recovery options are application-wide
+        # Preferences, not project settings, so they are absent here.
         if not settings:
             return True
         return self._run_project_settings(settings)
@@ -167,27 +167,30 @@ class BrowserProfileConfigMixin:
                     self.selectors_list.index(selector))
             except ValueError:
                 self.selector_dropdown.set_selected(0)
-            self.verbose_switch.set_active(
-                bool((live or {}).get("verbose_logging", False)))
-            try:
-                self.max_loop_row.set_value(int(
-                    (live or {}).get("max_loop_iterations", 10000)))
-            except (TypeError, ValueError):
-                self.max_loop_row.set_value(10000)
-            try:
-                self.run_timeout_row.set_value(int(
-                    (live or {}).get("run_timeout", 0)))
-            except (TypeError, ValueError):
-                self.run_timeout_row.set_value(0)
-            journal_row = getattr(self, "run_journal_row", None)
-            if journal_row is not None:
-                journal_row.set_active(bool(
+            if self.mode == self.MODE_APP:
+                try:
+                    self.max_loop_row.set_value(int(
+                        (live or {}).get("max_loop_iterations", 10000)))
+                except (TypeError, ValueError):
+                    self.max_loop_row.set_value(10000)
+                try:
+                    self.run_timeout_row.set_value(int(
+                        (live or {}).get("run_timeout", 0)))
+                except (TypeError, ValueError):
+                    self.run_timeout_row.set_value(0)
+                self.run_journal_row.set_active(bool(
                     (live or {}).get("run_journal", False)))
+                self.failure_snapshots_row.set_active(bool(
+                    (live or {}).get("failure_snapshots", False)))
             ui_live = getattr(parent, "ui_preferences", None)
             thumbnail_switch = getattr(self, "thumbnail_switch", None)
             if thumbnail_switch is not None and isinstance(ui_live, dict):
                 thumbnail_switch.set_active(bool(
                     ui_live.get("show_variable_thumbnails", True)))
+            debug_switch = getattr(self, "debug_options_row", None)
+            if debug_switch is not None and isinstance(ui_live, dict):
+                debug_switch.set_active(bool(
+                    ui_live.get("debug_options", True)))
         finally:
             self._loading = False
         self._sync_flatpak_helper()
@@ -208,42 +211,21 @@ class BrowserProfileConfigMixin:
         self.flatpak_group.set_visible(show)
 
     def _collect_config(self):
-        """Write the widget choices back into ``config_dict`` and return it."""
-        b_idx = self.browser_dropdown.get_selected()
-        s_idx = self.selector_dropdown.get_selected()
-        p_idx = self.profile_dropdown.get_selected()
+        """Write the application-wide widget choices back and return them.
 
-        # Write the choices back into the dict the dialog was handed.  This
-        # keeps the long-standing contract that ``config_dict`` reflects the
-        # saved values (the window passes the live project/app config in).
+        Browser, profile and selector widgets are project-only.  They are not
+        part of Preferences, so this method deliberately ignores them even
+        though the shared form class still constructs them.
+        """
         cfg = self.config_dict
-
-        if 0 <= b_idx < len(self.available_browsers):
-            selected_browser_obj = self.available_browsers[b_idx]
-            cfg["browser"] = selected_browser_obj["name"]
-            cfg["browser_type"] = selected_browser_obj["type"]
-            cfg["browser_app_id"] = selected_browser_obj["app_id"]
-            cfg["browser_exec"] = selected_browser_obj["exec"]
-
-        cfg["default_selector"] = self.selectors_list[s_idx]
-        cfg["verbose_logging"] = self.verbose_switch.get_active()
         cfg["max_loop_iterations"] = int(self.max_loop_row.get_value())
         cfg["run_timeout"] = int(self.run_timeout_row.get_value())
         cfg["run_journal"] = bool(self.run_journal_row.get_active())
-
-        # Both browser families select imported .wsp profiles; the key differs
-        # so switching browsers never leaves a stale profile behind.  A
-        # sentinel entry (empty library) saves nothing rather than a flow name.
-        b_is_builtin = (0 <= b_idx < len(self.available_browsers)
-                        and self.available_browsers[b_idx]["type"] == BUILTIN_BROWSER_TYPE)
-        names = getattr(self, "_profile_names", [])
-        if 0 <= p_idx < len(names) and names[p_idx] not in self.SENTINEL_ITEMS:
-            key = "builtin_profile" if b_is_builtin else "profile"
-            cfg[key] = names[p_idx]
+        cfg["failure_snapshots"] = bool(
+            self.failure_snapshots_row.get_active())
         # Return a snapshot, never the live dict: the save handler owns the live
         # one and must not have it mutated out from under it mid-write.
-        import copy as _copy
-        return _copy.deepcopy(cfg)
+        return copy.deepcopy(cfg)
 
     def on_reset_clicked(self, button):
         confirm_dialog = Adw.MessageDialog(

@@ -15,6 +15,7 @@ from webstudio.actions.retry import RETRY_KEYS, validate_retry
 from webstudio.actions.spec import (
     DIALOG_WIDGETS, ActionSpec, Param, ParamType,
 )
+from webstudio.variables import type_class_label, type_label
 from webstudio.variables.references import split_var_path
 from webstudio.variables.tree import walk_path
 
@@ -393,11 +394,11 @@ def validate_action(action: dict, only=None, variables=None,
                     if value is not None \
                             and not isinstance(value, param.accepts):
                         wanted_types = " / ".join(
-                            item.__name__ for item in param.accepts)
+                            type_class_label(item) for item in param.accepts)
                         problems.append(
                             f'"{param.label}" needs a {wanted_types} '
-                            f'variable, but "@{reference}" is '
-                            f'{type(value).__name__}.')
+                            f'variable, but "@{reference}" has type '
+                            f'{type_label(value)}.')
             continue
 
         if text.startswith("@"):

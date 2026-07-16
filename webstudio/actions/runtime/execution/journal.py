@@ -3,8 +3,9 @@
 
 A journal is written after every completed top-level action, so a run that
 stops unexpectedly can be resumed without repeating the actions that already
-finished.  Journals are opt-in per project and live outside the project file:
-the ``.webstudio`` archive stays a pure project document.
+finished.  Journals are opt-in application-wide through Preferences and live
+outside the project file: the ``.webstudio`` archive stays a pure project
+document.
 
 The journal is deliberately headless.  The runner owns the run lifecycle, the
 interpreter reports completed actions, and this module only reads and writes
@@ -17,6 +18,9 @@ import os
 import threading
 import time
 
+from webstudio.secrets import (
+    decode_secret_values, encode_secret_values, redact_value,
+)
 from webstudio.settings.defaults import APP_SETTINGS_PATH
 from webstudio.utils.files import atomic_write_text
 
@@ -24,7 +28,7 @@ JOURNAL_VERSION = 1
 JOURNAL_DIR = os.path.join(os.path.dirname(APP_SETTINGS_PATH), "journals")
 
 # Only settings that change what a run does belong in the project hash.
-# Logging and the journal opt-in itself must not invalidate a saved run.
+# Retired settings and the journal opt-in must not invalidate a saved run.
 _EXECUTION_CONFIG_KEYS = (
     "browser", "browser_type", "browser_app_id", "browser_exec",
     "builtin_profile", "profile", "default_selector", "wait_timeout",
@@ -45,9 +49,10 @@ def journal_path_for(project_path):
 
 
 def _canonical_json(value):
+    # Hashing a SecretRef must use its key, not its opaque string form.
     return json.dumps(
-        value, sort_keys=True, separators=(",", ":"),
-        ensure_ascii=False, default=str)
+        encode_secret_values(value), sort_keys=True,
+        separators=(",", ":"), ensure_ascii=False, default=str)
 
 
 def _execution_config(config):
@@ -92,8 +97,8 @@ def canonical_project_hash(actions, variables, config=None, inputs=None,
                            outputs=None, subflows=None):
     """A stable fingerprint of everything that changes what a run does.
 
-    The hash deliberately ignores chat, AI state, the lock flag, logging and
-    the journal setting.  A journal whose hash no longer matches the project
+    The hash deliberately ignores chat, AI state, the lock flag, retired
+    settings and the journal setting.  A journal whose hash no longer matches the project
     must not be resumed: the action list or its inputs changed underneath it.
     """
     subflow_data = [_canonical_subflow(item) for item in (subflows or [])]
@@ -116,12 +121,15 @@ def canonical_project_hash(actions, variables, config=None, inputs=None,
 def _error_data(error):
     if error is None:
         return None
-    return {
+    message = getattr(error, "message", None)
+    if message is None:
+        message = str(error)
+    return redact_value({
         "code": str(getattr(error, "code", "") or ""),
-        "message": str(getattr(error, "message", "") or str(error)),
+        "message": message,
         "details": getattr(error, "details", None) or {},
         "retryable": bool(getattr(error, "retryable", False)),
-    }
+    })
 
 
 def _action_data(index, action, attempt=1, skipped=False):
@@ -409,9 +417,12 @@ class RunJournal:
         if not self.path:
             return False
         try:
+            # A journal has to be resumable, so it stores secret
+            # references instead of values.  No backend value ever reaches
+            # the journal file.
             text = json.dumps(
-                self.data, indent=2, sort_keys=True, ensure_ascii=False,
-                default=str)
+                encode_secret_values(self.data), indent=2, sort_keys=True,
+                ensure_ascii=False, default=str)
             atomic_write_text(self.path, text)
             return True
         except Exception as exc:
@@ -444,7 +455,7 @@ def _journal_from_data(path, data):
         data.get("action_count", 0),
         path=path,
     )
-    journal.data = data
+    journal.data = decode_secret_values(data)
     return journal
 
 

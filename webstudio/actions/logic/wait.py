@@ -15,11 +15,10 @@ SPEC = ActionSpec(
         ),
     )
 
-from webstudio.actions.runtime.logging import interruptible_sleep
+from webstudio.actions.runtime.support import interruptible_sleep
 
 def run(ctx):
     duration = float(ctx.res(ctx.action.get("seconds", "1")))
-    ctx.log(f"[VERBOSE] Waiting for {duration} seconds...")
     interruptible_sleep(ctx.pw, duration)
 
 ACTION = action(SPEC, run=run)

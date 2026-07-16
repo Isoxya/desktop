@@ -28,8 +28,6 @@ class _FinishHandler(BaseHTTPRequestHandler):
         self.wfile.flush()
         time.sleep(5)
 
-    def log_message(self, *_args):
-        pass
 
 
 class GoogleStreamTest(unittest.TestCase):

@@ -6,13 +6,27 @@ import copy
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
 from webstudio.actions.tree import walk_actions
-from webstudio.app.logging import command_timestamp
+from webstudio.app.timestamps import command_timestamp
 from webstudio.app.shortcuts import edit_command_for_key
 from webstudio.app.session import command_target
 from webstudio.command_engine.engine import carry_out
+from webstudio.secrets import redact_text
 from webstudio.command_engine.language import (
     SEPARATOR, CommandError, escape_piece,
 )
+
+
+def _debug_step_mode_for_key(keyval, state):
+    """The debug command for a paused-run shortcut, if any."""
+    if keyval == Gdk.KEY_F5:
+        return "continue"
+    if keyval == Gdk.KEY_F10:
+        return "over"
+    if keyval == Gdk.KEY_F11:
+        if state & Gdk.ModifierType.SHIFT_MASK:
+            return "out"
+        return "into"
+    return None
 
 
 def _collapsed_by_id(actions):
@@ -82,21 +96,6 @@ class CommandHistoryRow(Gtk.ListBoxRow):
         self.set_child(box)
 
 
-def _empty_command_history_row():
-    row = Gtk.ListBoxRow()
-    row.set_activatable(False)
-    row.set_selectable(False)
-    row.add_css_class("command-history-row")
-    box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
-    box.add_css_class("command-history-content")
-    label = Gtk.Label(label="No commands in session.")
-    label.set_xalign(0)
-    label.add_css_class("command-history-empty")
-    box.append(label)
-    row.set_child(box)
-    return row
-
-
 class WindowHistoryMixin:
     def run_edit_command(self, line, context=None):
         """Carry out an edit command and tell the user what happened."""
@@ -133,8 +132,8 @@ class WindowHistoryMixin:
         entry = {
             "id": sequence,
             "command_id": command_id,
-            "text": str(text or ""),
-            "message": str(message or ""),
+            "text": redact_text(str(text or "")),
+            "message": redact_text(str(message or "")),
             "time": command_timestamp(),
             "undoable": False,
         }
@@ -197,13 +196,30 @@ class WindowHistoryMixin:
             child = next_child
 
         entries = list(getattr(self, "command_history", None) or [])
-        if not entries:
-            list_box.append(_empty_command_history_row())
-        else:
-            for entry in entries:
-                if isinstance(entry, dict):
-                    list_box.append(CommandHistoryRow(entry))
+        self._set_command_history_status(entries)
+        for entry in entries:
+            if isinstance(entry, dict):
+                list_box.append(CommandHistoryRow(entry))
         self._scroll_command_history_to_bottom()
+
+    def _set_command_history_status(self, entries):
+        """Mirror the journal's header bar: title plus session status."""
+        label = getattr(self, "command_history_status_label", None)
+        if label is None:
+            return
+        count = len(entries)
+        if not count:
+            label.set_text("No commands yet")
+            label.remove_css_class("success")
+            label.add_css_class("dim-label")
+            label.set_tooltip_text(
+                "Commands run by you, the AI, or a dialog appear here.")
+            return
+        label.set_text("Complete")
+        label.remove_css_class("dim-label")
+        label.add_css_class("success")
+        label.set_tooltip_text(
+            f"{count} command{'s' if count != 1 else ''} in this session.")
 
     def _scroll_command_history_to_bottom(self):
         """Keep the newest command in view after the list is laid out."""
@@ -222,8 +238,7 @@ class WindowHistoryMixin:
         GLib.idle_add(scroll)
 
     def on_command_history_clicked(self, button):
-        """Show or hide the command history console below the action list."""
-        self.show_center_view("actions")
+        """Show or hide the command history below either center view."""
         revealer = getattr(self, "command_history_revealer", None)
         if revealer is None:
             return
@@ -274,6 +289,12 @@ class WindowHistoryMixin:
 
     def on_key_pressed(self, controller, keyval, _keycode, state):
         if self.is_running:
+            # Debug shortcuts only act while paused, so normal running keys
+            # (and typing in prompts) keep their usual behavior.
+            mode = _debug_step_mode_for_key(keyval, state)
+            if mode and getattr(self, "debug_paused_path", None) is not None:
+                self._debug_step(mode)
+                return True
             return False
 
         is_ctrl = (state & Gdk.ModifierType.CONTROL_MASK) != 0

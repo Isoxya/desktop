@@ -19,6 +19,15 @@ from webstudio.command_engine.builders import (
 )
 
 
+def _accepts_value(value, allowed_types):
+    if not allowed_types:
+        return True
+    if isinstance(value, allowed_types):
+        return True
+    # A secret is a string at run time, so a text/variable field can use it.
+    return variable_module.is_secret(value) and str in allowed_types
+
+
 class VariableSelectorPopup(Adw.Window):
     def __init__(self, parent_edit_dialog, allowed_types, on_variable_selected,
                  on_variable_created, top_level_only=False, multiple=False):
@@ -103,15 +112,14 @@ class VariableSelectorPopup(Adw.Window):
                    else variable_module.walk(variables))
 
         for var_name, var_val in entries:
-            is_valid_type = (not self.allowed_types
-                             or isinstance(var_val, self.allowed_types))
+            is_valid_type = _accepts_value(var_val, self.allowed_types)
             haystack = f"{var_name} {_short(var_val)}".lower()
             if filter_lower and filter_lower not in haystack:
                 continue
 
             row = _plain_row(
                 title=f"@{var_name}",
-                subtitle=(f"Type: {type(var_val).__name__} | "
+                subtitle=(f"Type: {variable_module.type_label(var_val)} | "
                           f"Value: {_short(var_val)}")
                 + ("" if is_valid_type else " (Incompatible Type)"),
             )
@@ -230,11 +238,11 @@ class VariableSelectorPopup(Adw.Window):
                 if not main_win.run_variable_command(line):
                     return
 
-            if self.allowed_types and not isinstance(val, self.allowed_types):
+            if not _accepts_value(val, self.allowed_types):
                 dialog = Adw.MessageDialog(
                     transient_for=self,
                     heading="Incompatible Variable Type",
-                    body=f"Created variable '@{new_name}' has type '{type(val).__name__}', which is not allowed for this field."
+                    body=f"Created variable '@{new_name}' has type '{variable_module.type_label(val)}', which is not allowed for this field."
                 )
                 dialog.add_response("ok", "OK")
                 dialog.present()

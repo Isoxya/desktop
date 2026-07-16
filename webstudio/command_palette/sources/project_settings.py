@@ -33,8 +33,6 @@ def current_project_setting(palette, key, choices=None):
         locked = (bool(checker()) if callable(checker)
                   else bool(getattr(palette, "project_locked", False)))
         return "true" if locked else "false"
-    if key == "verbose_logging":
-        return "true" if config.get("verbose_logging", False) else "false"
     if key == "default_selector":
         return str(config.get("default_selector")
                    or DEFAULT_SELECTORS[0])
@@ -85,14 +83,6 @@ def project_setting_value_entries(palette, provided, key, value, more):
         current = current_project_setting(palette, key)
         return [entry(option,
                       f"Lock editing: {option}"
-                      + (" · now" if option == current else ""))
-                for option in ("true", "false")
-                if needle in option]
-
-    if key == "verbose_logging":
-        current = current_project_setting(palette, key)
-        return [entry(option,
-                      f"Verbose logging: {option}"
                       + (" · now" if option == current else ""))
                 for option in ("true", "false")
                 if needle in option]

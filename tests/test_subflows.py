@@ -50,7 +50,6 @@ class FakeWindow:
         self.active_driver = None
         self.active_process = None
         self.stop_requested = False
-        self.messages = []
         self.subflows = list(subflows or [])
         self.actions = []
         self.variables = {}
@@ -63,8 +62,6 @@ class FakeWindow:
     def check_pause_and_stop(self):
         return self.stop_requested
 
-    def log_message(self, message):
-        self.messages.append(message)
 
 
 def _record(name="Add", variables=None, body=None):
@@ -224,7 +221,7 @@ class SubflowRuntimeTest(unittest.TestCase):
         record = _record(variables={"count": 1}, body=[])
         problems = validate_action(
             _call(arguments="count=many"), subflows=[record])
-        self.assertTrue(any("integer" in problem for problem in problems))
+        self.assertTrue(any("whole number" in problem for problem in problems))
 
     def test_missing_subflow_names_the_block(self):
         window = FakeWindow([])

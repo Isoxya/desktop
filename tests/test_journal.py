@@ -17,8 +17,11 @@ from webstudio.actions.runtime.execution.journal import (
 from webstudio.actions.runtime.interpreter import (
     execute_actions, next_index_after_skip,
 )
-from webstudio.ui.shell.journal import WindowJournalMixin
-from webstudio.ui.shell.journal_view import WindowJournalViewMixin
+try:
+    from webstudio.ui.shell.journal import WindowJournalMixin
+    from webstudio.ui.shell.journal_view import WindowJournalViewMixin
+except Exception as exc:  # pragma: no cover - depends on the GTK install
+    raise unittest.SkipTest(f"GTK is unavailable: {exc}") from exc
 
 
 class FakeWindow:
@@ -32,8 +35,6 @@ class FakeWindow:
     def check_pause_and_stop(self):
         return self.stop_requested
 
-    def log_message(self, message):
-        pass
 
 
 def make(name, **settings):
@@ -181,17 +182,15 @@ class JournalTest(unittest.TestCase):
 class FakeJournalWindow(WindowJournalMixin):
     def __init__(self, project, config, actions=None, variables=None):
         self.state_file_path = project
-        self.webdriver_config = config
+        self.webdriver_config = {}
+        self.default_webdriver_config = config
         self.actions = actions or []
         self.variables = variables or {}
         self.project_inputs = []
         self.project_outputs = []
         self.subflows = []
         self.run_id = "run-1"
-        self.logged = []
 
-    def log_message(self, message):
-        self.logged.append(message)
 
 
 class JournalOptInTest(unittest.TestCase):
@@ -435,20 +434,19 @@ class ProjectHashTest(unittest.TestCase):
     def test_the_hash_is_stable_and_order_independent(self):
         first = canonical_project_hash(
             [{"name": "Set_Variable", "id": "a1"}], {"n": 1},
-            {"browser": "Chrome", "verbose_logging": True},
+            {"browser": "Chrome", "profile": "Work"},
             [{"name": "x"}], ["y"], [])
         second = canonical_project_hash(
             [{"id": "a1", "name": "Set_Variable"}], {"n": 1},
-            {"verbose_logging": False, "browser": "Chrome"},
+            {"profile": "Work", "browser": "Chrome"},
             [{"name": "x"}], ["y"], [])
         self.assertEqual(first, second)
 
-    def test_logging_and_journal_settings_are_ignored(self):
+    def test_journal_settings_are_ignored(self):
         base = canonical_project_hash(
             [], {}, {"browser": "Chrome"}, [], [], [])
         noisy = canonical_project_hash(
-            [], {}, {"browser": "Chrome", "verbose_logging": True,
-                     "run_journal": True}, [], [], [])
+            [], {}, {"browser": "Chrome", "run_journal": True}, [], [], [])
         self.assertEqual(base, noisy)
 
     def test_collapsing_rows_does_not_change_the_hash(self):

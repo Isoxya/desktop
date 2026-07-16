@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
-"""The compact run-journal timeline that replaced the raw log console.
+"""The compact run-journal timeline.
 
-The timeline interleaves the run's messages with its top-level actions, so
-the opening "Executing Automation Sequence" message sits above the first
-action and the completion message sits below the last one.  Action rows are
-updated in place as the journal advances.
+The timeline interleaves the run's lifecycle statuses with its top-level
+actions, so the opening "Run started" status sits above the first action and
+the terminal status sits below the last one.  Action rows are updated in
+place as the journal advances.  This is the only execution record in the
+window; verbose logging has been removed.
 """
 
 import gi
@@ -14,14 +15,26 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Gtk, Pango
 
-MAX_JOURNAL_MESSAGES = 500
-
 _ACTION_ICONS = {
     "completed": "object-select-symbolic",
     "skipped": "media-skip-forward-symbolic",
     "running": "media-playback-start-symbolic",
     "failed": "dialog-warning-symbolic",
     "stopped": "media-playback-stop-symbolic",
+}
+
+_STATUS_ICONS = {
+    "running": "media-playback-start-symbolic",
+    "success": "object-select-symbolic",
+    "failed": "dialog-warning-symbolic",
+    "stopped": "media-playback-stop-symbolic",
+}
+
+_STATUS_TEXT = {
+    "running": "Run started",
+    "success": "Run ended successfully",
+    "failed": "Run failed",
+    "stopped": "Run interrupted",
 }
 
 
@@ -81,27 +94,29 @@ class JournalActionRow(Gtk.ListBoxRow):
         self.set_tooltip_text(subtitle or None)
 
 
-class JournalMessageRow(Gtk.ListBoxRow):
-    """One compact line in the journal's message timeline."""
+class JournalStatusRow(Gtk.ListBoxRow):
+    """A run lifecycle status in the journal timeline."""
 
-    def __init__(self, text):
+    def __init__(self, status, text=None):
         super().__init__()
         self.set_activatable(False)
         self.set_selectable(False)
-        self.add_css_class("journal-message-row")
+        self.status = status
+        self.add_css_class("journal-status-row")
+        self.add_css_class(f"journal-status-{status}")
 
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        box.add_css_class("journal-message-content")
-        icon = Gtk.Image.new_from_icon_name("utilities-terminal-symbolic")
-        icon.set_pixel_size(12)
+        box.add_css_class("journal-status-content")
+        icon = Gtk.Image.new_from_icon_name(
+            _STATUS_ICONS.get(status, "dialog-information-symbolic"))
+        icon.set_pixel_size(14)
         icon.set_valign(Gtk.Align.START)
         box.append(icon)
-        label = Gtk.Label(label=str(text))
-        label.set_wrap(True)
-        label.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        label = Gtk.Label(
+            label=str(text or _STATUS_TEXT.get(status, status.title())))
         label.set_xalign(0)
         label.set_hexpand(True)
-        label.add_css_class("journal-message")
+        label.add_css_class("journal-status-text")
         box.append(label)
         self.set_child(box)
 
@@ -130,24 +145,21 @@ class WindowJournalViewMixin:
         if hasattr(self, "journal_timeline"):
             self._clear_box(self.journal_timeline)
         self.journal_action_rows = {}
-        self.journal_message_rows = []
+        self.journal_status_rows = []
         if hasattr(self, "journal_status_label"):
             self.journal_status_label.set_text("No run yet")
             self._set_journal_status_class(None)
 
-    def add_journal_message(self, text):
-        """Append one message to the timeline in arrival order."""
+    def add_journal_status(self, status, text=None):
+        """Append one run lifecycle status to the timeline."""
         if not hasattr(self, "journal_timeline"):
             return
-        row = JournalMessageRow(text)
+        row = JournalStatusRow(status, text)
         self.journal_timeline.append(row)
-        rows = getattr(self, "journal_message_rows", None)
+        rows = getattr(self, "journal_status_rows", None)
         if rows is None:
-            rows = self.journal_message_rows = []
+            rows = self.journal_status_rows = []
         rows.append(row)
-        while len(rows) > MAX_JOURNAL_MESSAGES:
-            oldest = rows.pop(0)
-            self.journal_timeline.remove(oldest)
 
     def refresh_journal_view(self):
         """Synchronize action rows with the current journal data."""
@@ -239,7 +251,7 @@ class WindowJournalViewMixin:
             "running": "Running",
             "failed": "Failed",
             "success": "Complete",
-            "stopped": "Stopped",
+            "stopped": "Interrupted",
         }
         self.journal_status_label.set_text(labels.get(status, "No run yet"))
         self._set_journal_status_class(status)

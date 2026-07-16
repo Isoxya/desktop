@@ -20,10 +20,15 @@ from webstudio.project.chat import _validate_ai_run, _validate_chat
 from webstudio.project.errors import StateLoadError
 from webstudio.project.migrations import _ensure_block_children
 from webstudio.project.schema import SCHEMA_VERSION, migrate_project_data
+from webstudio.secrets import (
+    contains_secret, decode_secret_values, encode_secret_values,
+    redact_value,
+)
 from webstudio.project.subflows import (
     normalize_project_inputs, normalize_project_outputs,
     validate_project_inputs, validate_project_outputs,
 )
+from webstudio.settings.execution import strip_execution_settings
 from webstudio.utils.files import clone_file
 
 BACKUP_SUFFIX = ".bak"
@@ -93,19 +98,32 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
     if not state_file_path:
         print("Error saving app state: no project file path is set")
         return False
+    if contains_secret(actions) or contains_secret(project_inputs):
+        # Variables are encoded as references, but an action or input
+        # default is ordinary JSON.  Refuse rather than write a value.
+        print(
+            "Error saving app state: an action setting or input default "
+            "holds a secret value. Use a secret variable reference instead.")
+        return False
 
     state_data = {
         "schema_version": SCHEMA_VERSION,
         "actions": actions,
-        "variables": variables,
-        "webdriver_config": webdriver_config,
+        "variables": encode_secret_values(variables),
+        # Execution safety and recovery settings are application-wide; a
+        # project must not carry a stale copy that silently disagrees with
+        # Preferences on another machine.
+        "webdriver_config": strip_execution_settings(webdriver_config),
         "locked": bool(locked),
-        "chat": list(chat or []),
+        # Transcripts and pending agent arguments may contain a secret a
+        # tool or model copied into ordinary text.  They are redacted before
+        # they reach the project archive.
+        "chat": redact_value(list(chat or [])),
         "inputs": normalize_project_inputs(project_inputs or []),
         "outputs": normalize_project_outputs(project_outputs or []),
     }
     if isinstance(ai_run, dict) and ai_run:
-        state_data["ai_run"] = ai_run
+        state_data["ai_run"] = redact_value(ai_run)
     if ai_mode in ("build", "agent"):
         state_data["ai_mode"] = ai_mode
     # Lists are stored as plain JSON arrays.  The original names of items
@@ -148,7 +166,8 @@ def _validate_actions(actions, path="actions"):
 
 def load_project_config(state_file_path, default_webdriver_config):
     """Read only the WebDriver config, without extracting project assets."""
-    fallback = copy.deepcopy(default_webdriver_config)
+    fallback = strip_execution_settings(
+        copy.deepcopy(default_webdriver_config))
     if not state_file_path or not os.path.exists(state_file_path):
         return fallback
     try:
@@ -163,7 +182,8 @@ def load_project_config(state_file_path, default_webdriver_config):
     if not isinstance(data, dict):
         return fallback
     config = data.get("webdriver_config", default_webdriver_config)
-    return copy.deepcopy(config) if isinstance(config, dict) else fallback
+    return (strip_execution_settings(copy.deepcopy(config))
+            if isinstance(config, dict) else fallback)
 
 
 def load_project_actions(state_file_path):
@@ -198,8 +218,8 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
     if not state_file_path or not os.path.exists(state_file_path):
         variables = variable_module.as_variable_lists(
             copy.deepcopy(default_variables))
-        result = ([], variables, copy.deepcopy(default_webdriver_config),
-                  False, [])
+        result = ([], variables, strip_execution_settings(
+            copy.deepcopy(default_webdriver_config)), False, [])
         if include_run:
             result += (None,)
         if include_mode:
@@ -234,11 +254,17 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
     remembered_names = data.get("variable_names", {})
     if not isinstance(remembered_names, dict):
         remembered_names = {}
+    variables = decode_secret_values(variables)
     variables = variable_module.as_variable_lists(variables, remembered_names)
 
-    webdriver_config = data.get("webdriver_config", copy.deepcopy(default_webdriver_config))
+    webdriver_config = data.get(
+        "webdriver_config", copy.deepcopy(default_webdriver_config))
     if not isinstance(webdriver_config, dict):
         raise StateLoadError("'webdriver_config' is not a dictionary.")
+    # Older projects stored execution limits or verbose logging here.  They
+    # are ignored in favour of the application-wide values, and dropped when
+    # saved again.
+    webdriver_config = strip_execution_settings(webdriver_config)
 
     input_problems = validate_project_inputs(data.get("inputs", []))
     output_problems = validate_project_outputs(data.get("outputs", []))

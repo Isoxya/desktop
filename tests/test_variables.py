@@ -18,6 +18,39 @@ class VariableNameTest(unittest.TestCase):
         self.assertTrue(v.name_problem("a/b"))
         self.assertTrue(v.name_problem("a\\b"))
 
+    def test_file_paths_become_variable_names(self):
+        self.assertEqual(v.name_from_path("/tmp/My File.txt"),
+                         "my_file_txt")
+        self.assertEqual(v.name_from_path("/tmp/2026 Report"),
+                         "var_2026_report")
+        self.assertEqual(v.name_from_path("/tmp/.hidden"), "_hidden")
+        self.assertEqual(v.name_from_path("/"), "file")
+        self.assertEqual(v.name_from_path("/", "folder"), "folder")
+
+
+class VariableTypeLabelTest(unittest.TestCase):
+    def test_numeric_types_have_unambiguous_menu_labels(self):
+        labels = dict(zip(v.FILE_TYPE_MENU, v.TYPE_MENU_LABELS))
+        self.assertEqual(labels["integer"], "Whole number")
+        self.assertEqual(labels["float"], "Decimal number")
+        self.assertEqual(v.BY_NAME["integer"].label, "Whole number")
+        self.assertEqual(v.BY_NAME["float"].label, "Decimal number")
+
+    def test_type_labels_read_from_values_and_classes(self):
+        self.assertEqual(v.type_label(1), "Whole number")
+        self.assertEqual(v.type_label(1.5), "Decimal number")
+        self.assertEqual(v.type_label(True), "True or false")
+        self.assertEqual(v.type_class_label(int), "Whole number")
+        self.assertEqual(v.type_class_label(float), "Decimal number")
+
+    def test_numeric_parse_errors_use_menu_labels(self):
+        with self.assertRaises(v.VariableError) as raised:
+            v.parse_value("integer", "many")
+        self.assertIn("whole number", str(raised.exception))
+        with self.assertRaises(v.VariableError) as raised:
+            v.parse_value("float", "many")
+        self.assertIn("decimal number", str(raised.exception))
+
 
 class PathTest(unittest.TestCase):
     def test_dotted_and_bracketed_paths(self):

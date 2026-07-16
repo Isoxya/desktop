@@ -8,7 +8,9 @@ import threading
 from gi.repository import Gtk, Adw, GLib, Gio
 
 from webstudio.app.application_state import ApplicationState
-from webstudio.settings.defaults import DEFAULT_VARIABLES
+from webstudio.settings.defaults import (
+    DEFAULT_PROJECT_CONFIG, DEFAULT_VARIABLES,
+)
 from webstudio.ui.shell.styles import install_window_css
 from webstudio import variables as variable_module
 
@@ -70,10 +72,11 @@ class WindowBuildMixin:
         # must never mutate the shared template (or another project).
         self.default_variables = variable_module.as_variable_lists(
             copy.deepcopy(DEFAULT_VARIABLES))
-        # New projects start from the application-wide settings, not from
-        # whatever the currently open project happens to use.  The AI settings
-        # are application-wide too: the provider and model every project uses.
+        # Browser/profile choices are project-only: a new project always starts
+        # with the embedded browser and its Default profile.  Execution limits
+        # are application-wide, while AI and UI settings are shared too.
         self.application_state = ApplicationState()
+        self.default_project_config = copy.deepcopy(DEFAULT_PROJECT_CONFIG)
         self.default_webdriver_config = self.application_state.webdriver_config
         self.ai_config = self.application_state.ai_config
         self.ui_preferences = self.application_state.ui_preferences
@@ -293,12 +296,12 @@ class WindowBuildMixin:
         clamp.set_child(self.main_stack)
         self.actions_view.append(clamp)
 
-        # The run journal replaces the old raw log console.  It is a
-        # compact timeline of the run's messages and top-level actions:
-        # the opening execution message sits above the first action and the
-        # completion message sits below the last one.
+        # The run journal is the execution record: a compact timeline of the
+        # run's lifecycle statuses and top-level actions.  The opening status
+        # sits above the first action and the terminal status sits below the
+        # last one.
         self.journal_action_rows = {}
-        self.journal_message_rows = []
+        self.journal_status_rows = []
         self.journal_panel = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self.journal_panel.add_css_class("journal-panel")
@@ -344,7 +347,6 @@ class WindowBuildMixin:
         self.journal_revealer.set_transition_duration(250)
         self.journal_revealer.set_reveal_child(False)
         self.journal_revealer.set_child(self.journal_panel)
-        self.actions_view.append(self.journal_revealer)
 
         # The command history uses the same compact timeline styling as the
         # run journal: a boxed list of small rows inside a bottom panel.
@@ -368,6 +370,27 @@ class WindowBuildMixin:
         self.command_history_panel = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self.command_history_panel.add_css_class("command-history-panel")
+
+        history_header = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        history_header.set_margin_top(6)
+        history_header.set_margin_start(12)
+        history_header.set_margin_end(12)
+        self.command_history_title_label = Gtk.Label(
+            label="Command History")
+        self.command_history_title_label.add_css_class(
+            "command-history-title")
+        self.command_history_title_label.set_halign(Gtk.Align.START)
+        history_header.append(self.command_history_title_label)
+        self.command_history_status_label = Gtk.Label(
+            label="No commands yet")
+        self.command_history_status_label.add_css_class(
+            "command-history-status")
+        self.command_history_status_label.add_css_class("dim-label")
+        self.command_history_status_label.set_halign(Gtk.Align.END)
+        self.command_history_status_label.set_hexpand(True)
+        history_header.append(self.command_history_status_label)
+        self.command_history_panel.append(history_header)
         self.command_history_panel.append(self.command_history_scrolled)
 
         self.command_history_revealer = Gtk.Revealer()
@@ -376,7 +399,6 @@ class WindowBuildMixin:
         self.command_history_revealer.set_transition_duration(250)
         self.command_history_revealer.set_reveal_child(False)
         self.command_history_revealer.set_child(self.command_history_panel)
-        self.actions_view.append(self.command_history_revealer)
 
         self.status_bar_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         self.status_bar_box.add_css_class("status-bar")
@@ -391,8 +413,11 @@ class WindowBuildMixin:
 
         self.pause_btn = Gtk.Button(icon_name="media-playback-pause-symbolic")
         self.pause_btn.set_tooltip_text("Pause/Resume Execution")
-        self.pause_btn.add_css_class("circular")
+        for css_class in ("flat", "circular", "status-square-button"):
+            self.pause_btn.add_css_class(css_class)
+        self.pause_btn.set_size_request(30, 30)
         self.pause_btn.set_sensitive(False)
+        self.pause_btn.set_visible(False)
         self.pause_btn.connect("clicked", self.on_pause_clicked)
         self.status_bar_box.append(self.pause_btn)
 
@@ -414,8 +439,9 @@ class WindowBuildMixin:
         self.retry_failed_btn = Gtk.Button(icon_name="view-refresh-symbolic")
         self.retry_failed_btn.set_tooltip_text(
             "Retry from the action that failed")
-        self.retry_failed_btn.add_css_class("suggested-action")
-        self.retry_failed_btn.add_css_class("circular")
+        for css_class in ("flat", "circular", "status-square-button"):
+            self.retry_failed_btn.add_css_class(css_class)
+        self.retry_failed_btn.set_size_request(30, 30)
         self.retry_failed_btn.connect(
             "clicked", self.on_retry_failed_clicked)
         self.recovery_box.append(self.retry_failed_btn)
@@ -423,10 +449,31 @@ class WindowBuildMixin:
             icon_name="media-skip-forward-symbolic")
         self.skip_failed_btn.set_tooltip_text(
             "Skip the failed action and continue the run")
-        self.skip_failed_btn.add_css_class("circular")
+        for css_class in ("flat", "circular", "status-square-button"):
+            self.skip_failed_btn.add_css_class(css_class)
+        self.skip_failed_btn.set_size_request(30, 30)
         self.skip_failed_btn.connect("clicked", self.on_skip_failed_clicked)
         self.recovery_box.append(self.skip_failed_btn)
         self.status_bar_box.append(self.recovery_box)
+
+        # Debug controls appear only while paused at a breakpoint or step.
+        self.debug_box = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self.debug_box.add_css_class("debug-box")
+        self.debug_box.set_visible(False)
+        self.debug_continue_btn = self._debug_button(
+            "media-playback-start-symbolic", "Continue (F5)", "continue")
+        self.debug_box.append(self.debug_continue_btn)
+        self.step_over_btn = self._debug_button(
+            "go-down-symbolic", "Step Over (F10)", "over")
+        self.debug_box.append(self.step_over_btn)
+        self.step_into_btn = self._debug_button(
+            "go-next-symbolic", "Step Into (F11)", "into")
+        self.debug_box.append(self.step_into_btn)
+        self.step_out_btn = self._debug_button(
+            "go-up-symbolic", "Step Out (Shift+F11)", "out")
+        self.debug_box.append(self.step_out_btn)
+        self.status_bar_box.append(self.debug_box)
 
         self.status_label = Gtk.Label(label="Ready")
         self.status_label.set_halign(Gtk.Align.START)
@@ -450,6 +497,13 @@ class WindowBuildMixin:
         self.command_status_label.set_tooltip_text(
             "Commands run by you, the AI, or a dialog appear here.")
         self.status_bar_box.append(self.command_status_label)
+
+        self.report_btn = Gtk.Button(
+            icon_name="document-open-recent-symbolic")
+        self.report_btn.add_css_class("flat")
+        self.report_btn.set_tooltip_text("Show Run Report")
+        self.report_btn.connect("clicked", self.on_show_run_report_clicked)
+        self.status_bar_box.append(self.report_btn)
 
         self.expand_journal_btn = Gtk.Button(icon_name="go-up-symbolic")
         self.expand_journal_btn.add_css_class("flat")
@@ -506,10 +560,25 @@ class WindowBuildMixin:
         main_content_box.append(self.center_view_stack)
         self._sync_center_view_controls()
 
+        # The journal and command history sit outside the view stack so they
+        # can stay open over either the editor or the AI prompt without
+        # forcing the user back to the editor.
+        main_content_box.append(self.journal_revealer)
+        main_content_box.append(self.command_history_revealer)
         main_content_box.append(self.status_bar_box)
 
         self.content_toolbar.set_content(main_content_box)
         self.main_split_view.set_content(self.content_toolbar)
+
+    def _debug_button(self, icon_name, tooltip, mode):
+        """One compact button for the paused-run debug toolbar."""
+        button = Gtk.Button(icon_name=icon_name)
+        button.add_css_class("flat")
+        button.add_css_class("circular")
+        button.set_tooltip_text(tooltip)
+        button.set_focus_on_click(False)
+        button.connect("clicked", lambda _button: self._debug_step(mode))
+        return button
 
     def _finish_window_setup(self):
         # Both sidebars and both close buttons exist now: put the buttons in
@@ -537,6 +606,8 @@ class WindowBuildMixin:
         self.skipped_count = 0
         self.run_deadline = None
         self.run_journal = None
+        self.run_report = None
+        self._report_dialog = None
         self._resume_dialog_open = False
         self._sync_status_bar_mode()
         self.runtime_snapshot = None
@@ -550,12 +621,19 @@ class WindowBuildMixin:
         self.current_running_action = None
         self.current_running_widget = None
         self.running_ancestors = set()
+        self.breakpoints = set()
+        self.debug_controller = None
+        self.debug_paused_path = None
+        self.debug_paused_depth = 0
         self.flash_action = None
         self._scroll_anim = None
         self.ui_queue = queue.Queue()
         
         self.rebuild_var_list()
         self.rebuild_list_box()
+        # Debug controls are an application preference; hide them entirely
+        # when they are turned off.
+        self.apply_debug_options(rebuild=False)
 
         # Reflect the project's saved lock state on the UI (no dialog: the
         # project file already records the user's choice).

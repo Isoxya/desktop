@@ -6,7 +6,6 @@ import time
 
 from webstudio.browser.config import is_builtin_config
 from webstudio.browser.external.driver import init_selenium_driver
-from webstudio.actions.runtime.logging import log_verbose
 
 try:
     from selenium.webdriver.common.by import By
@@ -56,11 +55,9 @@ def start_driver(parent_window, driver):
     if driver:
         return driver
     if is_builtin_config(getattr(parent_window, "webdriver_config", {})):
-        log_verbose(parent_window, "[VERBOSE] Attaching to the built-in browser...")
         from webstudio.browser.builtin import create_builtin_driver
         driver = create_builtin_driver(parent_window)
     else:
-        log_verbose(parent_window, "[VERBOSE] Initializing Selenium WebDriver...")
         driver = init_selenium_driver(parent_window.webdriver_config)
     if not driver:
         raise RuntimeError("Failed to initialize Selenium WebDriver. Check browser and driver installation.")

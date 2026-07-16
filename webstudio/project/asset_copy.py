@@ -12,6 +12,7 @@ import os
 import shutil
 
 from webstudio.project.archive import ASSET_KEY, asset_root
+from webstudio.secrets import is_secret
 from webstudio.utils.files import atomic_copy_file, clone_file
 
 
@@ -84,6 +85,8 @@ def internalize_assets(value, project_path):
         return value
 
     def visit(node):
+        if is_secret(node):
+            return node
         if isinstance(node, dict):
             if ASSET_KEY in node and node.get("kind") in ("file", "folder"):
                 return node

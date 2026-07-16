@@ -6,25 +6,34 @@ import time
 import traceback
 import uuid
 from webstudio.actions.runtime.execution.journal import discard_journal
+from webstudio.actions.runtime.debug import DebugController
 from webstudio.actions.runtime.interpreter import (
     execute_actions, execute_skipped_action, next_index_after_skip,
 )
-from webstudio.actions.runtime.logging import snapshot_vars
+from webstudio.actions.runtime.support import snapshot_vars
 from webstudio.actions.runtime.process import stop_process
 from webstudio.actions.ui.user_prompt import UserPromptDialog
 from webstudio.project.subflows import apply_input_defaults
+from webstudio.secrets import redact_text, resolve_secret_refs
+from webstudio.settings.execution import execution_config
 from webstudio.ui.animation import flash
 from gi.repository import Adw, GLib
 
 from webstudio.app.events import (
-    Highlight, JournalMessage, RunFailed, RunFinished, StatusUpdate,
-    UserPrompt, VariablesUpdated,
+    ActionStarted, Highlight, RunFailed, RunFinished, RunPaused, RunStarted,
+    StatusUpdate, UserPrompt, VariablesUpdated,
 )
 from webstudio.app.workers import start_daemon_thread
 
 class WindowRunnerMixin:
+    def _append_journal_status(self, status, text=None):
+        """Add a timeline status when the window provides a journal view."""
+        add_status = getattr(self, "add_journal_status", None)
+        if callable(add_status):
+            add_status(status, text)
+
     def _sync_status_bar_mode(self):
-        """Show action text while idle and log text while the run is active."""
+        """Show command text while idle and run status while executing."""
         running = bool(getattr(self, "is_running", False))
         log_label = getattr(self, "status_label", None)
         action_label = getattr(self, "command_status_label", None)
@@ -85,15 +94,11 @@ class WindowRunnerMixin:
             except queue.Empty:
                 break
             try:
-                if isinstance(event, Highlight):
+                if isinstance(event, (Highlight, ActionStarted)):
                     self.current_running_action = event.action
                     rebuild_list = True
                     rebuild_journal = True
                 elif isinstance(event, StatusUpdate):
-                    first_line = event.text.splitlines()[0] if event.text else ""
-                    self.status_label.set_text(first_line)
-                elif isinstance(event, JournalMessage):
-                    self.add_journal_message(event.text)
                     first_line = event.text.splitlines()[0] if event.text else ""
                     self.status_label.set_text(first_line)
                 elif isinstance(event, VariablesUpdated):
@@ -109,6 +114,17 @@ class WindowRunnerMixin:
                         on_submitted=event.callback
                     )
                     dialog.present()
+                elif isinstance(event, RunPaused):
+                    self._apply_debug_pause(event)
+                elif isinstance(event, RunStarted):
+                    self.debug_paused_path = None
+                    self._hide_debug_controls()
+                    self._append_journal_status("running")
+                    refresh_journal = getattr(
+                        self, "refresh_journal_view", None)
+                    if callable(refresh_journal):
+                        refresh_journal()
+                    self.status_label.set_text("Running automation...")
                 elif isinstance(event, RunFailed):
                     # Retrying or skipping cannot recover an exhausted run
                     # budget; Stop is the only useful exit.
@@ -117,6 +133,7 @@ class WindowRunnerMixin:
                         event.failed_index, event.failed_action,
                         event.snapshot, event.error, event.message,
                         timed_out=timed_out)
+                    self._append_journal_status("failed")
                     if event.failed_action is not None:
                         rebuild_list = True
                 elif isinstance(event, RunFinished):
@@ -128,8 +145,10 @@ class WindowRunnerMixin:
                     self.failed_run_error = None
                     if event.stopped:
                         self._exit_run_mode(event.message)
+                        self._append_journal_status("stopped")
                     else:
                         self._finish_run_success(event.message)
+                        self._append_journal_status("success")
                     rebuild_list = rebuild_vars = False
             except Exception:
                 # An exception escaping this callback would silently cancel the GLib timer.
@@ -155,6 +174,76 @@ class WindowRunnerMixin:
                 self.pause_cond.wait()
         return self.stop_requested
 
+    def on_debug_pause(self, path, action, depth, reason="breakpoint"):
+        """Called on the worker thread before a breakpoint or step pause."""
+        if not self._debug_options_enabled():
+            return
+        with self.pause_cond:
+            self.is_paused = True
+        report = getattr(self, "run_report", None)
+        if report is not None:
+            report.record_pause(True)
+        self.ui_queue.put(RunPaused(
+            paused=True, reason=reason, path=path, action=action,
+            depth=depth))
+
+    def _apply_debug_pause(self, event):
+        box = getattr(self, "debug_box", None)
+        if not self._debug_options_enabled():
+            if box is not None:
+                box.set_visible(False)
+            self.debug_paused_path = None
+            return
+        if not event.paused:
+            if box is not None:
+                box.set_visible(False)
+            self.debug_paused_path = None
+            return
+        self.debug_paused_path = event.path
+        self.debug_paused_depth = event.depth
+        if event.reason in ("breakpoint", "step") and box is not None:
+            box.set_visible(True)
+            step_out = getattr(self, "step_out_btn", None)
+            if step_out is not None:
+                step_out.set_sensitive(event.depth > 0)
+            name = (event.action or {}).get("name", "action")
+            self.status_label.set_text(f"Paused before {name}")
+            self.pause_btn.set_icon_name("media-playback-start-symbolic")
+        elif box is not None:
+            box.set_visible(False)
+
+    def _debug_step(self, mode):
+        if getattr(self, "debug_paused_path", None) is None:
+            return
+        controller = getattr(self, "debug_controller", None)
+        if controller is not None:
+            if mode == "over":
+                controller.step_over()
+            elif mode == "into":
+                controller.step_into()
+            elif mode == "out":
+                controller.step_out()
+            else:
+                controller.continue_run()
+        self._resume_from_debug()
+
+    def _resume_from_debug(self):
+        self.debug_paused_path = None
+        with self.pause_cond:
+            self.is_paused = False
+            self.pause_cond.notify_all()
+        box = getattr(self, "debug_box", None)
+        if box is not None:
+            box.set_visible(False)
+        self.pause_btn.set_icon_name("media-playback-pause-symbolic")
+        self.ui_queue.put(RunPaused(paused=False))
+
+    def _hide_debug_controls(self):
+        self.debug_paused_path = None
+        box = getattr(self, "debug_box", None)
+        if box is not None:
+            box.set_visible(False)
+
     def _set_recovery_buttons(self, visible):
         box = getattr(self, "recovery_box", None)
         if box is not None:
@@ -171,7 +260,7 @@ class WindowRunnerMixin:
         self.failed_run_snapshot = snapshot
         self.failed_run_error = error
         self.active_process = None
-        self.pause_btn.set_visible(True)
+        self.pause_btn.set_visible(False)
         self.pause_btn.set_sensitive(False)
         self.pause_btn.set_icon_name("media-playback-pause-symbolic")
         self.play_again_btn.set_visible(False)
@@ -185,8 +274,12 @@ class WindowRunnerMixin:
         self.play_btn.remove_css_class("suggested-action")
         self.play_btn.add_css_class("destructive-action")
         self._set_recovery_buttons(not timed_out)
+        self._hide_debug_controls()
         if action is not None:
             self.current_running_action = action
+        # A failure can quote a resolved secret.  Status text and toasts are
+        # an output boundary just like a report or the journal.
+        message = redact_text(str(message or ""))
         first_line = message.splitlines()[0] if message else ""
         self.status_label.set_text(first_line)
         self._sync_status_bar_mode()
@@ -195,7 +288,8 @@ class WindowRunnerMixin:
 
     def worker_thread_func(self, initial_vars_snapshot, start_index=0,
                            apply_defaults=True, skip_index=None,
-                           skip_error=None, reuse_driver=False, journal=None):
+                           skip_error=None, reuse_driver=False, journal=None,
+                           report=None):
         # Deep copy: list/dict actions mutate in place and must never touch the saved variables.
         self.runtime_variables = copy.deepcopy(initial_vars_snapshot)
         if apply_defaults:
@@ -208,12 +302,20 @@ class WindowRunnerMixin:
         else:
             self.active_driver = getattr(self, "active_driver", None)
         self.ui_queue.put(VariablesUpdated(snapshot_vars(self.runtime_variables)))
-        self.log_message("--- Executing Automation Sequence ---")
+        self._last_notified_vars = snapshot_vars(self.runtime_variables)
+        self.ui_queue.put(RunStarted(
+            run_id=getattr(self, "run_id", ""),
+            action_count=len(self.actions),
+            started_at=time.time()))
 
         driver = None
         finish_msg = "Web automation workflow executed successfully!"
         failure = None
         try:
+            # Resolve SecretRef values only for the run.  The saved project
+            # and the UI variable list keep the reference, never the value.
+            self.runtime_variables = resolve_secret_refs(
+                self.runtime_variables)
             if skip_index is not None:
                 driver, start_index = execute_skipped_action(
                     self, self.actions, skip_index, self.runtime_variables,
@@ -228,7 +330,8 @@ class WindowRunnerMixin:
                 start_index=start_index, track_recovery=True,
                 run_id=getattr(self, "run_id", ""),
                 run_deadline=getattr(self, "run_deadline", None),
-                journal=journal)
+                journal=journal, run_report=report,
+                debug=getattr(self, "debug_controller", None))
             if self.stop_requested:
                 finish_msg = "Automation stopped by user."
             else:
@@ -240,7 +343,6 @@ class WindowRunnerMixin:
             if self.stop_requested:
                 finish_msg = "Automation stopped by user."
             else:
-                self.log_message(f"Execution Error: {e}")
                 finish_msg = f"Execution failed: {e}"
                 failure = e
         finally:
@@ -254,6 +356,7 @@ class WindowRunnerMixin:
                 finish_msg = "Automation stopped. Runtime state reset."
                 if journal is not None:
                     journal.finish("stopped")
+                self._finish_run_report("stopped", finish_msg)
 
         if failure is not None:
             failed_index = getattr(failure, "top_index", None)
@@ -270,6 +373,8 @@ class WindowRunnerMixin:
                     failed_index, failed_action, failure, snapshot,
                     snapshot_vars(self.runtime_variables),
                     attempt=getattr(failure, "attempt", 1))
+            self._capture_failure_artifacts(driver)
+            self._finish_run_report("failed", finish_msg, error=failure)
             self.ui_queue.put(RunFailed(
                 message=finish_msg,
                 failed_index=failed_index,
@@ -281,9 +386,16 @@ class WindowRunnerMixin:
 
         if journal is not None and not self.stop_requested:
             journal.finish("success")
-        self.log_message("--- Execution Complete ---")
+        if not self.stop_requested:
+            self._finish_run_report("success", finish_msg)
+        report_status, report_duration, report_path = self._run_report_fields()
         self.ui_queue.put(RunFinished(
-            finish_msg, stopped=bool(self.stop_requested)))
+            finish_msg, stopped=bool(self.stop_requested),
+            run_id=getattr(self, "run_id", ""),
+            status=report_status,
+            duration=report_duration,
+            report_path=report_path,
+            error=failure))
 
     def on_retry_failed_clicked(self, button):
         if not self.run_failed_pending:
@@ -294,8 +406,7 @@ class WindowRunnerMixin:
             return
         self._start_recovery(
             self.failed_run_index, self.failed_run_snapshot,
-            skip_index=None, skip_error=None,
-            message="--- Retrying from the failed action ---")
+            skip_index=None, skip_error=None)
 
     def on_skip_failed_clicked(self, button):
         if not self.run_failed_pending:
@@ -307,13 +418,13 @@ class WindowRunnerMixin:
         self._start_recovery(
             self.failed_run_index, self.failed_run_snapshot,
             skip_index=self.failed_run_index,
-            skip_error=self.failed_run_error,
-            message="--- Skipping the failed action and continuing ---")
+            skip_error=self.failed_run_error)
 
-    def _start_recovery(self, index, snapshot, skip_index, skip_error, message):
+    def _start_recovery(self, index, snapshot, skip_index, skip_error):
         self.run_failed_pending = False
         self.run_complete = False
         self._set_recovery_buttons(False)
+        self._hide_debug_controls()
         self.failed_run_index = None
         self.failed_run_action = None
         self.failed_run_snapshot = None
@@ -321,7 +432,6 @@ class WindowRunnerMixin:
         self.runtime_variables = copy.deepcopy(snapshot)
         self.runtime_snapshot = copy.deepcopy(snapshot)
         self.ui_queue.put(VariablesUpdated(snapshot_vars(self.runtime_variables)))
-        self.log_message(message)
         self.status_label.set_text("Resuming automation...")
         self.stop_requested = False
         self.is_paused = False
@@ -337,26 +447,29 @@ class WindowRunnerMixin:
         self.current_running_action = None
         self.rebuild_list_box()
         journal = getattr(self, "run_journal", None)
+        report = getattr(self, "run_report", None)
         if skip_index is None:
             if journal is not None:
                 journal.prepare_retry(index, snapshot, self.runtime_variables)
         else:
+            action = (self.actions[index]
+                      if 0 <= index < len(self.actions) else {})
             if journal is not None:
-                action = (self.actions[index]
-                          if 0 <= index < len(self.actions) else {})
                 journal.prepare_skip(
                     index, action, snapshot, self.runtime_variables,
                     next_index=next_index_after_skip(self.actions, index))
                 self.skipped_count = journal.skipped_count
             else:
                 self.skipped_count = getattr(self, "skipped_count", 0) + 1
+            if report is not None:
+                report.action_skipped(index, action, error=skip_error)
         self.refresh_journal_view()
         start_index = index if skip_index is None else index + 1
         start_daemon_thread(
             self.worker_thread_func, copy.deepcopy(snapshot),
             start_index=start_index, apply_defaults=False,
             skip_index=skip_index, skip_error=skip_error,
-            reuse_driver=True, journal=journal)
+            reuse_driver=True, journal=journal, report=report)
 
     def _finish_run_success(self, message):
         """Stay in run mode after a successful run until the user leaves."""
@@ -364,6 +477,7 @@ class WindowRunnerMixin:
         self.run_complete = True
         self.run_failed_pending = False
         self._set_recovery_buttons(False)
+        self._hide_debug_controls()
         self.failed_run_index = None
         self.failed_run_action = None
         self.failed_run_snapshot = None
@@ -396,6 +510,7 @@ class WindowRunnerMixin:
         self.run_complete = False
         self.run_failed_pending = False
         self._set_recovery_buttons(False)
+        self._hide_debug_controls()
         self.failed_run_index = None
         self.failed_run_action = None
         self.failed_run_snapshot = None
@@ -415,7 +530,7 @@ class WindowRunnerMixin:
         self.is_paused = False
         with self.pause_cond:
             self.pause_cond.notify_all()
-        self.pause_btn.set_visible(True)
+        self.pause_btn.set_visible(False)
         self.pause_btn.set_sensitive(False)
         self.pause_btn.set_icon_name("media-playback-pause-symbolic")
         self.play_again_btn.set_visible(False)
@@ -435,15 +550,22 @@ class WindowRunnerMixin:
         self.run_failed_pending = False
         self.run_complete = False
         self._set_recovery_buttons(False)
+        self._hide_debug_controls()
         self.failed_run_index = None
         self.failed_run_action = None
         self.failed_run_snapshot = None
         self.failed_run_error = None
-        self.log_message("--- Stop Requested --- -->")
         self.stop_requested = True
         self._force_stop_active_work()
+        self._finish_run_report(
+            "stopped", "Automation stopped. Runtime state reset.")
+        report_status, report_duration, report_path = self._run_report_fields()
         self.ui_queue.put(RunFinished(
-            "Automation stopped. Runtime state reset.", stopped=True))
+            "Automation stopped. Runtime state reset.", stopped=True,
+            run_id=getattr(self, "run_id", ""),
+            status=report_status,
+            duration=report_duration,
+            report_path=report_path))
 
     def on_play_again_clicked(self, button):
         if not self.run_complete:
@@ -452,7 +574,7 @@ class WindowRunnerMixin:
 
     def _compute_run_deadline(self):
         """One deadline for the whole run, including manual Retry/Skip."""
-        config = getattr(self, "webdriver_config", None) or {}
+        config = execution_config(self)
         try:
             timeout = int(config.get("run_timeout", 0) or 0)
         except (TypeError, ValueError):
@@ -488,6 +610,12 @@ class WindowRunnerMixin:
         self.failed_run_error = None
         self.skipped_count = 0
         self.run_id = uuid.uuid4().hex
+        if self._debug_options_enabled():
+            self.debug_controller = DebugController(
+                getattr(self, "breakpoints", set()))
+        else:
+            self.debug_controller = None
+        self._hide_debug_controls()
         self.run_deadline = self._compute_run_deadline()
         initial_variables = apply_input_defaults(
             copy.deepcopy(self.variables),
@@ -516,11 +644,15 @@ class WindowRunnerMixin:
             if not self.run_journal.start(
                     snapshot_vars(self.runtime_variables)):
                 self.run_journal = None
+        self.run_report = self._new_run_report()
+        if self.run_report is not None:
+            self.run_report.start(snapshot_vars(self.runtime_variables))
         self.refresh_journal_view()
         start_daemon_thread(
             self.worker_thread_func, initial_variables,
             apply_defaults=False, journal=getattr(
-                self, "run_journal", None))
+                self, "run_journal", None),
+            report=getattr(self, "run_report", None))
 
     def on_play_stop_clicked(self, button):
         if self.run_complete:
@@ -532,20 +664,31 @@ class WindowRunnerMixin:
         if not self.is_running:
             self._start_run()
             return
-        self.log_message("--- Stop Requested --- -->")
         self.stop_requested = True
+        self._hide_debug_controls()
         with self.pause_cond:
             self.is_paused = False
             self.pause_cond.notify_all()
         self._force_stop_active_work()
 
     def on_pause_clicked(self, button):
+        if not self.is_paused:
+            with self.pause_cond:
+                self.is_paused = True
+            self.pause_btn.set_icon_name("media-playback-start-symbolic")
+            report = getattr(self, "run_report", None)
+            if report is not None:
+                report.record_pause(True)
+            self.ui_queue.put(RunPaused(paused=True))
+            return
+
+        controller = getattr(self, "debug_controller", None)
+        if controller is not None and getattr(
+                self, "debug_paused_path", None) is not None:
+            controller.continue_run()
+        self.debug_paused_path = None
         with self.pause_cond:
-            self.is_paused = not self.is_paused
-            if self.is_paused:
-                self.pause_btn.set_icon_name("media-playback-start-symbolic")
-                self.log_message("--- Execution Paused ---")
-            else:
-                self.pause_btn.set_icon_name("media-playback-pause-symbolic")
-                self.pause_cond.notify_all()
-                self.log_message("--- Execution Resumed ---")
+            self.is_paused = False
+            self.pause_cond.notify_all()
+        self.pause_btn.set_icon_name("media-playback-pause-symbolic")
+        self.ui_queue.put(RunPaused(paused=False))

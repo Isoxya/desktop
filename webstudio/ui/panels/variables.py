@@ -15,7 +15,10 @@ from webstudio.command_engine.engine import carry_out
 from webstudio.command_engine.language import CommandError
 from webstudio.ui.animation import flash
 from webstudio.variables.ui.child_type_picker import ChildTypePickerDialog
-from webstudio.ui.editor.variables import populate_var_level
+from webstudio.ui.dnd import attach_file_drop_target
+from webstudio.ui.editor.variables import (
+    handle_external_drop, populate_var_level,
+)
 
 
 class VariablePanelMixin:
@@ -33,7 +36,8 @@ class VariablePanelMixin:
         else:
             icon_name = "view-list-symbolic"
             title = "No Variables Yet"
-            description = "Add a variable above to use it in your automation."
+            description = ("Add a variable above, or drop files and folders "
+                           "here.")
         self.var_empty_page.set_icon_name(icon_name)
         self.var_empty_page.set_title(title)
         self.var_empty_page.set_description(description)
@@ -223,7 +227,9 @@ class VariablePanelMixin:
                 segments = []
         target_segments = segments + [key]
         t_idx = 0
-        if isinstance(val, bool):
+        if variable_module.is_secret(val):
+            t_idx = 8
+        elif isinstance(val, bool):
             t_idx = 2
         elif isinstance(val, int) and not isinstance(val, bool):
             t_idx = 1
@@ -337,7 +343,8 @@ class VariablePanelMixin:
         self.var_empty_page = Adw.StatusPage(
             icon_name="view-list-symbolic",
             title="No Variables Yet",
-            description="Add a variable above to use it in your automation.",
+            description=("Add a variable above, or drop files and folders "
+                         "here."),
         )
         self.var_empty_page.set_vexpand(True)
         self.var_empty_page.set_margin_top(12)
@@ -351,6 +358,12 @@ class VariablePanelMixin:
         self.var_stack.set_vexpand(True)
         self.var_stack.add_named(self.var_empty_page, "empty")
         self.var_stack.add_named(var_scrolled, "list")
+        self.var_stack.add_css_class("var-drop-area")
+        # The target sits on the stack so the empty state and the blank area
+        # below the rows accept files too, not just the rows themselves.
+        attach_file_drop_target(
+            self.var_stack,
+            lambda value: handle_external_drop(self, value))
         side_content.append(self.var_stack)
 
         return side_content

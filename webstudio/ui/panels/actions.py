@@ -32,6 +32,31 @@ class ActionPanelMixin:
         dialog = AddActionDialog(parent=self, on_action_selected=lambda: None)
         dialog.present()
 
+    def toggle_breakpoint(self, action_obj, action_id=None, button=None):
+        """Turn one action's breakpoint on or off.
+
+        Breakpoints are debugging state and deliberately never enter the
+        project file.  The controller of a running workflow is updated live,
+        so a breakpoint can be added or removed without restarting the run.
+        """
+        action_id = str(action_id or (action_obj or {}).get("id") or "")
+        if not action_id:
+            return
+        breakpoints = getattr(self, "breakpoints", None)
+        if breakpoints is None:
+            breakpoints = self.breakpoints = set()
+        enabled = action_id not in breakpoints
+        if enabled:
+            breakpoints.add(action_id)
+        else:
+            breakpoints.discard(action_id)
+        if button is not None:
+            button.set_tooltip_text(
+                "Remove breakpoint" if enabled else "Pause before this action")
+        controller = getattr(self, "debug_controller", None)
+        if controller is not None:
+            controller.set_breakpoints(breakpoints)
+
     def delete_action(self, target_list, action_obj):
         if self.is_running or self.refuse_edit():
             return

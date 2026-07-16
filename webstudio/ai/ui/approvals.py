@@ -4,6 +4,7 @@
 import threading
 
 from gi.repository import Gtk, Adw, GLib
+from webstudio.secrets import redact_text
 
 
 
@@ -198,7 +199,7 @@ class AIApprovalsMixin:
         if message is None:
             return False
 
-        question = self._ai_tool_summary(message)
+        question = redact_text(self._ai_tool_summary(message))
         choices = self._ai_question_choices(message)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         box.set_margin_top(6)
@@ -335,9 +336,9 @@ class AIApprovalsMixin:
         if message is None:
             return False
 
-        summary = self._ai_tool_summary(message)
-        detail = self._ai_tool_detail(message)
-        warning = str(message.get("warning") or "").strip()
+        summary = redact_text(self._ai_tool_summary(message))
+        detail = redact_text(self._ai_tool_detail(message))
+        warning = redact_text(str(message.get("warning") or "")).strip()
         body = summary
         if detail and detail != summary:
             body += f"\n\n{detail}"

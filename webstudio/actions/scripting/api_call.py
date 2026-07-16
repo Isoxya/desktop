@@ -40,7 +40,6 @@ import urllib.error
 import urllib.request
 
 from webstudio.actions.runtime.execution.errors import ActionError
-from webstudio.actions.runtime.logging import log_verbose
 from webstudio.actions.runtime.process import run_interruptibly
 from webstudio.actions.runtime.values import resolve_val
 
@@ -95,9 +94,6 @@ def run(ctx):
     body = None
     if method in ("POST", "PUT", "DELETE", "PATCH"):
         body = _build_body(body_raw, headers)
-    elif body_raw not in (None, ""):
-        log_verbose(ctx.pw,
-                    f"[VERBOSE] Request body ignored for {method} request.")
     if not any(key.lower() == "user-agent" for key in headers):
         headers["User-Agent"] = "WebStudio/1.0"
 
@@ -114,10 +110,6 @@ def run(ctx):
             name.lower() == "idempotency-key" for name in headers):
         headers["Idempotency-Key"] = key
 
-    log_verbose(
-        ctx.pw,
-        f"[VERBOSE] API Call [{method}] {url} | headers={headers} | "
-        f"body={'yes' if body else 'no'}")
     request = urllib.request.Request(
         url, data=body, headers=headers, method=method)
 

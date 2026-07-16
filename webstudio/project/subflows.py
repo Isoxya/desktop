@@ -25,7 +25,7 @@ PARAM_TYPES = (
     "file", "folder", "any",
 )
 PARAM_TYPE_LABELS = {
-    "text": "Text", "integer": "Whole number", "number": "Number",
+    "text": "Text", "integer": "Whole number", "number": "Decimal number",
     "boolean": "True or false", "list": "List", "dictionary": "Dictionary",
     "file": "File", "folder": "Folder", "any": "Any value",
 }

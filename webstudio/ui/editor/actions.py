@@ -11,6 +11,7 @@ from webstudio.actions.constants import CHIP_COLORS
 from webstudio.actions.registry import (
     SINGLE_ELEMENT_ACTIONS, action_parameters,
 )
+from webstudio.settings.ui_preferences import debug_options_enabled
 from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui.animation import enable_revealer_animation
 from webstudio.ui.dnd import attach_drag_handle, attach_row_drop_target
@@ -361,6 +362,30 @@ def populate_action_level(window_self, action_list, container, level):
 
         btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         btn_box.set_valign(Gtk.Align.CENTER)
+
+        # Breakpoints are run-time state, not part of the project, so they
+        # stay available while the workflow is running and while it is locked.
+        # The whole control disappears when Debug Options is off.
+        if debug_options_enabled(
+                getattr(window_self, "ui_preferences", None)):
+            action_id = str(action_obj.get("id") or "")
+            breakpoint_btn = Gtk.ToggleButton(
+                icon_name="media-record-symbolic")
+            breakpoint_btn.add_css_class("flat")
+            breakpoint_btn.add_css_class("breakpoint-toggle")
+            breakpoint_btn.set_valign(Gtk.Align.CENTER)
+            breakpoint_btn.set_focus_on_click(False)
+            breakpoint_btn.set_active(
+                bool(action_id and action_id in
+                     getattr(window_self, "breakpoints", set())))
+            breakpoint_btn.set_tooltip_text(
+                "Remove breakpoint" if breakpoint_btn.get_active()
+                else "Pause before this action")
+            breakpoint_btn.connect(
+                "toggled",
+                lambda button, obj=action_obj, ident=action_id:
+                window_self.toggle_breakpoint(obj, ident, button))
+            btn_box.append(breakpoint_btn)
 
         # Locked projects keep their rows readable, but the buttons that would
         # change the automation are visibly inert (handlers refuse as well).

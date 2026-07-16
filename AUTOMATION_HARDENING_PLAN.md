@@ -5,9 +5,15 @@ Progress: Phases 0, 1, and 2 are implemented and tested. Phase 3A
 (structured errors, Catch filters, `Rethrow`, and guaranteed `Finally`),
 Phase 3B (per-action retries with backoff, run deadlines, and in-run
 Retry/Skip recovery), and Phase 3C (durable run journals, opt-in resume,
-project-hash checks, and HTTP idempotency keys) are implemented. The CLI
-`--resume` flag waits for the Phase 6 headless CLI. ADR review and the
-remaining phases are still open. The subflow design was revised after Phase 2:
+project-hash checks, and HTTP idempotency keys) are implemented. Phase 6
+(structured run events, breakpoints and step controls, bounded run reports,
+the report dialog, and opt-in failure screenshots/DOM snapshots) is also
+implemented. Phase 7 (secret variables and stores, centralized redaction for
+projects/history/AI/reports, argv-by-default shell execution, and isolated
+Python with an explicit Trusted Mode) is also implemented; the optional Python
+network policy and CLI-output redaction wait for the Phase 8 CLI. The CLI
+`--resume` flag waits for the Phase 8 headless CLI. Phases 4, 5, 8, and 9 remain
+open. The subflow design was revised after Phase 2:
 subflows are now normal project files imported into an app-level library, and
 new project files are zip archives that also carry file/folder variable assets.
 The older embedded-subflow and `.wssubflow` plan text below is retained as
@@ -33,7 +39,7 @@ and old projects still loading.
    the built-in WebKit browser.
 3. **One action per module, except the block/control-flow home.** New leaf
    actions get their own module. New blocks go into `core_actions.py` while it
-   stays under the 600-line cap; if it grows past that, split blocks into
+   stays under the 1000-line cap; if it grows past that, split blocks into
    `actions/flow/` and update the registry manifest.
 4. **Every action has a complete contract.** Catalog summary, run function,
    validation, defaults, dialog hints, command-engine definition, palette
@@ -170,7 +176,7 @@ projects or accidentally violate the module boundaries.
 - All existing tests pass.
 - Legacy fixtures load and run.
 - ADRs are reviewed.
-- No source file grows past 600 lines.
+- No source file grows past 1000 lines.
 
 ---
 
@@ -236,8 +242,8 @@ Keep the list intentionally small and documented.
 - Add `For_Each` block:
   - source: list, dictionary keys/values, folder, or numeric range;
   - `item_var`, optional `index_var`/`key_var`;
-  - iteration limit from project settings.
-- Add project settings: `max_loop_iterations`, `run_timeout`.
+  - iteration limit from application-wide execution settings.
+- Add app-wide execution settings: `max_loop_iterations`, `run_timeout`.
 - Update action dialogs: expression editor with live validation, operator
   hints, examples, and errors that point at the bad token.
 - Update command engine definitions/checks/handlers and palette entries.
@@ -392,16 +398,19 @@ structured fields (`save_error`, `save_error_code`, `save_error_details`).
 
 ### Phase 3C implementation notes
 
-- Journals are opt-in per project through the `run_journal` Execution setting
-  (default off) and `settings\set\run_journal=true`.
+- Journals are opt-in application-wide through the `run_journal` Execution
+  setting in Preferences (default off).
 - Journals live in
   `~/.config/webstudio/journals/<sha256(abs project path)[:24]>.json` and are
   written atomically after every completed top-level action.
 - Statuses are `running`, `failed`, `success`, and `stopped`. Success and stop
   remove the file; running and failed journals stay resumable.
+- The journal is the only execution record. Its timeline shows a `Run started`
+  status, the action rows, and a terminal `Run ended successfully`, `Run
+  failed`, or `Run interrupted` status.
 - The project hash is canonical JSON over actions, variables,
-  execution-relevant config, inputs, outputs, and normalized subflows. Chat,
-  verbose logging, and `run_journal` itself do not invalidate a journal.
+  execution-relevant config, inputs, outputs, and normalized subflows. Chat
+  and `run_journal` itself do not invalidate a journal.
 - Pressing Run with a resumable journal shows a side-effect warning. A changed
   project disables Resume and offers Start Over. A failed journal re-enters the
   existing failure-pending Retry/Skip/Stop state; a running journal continues
@@ -560,6 +569,37 @@ A user can debug a 200-action workflow without reading a wall of logs.
 - Run report opens and contains useful failure context.
 - Logs and reports never include secret values.
 
+### Phase 6 implementation notes
+
+- Breakpoints live on action ids and are session state, not project data. They
+  can be toggled from every action row, including while a run is paused or
+  running, and the controller is updated live.
+- Dotted paths (`2`, `2.0`, `2.0.1`) identify nested actions and subflow
+  frames. Pausing is handled before the action runs, so Continue can execute
+  the paused action and stop at the next one.
+- The debug toolbar has Continue, Step Over, Step Into, and Step Out, with
+  F5/F10/F11/Shift+F11 shortcuts while paused. The toolbar is hidden outside a
+  paused run.
+- Reports are JSON in `~/.config/webstudio/reports/`, capped at 20 files.
+  Nested actions and repeated loop iterations each get their own record, with
+  paths, durations, retries, and structured errors. Secret-looking variable and
+  detail names are replaced by `***`.
+- Failure snapshots are opt-in through the `failure_snapshots` Execution
+  setting in Preferences. When enabled, a failed run writes
+  `<run-id>.failure.png` and
+  `<run-id>.failure.html` beside its report; pruning removes both with the
+  report. The report dialog offers to open either artifact.
+- The application-wide **Debug Options** preference (Configuration & Settings →
+  Debugging) shows or hides all of this UI: action-row breakpoints, the paused
+  step toolbar, and the run-report button. Turning it off also disables
+  breakpoints for later runs and stops writing new run reports. It defaults to
+  on and is stored in `ui_preferences`, not in project files.
+- Browser, profile and default-selector choices are project-only. Preferences
+  no longer exposes or stores them, and each new project starts with the
+  built-in browser and its Default profile.
+- Report, command-history, and AI transcript redaction is completed in
+  Phase 7; CLI-output redaction remains part of Phase 8.
+
 ---
 
 ## 12. Phase 7 — Secrets, shell hardening, Python isolation
@@ -581,7 +621,6 @@ unsafe escape hatches are contained.
   metadata, never the value.
 - Add secret pickers in action dialogs; values are masked.
 - Add a central redaction filter for:
-  - verbose logs;
   - run reports;
   - command history;
   - AI chat/tool output;
@@ -619,6 +658,29 @@ unsafe escape hatches are contained.
 - Python code cannot hang the worker indefinitely in isolated mode.
 - Trusted mode is explicit and documented.
 
+### Phase 7 implementation notes
+
+- Secret variables store a `SecretRef` in project data and resolve to a
+  masked `SecretStr` only for the duration of a run. The OS keyring is the
+  primary backend; CLI/headless runs can read environment-backed secrets, and
+  tests use an in-memory store.
+- Secret values are encoded out of project archives, journals, reports,
+  command history, AI prompts/transcripts, and tool arguments. Credential-like
+  names are redacted even when the value was not registered as a secret.
+- The shell action keeps its name and defaults to argv execution via
+  `shlex.split`. `shell=True` remains available for pipes and redirection.
+  `cwd`, `env`, `stdin`, `timeout`, `save_stderr`, and `save_exit_code` are
+  supported, and timeout/Stop terminates the process group.
+- `Run_Python_Code` defaults to an isolated subprocess with JSON variable
+  round-tripping, a timeout, a memory limit, and captured stdout/stderr.
+  `Trusted Mode` keeps the old in-process driver access and is an explicit
+  warning-level opt-in. Old projects that referenced `driver` are migrated to
+  trusted mode on load; old shell commands that need shell syntax are migrated
+  to `shell=True`.
+- A Python network policy is not implemented yet; isolated code can use the
+  network through the Python standard library. CLI-output redaction waits for
+  the Phase 8 CLI boundary.
+
 ---
 
 ## 13. Phase 8 — Scale, templates, headless CLI, bounded undo
@@ -653,8 +715,7 @@ python -m webstudio.cli run project.webstudio \
   - secret values from environment variables;
   - no GTK imports.
 - Add a `HeadlessWindow` implementing the runtime’s window protocol
-  (`check_pause_and_stop`, `ui_queue`, `log_message`, `active_driver`,
-  `active_process`).
+  (`check_pause_and_stop`, `ui_queue`, `active_driver`, `active_process`).
 - Add scheduler documentation for cron/systemd/Kubernetes; no built-in
   scheduler.
 - Add performance benchmarks:
@@ -785,7 +846,7 @@ installed in the current environment.
    old tests green.
 5. Add `Evaluate_Expression` action and dialog.
 6. Add `Else_If` and `Continue` with interpreter tests.
-7. Add `max_loop_iterations` project setting and guard.
+7. Add application-wide `max_loop_iterations` setting and guard.
 8. Update catalog, command engine, palette, and AI tool descriptions.
 
 Deliverable: a shippable expression/control-flow slice with old projects still
@@ -802,7 +863,7 @@ A phase is done only when:
 - new actions are registered with catalog text, defaults, validation, dialog
   hints, command definitions, palette entries, and AI tool descriptions;
 - headless code has no GTK imports;
-- source files stay under 600 lines, or are split with the registry manifest
+- source files stay under 1000 lines, or are split with the registry manifest
   updated;
 - documentation and migration notes are updated;
 - `unittest`, `ruff`, `compileall`, and `git diff --check` pass;

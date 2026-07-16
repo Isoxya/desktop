@@ -3,7 +3,7 @@
 
 from webstudio.actions.registry import get_spec, validate_action
 from webstudio.actions.tree import (
-    ActionTreeError, action_list, action_path, action_placement_target, holds,
+    ActionTreeError, action_path, action_placement_target, holds,
     is_block_action, split_action_placement,
 )
 from webstudio.command_engine.builders import (
@@ -129,33 +129,11 @@ def _check_action_delete(provided, project, command):
     return True
 
 
-def _check_action_move_count(provided, project, command):
-    """Whether an up/down move stays inside the action's list."""
-    if project is None or project_is_locked(project):
-        return False
-    try:
-        path, _action = action_path(project.actions,
-                                    provided.get("action"))
-    except ActionTreeError:
-        return False
-    try:
-        count = int(str(provided.get("count") or "1").strip())
-    except (TypeError, ValueError):
-        return False
-    if count < 1:
-        return False
-    direction = 1 if str(command.get("id", "")).endswith("down") else -1
-    holding = action_list(project.actions, path)
-    target = (path[-1] - 1) + direction * count
-    return 0 <= target < len(holding)
-
-
 CHECKS = {
     "action.add": _check_action_add,
     "action.edit": _check_action_edit,
     "action.delete": _check_action_delete,
     "action.move": _check_action_move,
-    "action.move_count": _check_action_move_count,
     "action.parent": _check_action_parent,
     "action.unparent": _check_action_unparent,
 }

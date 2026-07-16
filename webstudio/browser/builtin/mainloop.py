@@ -249,11 +249,7 @@ class BuiltinMainLoopMixin:
             self._broker().reset()
 
         self._submit(job, "attach to the built-in browser")
-        try:
-            self.window.log_message(
-                "Built-in browser driver attached to the embedded browser panel.")
-        except Exception:
-            pass
+        print("Built-in browser driver attached to the embedded browser panel.")
 
     def implicitly_wait(self, seconds):
         try:

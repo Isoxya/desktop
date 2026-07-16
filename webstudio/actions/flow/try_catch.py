@@ -90,7 +90,6 @@ def _try_catch(ctx):
         error = as_action_error(exc, ctx.action, ctx.index)
         state["error"] = error
         _save_error(ctx, error)
-        ctx.log(f"[VERBOSE] Caught exception in Try/Catch: {error}")
     else:
         state["flow"] = _normalize_flow(result)
     ctx.prev_try = state

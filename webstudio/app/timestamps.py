@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""The timestamps shared by the execution log and the command history."""
+"""The timestamps shared by the browser log and the command history."""
 
 import time
 
 
 def log_timestamp():
-    """The clock prefix used by the execution and browser logs."""
+    """The clock prefix used by the browser log."""
     return time.strftime("[%H:%M:%S] ")
 
 

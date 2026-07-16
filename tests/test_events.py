@@ -4,7 +4,7 @@
 import unittest
 
 from webstudio.app.events import (
-    Highlight, JournalMessage, RunFailed, RunFinished, StatusUpdate,
+    Highlight, RunFailed, RunFinished, StatusUpdate,
     UserPrompt, VariablesUpdated,
 )
 
@@ -16,7 +16,6 @@ class EventTest(unittest.TestCase):
         self.assertIs(highlight.action, action)
 
         self.assertEqual(StatusUpdate("Ready").text, "Ready")
-        self.assertEqual(JournalMessage("line").text, "line")
         self.assertEqual(VariablesUpdated({"n": 1}).snapshot, {"n": 1})
         finished = RunFinished("done")
         self.assertEqual(finished.message, "done")

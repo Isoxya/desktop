@@ -20,10 +20,14 @@ from webstudio.project import (
 from webstudio.project.archive import asset_root, is_archive, read_archive
 from webstudio.project.asset_copy import internalize_assets
 from webstudio.settings.defaults import DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG
+from webstudio.settings.execution import strip_execution_settings
 
 
 def _default_variables():
     return variable_module.as_variable_lists(copy.deepcopy(DEFAULT_VARIABLES))
+
+
+PROJECT_CONFIG = strip_execution_settings(DEFAULT_WEBDRIVER_CONFIG)
 
 
 class ProjectRoundTripTest(unittest.TestCase):
@@ -59,7 +63,11 @@ class ProjectRoundTripTest(unittest.TestCase):
         self.assertEqual(loaded_actions, actions)
         self.assertEqual(loaded_vars, variables)
         self.assertEqual(loaded_vars["nested"].item_names, ["renamed"])
-        self.assertEqual(config, DEFAULT_WEBDRIVER_CONFIG)
+        self.assertEqual(config, PROJECT_CONFIG)
+        self.assertNotIn("max_loop_iterations", config)
+        self.assertNotIn("run_timeout", config)
+        self.assertNotIn("run_journal", config)
+        self.assertNotIn("failure_snapshots", config)
         self.assertTrue(locked)
         self.assertEqual(chat, [])
 
@@ -68,7 +76,7 @@ class ProjectRoundTripTest(unittest.TestCase):
             self.path, DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG)
         self.assertEqual(actions, [])
         self.assertEqual(variables, _default_variables())
-        self.assertEqual(config, DEFAULT_WEBDRIVER_CONFIG)
+        self.assertEqual(config, PROJECT_CONFIG)
         self.assertFalse(locked)
         self.assertEqual(chat, [])
 
@@ -76,13 +84,14 @@ class ProjectRoundTripTest(unittest.TestCase):
         config = dict(DEFAULT_WEBDRIVER_CONFIG, profile="Work")
         self.assertTrue(save_app_state(
             self.path, [], {}, config))
+        expected = strip_execution_settings(config)
         self.assertEqual(
-            load_project_config(self.path, DEFAULT_WEBDRIVER_CONFIG), config)
+            load_project_config(self.path, DEFAULT_WEBDRIVER_CONFIG), expected)
         self.assertEqual(
             load_project_config(
                 os.path.join(self.directory.name, "missing.webstudio"),
                 DEFAULT_WEBDRIVER_CONFIG),
-            DEFAULT_WEBDRIVER_CONFIG)
+            PROJECT_CONFIG)
 
     def test_load_project_config_reads_a_legacy_json_project(self):
         legacy = os.path.join(self.directory.name, "legacy.json")
@@ -90,7 +99,8 @@ class ProjectRoundTripTest(unittest.TestCase):
         Path(legacy).write_text(
             json.dumps({"webdriver_config": config}), encoding="utf-8")
         self.assertEqual(
-            load_project_config(legacy, DEFAULT_WEBDRIVER_CONFIG), config)
+            load_project_config(legacy, DEFAULT_WEBDRIVER_CONFIG),
+            strip_execution_settings(config))
 
     def test_load_project_actions_reads_only_the_archive_actions(self):
         actions = [{"id": "a1", "name": "Open_URL",

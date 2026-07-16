@@ -16,8 +16,6 @@ class _SlowHandler(BaseHTTPRequestHandler):
         # blocked here, exactly like an unreachable or loading provider.
         time.sleep(5)
 
-    def log_message(self, *_args):
-        pass
 
 
 class _QuickHandler(BaseHTTPRequestHandler):
@@ -29,8 +27,6 @@ class _QuickHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, *_args):
-        pass
 
 
 class CancellableTransportTest(unittest.TestCase):

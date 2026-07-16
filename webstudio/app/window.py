@@ -25,6 +25,7 @@ from webstudio.ui.shell.history import WindowHistoryMixin
 from webstudio.ui.shell.journal import WindowJournalMixin
 from webstudio.ui.shell.journal_view import WindowJournalViewMixin
 from webstudio.ui.shell.loading import WindowLoadingMixin
+from webstudio.ui.shell.report import WindowReportMixin
 from webstudio.ui.shell.runner import WindowRunnerMixin
 from webstudio.ui.shell.sidebar import WindowSidebarMixin
 from webstudio.browser.ui.panel import BrowserPanelMixin
@@ -50,6 +51,7 @@ class MyAppWindow(
         BrowserTabsMixin,
         WindowJournalMixin,
         WindowJournalViewMixin,
+        WindowReportMixin,
         WindowRunnerMixin,
         WindowSidebarMixin,
         WindowHistoryMixin,

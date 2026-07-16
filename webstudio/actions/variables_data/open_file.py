@@ -39,9 +39,5 @@ def run(ctx):
     destination = ctx.dest("save_to", "file_content")
     ctx.runtime_vars[destination] = content
     ctx.notify()
-    ctx.log(
-        f"[VERBOSE] Read {'text' if is_text else 'base64'} "
-        f"file {file_path} -> @{destination} "
-        f"({len(content)} characters)")
 
 ACTION = action(SPEC, run=run)

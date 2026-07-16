@@ -20,6 +20,7 @@ from webstudio.command_engine.engine import carry_out, is_complete
 from webstudio.command_engine.language import CommandError, parse_command
 from webstudio.project.archive import asset_root
 from webstudio.settings.defaults import DEFAULT_WEBDRIVER_CONFIG
+from webstudio.settings.execution import strip_execution_settings
 
 
 class FakeTarget:
@@ -28,7 +29,8 @@ class FakeTarget:
     def __init__(self, directory):
         self.actions = []
         self.variables = {}
-        self.webdriver_config = copy.deepcopy(DEFAULT_WEBDRIVER_CONFIG)
+        self.webdriver_config = strip_execution_settings(
+            copy.deepcopy(DEFAULT_WEBDRIVER_CONFIG))
         self.state_file_path = os.path.join(directory, "demo.webstudio")
         self.project_locked = False
         self.undo_stack = []
@@ -137,7 +139,7 @@ class CommandEngineTest(unittest.TestCase):
         self.run_line(r"actions\edit\a1\url=https://changed.test")
         self.assertEqual(self.target.actions[0]["url"], "https://changed.test")
 
-        self.run_line(r"actions\move_up\a2")
+        self.run_line(r"actions\move_above\a2\a1")
         self.assertEqual([action["id"] for action in self.target.actions],
                          ["a2", "a1"])
 
@@ -247,11 +249,9 @@ class CommandEngineTest(unittest.TestCase):
         self.assertEqual(self.target.variables["items"], ["second"])
 
     def test_settings_change_one_project_and_the_lock_guards_edits(self):
-        self.run_line(
-            r"settings\set\default_selector=CSS Selector\verbose_logging=true")
+        self.run_line(r"settings\set\default_selector=CSS Selector")
         self.assertEqual(self.target.webdriver_config["default_selector"],
                          "CSS Selector")
-        self.assertTrue(self.target.webdriver_config["verbose_logging"])
 
         self.run_line(r"settings\set\lock=true")
         self.assertTrue(self.target.project_locked)
@@ -262,18 +262,18 @@ class CommandEngineTest(unittest.TestCase):
         self.run_line(r"settings\set\lock=false")
         self.assertFalse(self.target.project_locked)
 
-    def test_execution_limits_are_project_settings(self):
-        self.run_line(
-            r"settings\set\max_loop_iterations=250\run_timeout=120"
-            r"\run_journal=true")
-        self.assertEqual(
-            self.target.webdriver_config["max_loop_iterations"], 250)
-        self.assertEqual(self.target.webdriver_config["run_timeout"], 120)
-        self.assertTrue(self.target.webdriver_config["run_journal"])
-        with self.assertRaises(CommandError):
-            self.run_line(r"settings\set\max_loop_iterations=-1")
-        with self.assertRaises(CommandError):
-            self.run_line(r"settings\set\run_journal=maybe")
+    def test_execution_settings_are_not_project_settings(self):
+        for key, value in (
+                ("max_loop_iterations", "250"),
+                ("run_timeout", "120"),
+                ("run_journal", "true"),
+                ("failure_snapshots", "true")):
+            with self.assertRaises(CommandError):
+                self.run_line(rf"settings\set\{key}={value}")
+        for key in (
+                "max_loop_iterations", "run_timeout", "run_journal",
+                "failure_snapshots"):
+            self.assertNotIn(key, self.target.webdriver_config)
 
     def test_settings_rename_moves_to_a_new_project_file(self):
         self.run_line(r"settings\set\project_name=renamed")

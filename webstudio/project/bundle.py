@@ -63,12 +63,12 @@ def _normalized_project(source, destination):
     """Write a legacy plain-JSON project as a current archive."""
     from webstudio.project import load_app_state, save_app_state
     from webstudio.settings.defaults import (
-        DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
+        DEFAULT_VARIABLES, DEFAULT_PROJECT_CONFIG,
     )
 
     (actions, variables, config, locked, chat, ai_run, ai_mode,
      inputs, outputs) = load_app_state(
-        source, DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
+        source, DEFAULT_VARIABLES, DEFAULT_PROJECT_CONFIG,
         include_run=True, include_mode=True, include_project=True)
     if not save_app_state(
             destination, actions, variables, config, locked=locked, chat=chat,
@@ -397,12 +397,12 @@ def _rewrite_project(path, renames, profile_renames=None):
         return
     from webstudio.project import load_app_state, save_app_state
     from webstudio.settings.defaults import (
-        DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
+        DEFAULT_VARIABLES, DEFAULT_PROJECT_CONFIG,
     )
 
     (actions, variables, config, locked, chat, ai_run, ai_mode,
      inputs, outputs) = load_app_state(
-        path, DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
+        path, DEFAULT_VARIABLES, DEFAULT_PROJECT_CONFIG,
         include_run=True, include_mode=True, include_project=True)
     changed = _rewrite_calls(actions, renames or {})
     folded_profiles = {str(key).lower(): value
@@ -528,12 +528,12 @@ def set_project_profile(path, profile_name, token=None):
         raise ValueError("Choose a browser profile.")
     from webstudio.project import load_app_state, save_app_state
     from webstudio.settings.defaults import (
-        DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
+        DEFAULT_VARIABLES, DEFAULT_PROJECT_CONFIG,
     )
 
     (actions, variables, config, locked, chat, ai_run, ai_mode,
      inputs, outputs) = load_app_state(
-        path, DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
+        path, DEFAULT_VARIABLES, DEFAULT_PROJECT_CONFIG,
         include_run=True, include_mode=True, include_project=True)
     from webstudio.browser import profiles as browser_profiles
     token = token or browser_profiles.browser_token(

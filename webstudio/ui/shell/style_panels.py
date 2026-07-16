@@ -129,21 +129,61 @@ WINDOW_CSS_PANELS = """
                 font-family: monospace;
                 font-size: 11px;
             }
+            /* Pause, Retry, and Skip are neutral circular actions with an
+               exact square hit area, regardless of the theme's button
+               padding or minimum width. */
+            .status-square-button {
+                min-width: 30px;
+                min-height: 30px;
+                padding: 0;
+                border-radius: 9999px;
+                background-color: transparent;
+                background-image: none;
+                box-shadow: none;
+                color: inherit;
+            }
+            .status-square-button:hover {
+                background-color: alpha(currentColor, 0.10);
+            }
+            .status-square-button:active {
+                background-color: alpha(currentColor, 0.16);
+            }
+            /* The debug toolbar only appears while the run is paused. */
+            .debug-box {
+                background-color: alpha(@warning_color, 0.16);
+                border-radius: 12px;
+                padding: 1px 4px;
+            }
+            .breakpoint-toggle {
+                color: alpha(currentColor, 0.35);
+                min-width: 22px;
+                min-height: 22px;
+                padding: 1px;
+            }
+            .breakpoint-toggle:checked {
+                color: @error_color;
+                background-color: alpha(@error_color, 0.16);
+            }
+            .breakpoint-toggle:checked:hover {
+                background-color: alpha(@error_color, 0.24);
+            }
             .log-console {
                 background-color: rgba(0, 0, 0, 0.04);
                 border-top: 1px solid rgba(0, 0, 0, 0.1);
                 padding: 0px;
                 font-family: monospace;
             }
-            /* The run journal replaces the raw execution log. */
+            /* The run journal is the execution record. */
             .journal-panel {
                 background-color: rgba(0, 0, 0, 0.04);
                 border-top: 1px solid rgba(0, 0, 0, 0.1);
             }
-            .journal-title {
+            .journal-title,
+            .command-history-title {
                 font-weight: bold;
             }
-            .journal-status {
+            .journal-status,
+            .command-history-status {
                 font-size: 11px;
                 font-weight: bold;
             }
@@ -155,7 +195,7 @@ WINDOW_CSS_PANELS = """
                 border-radius: 6px;
             }
             .journal-row-content,
-            .journal-message-content {
+            .journal-status-content {
                 padding: 2px 8px;
             }
             .journal-row-title {
@@ -180,13 +220,24 @@ WINDOW_CSS_PANELS = """
             .journal-entry-stopped image {
                 color: @warning_color;
             }
-            .journal-message-row image {
-                color: alpha(currentColor, 0.5);
+            .journal-status-row {
+                background-color: alpha(currentColor, 0.04);
             }
-            .journal-message {
-                font-family: monospace;
-                font-size: 10px;
-                color: alpha(currentColor, 0.8);
+            .journal-status-text {
+                font-size: 11px;
+                font-weight: bold;
+            }
+            .journal-status-running image {
+                color: @accent_color;
+            }
+            .journal-status-success image {
+                color: @success_color;
+            }
+            .journal-status-failed image {
+                color: @error_color;
+            }
+            .journal-status-stopped image {
+                color: @warning_color;
             }
             /* The command history shares the journal's compact styling. */
             .command-history-panel {
@@ -216,9 +267,79 @@ WINDOW_CSS_PANELS = """
                 font-size: 10px;
                 color: alpha(currentColor, 0.65);
             }
-            .command-history-empty {
+            /* The run-report dialog: compact rows and a quiet summary. */
+            .report-status-success {
+                color: @success_color;
+                font-size: 14px;
+                font-weight: bold;
+            }
+            .report-status-failed {
+                color: @error_color;
+                font-size: 14px;
+                font-weight: bold;
+            }
+            .report-status-stopped {
+                color: @warning_color;
+                font-size: 14px;
+                font-weight: bold;
+            }
+            .report-status-running {
+                color: @accent_color;
+                font-size: 14px;
+                font-weight: bold;
+            }
+            .report-summary {
+                font-size: 12px;
+            }
+            .report-section-title {
                 font-size: 11px;
+                font-weight: bold;
+                color: alpha(currentColor, 0.7);
+            }
+            .report-stats {
+                font-size: 11px;
+            }
+            .report-stat-label {
                 color: alpha(currentColor, 0.65);
+            }
+            .report-stat-value {
+                font-weight: bold;
+            }
+            .report-error {
+                color: @error_color;
+                font-size: 12px;
+            }
+            .report-scroll {
+                background: transparent;
+            }
+            .report-actions row {
+                padding: 0;
+                border-radius: 6px;
+            }
+            .report-action-content {
+                padding: 2px 8px;
+            }
+            .report-action-title {
+                font-size: 12px;
+            }
+            .report-action-subtitle {
+                font-size: 10px;
+                color: alpha(currentColor, 0.65);
+            }
+            .report-entry-success image {
+                color: @success_color;
+            }
+            .report-entry-failed image {
+                color: @error_color;
+            }
+            .report-entry-skipped image {
+                color: @warning_color;
+            }
+            .report-entry-stopped image {
+                color: @warning_color;
+            }
+            .report-entry-running image {
+                color: @accent_color;
             }
             .browser-sidebar {
                 border-left: 1px solid rgba(0, 0, 0, 0.12);
@@ -383,6 +504,11 @@ WINDOW_CSS_PANELS = """
             .action-row:drop(active), .var-row:drop(active) {
                 background-color: alpha(@accent_color, 0.18);
                 box-shadow: inset 0 0 0 2px alpha(@accent_color, 0.65);
+            }
+            .var-drop-area:drop(active) {
+                background-color: alpha(@accent_color, 0.08);
+                box-shadow: inset 0 0 0 2px alpha(@accent_color, 0.40);
+                border-radius: 12px;
             }
             /* Both lists carry the above/below lines on the row itself.  The
                middle zone keeps the normal full-row highlight for nesting.

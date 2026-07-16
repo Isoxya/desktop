@@ -8,7 +8,11 @@ import unittest
 from webstudio.actions.registry import new_action
 from webstudio.actions.runtime.execution.errors import ActionError
 from webstudio.app.events import RunFailed, RunFinished
-from webstudio.ui.shell.runner import WindowRunnerMixin
+try:
+    from webstudio.ui.shell.report import WindowReportMixin
+    from webstudio.ui.shell.runner import WindowRunnerMixin
+except Exception as exc:  # pragma: no cover - depends on the GTK install
+    raise unittest.SkipTest(f"GTK is unavailable: {exc}") from exc
 
 
 def make(name, **settings):
@@ -17,7 +21,7 @@ def make(name, **settings):
     return action
 
 
-class FakeRunner(WindowRunnerMixin):
+class FakeRunner(WindowRunnerMixin, WindowReportMixin):
     def __init__(self, actions, variables):
         self.actions = actions
         self.variables = dict(variables)
@@ -30,7 +34,6 @@ class FakeRunner(WindowRunnerMixin):
         self.is_paused = False
         self.pause_cond = threading.Condition()
         self.skipped_count = 0
-        self.messages = []
         self.quit_drivers = []
         self.run_failed_pending = False
         self.failed_run_index = None
@@ -38,8 +41,6 @@ class FakeRunner(WindowRunnerMixin):
         self.failed_run_snapshot = None
         self.failed_run_error = None
 
-    def log_message(self, message):
-        self.messages.append(message)
 
     def _quit_driver_once(self, driver=None):
         self.quit_drivers.append(driver)
@@ -132,8 +133,6 @@ class RunRecoveryTest(unittest.TestCase):
         self.assertEqual(len(finished), 1)
         self.assertEqual(runner.runtime_variables, {"second": "yes"})
         self.assertNotIn("first", runner.runtime_variables)
-        self.assertFalse(any("Execution Error" in message
-                             for message in runner.messages))
 
 
 if __name__ == "__main__":

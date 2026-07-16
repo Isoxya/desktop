@@ -50,20 +50,9 @@ def _check_project_settings(provided, project, command):
                     and os.path.exists(target)):
                 return False
 
-    for key in ("verbose_logging", "run_journal"):
-        if (key in settings
-                and not variable_module.parses("boolean", settings[key])):
-            return False
     if ("default_selector" in settings
             and canonical_selector(settings["default_selector"]) is None):
         return False
-    for key in ("max_loop_iterations", "run_timeout"):
-        if key in settings:
-            try:
-                if int(str(settings[key]).strip()) < 0:
-                    return False
-            except (TypeError, ValueError):
-                return False
 
     if "browser" in settings:
         try:

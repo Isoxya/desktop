@@ -34,7 +34,6 @@ def run(ctx):
     target = ctx.dest("save_to", "result")
     ctx.runtime_vars[target] = ctx.detach(value)
     ctx.notify()
-    ctx.log(f"[VERBOSE] @{target} = {value!r}")
 
 
 def validate(action, wanted, variables, subflows=None):

@@ -310,40 +310,6 @@ def unparent_variable(target, tail, context=None):
     return f"Took \"{named[0]}\" out as \"{new_key}\"."
 
 
-def move_variable(target, tail, step, word, context=None):
-    """Move a variable a number of places up or down among its brothers."""
-    named, settings = arguments(tail)
-    if not named:
-        raise CommandError("No variable was named.")
-    count = _move_count(named, settings)
-
-    parent, key, _value = find_variable(target.variables, named[0])
-    guard(target)
-
-    keys = (list(parent.keys()) if isinstance(parent, dict)
-            else list(range(len(parent))))
-    index = keys.index(key)
-    destination = index + step * count
-    if destination < 0 or destination >= len(keys):
-        distance = "one place" if count == 1 else f"{count} places"
-        raise CommandError(
-            f"That variable cannot move {distance} {word}.")
-
-    target.push_undo_state()
-    if isinstance(parent, dict):
-        keys.insert(destination, keys.pop(index))
-        # A dictionary keeps the order it is given, so it is built again.
-        rebuilt = {name: parent[name] for name in keys}
-        parent.clear()
-        parent.update(rebuilt)
-    else:
-        item, name = variable_module.pop_list_item(parent, index)
-        variable_module.insert_list_item(parent, destination, item, name)
-    target.command_changed(variables=True)
-    distance = "one place" if count == 1 else f"{count} places"
-    return f"Moved \"{key}\" {distance} {word}."
-
-
 def move_variable_beside(target, tail, place, context=None):
     """Move a variable just above or under another one.
 
@@ -409,30 +375,6 @@ def move_variable_beside(target, tail, place, context=None):
     return (f"Moved \"{named[0]}\"{label} {place} \"{named[1]}\".")
 
 
-def _move_count(named, settings):
-    """How many places a variable move asks for, one by default."""
-    values = dict(settings)
-    extra = [key for key, _value in settings if key != "count"]
-    if extra:
-        raise CommandError(
-            f"\"{extra[0]}\" is not part of this command.")
-    if len(named) > 2:
-        raise CommandError(
-            f"\"{named[2]}\" is not part of this command.")
-    if len(named) > 1 and "count" in values:
-        raise CommandError(
-            "Give the count once, either as a word or as count=.")
-    raw = values.get("count", named[1] if len(named) > 1 else "1")
-    try:
-        count = int(str(raw).strip())
-    except (TypeError, ValueError):
-        raise CommandError(
-            f"\"{raw}\" is not a whole number of places.")
-    if count < 1:
-        raise CommandError("The count must be at least 1.")
-    return count
-
-
 def move_variable_above(target, tail, context=None):
     """Move a variable just above another one."""
     return move_variable_beside(target, tail, "above", context=context)
@@ -443,16 +385,6 @@ def move_variable_under(target, tail, context=None):
     return move_variable_beside(target, tail, "under", context=context)
 
 
-def move_variable_up(target, tail, context=None):
-    """Move a variable one place up."""
-    return move_variable(target, tail, -1, "up", context=context)
-
-
-def move_variable_down(target, tail, context=None):
-    """Move a variable one place down."""
-    return move_variable(target, tail, 1, "down", context=context)
-
-
 HANDLERS = {
     "variables/add": add_variable,
     "variables/edit": edit_variable,
@@ -461,6 +393,4 @@ HANDLERS = {
     "variables/unparent": unparent_variable,
     "variables/move_above": move_variable_above,
     "variables/move_under": move_variable_under,
-    "variables/move_up": move_variable_up,
-    "variables/move_down": move_variable_down,
 }

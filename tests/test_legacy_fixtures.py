@@ -19,18 +19,16 @@ from webstudio.settings.defaults import DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CON
 
 class FakeWindow:
     def __init__(self):
-        self.webdriver_config = {"wait_timeout": 1, "max_loop_iterations": 100}
+        self.webdriver_config = {"wait_timeout": 1}
+        self.default_webdriver_config = {"max_loop_iterations": 100}
         self.ui_queue = queue.Queue()
         self.active_driver = None
         self.active_process = None
         self.stop_requested = False
-        self.messages = []
 
     def check_pause_and_stop(self):
         return self.stop_requested
 
-    def log_message(self, message):
-        self.messages.append(message)
 
 
 class LegacyFixtureTest(unittest.TestCase):
@@ -77,6 +75,7 @@ class LegacyFixtureTest(unittest.TestCase):
 
     def test_python_code_receives_variables_and_driver(self):
         actions, variables, *_ = self.load("python_variables.webstudio")
+        self.assertIs(actions[0]["trusted"], True)
         variables = self.run_actions(actions, variables)
         self.assertEqual(variables["python_made"], 42)
         self.assertIs(variables["driver_seen"], True)
@@ -98,8 +97,8 @@ class LegacyFixtureTest(unittest.TestCase):
         self.assertIn("Open_URL", names)
         self.assertIn("While_Loop", names)
         self.assertIn("Try_Catch", names)
-        self.assertEqual(config["max_loop_iterations"], 100)
-        self.assertEqual(config["run_timeout"], 300)
+        self.assertNotIn("max_loop_iterations", config)
+        self.assertNotIn("run_timeout", config)
         self.assertEqual(variables["username"], "demo")
 
 

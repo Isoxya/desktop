@@ -35,7 +35,6 @@ SPEC = ActionSpec(
 
 import re
 
-from webstudio.actions.runtime.logging import log_ai, preview
 from webstudio.actions.runtime.process import run_interruptibly
 from webstudio.actions.runtime.values import resolve_val
 from webstudio.variables import reference_parts, reference_span
@@ -118,17 +117,10 @@ def run(ctx):
             resolve_val(str(name), ctx.runtime_vars, ctx.pw))
 
     destination = ctx.dest("save_to", "ai_response")
-    log_ai(
-        ctx.pw,
-        f"Prompt AI -> {config.get('provider')}/{config.get('model')}"
-        + (f" - {len(attachments)} attachment(s)" if attachments else ""))
-    log_ai(ctx.pw, f"Prompt: {preview(prompt)}")
     answer = run_interruptibly(
         ctx.pw, run_prompt, config, prompt, attachments)
     if getattr(ctx.pw, "stop_requested", False):
         raise RuntimeError("Stopped by user.")
-    log_ai(ctx.pw, f"Answer: {preview(answer, 1000)}")
-    log_ai(ctx.pw, f"Saved to @{destination}")
     ctx.runtime_vars[destination] = answer
     return destination
 

@@ -17,6 +17,8 @@ from webstudio.project.subflows import (
     load_library, missing_subflow_references,
 )
 from webstudio.projects.recent import forget_project, remember_project
+from webstudio.settings.defaults import DEFAULT_PROJECT_CONFIG
+from webstudio.settings.execution import strip_execution_settings
 from webstudio.settings.ui.window import SettingsWindow
 
 
@@ -229,10 +231,11 @@ class WindowSessionMixin:
         return True
 
     def on_app_settings_saved(self, new_config, _new_name=None):
-        """Persist the application-wide settings; leave the open project alone.
+        """Persist the application-wide execution and interface settings.
 
-        Editing *Preferences* changes what future projects start from.  The
-        project that is currently open keeps its own settings.
+        Browser and profile choices are project-only, so they are never
+        written here.  Execution limits and recovery options are app-wide and
+        affect the current project's next run immediately.
         """
         if not self.application_state.save_webdriver_config(new_config):
             self._show_error_dialog(
@@ -240,10 +243,6 @@ class WindowSessionMixin:
                 "WebStudio could not write the application settings. "
                 "Your changes are still applied for this session.",
             )
-        # Preferences only change the template for future projects.  Sync here
-        # solely to repair a header/tab mismatch left by an older build; the
-        # open project keeps its own built-in profile.
-        self._sync_applied_builtin_profile()
         return True
 
     def on_ai_settings_saved(self, new_config, _new_name=None):
@@ -270,6 +269,8 @@ class WindowSessionMixin:
             )
         if hasattr(self, "var_list_box"):
             self.rebuild_var_list()
+        if hasattr(self, "apply_debug_options"):
+            self.apply_debug_options()
         return True
 
     def project_name(self):
@@ -282,6 +283,7 @@ class WindowSessionMixin:
         The config dict is updated *in place* so the dialog, which holds the
         same object, keeps writing to the live project config on every edit.
         """
+        new_config = strip_execution_settings(new_config)
         if isinstance(self.webdriver_config, dict) and isinstance(new_config, dict):
             self.webdriver_config.clear()
             self.webdriver_config.update(copy.deepcopy(new_config))
@@ -393,6 +395,8 @@ class WindowSessionMixin:
         self.runtime_variables = copy.deepcopy(variables)
         self.runtime_snapshot = None
         self.current_running_action = None
+        self.run_report = None
+        self._close_run_report()
         self.flash_action = None
         self.last_focused_action = None
         self.active_parent_list = None
@@ -446,7 +450,8 @@ class WindowSessionMixin:
              project_outputs) = read_state_file(
                 filepath,
                 self.default_variables,
-                self.default_webdriver_config,
+                getattr(self, "default_project_config",
+                        DEFAULT_PROJECT_CONFIG),
                 include_run=True,
                 include_mode=True,
                 include_project=True,

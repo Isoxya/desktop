@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Variable names, which are identifiers rather than sentences."""
 
+import os
 import re
 
 from webstudio.variables.types import BY_NAME, base_type
@@ -33,6 +34,22 @@ def name_problem(name):
     if "\\" in text:
         return "A variable name cannot hold a backslash."
     return ""
+
+
+def name_from_path(path, fallback="file"):
+    """A variable name for a dropped file or folder.
+
+    Dots and slashes would stop the name from being read as one path part, so
+    every character that is not a letter or digit becomes an underscore.
+    Names that start with a digit get a ``var_`` prefix.
+    """
+    base = os.path.basename(os.path.normpath(str(path or "")))
+    name = "".join(c if c.isalnum() else "_" for c in base).lower()
+    if not name:
+        return fallback
+    if name[0].isdigit():
+        return f"var_{name}"
+    return name
 
 
 def needs_value(type_name):

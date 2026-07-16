@@ -24,8 +24,6 @@ class FakeWindow:
     def check_pause_and_stop(self):
         return self.stop_requested
 
-    def log_message(self, message):
-        pass
 
 
 class FakeResponse:

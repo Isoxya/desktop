@@ -149,13 +149,6 @@ def set_project_settings(target, tail, context=None):
     elif "browser" in values:
         _settle_profile(new_config, _browser_token(new_config))
 
-    for key in ("verbose_logging", "run_journal"):
-        if key in values:
-            try:
-                new_config[key] = variable_module.parse_value(
-                    "boolean", values[key])
-            except variable_module.VariableError as exc:
-                raise CommandError(str(exc)) from exc
     if "default_selector" in values:
         selector = canonical_selector(values["default_selector"])
         if selector is None:
@@ -164,17 +157,6 @@ def set_project_settings(target, tail, context=None):
                 + "\" is not a default selector. Use one of: "
                 + ", ".join(DEFAULT_SELECTORS) + ".")
         new_config["default_selector"] = selector
-    for key in ("max_loop_iterations", "run_timeout"):
-        if key in values:
-            try:
-                number = int(str(values[key]).strip())
-            except (TypeError, ValueError):
-                raise CommandError(
-                    f"\"{key}\" must be a whole number.")
-            if number < 0:
-                raise CommandError(
-                    f"\"{key}\" cannot be negative.")
-            new_config[key] = number
 
     if rename_to is not None:
         if target.rename_current_project(rename_to) is False:
