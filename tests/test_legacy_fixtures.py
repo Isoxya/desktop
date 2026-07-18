@@ -84,7 +84,7 @@ class LegacyFixtureTest(unittest.TestCase):
     def test_renamed_and_missing_references_still_load_and_run(self):
         actions, variables, *_ = self.load("variable_references.webstudio")
         self.assertEqual(actions[0]["name"], "Set_Variable")
-        self.assertEqual(actions[3]["name"], "Save_Variable")
+        self.assertEqual(actions[3]["name"], "Save_as_JSON")
         variables = self.run_actions(actions[:3], variables)
         self.assertEqual(variables["copy"], "first")
         self.assertEqual(variables["nested"], "Alice")

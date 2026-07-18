@@ -5,7 +5,7 @@ from typing import Any
 
 ACTION_NAME_ALIASES = {
     "Comment_Note": "Action_Group",
-    "Save_Dictionary_as_JSON": "Save_Variable",
+    "Save_Dictionary_as_JSON": "Save_as_JSON",
     "Return_Value": "Return",
 }
 

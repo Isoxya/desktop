@@ -11,10 +11,10 @@ SPEC = ActionSpec(
         "Read a file into a variable (text as-is, other data as base64)",
         (
             Param("path", "File Path", ParamType.PATH,
-                  placeholder="/home/user/document.txt",
-                  help="The file to read. Use @variable for a path stored "
-                       "in a variable. Text is copied as-is; other data is "
-                       "base64 encoded."),
+                  placeholder="/Documents/document.txt",
+                  help="A path below your home directory. Use @variable for "
+                       "a path stored in a variable. Text is copied as-is; "
+                       "other data is base64 encoded."),
             save_to("Save file content into variable name",
                      accepts=(str,), default="file_content"),
         ),
@@ -24,11 +24,13 @@ import os
 
 from webstudio.actions.runtime.files import read_file_content
 from webstudio.actions.runtime.values import resolve_path
+from webstudio.actions.runtime.vfs import home_path
 
 def run(ctx):
     action = ctx.action
-    file_path = os.path.expanduser(str(resolve_path(
+    file_path = home_path(str(resolve_path(
         action.get("path") or "", ctx.runtime_vars, ctx.pw)))
+    file_path = ctx.vfs.source(ctx.vfs.runtime_read_path(file_path))
     if not file_path:
         raise ValueError("Open File needs a file path.")
     if os.path.isdir(file_path):
@@ -40,4 +42,4 @@ def run(ctx):
     ctx.runtime_vars[destination] = content
     ctx.notify()
 
-ACTION = action(SPEC, run=run)
+ACTION = action(SPEC, run=run, legacy=True)

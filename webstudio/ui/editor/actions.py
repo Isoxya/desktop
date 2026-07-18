@@ -275,9 +275,16 @@ def populate_action_level(window_self, action_list, container, level):
         elif name == "Set_Variable":
             param = action_obj.get("assignment", "")
             chips_box.append(create_chip(param, "string"))
-        elif name in ("Save_Variable", "Save_Dictionary_as_JSON"):
+        elif name in (
+                "Save_Variable", "Save_Dictionary_as_JSON",
+                "Save_as_JSON", "Save_as_CSV"):
             variable = action_obj.get("variable") or action_obj.get("dictionary", "")
-            file_format = action_obj.get("format", "JSON")
+            if name == "Save_as_CSV":
+                file_format = "CSV"
+            elif name == "Save_as_JSON":
+                file_format = "JSON"
+            else:
+                file_format = action_obj.get("format", "JSON")
             file_path = action_obj.get("path", "")
             chips_box.append(create_chip(
                 f"Variable: {variable}", get_val_type(variable)))

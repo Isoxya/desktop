@@ -609,6 +609,10 @@ class WindowRunnerMixin:
         self.failed_run_snapshot = None
         self.failed_run_error = None
         self.skipped_count = 0
+        previous_run_id = getattr(self, "run_id", "")
+        if previous_run_id:
+            from webstudio.actions.runtime.vfs import cleanup_run
+            cleanup_run(previous_run_id)
         self.run_id = uuid.uuid4().hex
         if self._debug_options_enabled():
             self.debug_controller = DebugController(

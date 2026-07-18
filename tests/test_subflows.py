@@ -135,6 +135,22 @@ class SubflowRuntimeTest(unittest.TestCase):
     def run_actions(self, window, actions, variables):
         return execute_actions(window, actions, variables, None)
 
+    def test_a_subflow_and_its_caller_share_the_run_filesystem(self):
+        body = []
+        write = new_action("Write_Text_File")
+        write["path"] = "from_subflow.txt"
+        write["content"] = "hello"
+        body.append(write)
+        window = FakeWindow([_record(name="Write", variables={}, body=body)])
+        variables = {}
+        info = new_action("File_Info")
+        info["path"] = "from_subflow.txt"
+        info["save_to"] = "info"
+        self.run_actions(window, [
+            _call(name="Write", arguments="", save_to=""), info,
+        ], variables)
+        self.assertEqual(variables["info"]["size"], 5)
+
     def test_returned_dictionary_is_stored_in_the_output_variable(self):
         window = FakeWindow([_record(body=_add_body())])
         variables = {}

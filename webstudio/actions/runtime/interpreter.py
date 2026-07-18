@@ -47,6 +47,8 @@ def execute_actions(parent_window, actions_list, runtime_vars, driver=None,
     """
     global _EXEC_DEPTH
     top_level = _EXEC_DEPTH == 0
+    if not run_id:
+        run_id = uuid.uuid4().hex
     _EXEC_DEPTH += 1
     try:
         return _execute_actions_impl(
@@ -62,6 +64,15 @@ def execute_actions(parent_window, actions_list, runtime_vars, driver=None,
     finally:
         _EXEC_DEPTH -= 1
         if _EXEC_DEPTH == 0:
+            try:
+                from webstudio.actions.runtime.vfs import cleanup_run
+                # A normal application run keeps its scratch tree so Retry
+                # can still see files created before the failure.  Tests and
+                # one-off calls have no recovery path and clean up at once.
+                if not track_recovery:
+                    cleanup_run(run_id)
+            except Exception as exc:
+                print(f"Could not clean up the run folder: {exc}")
             try:
                 from webstudio.browser import profiles
                 profiles.sync_dirty_profiles()
