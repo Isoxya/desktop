@@ -6,10 +6,18 @@ from webstudio.actions.spec import (
 )
 from webstudio.actions.registry import action
 
-SPEC = ActionSpec("Check_Box", "Browser - Page Interactions",
-               "Check a checkbox or select a radio element (skipped if already selected)",
-               LOCATOR,
-               notes="A <select> is handled through Select_Dropdown_Option.")
+SPEC = ActionSpec(
+    "Check_Box", "Browser - Page Interactions",
+    "Check a checkbox or select a radio button unless it is already selected. "
+    "The click is skipped when the element already reports selected.",
+    LOCATOR,
+    catalog_summary="Check a checkbox or radio button",
+    notes="Waits up to the project wait timeout for the element to be "
+          "clickable. It checks the element's selected state first and clicks "
+          "only when it is not selected, so a checked box is left unchanged. "
+          "Target the actual input element, not its label. A native <select> "
+          "needs Select_Dropdown_Option instead. No result is stored.",
+)
 
 from webstudio.actions.runtime.browser import EC, wait_for
 

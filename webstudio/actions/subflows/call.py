@@ -104,27 +104,49 @@ def _validate_call(action, wanted, variables, subflows=None):
 
 SPEC = ActionSpec(
     "Call_Subflow", "Subflows",
-    "Run a subflow project file with editable variable values",
+    "Run an imported subflow project with supplied input values and "
+    "optionally store its returned dictionary in a caller variable.",
     (
-        Param("subflow", "Subflow", ParamType.SELECT,
+        Param("subflow", "Subflow to Call", ParamType.SELECT,
               options_from="subflows",
-              help="The project file to run. Manage the library in Settings."),
+              help="The subflow project file to call, chosen from the "
+                   "application subflow library. Manage imports in Settings. "
+                   "The selected name must still exist in the library when "
+                   "the action runs, or the call fails before its body "
+                   "starts."),
         Param("arguments", "Input Values", ParamType.MULTILINE,
               required=False, default="", widget="subflow_arguments",
-              placeholder="user_id=@id\nmode=fast",
-              help="One variable=value per line. Values may be @variables "
-                   "or literals. Variables left out keep the values from "
-                   "the subflow project file."),
+              placeholder="user_id=@id\ncount=3",
+              help="One name=value argument per line for the subflow's "
+                   "project variables. Names are written without @; values "
+                   "may be literals or @variables. Blank lines and lines "
+                   "starting with # are ignored. Omit a name to keep the "
+                   "value saved in the subflow project file; unknown or "
+                   "duplicate names fail. Literal values must match the "
+                   "variable's type, such as true/false for a boolean and a "
+                   "whole number for an integer."),
         Param("save_to", "Output Variable",
               ParamType.VARIABLE, required=False, default="",
-              help="The returned dictionary is stored in this variable. It "
-                   "is not merged into the caller's variables. Leave empty "
-                   "to discard the result."),
+              placeholder="result",
+              help="Optional caller variable that receives the complete "
+                   "dictionary returned by the subflow's Return action, "
+                   "without @. Key names are not merged into the caller's "
+                   "variables. Leave empty to discard the returned "
+                   "dictionary. If the subflow ends without Return, this "
+                   "variable is not written."),
     ),
-    catalog_summary="Run a subflow project file",
-    notes="The subflow runs in its own local variable scope. Its variables "
-          "are its inputs, and its Return action produces the dictionary "
-          "stored in the output variable.",
+    catalog_summary="Run a subflow and save its returned values",
+    notes="The subflow runs in a local scope: reads fall through to the "
+          "caller, writes stay local, and its Return dictionary is stored "
+          "whole in Output Variable without merging names into the caller. "
+          "Input Values are one name=value line per subflow project "
+          "variable; omit a name to keep that project variable's saved "
+          "value. Unknown names, duplicate names, and literal type "
+          "mismatches fail before or during the call. A subflow that ends "
+          "without Return does not write the output variable, and a call "
+          "nested deeper than 32 levels fails with a recursion error. A "
+          "Break or Continue that escapes the subflow fails the call, while "
+          "Stop stops the whole run.",
 )
 
 ACTIONS = [

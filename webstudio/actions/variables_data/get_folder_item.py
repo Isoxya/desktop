@@ -11,25 +11,46 @@ from webstudio.actions.constants import (
 from webstudio.actions.registry import action
 
 SPEC = ActionSpec(
-        "Get_Folder_Item_by_Index", "Variables & Data Handling",
-        "Retrieve a file or folder from a directory by index with custom sorting",
+        "Get_Folder_Item_by_Index", "Files & Folders",
+        "Pick one file or folder from a folder by its zero-based index after "
+        "sorting.",
         (
             Param("folder", "Folder Variable", ParamType.VARIABLE,
-                  accepts=(str,), ref_prefix="@"),
-            Param("sort_by", "Sort by", ParamType.SELECT,
+                  accepts=(str,), ref_prefix="@",
+                  help="A variable holding a run folder or a real project "
+                       "asset folder path, written as @name. The folder must "
+                       "exist."),
+            Param("sort_by", "Sort By", ParamType.SELECT,
                   options=FOLDER_SORT_FIELDS, default="Name",
                   aliases=("sort",),
                   upgrade=_upgrade_sort_field,
-                  help="Name uses natural order, so 2 comes before 10."),
-            Param("sort_order", "Sort order", ParamType.SELECT,
+                  help="Choose the order before Index is applied: Name uses "
+                       "natural name order so item2 comes before item10; Size "
+                       "sorts by the reported size; Modification Time sorts "
+                       "by the file timestamp."),
+            Param("sort_order", "Sort Order", ParamType.SELECT,
                   options=FOLDER_SORT_ORDERS,
                   default="Ascending (Not Reversed)",
                   aliases=("order",),
-                  upgrade=_upgrade_sort_order),
+                  upgrade=_upgrade_sort_order,
+                  help="Ascending (Not Reversed) keeps the chosen order; "
+                       "Descending (Reversed) reverses it. Name is naturally "
+                       "ascending before this choice."),
             Param("index", "Index", ParamType.INTEGER, default="0",
-                  help="Negative indexes count from the end."),
+                  placeholder="0",
+                  help="Zero-based position after sorting. Negative values "
+                       "count from the end; an index outside the folder "
+                       "raises an error."),
             save_to("Save item into variable name", default="folder_item"),
         ),
+        catalog_summary="Get a folder item by sorted index",
+        notes="Saves the selected path to the output variable, default "
+              "folder_item. Folder may be a run folder or a read-only project "
+              "asset folder, written as a @variable. Entries include both "
+              "files and folders. Name uses natural order, while Size and "
+              "Modification Time sort by those values; Sort Order reverses "
+              "the result. Index is zero-based, negative values count from "
+              "the end, and an out-of-range index raises an error.",
     )
 
 import os

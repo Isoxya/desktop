@@ -29,44 +29,78 @@ SINGLE_ELEMENT_ACTIONS = [
     "Extract_Table_Data", "Assert_Element_Exists",
 ]
 
+# Category order in the action chooser.  Actions are listed in ORDER below,
+# grouped by these categories so the catalog stays easy to scan.
+GROUP_ORDER = (
+    "Variables & Data",
+    "Files & Folders",
+    "Web & Databases",
+    "Scripting",
+    "AI",
+    "User Interaction",
+    "Logic & Control Flow",
+    "Subflows",
+    "Organization",
+    "Browser - Navigation & Tabs",
+    "Browser - Windows & Cookies",
+    "Browser - Page Interactions",
+    "Browser - Extraction & Waits",
+)
+
 # Catalog order.  Modules may register in any order; this tuple decides what
-# the editor and the command palette show.
+# the editor and the command palette show.  Keep each category's actions
+# together so the chooser and the flat action list share one order.
 ORDER = (
-    "Set_Variable", "Delete_Variable", "Get_Folder_Item_by_Index",
-    "Save_as_JSON", "Save_as_CSV", "Load_from_Disk", "Save_to_Disk",
+    # Variables & Data
+    "Set_Variable", "Delete_Variable",
     "Parse_JSON", "Parse_CSV", "String_Operation", "List_Operation",
-    "Dictionary_Operation", "Date_Time",
+    "Dictionary_Operation", "Date_Time", "RegEx_Match_Extract",
+    "Math_Operation",
+    # Files & Folders
+    "Get_Folder_Item_by_Index", "Save_as_JSON", "Save_as_CSV",
+    "Load_from_Disk", "Save_to_Disk",
     "Write_Text_File", "Write_Binary_File", "Append_Text_File",
     "Copy_File", "Move_File", "Delete_File", "Create_Folder",
     "List_Folder", "File_Info", "Path_Operation",
-    "Run_Python_Code", "Run_Shell_Command_Script", "API_Call",
-    "SQLite_Query", "SQLite_Execute",
-    "RegEx_Match_Extract", "Math_Operation",
-    "User_Prompt_Ask_for_User_Input",
-    "Action_Group", "Comment",
+    # Web & Databases
+    "API_Call", "SQLite_Query", "SQLite_Execute",
+    # Scripting
+    "Run_Python_Code", "Run_Shell_Command_Script",
+    # AI
     "Prompt_AI", "Extract_Fields_with_AI",
+    # User Interaction
+    "User_Prompt_Ask_for_User_Input",
+    # Logic & Control Flow
     "Wait", "Evaluate_Expression", "Assert_Value",
     "If_Condition", "Else_If", "Else_Block", "Repeat_Loop",
     "While_Loop", "For_Each",
     "Try_Catch", "Catch_Block", "Finally_Block", "Rethrow", "Break",
     "Continue",
+    # Subflows
     "Call_Subflow", "Return",
+    # Organization
+    "Action_Group", "Comment",
+    # Browser - Navigation & Tabs
     "Open_URL", "Go_Back", "Go_Forward", "Refresh_Page", "Open_New_Tab",
     "Open_New_Window", "Switch_Tab", "Close_Tab", "Close_Browser",
-    "Switch_to_Frame", "Switch_to_Parent_Frame", "Maximize_Window",
-    "Minimize_Window", "Fullscreen_Window", "Set_Window_Size", "Add_Cookie",
-    "Delete_Cookie", "Delete_All_Cookies", "Take_Screenshot",
+    "Switch_to_Frame", "Switch_to_Parent_Frame",
+    # Browser - Windows & Cookies
+    "Maximize_Window", "Minimize_Window", "Fullscreen_Window",
+    "Set_Window_Size", "Add_Cookie", "Delete_Cookie",
+    "Delete_All_Cookies",
+    # Browser - Page Interactions
     "Type_Text", "Press_Key", "Press_Element", "Double_Click_Element",
     "Right_Click_Element", "Hover_Over_Element", "Drag_and_Drop_Element",
     "Select_Dropdown_Option", "Check_Box", "Upload_File",
     "Scroll_to_Element", "Scroll_by_Pixels",
+    # Browser - Extraction & Waits
     "Get_Element_Text", "Get_Element_Attribute", "Save_Element_to_Disk",
     "Get_Page_Title", "Get_Current_URL", "Extract_Table_Data",
     "Wait_for_Page_to_Load", "Wait_for_URL_to_Contain", "Wait_for_Page_Title",
     "Wait_for_Element_Visible", "Wait_for_Element_Clickable",
     "Wait_for_Element_Invisible", "Wait_for_Element_Stale",
     "Execute_JavaScript", "Accept_Alert", "Dismiss_Alert",
-    "Assert_Element_Exists",
+    "Assert_Element_Exists", "Take_Screenshot",
 )
 
 # The modules that declare the actions above, plus runtime-only legacy actions.
@@ -207,10 +241,25 @@ _load()
 ACTION_SPECS = tuple(_REGISTERED[name].spec for name in ORDER)
 ACTION_SCHEMA = {spec.name: spec for spec in ACTION_SPECS}
 
-ACTION_CATALOG = {}
+_CATALOG_GROUPS = {}
 for _spec in ACTION_SPECS:
-    ACTION_CATALOG.setdefault(_spec.group, []).append(
+    _CATALOG_GROUPS.setdefault(_spec.group, []).append(
         (_spec.name, _spec.catalog_summary or _spec.summary))
+
+_unknown_groups = [group for group in _CATALOG_GROUPS
+                   if group not in GROUP_ORDER]
+if _unknown_groups:
+    raise RuntimeError(
+        "Action groups missing from GROUP_ORDER: " + ", ".join(_unknown_groups))
+_empty_groups = [group for group in GROUP_ORDER
+                 if group not in _CATALOG_GROUPS]
+if _empty_groups:
+    raise RuntimeError(
+        "Action groups with no actions: " + ", ".join(_empty_groups))
+
+ACTION_CATALOG = {
+    group: _CATALOG_GROUPS[group] for group in GROUP_ORDER
+}
 
 ACTION_GROUPS = {spec.name: spec.group for spec in ACTION_SPECS}
 BLOCK_ACTIONS = [spec.name for spec in ACTION_SPECS if spec.is_block]

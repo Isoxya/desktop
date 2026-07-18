@@ -7,12 +7,26 @@ from webstudio.actions.spec import (
 from webstudio.actions.registry import action
 
 SPEC = ActionSpec(
-        "Add_Cookie", "Browser - Navigation & Sessions",
-        "Inject session/auth cookie into browser store",
+        "Add_Cookie", "Browser - Windows & Cookies",
+        "Add a cookie to the current browser session for the active page's "
+        "domain. Accepts Name=Value text or a dictionary variable with "
+        "optional domain, path, and flags.",
         (
-            Param("cookie", "Cookie Name=Value", ParamType.TEXT,
-                  placeholder="session=abc123"),
+            Param("cookie", "Cookie Name=Value or @variable", ParamType.TEXT,
+                  placeholder="session=abc123",
+                  help="Write name=value, for example session=abc123, or use "
+                       "an @variable that holds a dictionary with name, value, "
+                       "and optional domain, path, secure, httpOnly, "
+                       "sameSite, and expiry fields. The name is required."),
         ),
+        catalog_summary="Add a cookie to the browser",
+        notes="Open the target site first: the cookie is applied to the "
+              "active page's domain, and the built-in browser refuses "
+              "about:blank and data pages. Name=Value sets only those two "
+              "fields; use a dictionary variable for domain, path, secure, "
+              "httpOnly, sameSite, or expiry. Cookies last for the browser "
+              "session or until Delete_Cookie or Delete_All_Cookies. "
+              "No result is stored.",
     )
 
 from webstudio.actions.runtime.browser import require_driver

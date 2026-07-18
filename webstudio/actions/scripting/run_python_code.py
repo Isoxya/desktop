@@ -7,32 +7,55 @@ from webstudio.actions.spec import (
 from webstudio.actions.registry import action
 
 SPEC = ActionSpec(
-        "Run_Python_Code", "Scripting & Automation",
-        "Execute custom inline Python code with access to workflow variables",
+        "Run_Python_Code", "Scripting",
+        "Run inline Python that reads and writes the workflow's variables "
+        "dictionary. Isolated mode runs in a separate process with JSON "
+        "variables, a timeout, and a memory limit; Trusted Mode runs "
+        "in-process with live app and browser objects and no sandbox.",
         (
             Param("code", "Python Code", ParamType.CODE,
                   placeholder="variables['total'] = 1 + 2",
-                  help="Read and write workflow variables through the "
-                       "`variables` dictionary. Run in a separate process "
-                       "unless Trusted Mode is enabled.",
+                  help="Python source executed with a 'variables' dictionary "
+                       "preloaded along with os, sys, re, json, time, "
+                       "datetime, random, hashlib, pathlib, glob, and shutil. "
+                       "Assign into variables['name'] to change a workflow "
+                       "variable and del variables['name'] to remove one. In "
+                       "isolated mode, printed output is captured only for "
+                       "error details. Isolated mode provides no driver or "
+                       "app objects.",
                   danger=True),
             Param("trusted", "Trusted Mode", ParamType.BOOLEAN,
                   required=False, default=False, danger=True,
-                  help="Run in this app's process with live browser and app "
-                       "objects. Use only for code you fully trust."),
+                  help="False runs isolated in a separate process with a JSON "
+                       "variable snapshot, timeout, and memory limit. True "
+                       "runs in this app's process with live browser and app "
+                       "objects and the 'driver' name; timeout and memory "
+                       "limit are ignored. Enable only for code you fully "
+                       "trust."),
             Param("timeout", "Timeout (seconds)", ParamType.NUMBER,
-                  required=False, default=30.0,
-                  help="0 waits indefinitely. Applies to isolated mode: the "
-                       "process group is stopped when it expires."),
+                  required=False, default=30.0, placeholder="30",
+                  help="Seconds before the isolated process group is stopped "
+                       "and the action fails; 0 waits indefinitely and empty "
+                       "falls back to 30. Ignored in Trusted Mode. Default "
+                       "30."),
             Param("memory_limit_mb", "Memory Limit (MB)", ParamType.INTEGER,
-                  required=False, default=256,
-                  help="0 disables the limit. The limit applies to isolated "
-                       "mode only."),
+                  required=False, default=256, placeholder="256",
+                  help="Maximum address space in megabytes for the isolated "
+                       "process; 0 disables the limit. Ignored in Trusted "
+                       "Mode. Default 256."),
         ),
+        catalog_summary="Run inline Python against workflow variables",
         danger=True,
-        notes="Isolated subprocess by default: JSON variables, timeout and "
-              "memory limit, no app or browser objects. Trusted Mode is an "
-              "explicit in-process opt-in and is not a sandbox.",
+        notes="Has no output variable: code reads and writes the 'variables' "
+              "dictionary, and successful changes are copied back to the "
+              "run. Isolated mode starts from a JSON snapshot, preloads a "
+              "small standard-library set, and removes parent variables that "
+              "the code deletes. A timeout, crash, or returned error leaves the "
+              "parent variables unchanged, while Trusted Mode writes directly "
+              "and has no timeout or memory limit. Printed stdout and stderr "
+              "are kept only in error details, not saved as variables. Treat "
+              "both modes as arbitrary code execution: Trusted Mode can "
+              "control the app and browser and is not a sandbox.",
     )
 
 import datetime

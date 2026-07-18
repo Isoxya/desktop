@@ -10,15 +10,30 @@ from webstudio.actions.constants import (
 from webstudio.actions.registry import action
 
 SPEC = ActionSpec(
-        "Save_Element_to_Disk", "Browser - Data Extraction & Waits",
-        "Download an element's source URL into the run",
+        "Save_Element_to_Disk", "Browser - Extraction & Waits",
+        "Download the URL held in an element's src or href attribute into the "
+        "run's virtual filesystem. Stores the resulting run path in a variable.",
         (*LOCATOR,
          Param("attribute", "Source Attribute", ParamType.SELECT,
-               options=DOWNLOAD_ATTRIBUTES, default="src"),
-         Param("folder", "Destination", ParamType.PATH,
-               help="A run file or folder path."),
+               options=DOWNLOAD_ATTRIBUTES, default="src",
+               help="Which URL attribute to download: src for images, audio, "
+                    "video, and scripts; href for links; data-src or "
+                    "data-href for lazy-loaded content."),
+         Param("folder", "Destination Path", ParamType.PATH,
+               placeholder="downloads/ or downloaded_file.jpg",
+               help="A run file or folder path. An existing folder receives "
+                    "the URL's file name; a file path sets the exact name. An "
+                    "@variable is accepted. This setting is required."),
          save_to("Save path into variable name", default="downloaded_file")),
-        notes="Downloads land in the run; Save_to_Disk copies them out.",
+        catalog_summary="Download an element file into the run",
+        notes="Waits up to the project wait timeout for the element to be "
+              "present, then reads the chosen attribute and resolves relative "
+              "URLs against the current page URL. The download goes into the "
+              "run's virtual filesystem, not the user's home folder; use "
+              "Save_to_Disk to copy it out. The download uses a plain HTTP "
+              "request without the browser's cookies or login headers, so "
+              "protected files may fail. The default variable is "
+              "downloaded_file and receives the run path.",
     )
 
 import os
