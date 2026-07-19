@@ -42,11 +42,16 @@ class AIPanelMixin(AICommonMixin, AIChatViewMixin, AIEditingMixin, AIToolsMixin,
                     and stack.get_visible_child_name() == "ai")
 
     def show_center_view(self, name):
-        """Switch between the action editor and the AI prompt."""
+        """Switch between Configure, the action editor, and the AI prompt."""
         stack = getattr(self, "center_view_stack", None)
         if stack is None:
             return
-        name = "ai" if name == "ai" else "actions"
+        if name not in ("configure", "actions", "ai"):
+            name = "actions"
+        if name == "configure":
+            ensure = getattr(self, "_ensure_configure_view", None)
+            if callable(ensure):
+                ensure()
         if stack.get_visible_child_name() != name:
             stack.set_visible_child_name(name)
         else:
@@ -64,15 +69,19 @@ class AIPanelMixin(AICommonMixin, AIChatViewMixin, AIEditingMixin, AIToolsMixin,
     def _sync_center_view_controls(self):
         """Keep the switcher's extra controls in step with the open view."""
         stack = getattr(self, "center_view_stack", None)
-        showing_ai = bool(stack is not None
-                          and stack.get_visible_child_name() == "ai")
+        view = (stack.get_visible_child_name()
+                if stack is not None else "actions")
+        showing_ai = view == "ai"
+        configure = getattr(self, "view_configure_btn", None)
         edit = getattr(self, "view_edit_btn", None)
         prompt = getattr(self, "view_prompt_btn", None)
-        if edit is not None or prompt is not None:
+        if configure is not None or edit is not None or prompt is not None:
             self._syncing_view_switcher = True
             try:
+                if configure is not None:
+                    configure.set_active(view == "configure")
                 if edit is not None:
-                    edit.set_active(not showing_ai)
+                    edit.set_active(view == "actions")
                 if prompt is not None:
                     prompt.set_active(showing_ai)
             finally:

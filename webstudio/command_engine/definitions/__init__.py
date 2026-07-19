@@ -36,7 +36,7 @@ PLACEMENT_LABELS = {
 }
 
 # The project settings a command may change.  These are the same controls the
-# Project Settings page offers, so the two paths cannot drift apart.
+# Configure view offers, so the two paths cannot drift apart.
 PROJECT_SETTING_KEYS = (
     "project_name", "lock", "browser", "profile", "default_selector",
 )

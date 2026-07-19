@@ -181,9 +181,9 @@ def set_project_settings(target, tail, context=None):
             raise CommandError(
                 "The project lock could not be saved.")
 
-    # A Project Settings control already has the live values on screen.  It
-    # syncs itself after the command, so rebuilding the page here would throw
-    # away the widget the user is still interacting with.
+    # A Configure control already has the live values on screen.  It syncs
+    # itself after the command, so rebuilding the page here would throw away
+    # the widget the user is still interacting with.
     if not (context or {}).get("from_settings_dialog"):
         target.refresh_project_settings()
     changed_keys = [key for key in values

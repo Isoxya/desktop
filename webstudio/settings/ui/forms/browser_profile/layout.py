@@ -56,7 +56,7 @@ class BrowserProfileLayoutMixin:
 
         self.set_default_size(560, 640)
         self.set_title(title or (
-            "Project Settings" if mode == self.MODE_PROJECT
+            "Configure" if mode == self.MODE_PROJECT
             else "Preferences"))
 
         toolbar_view = Adw.ToolbarView()

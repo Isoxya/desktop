@@ -155,6 +155,18 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn('search_btn = getattr(self, "search_btn", None)', lock)
         self.assertIn("search_btn.set_sensitive(interactive)", lock)
 
+    def test_configure_view_sits_left_of_edit(self):
+        build = (REPO_ROOT / "webstudio" / "ui" / "shell" / "build.py"
+                 ).read_text(encoding="utf-8")
+        settings = (REPO_ROOT / "webstudio" / "settings" / "ui" /
+                    "window.py").read_text(encoding="utf-8")
+        self.assertIn('Gtk.ToggleButton(label="Configure")', build)
+        self.assertLess(
+            build.index("append(self.view_configure_btn)"),
+            build.index("append(self.view_edit_btn)"))
+        self.assertIn('self.show_center_view("configure")', build)
+        self.assertNotIn('"project_settings", "Project Settings"', settings)
+
     def test_journal_and_history_are_shared_by_both_center_views(self):
         build = (REPO_ROOT / "webstudio" / "ui" / "shell" / "build.py"
                  ).read_text(encoding="utf-8")

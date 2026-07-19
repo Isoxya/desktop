@@ -1,9 +1,6 @@
 # -*- coding: utf-8 -*-
 """GNOME Settings-style application settings window."""
 
-import copy
-import weakref
-
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -34,8 +31,6 @@ class SettingsWindow(Adw.Window):
     DESTINATIONS = [
         ("project_manager", "Project Manager", "Create, import and open projects",
          "folder-symbolic"),
-        ("project_settings", "Project Settings", "Settings for the open project",
-         "document-properties-symbolic"),
         ("subflows", "Subflows", "Project files reused as subflows by every project",
          "view-list-symbolic"),
         ("profile_manager", "Profile Manager", "Imported browser profiles",
@@ -387,33 +382,3 @@ class SettingsWindow(Adw.Window):
         page = getattr(self, "_subflows_page", None)
         if page is not None:
             page.refresh()
-
-    def _dest_project_settings(self):
-        win = self.parent_window
-        proj_name = win.project_name()
-        dlg = WebDriverConfigDialog(
-            parent=win,
-            # A copy: the dialog must not change the live project until its
-            # command has gone through the command engine.
-            config_dict=copy.deepcopy(win.webdriver_config),
-            on_saved=win.on_project_settings_saved,
-            mode=WebDriverConfigDialog.MODE_PROJECT,
-            project_name=proj_name,
-            project_locked=win.edits_locked(),
-            on_lock_toggle=lambda button: win.on_toggle_project_lock_clicked(
-                button, use_command=True),
-            title=f"Project Settings — {proj_name}",
-        )
-        # The page holds the form alive through its signal handlers; keeping a
-        # weak reference here lets the lock button update the switch without
-        # pinning a whole dialog window after the page is gone.
-        win._project_settings_ref = weakref.ref(dlg)
-        return self._wrap(dlg.build_page())
-
-    def refresh_project_settings(self):
-        """Rebuild the Project Settings page (e.g. after a rename)."""
-        old = self._pages.pop("project_settings", None)
-        if old is not None:
-            self.content_stack.remove(old)
-        if self.content_stack.get_visible_child_name() == "project_settings":
-            self.select("project_settings")

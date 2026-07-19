@@ -205,6 +205,7 @@ class WindowLoadingMixin:
         self.set_ai_mode(result["ai_mode"], save=False)
         self.rebuild_var_list()
         self.rebuild_list_box()
+        self.refresh_project_settings()
         self.apply_project_lock()
         if self.actions:
             self.main_stack.set_visible_child_name("list")
