@@ -6,8 +6,17 @@ from webstudio.actions.spec import (
 )
 from webstudio.actions.registry import action
 
-SPEC = ActionSpec("Fullscreen_Window", "Browser - Navigation & Sessions",
-               "Put browser window into full screen mode", ())
+SPEC = ActionSpec(
+    "Fullscreen_Window", "Browser - Windows & Cookies",
+    "Put the browser window into fullscreen mode, hiding window decorations "
+    "and using the whole display. The page viewport changes to the display size.",
+    (),
+    catalog_summary="Make the browser fullscreen",
+    notes="Unlike Maximize_Window this uses the display's fullscreen state, so "
+          "browser chrome may be hidden and the viewport may change more. "
+          "Responsive layouts can reflow at the new size. Use Maximize_Window "
+          "when window decorations should remain. No result is stored.",
+)
 
 from webstudio.actions.runtime.browser import require_driver
 

@@ -7,15 +7,27 @@ from webstudio.actions.spec import (
 from webstudio.actions.registry import action
 
 SPEC = ActionSpec(
-        "Take_Screenshot", "Browser - Navigation & Sessions",
-        "Capture a page snapshot into the run",
+        "Take_Screenshot", "Browser - Extraction & Waits",
+        "Capture the visible page area of the active tab as a PNG in the run. "
+        "Stores the run path in a variable so later file actions can use it.",
         (
             Param("path", "Destination File Path", ParamType.PATH,
                   required=False, default="screenshot.png",
-                  help="A run path. A folder gets a timestamped file name. "
-                       "Use Save_to_Disk to copy it to your computer."),
-            save_to("Save path into variable name", default="screenshot_path"),
+                  placeholder="screenshot.png or @folder",
+                  help="A run file or folder path. An existing folder gets a "
+                       "timestamped screenshot_YYYYMMDD_HHMMSS.png name. A "
+                       "literal path or an @variable is accepted. The file "
+                       "stays in the run until Save_to_Disk copies it out."),
+            save_to("Save Path into Variable Name", default="screenshot_path"),
         ),
+        catalog_summary="Capture a screenshot of the page",
+        notes="Captures only the visible viewport, not the full scrollable "
+              "page; scroll or resize first to include other areas. The file "
+              "is written inside the run's virtual filesystem, so call "
+              "Save_to_Disk to copy it to the user's home folder. When Path "
+              "names an existing folder, the file is timestamped. The "
+              "variable defaults to screenshot_path and receives the run "
+              "path, not a real disk path.",
     )
 
 import os

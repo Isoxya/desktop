@@ -13,28 +13,63 @@ from webstudio.actions.spec import (
 
 SQLITE_PARAMS = (
     Param("database", "Database File", ParamType.PATH,
-          default="data.db",
-          help="A run path. Use Save_to_Disk to copy the database out."),
+          default="data.db", placeholder="data.db",
+          help="Run path of the SQLite database, such as data.db or "
+               "reports/orders.db. A plain relative name is created inside "
+               "the run sandbox; an existing absolute project file is copied "
+               "into the run on first use. Use Save_to_Disk to copy the "
+               "database back out."),
     Param("sql", "SQL", ParamType.CODE,
-          placeholder="SELECT * FROM orders WHERE status = ?"),
+          placeholder="SELECT * FROM orders WHERE status = ?",
+          help="One SQL statement. For SQLite_Query use a statement that "
+               "returns rows, such as SELECT * FROM orders WHERE status = ?. "
+               "For SQLite_Execute use INSERT, UPDATE, DELETE, CREATE, or "
+               "another write statement. Bind values through Parameters; SQL "
+               "text is not expanded and @variables are not inserted into it."),
     Param("parameters", "Parameters", ParamType.TEXT,
           required=False, default="",
           placeholder='["paid"] or {"status": "paid"}',
-          help="Optional JSON list or object for ? or :name bindings."),
+          help="JSON list for ? placeholders, for example [\"paid\", 10], or "
+               "a JSON object for :name placeholders, for example "
+               "{\"status\": \"paid\"}. The whole setting may be an "
+               "@variable holding the list or object. Leave empty when the "
+               "SQL has no placeholders."),
 )
 
 QUERY_SPEC = ActionSpec(
-    "SQLite_Query", "Scripting & Automation",
-    "Run a SELECT query and save the rows",
+    "SQLite_Query", "Web & Databases",
+    "Run one SQL statement that returns rows and save them as a list of "
+    "dictionaries keyed by column name. The database file is opened as a "
+    "writable copy inside the run, so reads use the run copy rather than the "
+    "original file.",
     (*SQLITE_PARAMS,
      save_to("Save rows into variable name", default="query_result")),
+    catalog_summary="Run a SQLite query and save rows as dictionaries",
+    notes="Writes to 'query_result' by default. SQL is literal text, so bind "
+          "values with ? and a JSON list or :name and a JSON object in "
+          "Parameters instead of inserting @variables into the SQL. The "
+          "database path is copied into the run on first use. This action "
+          "does not commit, so use SQLite_Execute for INSERT, UPDATE, DELETE, "
+          "or schema changes; use Save_to_Disk to export the run copy after "
+          "SQLite_Execute changes it. A SQL error fails the action.",
 )
 
 EXECUTE_SPEC = ActionSpec(
-    "SQLite_Execute", "Scripting & Automation",
-    "Run an INSERT, UPDATE, DELETE or other SQL statement",
+    "SQLite_Execute", "Web & Databases",
+    "Run one SQLite INSERT, UPDATE, DELETE, or schema statement and commit it "
+    "immediately. Saves a dictionary with rows_affected and last_insert_id, "
+    "and works on a writable copy of the database inside the run.",
     (*SQLITE_PARAMS,
      save_to("Save result into variable name", default="execute_result")),
+    catalog_summary="Run and commit a SQLite write statement",
+    notes="Writes a dictionary with 'rows_affected' and 'last_insert_id' to "
+          "'execute_result' by default. Each call opens the copied database, "
+          "runs one statement, and commits before closing, so later actions "
+          "see the change but the original file is untouched until "
+          "Save_to_Disk exports the run copy. A failure raises and changes "
+          "from that statement are not committed. Statements such as INSERT "
+          "are not safe to repeat blindly, so enable retries only when the "
+          "SQL is guarded against duplicates.",
 )
 
 

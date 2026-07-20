@@ -8,10 +8,22 @@ from webstudio.actions.registry import action
 
 SPEC = ActionSpec(
         "Upload_File", "Browser - Page Interactions",
-        "Send local file path to file input",
+        "Set the file of an <input type=file> element from a variable that "
+        "holds a file path. Requires an external browser because the built-in "
+        "browser rejects file inputs.",
         (*LOCATOR,
-         Param("file", "File Variable", ParamType.VARIABLE, accepts=(str,),
-               ref_prefix="@")),
+         Param("file", "Variable with File Path", ParamType.VARIABLE,
+               accepts=(str,), ref_prefix="@",
+               help="A variable that holds the file path, written as @name. "
+                    "The variable must contain a path, not file contents. A "
+                    "run path may need Save_to_Disk first so the browser can "
+                    "read it.")),
+        catalog_summary="Upload a file to a file input",
+        notes="Waits up to the project wait timeout for the file input to be "
+              "present. The input can be hidden; the action sets its path "
+              "directly instead of opening a file picker. The built-in browser "
+              "cannot upload files, so choose an external browser in Settings. "
+              "No result is stored.",
     )
 
 from webstudio.actions.runtime.browser import EC, wait_for

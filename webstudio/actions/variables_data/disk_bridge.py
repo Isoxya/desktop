@@ -18,40 +18,72 @@ LOAD_FORMATS = (
 )
 
 SAVE_SPEC = ActionSpec(
-    "Save_to_Disk", "Variables & Data Handling",
-    "Copy a run file or folder to the user's home directory",
+    "Save_to_Disk", "Files & Folders",
+    "Copy a run file or folder to the user's home directory, creating missing "
+    "folders without overwriting.",
     (
         Param("variable", "File or Folder Variable", ParamType.VARIABLE,
               accepts=(str,), ref_prefix="@",
-              help="The virtual file or folder created during the run."),
+              help="A variable holding the run file or folder to copy, "
+                   "written as @name. It should come from a run path such as "
+                   "a vfs:/// value produced by Load_from_Disk or a write "
+                   "action."),
         Param("path", "Destination Path", ParamType.PATH,
               placeholder="/Documents/report.csv",
-              help="Paths are rooted at your home directory: / is your home "
-                   "folder. Missing folders are created. Existing files are "
-                   "never edited or overwritten."),
+              help="Real destination path rooted at the home directory: / is "
+                   "home, and /Documents/report.csv means "
+                   "~/Documents/report.csv. Missing folders are created. An "
+                   "existing folder receives the source inside it."),
         Param("on_exists", "If the File Exists", ParamType.SELECT,
               options=SAVE_COLLISIONS, default="Error",
-              help="Error stops the action, Rename writes name (2), and "
-                   "Skip leaves the existing file alone."),
+              help="Choose what happens when the destination file or folder "
+                   "already exists. Error stops the action; Rename writes a "
+                   "numbered name such as name (2).ext; Skip leaves the "
+                   "existing item alone."),
     ),
     danger=True,
+    catalog_summary="Copy a run file or folder to the home folder",
+    notes="Variable must hold a run file or folder, usually a vfs:/// path "
+          "from Load_from_Disk or a write action. Destination is a real path "
+          "rooted at home: / means the home folder and /Documents/x is "
+          "~/Documents/x; missing folders are created. Existing files are "
+          "never overwritten: Error stops, Rename writes name (2), and Skip "
+          "leaves the existing file unchanged. An existing folder as "
+          "Destination receives the source inside it. This is one of the only "
+          "actions that writes to the real disk.",
 )
 
 LOAD_SPEC = ActionSpec(
-    "Load_from_Disk", "Variables & Data Handling",
-    "Import a file or folder from the user's home directory into the run",
+    "Load_from_Disk", "Files & Folders",
+    "Copy a file or folder from the user's home directory into the run, "
+    "either as a virtual file or as text or base64 content.",
     (
         Param("path", "Source Path", ParamType.PATH,
               placeholder="/Documents/report.csv",
-              help="Paths are rooted at your home directory: / is your home "
-                   "folder."),
+              help="Real source path rooted at the home directory: / is home "
+                   "and /Documents/report.csv means ~/Documents/report.csv. A "
+                   "@variable holding a path is accepted. The item must "
+                   "exist."),
         Param("load_as", "Load As", ParamType.SELECT,
               options=LOAD_FORMATS, default="Auto (text/base64)",
-              help="Auto copies text or base64 into the variable. File and "
-                   "Folder import into the run and save a virtual path."),
+              help="Auto imports a folder as a run path and reads a file as "
+                   "text or base64 by content; Text always reads UTF-8 text "
+                   "with any byte order mark removed; Base64 always returns "
+                   "base64 text; File copies a file into imports/ and saves "
+                   "its run path; Folder imports a folder into imports/ and "
+                   "saves its run path. Text and Base64 fail on a folder; "
+                   "Folder fails on a file."),
         save_to("Save into variable name", default="file_content"),
     ),
     danger=True,
+    catalog_summary="Import a home file or folder into the run",
+    notes="Saves to the output variable, default file_content. Path is a real "
+          "path rooted at home: / is home and /Documents/x is ~/Documents/x. "
+          "Load As File imports into imports/ under the run and saves the "
+          "vfs:/// path; Load As Folder does the same but fails when Path is "
+          "a file. Auto imports a folder, and for a file returns text or "
+          "base64 by content. Text and Base64 read a file only and fail on a "
+          "folder, and a missing path raises an error.",
 )
 
 

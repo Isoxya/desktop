@@ -20,44 +20,92 @@ CLEANUP_BUDGET_SECONDS = 5.0
 SPECS = (
     ActionSpec(
         "Try_Catch", "Logic & Control Flow",
-        "Try-catch block for error handling and recovery",
+        "Run child actions and capture any failure so the following Catch and "
+        "Finally siblings can handle it. The action itself has no condition "
+        "and produces no result when its body succeeds.",
         (
-            save_to("Save error message into variable name", accepts=(str,),
+            save_to("Save Error Message Variable", accepts=(str,),
                      default="error_message"),
-            Param("save_error_code", "Save error code into variable name",
+            Param("save_error_code", "Save Error Code Variable",
                   ParamType.VARIABLE, required=False, accepts=(str,),
                   default="", placeholder="error_code",
-                  help="Optional. Stores a stable code such as "
-                       "index_out_of_range. Leave empty to skip."),
-            Param("save_error_details", "Save error details into variable name",
+                  help="Optional variable that receives the stable error code, "
+                       "such as index_out_of_range or timeout. The name is "
+                       "stored without @. Leave empty to skip saving the "
+                       "code; the other error variables are saved "
+                       "independently."),
+            Param("save_error_details", "Save Error Details Variable",
                   ParamType.VARIABLE, required=False, accepts=(dict,),
                   default="", placeholder="error_details",
-                  help="Optional. Stores a dictionary with the failing action "
-                       "and index. Leave empty to skip."),
+                  help="Optional variable that receives a dictionary with the "
+                       "failing action's name, action_id, and index, plus any "
+                       "extra details the failing action reported. The name "
+                       "is stored without @. Leave empty to skip saving the "
+                       "details."),
         ),
         kind="block", block_role="try",
-        notes="The old unused 'condition' setting was removed from the schema.",
+        catalog_summary="Run actions and capture errors for Catch",
+        notes="Save Error Message Variable receives the error text, and "
+              "defaults to error_message; the optional code and details "
+              "variables receive a stable code and a dictionary with action, "
+              "action_id, and index. A following Catch Block can filter and "
+              "handle the error, and a following Finally Block always runs. "
+              "If no Catch handles the error, it is raised again after "
+              "Finally. Place Catch and Finally as siblings after this "
+              "block; organization actions may sit between the parts, but "
+              "any other action ends the group. The saved variables are "
+              "overwritten on each caught error.",
     ),
     ActionSpec(
         "Catch_Block", "Logic & Control Flow",
-        "Fallback error handler block",
+        "Handle a failure from the preceding Try Catch when its error code "
+        "and message match the optional filters.",
         (
             Param("error_code", "Error Codes (optional)", ParamType.TEXT,
                   required=False, default="",
-                  placeholder="index_out_of_range, http_*",
-                  help="Comma-separated codes; * matches any suffix. "
-                       "Leave empty to catch every error."),
+                  placeholder="index_out_of_range, timeout",
+                  help="Comma-separated stable error codes, for example "
+                       "index_out_of_range, timeout, or http_*. Codes are "
+                       "matched case-sensitively as glob patterns, where * "
+                       "matches any text and ? matches one character. Leave "
+                       "empty to catch every code. An @variable holding the "
+                       "comma-separated codes is also accepted."),
             Param("message_pattern", "Message Pattern (optional)",
                   ParamType.TEXT, required=False, default="",
-                  placeholder="timeout",
-                  help="A regular expression the error message must match."),
+                  placeholder="out of range",
+                  help="Regular expression searched in the error message, for "
+                       "example timeout or out of range.*index. Matching is "
+                       "case-sensitive and does not have to cover the whole "
+                       "message. Leave empty to ignore the message. An "
+                       "@variable holding a pattern is also accepted; an "
+                       "invalid pattern fails the action."),
         ),
         kind="block", block_role="catch",
+        catalog_summary="Handle a caught error that matches filters",
+        notes="It runs only when the Try Catch sibling failed and both "
+              "filters match; otherwise the error stays pending and is raised "
+              "after Finally. Error Codes is a comma-separated list of exact "
+              "codes or glob patterns, and Message Pattern is a regular "
+              "expression searched in the message. Inside the Catch body, "
+              "Rethrow raises the same error again, and nested blocks inherit "
+              "it. A Try group supports one Catch; place it as a sibling "
+              "after Try Catch and before Finally. If the Catch body fails, "
+              "its new error replaces the original.",
     ),
     ActionSpec(
         "Finally_Block", "Logic & Control Flow",
-        "Always executed final block",
+        "Run cleanup child actions after the preceding Try Catch group on "
+        "every exit path.",
         (), kind="block", block_role="finally",
+        catalog_summary="Run cleanup after a Try group",
+        notes="Place it as a sibling after Try Catch and after Catch, if one "
+              "is present; only organization actions may sit between the "
+              "blocks. It runs after success, handled or unhandled failure, "
+              "and Break, Continue, Return, or Stop. It has no condition or "
+              "output. Stop unwinding gets a bounded cleanup window of about "
+              "5 seconds, so it should not run long work. An error in "
+              "Finally replaces the pending error, and a Break, Continue, "
+              "Return, or Stop in Finally replaces the pending flow result.",
     ),
 )
 

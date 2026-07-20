@@ -7,44 +7,82 @@ from webstudio.actions.spec import (
 from webstudio.actions.registry import action
 
 SPEC = ActionSpec(
-        "Run_Shell_Command_Script", "Scripting & Automation",
-        "Execute local shell command or script and capture output",
+        "Run_Shell_Command_Script", "Scripting",
+        "Run a local command or script and save its standard output as text. "
+        "Commands run as an argument list by default, or through the system "
+        "shell when Use Shell is enabled; a timeout or Stop kills the whole "
+        "process group.",
         (
             Param("command", "Shell Command / Script", ParamType.CODE,
                   placeholder="python3 script.py", danger=True,
-                  help="Run as an argument list by default. Enable Use Shell "
-                       "for pipes, redirection or shell expansion."),
+                  help="With Use Shell off, the text is split into an "
+                       "argument list with shell-style quoting, so pipes and "
+                       "redirection are passed as literal arguments. With Use "
+                       "Shell on, it goes to the system shell and gains "
+                       "pipes, redirection, globbing, and expansion. The "
+                       "whole setting may be an @variable holding the command "
+                       "text."),
             Param("shell", "Use Shell", ParamType.BOOLEAN,
                   required=False, default=False, danger=True,
-                  help="Run through the system shell. Only enable this when "
-                       "the command needs pipes or redirection."),
+                  help="False splits the command into an argument list and "
+                       "runs it directly, so shell metacharacters are "
+                       "literal. True runs the command through the system "
+                       "shell, enabling pipes, redirection, globbing, and "
+                       "shell expansion. Enable only for commands that need "
+                       "shell syntax."),
             Param("cwd", "Working Directory", ParamType.PATH,
-                  required=False, default="",
-                  help="Empty uses the app's working directory."),
+                  required=False, default="", placeholder="~/projects/my-app",
+                  help="Working directory for the process. Empty uses the "
+                       "app's working directory; '~' is expanded and a "
+                       "relative path resolves from the app's working "
+                       "directory. A missing directory makes the command fail "
+                       "to start."),
             Param("env", "Extra Environment (JSON)", ParamType.JSON,
                   required=False, default="",
-                  help="A JSON object of extra environment variables."),
+                  placeholder='{"API_BASE": "https://example.test"}',
+                  help="JSON object of variables merged into the inherited "
+                       "environment; values are converted to strings and null "
+                       "becomes an empty string. Use {} or leave empty to "
+                       "inherit the environment unchanged."),
             Param("stdin", "Standard Input", ParamType.MULTILINE,
                   required=False, default="",
-                  help="Text sent to the command's standard input."),
+                  placeholder="Ada Lovelace\n42",
+                  help="Text written to the command's standard input; leave "
+                       "empty to give it an immediate end of input. The whole "
+                       "setting may be an @variable that holds the text."),
             Param("timeout", "Timeout (seconds)", ParamType.NUMBER,
-                  required=False, default=30.0,
-                  help="0 waits indefinitely. The process group is stopped "
-                       "when the timeout expires."),
+                  required=False, default=30.0, placeholder="30",
+                  help="Seconds before the process group is stopped and the "
+                       "action fails; 0 waits indefinitely and empty falls "
+                       "back to 30. The timer starts after the command "
+                       "starts. Default 30."),
             save_to("Save output into variable name", accepts=(str,),
                      default="shell_output"),
             Param("save_stderr", "Save stderr into variable name",
                   ParamType.VARIABLE, required=False, default="",
                   accepts=(str,),
-                  help="Leave empty to only warn when stderr is non-empty."),
+                  help="Variable name, without @, that receives stderr as "
+                       "text. Leave empty to discard stderr unless the "
+                       "command exits non-zero, when it is included in the "
+                       "warning."),
             Param("save_exit_code", "Save exit code into variable name",
                   ParamType.VARIABLE, required=False, default="",
                   accepts=(int,),
-                  help="Leave empty to only warn when the code is not zero."),
+                  help="Variable name, without @, that receives the integer "
+                       "exit code. Leave empty to discard the code; a "
+                       "non-zero exit still logs a warning."),
         ),
+        catalog_summary="Run a local shell command and capture stdout",
         danger=True,
-        notes="Argument-list execution by default; Use Shell is explicit. "
-              "The process group is killed on timeout or Stop.",
+        notes="Writes trimmed stdout to 'shell_output' by default; stderr and "
+              "the integer exit code are saved only when their variable names "
+              "are set. A non-zero exit code only logs a warning and does not "
+              "fail the action, while a timeout raises an error and Stop "
+              "cancels the run; both kill the process group. The command runs "
+              "with the app user's permissions and environment plus any extra "
+              "variables, so treat it as arbitrary code execution with no "
+              "sandbox. Commands with side effects may be unsafe to repeat; "
+              "check the exit code before retrying.",
     )
 
 import json

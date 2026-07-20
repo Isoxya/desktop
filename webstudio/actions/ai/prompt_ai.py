@@ -11,26 +11,59 @@ from webstudio.actions.registry import action
 
 SPEC = ActionSpec(
         "Prompt_AI", "AI",
-        "Send a prompt to an AI provider and save the answer in a variable",
+        "Send a prompt to the selected AI provider and save the answer as "
+        "text. Uses the provider and model from AI Settings unless this "
+        "action overrides them, and can attach images or text files.",
         (
             Param("prompt", "Prompt", ParamType.MULTILINE,
                   placeholder="Summarise @page_text in three lines.",
-                  help="Write @variable to insert a variable's value.",
+                  help="Prompt text. Write @variable outside quotes to insert "
+                       "its value; tokens inside single or double quotes are "
+                       "left literal, as are tokens that do not name an "
+                       "existing variable. The system prompt from AI Settings "
+                       "is also applied.",
                   section="Prompt"),
             Param("provider", "Provider", ParamType.SELECT,
                   options=ai_provider_options, options_from="ai.providers",
                   option_labels=ai_provider_labels,
-                  required=False, help="Empty uses AI Settings.",
+                  required=False,
+                  help="Provider used for this call, overriding AI Settings. "
+                       "Leave empty to use the provider in AI Settings; the "
+                       "options come from the installed provider manifests "
+                       "(Ollama, Google Gemini, and OpenAI-compatible "
+                       "services such as Groq).",
                   section="AI", empty_label="Use AI Settings"),
             Param("model", "Model", ParamType.SELECT,
                   options_from="ai.models", required=False,
                   placeholder="Leave empty to use AI Settings",
+                  help="Model name for the selected provider, overriding AI "
+                       "Settings. Leave empty to use the model in AI "
+                       "Settings; if both are empty, the action fails. The "
+                       "list comes from the provider, but a model name can be "
+                       "entered directly.",
                   section="AI", empty_label="Use AI Settings"),
             Param("files", "Attachments", ParamType.FILE_LIST,
-                  required=False, default=[], section="Attachments"),
+                  required=False, default=[], section="Attachments",
+                  help="Variable names, without @, whose values are "
+                       "attachment paths, folders, or literal text. Images "
+                       "are sent as images to vision-capable models, text "
+                       "files and folders are appended to the prompt, and "
+                       "other values are attached as literal text. Leave "
+                       "empty for no attachments."),
             save_to("Save answer into variable name", accepts=(str,),
                      default="ai_response", section="Output"),
         ),
+        catalog_summary="Send a prompt to an AI provider and save the answer",
+        notes="Writes to 'ai_response' by default. A provider or model set "
+              "here overrides AI Settings; if neither the action nor AI "
+              "Settings names a model, the action fails before sending. The "
+              "prompt replaces @variable tokens outside quotes, and unknown "
+              "tokens stay literal; image attachments go to vision models and "
+              "text files are appended to the prompt. This makes a network "
+              "request that may cost money or hit rate limits, and a retry "
+              "sends the prompt again. Prompts and attachments leave the "
+              "machine, so do not include secrets unless the provider is "
+              "trusted.",
     )
 
 import re

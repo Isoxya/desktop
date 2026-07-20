@@ -7,13 +7,23 @@ from webstudio.actions.spec import (
 from webstudio.actions.registry import action
 
 SPEC = ActionSpec(
-        "Wait_for_Page_to_Load", "Browser - Data Extraction & Waits",
-        "Wait until DOM document ready state is complete",
+        "Wait_for_Page_to_Load", "Browser - Extraction & Waits",
+        "Wait until the active page reports document.readyState as complete. "
+        "Does not wait for late network requests, images, or JavaScript "
+        "rendering after that point.",
         (
             Param("timeout", "Timeout (seconds)", ParamType.NUMBER,
-                  required=False, default="10",
-                  help="Empty uses the project's wait timeout."),
+                  required=False, default="10", placeholder="10",
+                  help="Seconds to wait for readyState to become complete. New "
+                       "actions start at 10. Must be a positive number; this "
+                       "value is used instead of the project wait timeout."),
         ),
+        catalog_summary="Wait for the page to finish loading",
+        notes="Checks document.readyState only, so it can return before images, "
+              "fonts, frames, or JavaScript-rendered content finish. Use "
+              "Wait_for_Element_Visible or Wait_for_URL_to_Contain for those "
+              "conditions. Raises a timeout error if the state does not reach "
+              "complete in the given seconds. No result is stored.",
     )
 
 from webstudio.actions.runtime.browser import (

@@ -35,120 +35,270 @@ DATE_OPERATIONS = ("Now", "Format", "Parse", "Add", "Subtract", "Difference")
 DATE_UNITS = ("seconds", "minutes", "hours", "days", "weeks")
 
 PARSE_JSON_SPEC = ActionSpec(
-    "Parse_JSON", "Variables & Data Handling",
-    "Parse JSON text or a JSON file into a variable",
+    "Parse_JSON", "Variables & Data",
+    "Parse JSON text, a @variable, or a run file into a value. The optional "
+    "path selects one nested value using dot or bracket notation.",
     (
         Param("source", "JSON Source", ParamType.MULTILINE,
               placeholder="@response  |  {\"name\": \"Ada\"}  |  data.json",
-              help="JSON text, a @variable, or a run/imported file path."),
-        Param("path", "Take Path (optional)", ParamType.TEXT,
-              required=False, default="", placeholder="users[0].name"),
+              help="JSON text, a @variable holding a value, a run file path "
+                   "such as data.json, or an absolute real file path. A file "
+                   "path is read as UTF-8 text before parsing."),
+        Param("path", "Value Path (Optional)", ParamType.TEXT,
+              required=False, default="", placeholder="users[0].name",
+              help="Optional dot or bracket path to one value inside the "
+                   "parsed JSON, such as users[0].name or users.0.name. Leave "
+                   "empty to keep the whole value. A missing key or index "
+                   "raises an error. Subscripts are literal, not @variables."),
         save_to("Save parsed value into variable name", default="json_data"),
     ),
+    catalog_summary="Parse JSON text or a file into a variable",
+    notes="Saves the parsed value to the output variable, default json_data. "
+          "Source may be JSON text, a @variable already holding a value, or "
+          "a run file path; an absolute real file is read but not copied. An "
+          "empty path keeps the whole value, while a missing path raises an "
+          "error. Dot and bracket parts such as users[0].name are supported.",
 )
 
 PARSE_CSV_SPEC = ActionSpec(
-    "Parse_CSV", "Variables & Data Handling",
-    "Parse CSV text or a CSV file into rows",
+    "Parse_CSV", "Variables & Data",
+    "Parse CSV text or a run file into a list of rows, optionally using the "
+    "first row as column names.",
     (
         Param("source", "CSV Source", ParamType.MULTILINE,
               placeholder="@csv_text  |  report.csv",
-              help="CSV text, a @variable, or a run/imported file path."),
+              help="CSV text, a @variable holding text, a run file path such "
+                   "as report.csv, or an absolute real file path. File input "
+                   "is read with the chosen encoding."),
         Param("delimiter", "Delimiter", ParamType.TEXT,
-              required=False, default=","),
+              required=False, default=",", placeholder=",",
+              help="One character separating fields, such as , or ;. The "
+                   "escapes \\t, \\n, and \\r are accepted. An empty value "
+                   "falls back to a comma."),
         Param("has_header", "First Row is a Header", ParamType.BOOLEAN,
-              required=False, default=True),
+              required=False, default=True,
+              help="True treats the first row as column names and returns "
+                   "one dictionary per remaining row. False returns every "
+                   "row as a list of text cells."),
         Param("encoding", "File Encoding", ParamType.TEXT,
-              required=False, default="utf-8"),
+              required=False, default="utf-8", placeholder="utf-8",
+              help="Text encoding used when Source is a file, such as utf-8 "
+                   "or latin-1. Ignored when Source is CSV text or a "
+                   "@variable."),
         save_to("Save rows into variable name", default="csv_rows"),
     ),
+    catalog_summary="Parse CSV text or a file into rows",
+    notes="Saves rows to the output variable, default csv_rows. With First "
+          "Row is a Header true, each following row becomes a dictionary "
+          "keyed by the header; otherwise every row is a list of text cells. "
+          "All CSV cells stay text. A missing file, invalid encoding, or "
+          "multi-character delimiter raises an error.",
 )
 
 STRING_SPEC = ActionSpec(
-    "String_Operation", "Variables & Data Handling",
-    "Transform text and save the result",
+    "String_Operation", "Variables & Data",
+    "Apply one text transformation to a string or list and save the result.",
     (
         Param("operation", "Operation", ParamType.SELECT,
-              options=STRING_OPERATIONS, default="Trim"),
-        Param("text", "Text", ParamType.MULTILINE,
-              help="Text or @variable. For Join, use a list variable."),
-        Param("search", "Find", ParamType.TEXT,
-              required=False, default="", help="Replace/Split."),
+              options=STRING_OPERATIONS, default="Trim",
+              help="Choose the transformation. Trim strips surrounding "
+                   "whitespace; Lowercase and Uppercase change case; Replace "
+                   "replaces every Find with Replace With; Split divides on "
+                   "Separator or Find; Join combines list items with "
+                   "Separator; Substring takes Start and Length; Pad Left and "
+                   "Pad Right fill to Pad Width; URL Encode and URL Decode "
+                   "use percent encoding; Base64 Encode and Base64 Decode "
+                   "convert UTF-8 text."),
+        Param("text", "Text or List", ParamType.MULTILINE,
+              placeholder="  hello world  |  @message  |  @items",
+              help="Text, a @variable, or a list variable for Join. Other "
+                   "operations convert the value to text with str()."),
+        Param("search", "Find Text", ParamType.TEXT,
+              required=False, default="", placeholder="-",
+              help="Text or @variable to find. Used by Replace as the text "
+                   "to replace, and by Split as the delimiter when Separator "
+                   "is empty."),
         Param("replace", "Replace With", ParamType.TEXT,
-              required=False, default=""),
+              required=False, default="", placeholder="/",
+              help="Replacement text for Replace. Leave empty to delete the "
+                   "found text."),
         Param("separator", "Separator", ParamType.TEXT,
-              required=False, default=""),
-        Param("start", "Start", ParamType.INTEGER,
-              required=False, default=0),
-        Param("length", "Length", ParamType.INTEGER,
-              required=False, default=0),
+              required=False, default="", placeholder=",",
+              help="Text joining items for Join, or the delimiter for Split. "
+                   "For Split, an empty Separator falls back to Find and "
+                   "then to whitespace."),
+        Param("start", "Substring Start", ParamType.INTEGER,
+              required=False, default=0, placeholder="0",
+              help="Zero-based character index for Substring; negative "
+                   "indexes count from the end. Ignored by other operations."),
+        Param("length", "Substring Length", ParamType.INTEGER,
+              required=False, default=0, placeholder="5",
+              help="Number of characters for Substring. 0 or a negative "
+                   "value takes the rest of the text. Ignored by other "
+                   "operations."),
         Param("width", "Pad Width", ParamType.INTEGER,
-              required=False, default=0),
+              required=False, default=0, placeholder="10",
+              help="Target total length for Pad Left or Pad Right. Ignored "
+                   "by other operations."),
         Param("padding", "Pad Character", ParamType.TEXT,
-              required=False, default=" "),
+              required=False, default=" ", placeholder="0",
+              help="One character used to fill Pad Left or Pad Right; only "
+                   "the first character is used, and an empty value means a "
+                   "space."),
         save_to("Save result into variable name", default="string_result"),
     ),
+    catalog_summary="Transform text and save the result",
+    notes="Saves the result to the output variable, default string_result. "
+          "Text is resolved from a literal or @variable; Join expects a list "
+          "variable and joins its items, while other operations convert the "
+          "value to text. Fields are used only by their operation: Find for "
+          "Replace and Split, Replace With for Replace, Separator for Join "
+          "and Split, Start and Length for Substring, and Pad Width with Pad "
+          "Character for padding. Base64 Decode requires valid base64 that "
+          "decodes as UTF-8.",
 )
 
 LIST_SPEC = ActionSpec(
-    "List_Operation", "Variables & Data Handling",
-    "Read or transform a list and save the result",
+    "List_Operation", "Variables & Data",
+    "Apply one list operation and save either a new list, one item, or a "
+    "number.",
     (
         Param("list", "List", ParamType.VARIABLE, ref_prefix="@",
-              aliases=("items",)),
+              aliases=("items",),
+              help="A variable holding a list, written as @name. The original "
+                   "list is not modified."),
         Param("operation", "Operation", ParamType.SELECT,
-              options=LIST_OPERATIONS, default="Length"),
-        Param("value", "Value", ParamType.TEXT, required=False, default=""),
-        Param("index", "Index", ParamType.INTEGER,
-              required=False, default=0),
+              options=LIST_OPERATIONS, default="Length",
+              help="Choose the operation. Length returns the item count; "
+                   "Append adds Value at the end; Insert puts Value at Index; "
+                   "Remove At returns and removes the item at Index; Remove "
+                   "Value removes the first matching Value; Sort orders items "
+                   "with Sort Descending; Reverse flips the order; Slice "
+                   "keeps items from Slice Start up to Slice End; Unique keeps "
+                   "first occurrences; Contains returns true when Value is "
+                   "present; Index Of returns its zero-based position or -1; "
+                   "Sum adds numeric items."),
+        Param("value", "Item Value", ParamType.TEXT, required=False,
+              default="", placeholder="new item",
+              help="Item used by Append, Insert, Remove Value, Contains, and "
+                   "Index Of. Numbers, true, and false are typed "
+                   "automatically; text stays text. A @variable is read."),
+        Param("index", "Insert or Remove Index", ParamType.INTEGER,
+              required=False, default=0, placeholder="0",
+              help="Zero-based position used by Insert and Remove At. "
+                   "Negative values count from the end. Ignored by other "
+                   "operations."),
         Param("start", "Slice Start", ParamType.INTEGER,
-              required=False, default=0),
-        Param("end", "Slice End", ParamType.INTEGER,
-              required=False, default=0),
+              required=False, default=0, placeholder="0",
+              help="Zero-based first item kept by Slice; negative values "
+                   "count from the end. Ignored by other operations."),
+        Param("end", "Slice End (Exclusive)", ParamType.INTEGER,
+              required=False, default=0, placeholder="3",
+              help="Zero-based end for Slice, not included. 0 means through "
+                   "the last item; negative values count from the end. "
+                   "Ignored by other operations."),
         Param("descending", "Sort Descending", ParamType.BOOLEAN,
-              required=False, default=False),
+              required=False, default=False,
+              help="True sorts from highest to lowest for Sort. Has no "
+                   "effect on other operations."),
         save_to("Save result into variable name", default="list_result"),
     ),
+    catalog_summary="Read or transform a list and save the result",
+    notes="Saves to the output variable, default list_result. List must be a "
+          "list variable; the original list is not changed. Append and "
+          "Insert return a new list, Remove At returns the removed item, "
+          "Contains and Index Of return a boolean or integer, and Length and "
+          "Sum return a number. Value is converted to true/false, a whole "
+          "number, a decimal number, or left as text before it is used. "
+          "Remove At and Remove Value raise when the item is absent, and Sum "
+          "raises when an item is not numeric.",
 )
 
 DICT_SPEC = ActionSpec(
-    "Dictionary_Operation", "Variables & Data Handling",
-    "Read or combine dictionaries and save the result",
+    "Dictionary_Operation", "Variables & Data",
+    "Read or combine a dictionary and save one value, a list, or a number.",
     (
         Param("dictionary", "Dictionary", ParamType.VARIABLE,
-              ref_prefix="@", aliases=("dict",)),
+              ref_prefix="@", aliases=("dict",),
+              help="A variable holding a dictionary, written as @name."),
         Param("operation", "Operation", ParamType.SELECT,
-              options=DICT_OPERATIONS, default="Get"),
-        Param("key", "Key", ParamType.TEXT, required=False, default=""),
+              options=DICT_OPERATIONS, default="Get",
+              help="Choose the operation. Get returns the value named by Key "
+                   "and fails if it is absent; Keys and Values return lists "
+                   "in insertion order; Merge combines Other Dictionary "
+                   "into Dictionary with the other value winning on duplicate "
+                   "keys; Has Key returns true when Key exists; Length "
+                   "returns the key count."),
+        Param("key", "Dictionary Key", ParamType.TEXT, required=False,
+              default="", placeholder="name",
+              help="Key used by Get and Has Key. A @variable is read. "
+                   "Ignored by Keys, Values, Merge, and Length."),
         Param("other", "Other Dictionary", ParamType.VARIABLE,
               required=False, default="", ref_prefix="@",
-              help="Only used by Merge."),
+              help="A dictionary variable merged over Dictionary when "
+                   "Operation is Merge; its values win on duplicate keys. "
+                   "Required only for Merge."),
         save_to("Save result into variable name",
                 default="dictionary_result"),
     ),
+    catalog_summary="Read or combine dictionaries and save the result",
+    notes="Saves to the output variable, default dictionary_result. "
+          "Dictionary must be a dictionary variable. Get raises an error "
+          "when Key is missing, while Has Key returns false. Merge combines "
+          "Other Dictionary over Dictionary, so its keys win. Keys and Values "
+          "keep insertion order.",
 )
 
 DATE_SPEC = ActionSpec(
-    "Date_Time", "Variables & Data Handling",
-    "Create, format, parse or calculate dates and times",
+    "Date_Time", "Variables & Data",
+    "Create, format, parse, shift, or compare dates and times and save the "
+    "result as text or a number of seconds.",
     (
         Param("operation", "Operation", ParamType.SELECT,
-              options=DATE_OPERATIONS, default="Now"),
+              options=DATE_OPERATIONS, default="Now",
+              help="Choose what to do. Now ignores Value and returns the "
+                   "current local time; Format parses Value and writes it "
+                   "with Output Format; Parse returns ISO 8601 text; Add or "
+                   "Subtract moves Value by Amount and Unit; Difference "
+                   "returns the number of seconds from Value to now."),
         Param("value", "Date or Time", ParamType.TEXT,
               required=False, default="",
               placeholder="2026-11-04T09:30:00",
-              help="Leave empty to use now."),
+              help="Date or time text or a @variable. Leave empty to use the "
+                   "current local time. Reading tries Input Format first, "
+                   "then ISO 8601 and common date formats."),
         Param("input_format", "Input Format", ParamType.TEXT,
               required=False, default="",
-              placeholder="%Y-%m-%d %H:%M"),
+              placeholder="%Y-%m-%d %H:%M",
+              help="Python strptime format used to read Value, such as "
+                   "%Y-%m-%d %H:%M. Leave empty to try ISO 8601 and common "
+                   "date formats. Ignored by Now."),
         Param("output_format", "Output Format", ParamType.TEXT,
-              required=False, default="%Y-%m-%dT%H:%M:%S"),
+              required=False, default="%Y-%m-%dT%H:%M:%S",
+              placeholder="%d/%m/%Y",
+              help="Python strftime format for Now, Format, Add, and "
+                   "Subtract, such as %Y-%m-%dT%H:%M:%S. Ignored by Parse and "
+                   "Difference; empty falls back to %Y-%m-%dT%H:%M:%S."),
         Param("amount", "Amount", ParamType.NUMBER,
-              required=False, default=0),
+              required=False, default=0, placeholder="1",
+              help="Number of Unit values added or subtracted. Decimals are "
+                   "allowed; negative values reverse the direction. Ignored "
+                   "by Now, Format, Parse, and Difference."),
         Param("unit", "Unit", ParamType.SELECT,
-              options=DATE_UNITS, default="days"),
+              options=DATE_UNITS, default="days",
+              help="Unit for Amount: seconds, minutes, hours, days, or weeks. "
+                   "Used only by Add and Subtract."),
         save_to("Save result into variable name", default="date_result"),
     ),
+    catalog_summary="Create, format, parse, or calculate dates",
+    notes="Saves to the output variable, default date_result. Value may be "
+          "text or a @variable and defaults to empty, which means now. Now "
+          "returns text in Output Format, Format rewrites a date, Parse "
+          "returns ISO 8601 text, Add and Subtract apply Amount in Unit, and "
+          "Difference returns seconds from Value to now. A non-empty Input "
+          "Format must match Value exactly; without it several common ISO and "
+          "slash formats are tried. An unparseable date or invalid format "
+          "raises an error.",
 )
 
 

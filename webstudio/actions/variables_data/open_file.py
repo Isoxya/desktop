@@ -7,17 +7,26 @@ from webstudio.actions.spec import (
 from webstudio.actions.registry import action
 
 SPEC = ActionSpec(
-        "Open_File", "Variables & Data Handling",
-        "Read a file into a variable (text as-is, other data as base64)",
+        "Open_File", "Files & Folders",
+        "Legacy action that reads a real file below the home folder and saves "
+        "its contents.",
         (
             Param("path", "File Path", ParamType.PATH,
                   placeholder="/Documents/document.txt",
-                  help="A path below your home directory. Use @variable for "
-                       "a path stored in a variable. Text is copied as-is; "
-                       "other data is base64 encoded."),
+                  help="Real path rooted at the home directory, such as "
+                       "/Documents/document.txt, or a @variable holding one. "
+                       "/ is the home folder. Text is copied as-is; other "
+                       "data is base64 encoded."),
             save_to("Save file content into variable name",
                      accepts=(str,), default="file_content"),
         ),
+        catalog_summary="Read a file from the home folder into a variable",
+        notes="This is a legacy action kept for existing projects; prefer "
+              "Load_from_Disk in new workflows. Path is a real path rooted at "
+              "home: / means home and /Documents/x is ~/Documents/x. Text is "
+              "saved as-is and binary data as base64 text. Missing paths "
+              "raise FileNotFoundError and folders raise IsADirectoryError. "
+              "It does not import a copy into the run.",
     )
 
 import os

@@ -34,181 +34,367 @@ _LEGACY_MATH_RE = re.compile(r"\s[+\-*]\s")
 
 SPECS = (
     ActionSpec(
-        "Set_Variable", "Variables & Data Handling",
-        'Assign a variable, list item, or dictionary key. Write '
-        '"name = value", "@list[0] = value", or "@dict[\'key\'] = value". '
-        'To copy an item into another variable, write "copy = @list[0]", '
-        '"copy = @dict[\'key\']", or read a folder entry with '
-        '"copy = @folder[0]".',
+        "Set_Variable", "Variables & Data",
+        "Assign a value to a workflow variable or to an item addressed by a "
+        "list index, dictionary key, or nested path. The target is written "
+        "in place, and copying an existing item uses the same target = value "
+        "syntax.",
         (
             Param(
                 "assignment", "Assignment", ParamType.EXPRESSION,
                 placeholder='status = active  |  @items[0] = new  |  @data["key"] = value',
-                help="Write target = value. A plain name sets a variable; "
-                     "@list[0] updates a list item; @dict[\"key\"] adds or "
-                     "updates a dictionary key. An index or key may be a "
-                     "variable too: @list[@i] and @dict[@key]. Read an item "
-                     "into another variable with copy = @list[0] or "
-                     "copy = @dict[\"key\"]. "
-                     "Negative list indexes count from the end. Nested paths "
-                     "such as @data[\"users\"][0][\"name\"] work too. Folder "
-                     "variables are read-only; read an entry by index with "
-                     "copy = @folder[0] (natural name order), and nested "
-                     "folders with copy = @folder[1][0]. Values may be text, "
-                     "numbers, true/false, quoted strings, or @variables.",
+                help="Write target = value. A plain name creates or replaces "
+                     "a variable; @list[0] updates a list item; "
+                     "@dict[\"key\"] adds or updates a dictionary key. "
+                     "Indexes and keys may be @variables, as in @list[@i] or "
+                     "@dict[@key]. Read an item into another variable with "
+                     "copy = @list[0], copy = @dict[\"key\"], or "
+                     "copy = @folder[0]. Negative list indexes count from the "
+                     "end, and nested paths such as "
+                     "@data[\"users\"][0][\"name\"] work. Values may be "
+                     "text, numbers, true/false, quoted strings, or "
+                     "@variables. Folder variables are read-only; copy an "
+                     "entry by index in natural name order instead of "
+                     "assigning to it.",
             ),
         ),
         catalog_summary="Assign a variable, list item, or dictionary key",
+        notes="The value is the text after the first = that is outside "
+              "quotes and brackets. An unquoted true/false or number becomes "
+              "a boolean or number, quoted text stays text, and a name that "
+              "matches an existing variable or starts with @ is copied. List "
+              "indexes are zero-based; a negative index counts from the end. "
+              "Folder variables are read-only, so read an entry with "
+              "name = @folder[0] instead. Inside a subflow, an item of a "
+              "caller-owned container cannot be changed; copy the container "
+              "into a local variable first.",
     ),
     ActionSpec(
-        "Delete_Variable", "Variables & Data Handling",
-        "Delete an existing workflow variable",
+        "Delete_Variable", "Variables & Data",
+        "Remove a workflow variable, or one list item or dictionary key "
+        "addressed by a variable path.",
         (
-            Param("variable", "Variable Name to Delete", ParamType.VARIABLE,
-                  ref_prefix="@"),
+            Param("variable", "Variable or Item to Delete", ParamType.VARIABLE,
+                  ref_prefix="@", placeholder="@items",
+                  help="Variable path to remove, such as @items, @items[0], "
+                       "or @data[\"key\"]. The base variable must already "
+                       "exist; a missing variable, index, or key raises an "
+                       "error. An index or key may be an @variable. This "
+                       "action removes workflow data only, not files or "
+                       "folders."),
         ),
+        catalog_summary="Delete a variable or one list/dictionary item",
+        notes="The setting is a variable path, not an expression: @items "
+              "removes the whole variable, @items[0] removes one list item, "
+              "and @data[\"key\"] removes one dictionary key. List indexes "
+              "are zero-based, and an index or key may be an @variable. The "
+              "action fails when the base variable or path does not exist. "
+              "Inside a subflow, a variable owned by the caller cannot be "
+              "deleted.",
     ),
     ActionSpec(
-        "Math_Operation", "Scripting & Automation",
-        "Calculate with numbers, strings, parentheses, and unary signs",
+        "Math_Operation", "Variables & Data",
+        "Evaluate an arithmetic or text expression and store the result in a "
+        "variable or container item. The target uses the same target = "
+        "expression syntax as Set Variable.",
         (
             Param("assignment", "Assignment", ParamType.EXPRESSION,
                   placeholder="total = (@price + 5) * 2",
-                  help="target = expression. Supports +, -, *, /, %, "
-                       "parentheses, unary signs, and @variables.",
+                  help="Write target = expression. Supports +, -, *, /, %, "
+                       "parentheses, unary signs, @variables, and expression "
+                       "functions such as len(), lower(), upper(), trim(), "
+                       "int(), float(), str(), bool(), contains(), "
+                       "startswith(), endswith(), matches(), json(), and "
+                       "now(). + concatenates text when either side is not a "
+                       "number, and * can repeat text by a whole number; / "
+                       "and % need two numbers and fail on zero. Validation "
+                       "rejects a target whose current value is a list, "
+                       "dictionary, or other non-text/number value.",
                   widget="assignment"),
         ),
         catalog_summary="Calculate and save a value",
+        notes="The expression is evaluated and written to a plain variable, "
+              "list item, or dictionary key, replacing any previous value. "
+              "The target is created when it does not exist, but an indexed "
+              "target needs its base variable to exist. Division / always "
+              "produces a decimal. For text concatenation or type checks, "
+              "use String_Operation instead; for assignments without "
+              "calculation, use Set_Variable. A legacy fallback keeps older "
+              "target = a + b projects working when the expression parser "
+              "rejects the text.",
     ),
     ActionSpec(
         "Action_Group", "Organization",
-        "Group block whose children always run",
+        "Group related child actions under a colored, named heading. The "
+        "group has no condition or scope, and its children run in order "
+        "whenever the group is reached.",
         (
             Param("note", "Group Heading", ParamType.MULTILINE,
                   required=False, default="",
                   aliases=("label", "title", "heading"),
-                  help="Shown as the row heading. Its children run "
-                       "unconditionally."),
-            chip_color("Color of the group's chip row."),
+                  placeholder="Log in and open the dashboard",
+                  help="Optional heading shown on the group row. It is "
+                       "display text only, is not evaluated, and does not "
+                       "change execution. Leave empty for an unlabeled "
+                       "group."),
+            chip_color("Background color of the group's chip row. It is "
+                       "display only and does not affect execution."),
         ),
         kind="block", block_role="group",
-        notes="The group heading is shown as the row heading and the color "
-              "setting chooses the chip color.  Its children run "
-              "unconditionally, like an If block that is always true.",
+        catalog_summary="Run grouped child actions under a heading",
+        notes="Use it to organize related actions under a heading and chip "
+              "color; it adds no condition, variable scope, or output. "
+              "Children run in order whenever the group is reached, and a "
+              "Break, Continue, Return, or Stop from a child propagates out "
+              "of the group. The group may sit between Try_Catch and its "
+              "Catch or Finally without ending that try group.",
     ),
     ActionSpec(
         "Comment", "Organization",
-        "Non-executable comment that does nothing",
+        "Show a non-executable note in the workflow. A comment has no "
+        "children and does nothing when the workflow runs.",
         (
             Param("note", "Comment Text", ParamType.MULTILINE,
                   required=False, default="",
                   aliases=("label", "title", "heading", "text"),
-                  help="Shown as the row heading. This action does nothing."),
-            chip_color("Color of the comment chip."),
+                  placeholder="Wait for the invoice page before reading totals",
+                  help="Comment text shown as the row heading. It may use "
+                       "several lines and is never evaluated. Leaving it "
+                       "empty still creates a visible but blank comment."),
+            chip_color("Background color of the comment chip. It is display "
+                       "only and does not affect execution."),
         ),
-        notes="A comment is documentation only. It has no children and does "
-              "nothing when the workflow runs.",
+        catalog_summary="Show a note without running anything",
+        notes="A comment is documentation only: it never runs, has no "
+              "children, and produces no output. Its text is shown as the "
+              "row heading, and the chip color is display only. It may sit "
+              "between Try_Catch and its Catch or Finally without ending "
+              "that try group.",
     ),
     ActionSpec(
         "If_Condition", "Logic & Control Flow",
-        "Conditional branch evaluation block",
+        "Evaluate a condition and run the child actions only when it is "
+        "true. The result controls the following Else If and Else siblings.",
         (
             Param("condition", "Condition", ParamType.CONDITION,
                   placeholder="@count > 3 and @status == active",
-                  help="A comparison or a full expression using and, or, "
-                       "not, parentheses, contains, startsWith, endsWith, "
-                       "matches, and in.",
+                  help="Expression evaluated as true or false, for example "
+                       "@count > 3 and @status == active. Supports ==, !=, "
+                       ">, <, >=, <=, and, or, not, parentheses, contains, "
+                       "startsWith, endsWith, matches, and in. Unquoted words "
+                       "are text, so quote text that contains spaces or "
+                       "operator words. A missing @variable is kept as its "
+                       "literal text, so verify that it exists.",
                   widget="expression"),
         ),
         kind="block", block_role="if",
-        notes="Holds the actions run when the condition is true.",
+        catalog_summary="Run child actions when a condition is true",
+        notes="Children are optional and run in order only when the "
+              "condition evaluates true. A following Else If or Else Block "
+              "must be a sibling at the same level; only the first true "
+              "branch in the chain runs, and an unrelated action ends the "
+              "chain. A malformed condition fails the run with an error, "
+              "while a missing @variable is treated as literal text. The "
+              "action has no output variable; use Set_Variable in a branch "
+              "to save a result.",
     ),
     ActionSpec(
         "Else_If", "Logic & Control Flow",
-        "Additional conditional branch block",
+        "Add another branch to an If chain. It runs its children only when "
+        "every earlier branch was false and its own condition is true.",
         (
             Param("condition", "Condition", ParamType.CONDITION,
                   placeholder="@status == active",
-                  help="Runs when the preceding If and Else If branches "
-                       "were false and this condition is true.",
+                  help="Expression checked only when the preceding If and "
+                       "Else If branches were false. It uses the same syntax "
+                       "as If Condition: comparisons, and/or/not, "
+                       "parentheses, contains, startsWith, endsWith, "
+                       "matches, and in. It is not evaluated when an earlier "
+                       "branch already ran.",
                   widget="expression"),
         ),
         kind="block", block_role="else_if",
-        notes="May follow an If or another Else If.",
+        catalog_summary="Add a conditional branch to an If chain",
+        notes="Place it as the next sibling after If_Condition or another "
+              "Else_If; only organization actions such as Action_Group and "
+              "Comment may sit between them. It evaluates its condition only "
+              "while the chain is still false and runs its children when "
+              "true. If there is no preceding If, it prints a warning and is "
+              "skipped. Use a final Else_Block for the fallback branch.",
     ),
     ActionSpec(
         "Else_Block", "Logic & Control Flow",
-        "Fallback branch block",
+        "Run its child actions when every condition in the preceding If "
+        "chain was false. It is the fallback branch and has no condition of "
+        "its own.",
         (), kind="block", block_role="else",
-        notes="Holds the actions run when the preceding If was false.",
+        catalog_summary="Run child actions when the If chain is false",
+        notes="Place it as the last sibling in an If/Else If chain; it runs "
+              "only if every earlier condition in the chain was false. It "
+              "has no condition or output variable. If there is no preceding "
+              "If, it prints a warning and is skipped. Only the branch that "
+              "runs has an effect; the other branches are skipped.",
     ),
     ActionSpec(
         "Repeat_Loop", "Logic & Control Flow",
-        "Repeat nested actions a fixed number of times",
+        "Run its child actions a fixed number of times. The count is read "
+        "once before the first iteration, and a zero or negative count runs "
+        "the body no times.",
         (
             Param("count", "Number of Repetitions", ParamType.INTEGER,
-                  default="1"),
+                  default="1", placeholder="3",
+                  help="Whole number of repetitions, for example 3, or an "
+                       "@variable holding one. The value is read once before "
+                       "the loop starts; negative values are treated as 0, "
+                       "so no iteration runs. Limited by Maximum Loop "
+                       "Iterations in Preferences, where 0 means no limit."),
         ),
         kind="block", block_role="loop",
+        catalog_summary="Run child actions a fixed number of times",
+        notes="Children run in order on each iteration, and the count is "
+              "read again only when the loop action is reached again. Break "
+              "stops this loop, Continue skips to the next iteration, and "
+              "Return or Stop unwinds immediately. A negative count runs "
+              "zero times. The maximum Loop Iterations setting (default "
+              "10000) applies; 0 disables the limit.",
     ),
     ActionSpec(
         "While_Loop", "Logic & Control Flow",
-        "Repeat nested actions while condition is true",
+        "Run its child actions repeatedly while a condition stays true, "
+        "checking the condition before every iteration.",
         (
             Param("condition", "Condition", ParamType.CONDITION,
                   placeholder="@count < 10",
-                  help="A comparison or a full expression.",
+                  help="Expression checked before each iteration, for "
+                       "example @count < 10. Supports comparisons, "
+                       "and/or/not, parentheses, contains, startsWith, "
+                       "endsWith, matches, and in, plus @variables. The loop "
+                       "ends when it evaluates false; a malformed expression "
+                       "stops the run with an error. A missing @variable is "
+                       "treated as literal text.",
                   widget="expression"),
         ),
         kind="block", block_role="loop",
+        catalog_summary="Repeat child actions while a condition is true",
+        notes="The condition is checked before every iteration, so a "
+              "condition that starts false runs the body zero times. "
+              "Children run in order; Break stops this loop, Continue jumps "
+              "back to the condition, and Return or Stop unwinds "
+              "immediately. Change a variable inside the body so the "
+              "condition can become false. The maximum Loop Iterations "
+              "setting (default 10000) applies; 0 disables the limit.",
     ),
     ActionSpec(
         "For_Each", "Logic & Control Flow",
-        "Repeat nested actions for each item in a collection",
+        "Run its child actions once for each item of a list, dictionary, "
+        "folder, or inclusive number range, exposing the current item and "
+        "position as variables.",
         (
             Param("source", "Source", ParamType.TEXT,
-                  placeholder="@items  |  1..10  |  @documents",
-                  help="A list, dictionary, folder, number range, or "
-                       "@variable holding one."),
+                  placeholder="@items  |  1..10  |  /home/me/invoices",
+                  help="The collection to iterate: an @variable holding a "
+                       "list, dictionary, or folder path, a literal folder "
+                       "path, or a start..end range such as 1..10. In Auto, "
+                       "text matching start..end is a range, including text "
+                       "held in an @variable, and an existing folder path is "
+                       "read as folder entries. Number range mode accepts "
+                       "only the literal start..end form, not an @variable."),
             Param("mode", "Source Type", ParamType.SELECT,
                   options=FOR_EACH_MODES, default="Auto",
                   help="Auto detects lists, dictionaries, folders, and "
-                       "ranges. Pick a type when a dictionary or folder "
-                       "needs a specific part."),
+                       "ranges. List items gives each list value; Dictionary "
+                       "values gives each value with its key; Dictionary "
+                       "keys gives each key; Folder entries gives each child "
+                       "path; Number range iterates inclusive start..end, "
+                       "counting downward when start is greater than end."),
             Param("item_var", "Item Variable", ParamType.VARIABLE,
-                  default="item", ref_prefix="@",
-                  help="Receives each value, dictionary value, folder path, "
-                       "or range number."),
+                  default="item", ref_prefix="@", placeholder="item",
+                  help="Variable that receives each value, dictionary value, "
+                       "folder path, or range number; in Dictionary keys "
+                       "mode it receives the key. The name is stored "
+                       "without @. An existing variable with this name is "
+                       "replaced on every iteration."),
             Param("index_var", "Index Variable (optional)",
                   ParamType.VARIABLE, required=False, default="",
-                  ref_prefix="@", help="Receives the zero-based position."),
+                  ref_prefix="@", placeholder="index",
+                  help="Optional variable that receives the zero-based "
+                       "position of each iteration. Leave empty to skip it. "
+                       "For dictionary modes this is the order position, not "
+                       "the dictionary key."),
             Param("key_var", "Key Variable (optional)",
                   ParamType.VARIABLE, required=False, default="",
-                  ref_prefix="@", help="Receives a dictionary key."),
+                  ref_prefix="@", placeholder="key",
+                  help="Optional variable that receives the current "
+                       "dictionary key. For lists, folders, and ranges it "
+                       "receives the same zero-based index as Index "
+                       "Variable. Leave empty to skip it."),
         ),
         kind="block", block_role="loop",
+        catalog_summary="Repeat child actions for each item in a collection",
+        notes="Auto mode treats a list or tuple as list items, a dictionary "
+              "as dictionary values, a start..end text as an inclusive "
+              "number range, and an existing folder path as folder entries. "
+              "Set Source Type explicitly to iterate dictionary keys or to "
+              "force a mode. Item, index, and key variables are overwritten "
+              "on each iteration, and item receives a detached copy so "
+              "changing it does not change the source. Folder entries are "
+              "full child paths in natural name order and include files and "
+              "folders. Break stops this loop only, Continue moves to the "
+              "next item, and Return or Stop unwinds immediately; the loop "
+              "iteration limit still applies.",
     ),
     ActionSpec(
         "Break", "Logic & Control Flow",
-        "Break out of current loop or exit block",
+        "Exit the innermost enclosing loop and continue with the action "
+        "after that loop.",
         (),
+        catalog_summary="Exit the current loop",
+        notes="Place it inside Repeat Loop, While Loop, or For Each, "
+              "including inside nested If or group blocks in that loop. It "
+              "stops only the innermost loop; outer loops continue with "
+              "their next iteration. Finally blocks of enclosing Try blocks "
+              "still run during the exit. Outside a loop it unwinds the whole "
+              "run, and in a called subflow that is an error.",
     ),
     ActionSpec(
         "Continue", "Logic & Control Flow",
-        "Skip to the next loop iteration",
+        "Skip the rest of the current loop iteration and start the next "
+        "iteration.",
         (),
+        catalog_summary="Skip to the next loop iteration",
+        notes="Place it inside Repeat Loop, While Loop, or For Each, "
+              "including inside nested If or group blocks in that loop. It "
+              "affects only the innermost loop: the rest of the current "
+              "iteration is skipped, then the loop count, condition, or next "
+              "item is evaluated normally. Finally blocks of enclosing Try "
+              "blocks still run while unwinding. Outside a loop it unwinds "
+              "the whole run, and in a called subflow that is an error.",
     ),
     ActionSpec(
         "Return", "Subflows",
-        "Return variables from the current subflow",
+        "End the current subflow and return a dictionary of selected local "
+        "variables to its caller.",
         (
             Param("variables", "Variables to Return", ParamType.MULTILINE,
                   required=False, default="", aliases=("value",),
-                  widget="variables", help="Choose project variables; the caller "
-                  "stores them in its output variable."),
+                  widget="variables", placeholder="sum, status",
+                  help="Names of local variables to include in the returned "
+                       "dictionary, separated by commas or new lines. Names "
+                       "are stored without @. Leave empty to return every "
+                       "local variable. A named variable that does not exist "
+                       "when Return runs causes an error. The caller stores "
+                       "the whole dictionary in its Output Variable."),
         ),
-        notes="Only valid inside a subflow; the dictionary is stored in the "
-              "caller's output variable.",
+        catalog_summary="Return values from a subflow",
+        notes="Use it inside a subflow run by Call_Subflow; the caller "
+              "receives one dictionary in its Output Variable, and the "
+              "returned names are not merged into the caller's variables. "
+              "An empty setting returns every local variable, including "
+              "inputs and variables set by the body. Every named variable "
+              "must exist when Return runs, otherwise the action fails. "
+              "Actions after Return do not run, but Finally blocks of "
+              "enclosing Try blocks still run. Outside a subflow, Return "
+              "ends the run and the dictionary is discarded.",
     ),
 )
 

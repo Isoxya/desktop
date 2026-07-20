@@ -375,15 +375,40 @@ def _parameter_groups(params):
             groups["required"].append(key)
     return groups
 
+def _first_placeholder(value):
+    """One concrete value from a placeholder that lists alternatives."""
+    text = str(value).replace("\n", " ").strip()
+    for separator in ("  |  ", " | ", ", or ", " or "):
+        if separator not in text:
+            continue
+        choices = [part.strip() for part in text.split(separator)
+                   if part.strip()]
+        if not choices:
+            return text
+        # Prefer a self-contained literal over an @variable when one is offered.
+        chosen = next((part for part in choices if not part.startswith("@")),
+                      choices[0])
+        if separator in (", or ", " or "):
+            chosen = chosen.rstrip(",").strip()
+        if separator == ", or " and "," in chosen and not any(
+                character in chosen for character in "([{"):
+            chosen = chosen.split(",", 1)[0].strip()
+        return chosen
+    return text
+
+
 def _example_value(param):
     value = param.get("placeholder")
     if value in (None, ""):
         value = param.get("default")
+    options = param.get("options") or []
+    if value in (None, "") and options:
+        value = options[0]
     if value in (None, ""):
         value = "<value>"
     if not isinstance(value, str):
         value = json.dumps(value, ensure_ascii=False)
-    return str(value).replace("\n", " ")
+    return _first_placeholder(value)
 
 def _argument_examples(spec, command_id, params, groups, action_id=None):
     """Concrete argument arrays shaped from the live action registry."""

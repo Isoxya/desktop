@@ -11,19 +11,31 @@ from webstudio.actions.spec import (
 
 SPEC = ActionSpec(
     "Evaluate_Expression", "Logic & Control Flow",
-    "Evaluate a safe expression and save its result",
+    "Evaluate a safe expression and store its result in a workflow variable.",
     (
         Param(
             "expression", "Expression", ParamType.EXPRESSION,
-            placeholder='@count + 1  |  lower(@name)  |  @items[0]',
-            help="Use @variables, numbers, strings, true/false/null, "
-                 "arithmetic, comparisons, and functions such as len, "
-                 "lower, upper, trim, int, float, str, bool, contains, "
-                 "startsWith, endsWith, matches, json, and now.",
+            placeholder='1 + 2  |  @count + 1  |  lower(@name)',
+            help="An expression built from @variables, numbers, quoted text, "
+                 "true/false/null, arithmetic, comparisons, and the functions "
+                 "len, lower, upper, trim, int, float, str, bool, contains, "
+                 "startswith, endswith, matches, json, and now. Use and, or, "
+                 "not, parentheses, and operators such as +, -, *, /, %, ==, "
+                 "!=, >, <, >=, <=. Bare words are literal text; unknown "
+                 "variables or functions stop the workflow.",
             widget="expression",
         ),
         save_to("Save result into variable name", default="result"),
     ),
+    catalog_summary="Evaluate an expression and save the result",
+    notes="Stores the result in 'result' by default, replacing an existing "
+          "variable with that name; set Save result into variable name to "
+          "choose another. The result keeps its type, so arithmetic and "
+          "comparisons can produce numbers or booleans and functions can "
+          "return lists or dictionaries. This is a safe expression evaluator, "
+          "not Python; use Run_Python_Code for imports, loops, or arbitrary "
+          "code. Syntax errors, missing variables, and function errors fail "
+          "the action.",
 )
 
 
