@@ -4,6 +4,7 @@
 import copy
 import queue
 import threading
+import weakref
 
 from gi.repository import Gtk, Adw, GLib, Gio
 
@@ -11,6 +12,7 @@ from webstudio.app.application_state import ApplicationState
 from webstudio.settings.defaults import (
     DEFAULT_PROJECT_CONFIG, DEFAULT_VARIABLES,
 )
+from webstudio.settings.ui.forms.browser_profile import WebDriverConfigDialog
 from webstudio.ui.shell.styles import install_window_css
 from webstudio import variables as variable_module
 
@@ -132,17 +134,17 @@ class WindowBuildMixin:
         # Editing lock.  A locked project stays fully runnable and browsable,
         # but actions and variables become read-only, so a working automation
         # cannot be damaged by a stray click, drag or delete.  The toggle now
-        # lives in Project Settings; this button stays off-screen but keeps the
+        # lives in Configure; this button stays off-screen but keeps the
         # state/icon bookkeeping (and the lock flow) in one place.
         self.lock_btn = Gtk.Button(icon_name="changes-allow-symbolic")
         self.lock_btn.set_tooltip_text("Lock Editing on This Project")
         self.lock_btn.connect("clicked", self.on_toggle_project_lock_clicked)
         self.lock_btn.set_visible(False)
 
-        # The cog is the single entry point to everything (Project Manager,
-        # Project Settings, Profile Manager, Preferences, Shortcuts); the
-        # actions below stay registered so shortcuts and tests can still drive
-        # them, they just no longer hang off a hamburger menu.
+        # The cog is the single entry point to everything except project
+        # settings: Project Manager, Profile Manager, Preferences, Shortcuts.
+        # The actions below stay registered so shortcuts and tests can still
+        # drive them, they just no longer hang off a hamburger menu.
         self.settings_btn = Gtk.Button(icon_name="preferences-other-symbolic")
         self.settings_btn.set_tooltip_text("Settings")
         self.settings_btn.add_css_class("flat")
@@ -172,7 +174,9 @@ class WindowBuildMixin:
         self.add_action(action_pm)
 
         action_ps = Gio.SimpleAction.new("open_project_settings", None)
-        action_ps.connect("activate", lambda _action, _parameter: self.open_settings_window("project_settings"))
+        action_ps.connect(
+            "activate",
+            lambda _action, _parameter: self.show_center_view("configure"))
         self.add_action(action_ps)
 
         action_prm = Gio.SimpleAction.new("open_profile_manager", None)
@@ -526,6 +530,14 @@ class WindowBuildMixin:
         self.center_view_stack.set_transition_type(
             Gtk.StackTransitionType.CROSSFADE)
         self.center_view_stack.set_transition_duration(220)
+        # Configure is built on first use: the project-settings form scans the
+        # browser installation, and startup should not wait for that.
+        self.configure_view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.configure_view.set_vexpand(True)
+        self._configure_page = None
+        self._configure_dialog = None
+        self.center_view_stack.add_titled(
+            self.configure_view, "configure", "Configure")
         self.center_view_stack.add_titled(
             self.actions_view, "actions", "Edit")
         self.center_view_stack.add_titled(
@@ -540,6 +552,11 @@ class WindowBuildMixin:
         self.center_view_switcher.set_halign(Gtk.Align.CENTER)
         self.center_view_switcher.set_valign(Gtk.Align.CENTER)
 
+        self.view_configure_btn = Gtk.ToggleButton(label="Configure")
+        self.view_configure_btn.set_tooltip_text("Configure this project")
+        self.view_configure_btn.connect(
+            "toggled",
+            lambda button: self._on_view_switcher_toggled(button, "configure"))
         self.view_edit_btn = Gtk.ToggleButton(label="Edit")
         self.view_edit_btn.set_tooltip_text("Edit actions")
         self.view_edit_btn.connect(
@@ -551,7 +568,9 @@ class WindowBuildMixin:
             "toggled",
             lambda button: self._on_view_switcher_toggled(button, "ai"))
         self.view_edit_btn.set_group(self.view_prompt_btn)
+        self.view_configure_btn.set_group(self.view_prompt_btn)
         self.view_edit_btn.set_active(True)
+        self.center_view_switcher.append(self.view_configure_btn)
         self.center_view_switcher.append(self.view_edit_btn)
         self.center_view_switcher.append(self.view_prompt_btn)
 
@@ -569,6 +588,59 @@ class WindowBuildMixin:
 
         self.content_toolbar.set_content(main_content_box)
         self.main_split_view.set_content(self.content_toolbar)
+
+    def _ensure_configure_view(self):
+        """Build the embedded project-settings page on first use."""
+        if self._configure_page is not None:
+            return
+        page = self._build_configure_view()
+        self.configure_view.append(page)
+        self._configure_page = page
+
+    def _build_configure_view(self):
+        """Create the project settings form and detach its standalone page."""
+        win = self
+        proj_name = win.project_name()
+        dlg = WebDriverConfigDialog(
+            parent=win,
+            # The form must not change the live project until its command has
+            # gone through the command engine.
+            config_dict=copy.deepcopy(win.webdriver_config),
+            on_saved=win.on_project_settings_saved,
+            mode=WebDriverConfigDialog.MODE_PROJECT,
+            project_name=proj_name,
+            project_locked=win.edits_locked(),
+            on_lock_toggle=lambda button: win.on_toggle_project_lock_clicked(
+                button, use_command=True),
+            title=f"Configure — {proj_name}",
+        )
+        # The detached page keeps the dialog alive through signal handlers.
+        # Keep a strong reference while it is embedded and a weak one for the
+        # lock-state sync, matching the old Settings page behaviour.
+        self._configure_dialog = dlg
+        self._project_settings_ref = weakref.ref(dlg)
+        page = dlg.build_page()
+        parent = page.get_parent()
+        if isinstance(parent, Adw.ToolbarView):
+            parent.set_content(None)
+        elif isinstance(parent, Gtk.ScrolledWindow):
+            parent.set_child(None)
+        elif parent is not None:
+            parent.remove(page)
+        page.set_vexpand(True)
+        return page
+
+    def refresh_project_settings(self):
+        """Rebuild the embedded Configure page after an external change."""
+        page = getattr(self, "_configure_page", None)
+        if page is None:
+            return
+        parent = page.get_parent()
+        if parent is not None:
+            parent.remove(page)
+        self._configure_page = None
+        self._configure_dialog = None
+        self._ensure_configure_view()
 
     def _debug_button(self, icon_name, tooltip, mode):
         """One compact button for the paused-run debug toolbar."""

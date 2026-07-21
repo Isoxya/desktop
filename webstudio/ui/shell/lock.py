@@ -55,7 +55,7 @@ class WindowLockMixin:
         self.lock_btn.remove_css_class("warning")
         if locked:
             self.lock_btn.add_css_class("warning")
-        # Keep an open Project Settings switch in step with the real state.
+        # Keep the Configure page's lock switch in step with the real state.
         ref = getattr(self, "_project_settings_ref", None)
         dlg = ref() if ref is not None else None
         sync = getattr(dlg, "sync_lock_switch", None)
@@ -63,7 +63,7 @@ class WindowLockMixin:
             try:
                 sync(locked)
             except Exception as exc:
-                print(f"Could not update the project settings lock switch: {exc}")
+                print(f"Could not update the Configure lock switch: {exc}")
         settings_window = getattr(self, "_settings_window", None)
         refresh = getattr(settings_window, "refresh_subflows", None)
         if callable(refresh):
@@ -103,12 +103,12 @@ class WindowLockMixin:
 
         def on_response(dlg, response_id):
             if response_id == "cancel":
-                # Snap an open Project Settings switch back to the real state.
+                # Snap the Configure lock switch back to the real state.
                 self.apply_project_lock()
                 return
             if use_command:
-                # The Project Settings switch goes through the same command
-                # as the palette; the header button keeps its direct path.
+                # The Configure switch goes through the same command as the
+                # palette; the header button keeps its direct path.
                 line = settings_command([
                     ("lock", "true" if locking else "false"),
                 ])

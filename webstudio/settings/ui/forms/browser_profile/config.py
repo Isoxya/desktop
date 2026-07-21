@@ -33,8 +33,8 @@ class BrowserProfileConfigMixin:
     def _apply_config(self):
         """Persist the current widget values; returns True on success.
 
-        Project Settings is command-backed.  Preferences is application-wide
-        and keeps its direct save path.
+        Configure is command-backed.  Preferences is application-wide and
+        keeps its direct save path.
         """
         if self.mode == self.MODE_PROJECT:
             return self._apply_project_config()
@@ -133,7 +133,7 @@ class BrowserProfileConfigMixin:
             if callable(name_getter):
                 self.project_name = str(name_getter() or "")
                 self._set_name_text(self.project_name)
-                self.set_title(f"Project Settings — {self.project_name}")
+                self.set_title(f"Configure — {self.project_name}")
             locked_getter = getattr(parent, "edits_locked", None)
             locked = (bool(locked_getter()) if callable(locked_getter)
                       else bool(getattr(parent, "project_locked", False)))

@@ -342,6 +342,11 @@ class WindowSessionMixin:
 
     def open_settings_window(self, initial="project_manager"):
         """Open (or raise) the Settings window with its sidebar of pages."""
+        # Project settings moved into the main window's Configure view.  Keep
+        # the old destination name working for saved shortcuts.
+        if initial == "project_settings":
+            self.show_center_view("configure")
+            return None
         existing = getattr(self, "_settings_window", None)
         if existing is not None:
             try:
@@ -420,6 +425,7 @@ class WindowSessionMixin:
         self.has_unsaved_changes = False
         self.rebuild_var_list()
         self.rebuild_list_box()
+        self.refresh_project_settings()
         self.apply_project_lock()
         # The project's own built-in profile must drive the browser panel and
         # the header avatar, exactly as it does on a cold start.

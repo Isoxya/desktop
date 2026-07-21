@@ -67,7 +67,7 @@ DEFAULT_STATE_FILE_PATH = os.path.expanduser(
     "~/.config/webstudio/projects/default_project.webstudio")
 
 # Application-wide settings live next to the projects.  They hold execution
-# and interface preferences, not browser choices: editing *Project Settings*
-# only touches the open project, while *Preferences* edits shared behavior.
+# and interface preferences, not browser choices: editing *Configure* only
+# touches the open project, while *Preferences* edits shared behavior.
 APP_SETTINGS_PATH = os.path.expanduser(
     "~/.config/webstudio/app_settings.json")

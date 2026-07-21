@@ -143,8 +143,7 @@ class WindowCommandTarget:
         return self._window.on_project_settings_saved(new_config)
 
     def refresh_project_settings(self):
-        settings_window = getattr(self._window, "_settings_window", None)
-        refresh = getattr(settings_window, "refresh_project_settings", None)
+        refresh = getattr(self._window, "refresh_project_settings", None)
         if callable(refresh):
             try:
                 refresh()
