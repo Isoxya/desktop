@@ -552,7 +552,8 @@ class WindowBuildMixin:
         self.center_view_switcher.set_halign(Gtk.Align.CENTER)
         self.center_view_switcher.set_valign(Gtk.Align.CENTER)
 
-        self.view_configure_btn = Gtk.ToggleButton(label="Configure")
+        self.view_configure_btn = Gtk.ToggleButton(
+            icon_name="cogged-wheel-big-symbolic")
         self.view_configure_btn.set_tooltip_text("Configure this project")
         self.view_configure_btn.connect(
             "toggled",

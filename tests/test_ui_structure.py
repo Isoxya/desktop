@@ -160,7 +160,8 @@ class WindowStructureTest(unittest.TestCase):
                  ).read_text(encoding="utf-8")
         settings = (REPO_ROOT / "webstudio" / "settings" / "ui" /
                     "window.py").read_text(encoding="utf-8")
-        self.assertIn('Gtk.ToggleButton(label="Configure")', build)
+        self.assertIn(
+            'icon_name="cogged-wheel-big-symbolic"', build)
         self.assertLess(
             build.index("append(self.view_configure_btn)"),
             build.index("append(self.view_edit_btn)"))
