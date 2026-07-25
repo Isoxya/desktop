@@ -161,7 +161,7 @@ class WindowStructureTest(unittest.TestCase):
         settings = (REPO_ROOT / "webstudio" / "settings" / "ui" /
                     "window.py").read_text(encoding="utf-8")
         self.assertIn(
-            'icon_name="cogged-wheel-big-symbolic"', build)
+            'icon_name="cogged-wheel-symbolic"', build)
         self.assertLess(
             build.index("append(self.view_configure_btn)"),
             build.index("append(self.view_edit_btn)"))
