@@ -154,6 +154,9 @@ class WindowStructureTest(unittest.TestCase):
                 ).read_text(encoding="utf-8")
         self.assertIn('search_btn = getattr(self, "search_btn", None)', lock)
         self.assertIn("search_btn.set_sensitive(interactive)", lock)
+        self.assertIn(
+            'configure_view = getattr(self, "configure_view", None)', lock)
+        self.assertIn("configure_view.set_sensitive(interactive)", lock)
 
     def test_configure_view_sits_left_of_edit(self):
         build = (REPO_ROOT / "webstudio" / "ui" / "shell" / "build.py"
