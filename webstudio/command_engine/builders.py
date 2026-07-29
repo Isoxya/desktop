@@ -71,22 +71,6 @@ def variable_parent_command(reference, parent):
     return _variable_line("variables", "parent", str(reference), str(parent))
 
 
-def subflow_add_command(name):
-    """The command line that creates an empty subflow project."""
-    return _variable_line("subflows", "add", f"name={name}")
-
-
-def subflow_import_command(path):
-    """The command line that adds a project file to the subflow library."""
-    return _variable_line("subflows", "import", f"path={path}")
-
-
-def subflow_export_command(reference, path):
-    """The command line that copies a subflow project to a file."""
-    return _variable_line("subflows", "export", str(reference),
-                          f"path={path}")
-
-
 def action_command(action, is_new=False):
     """The command line that adds or changes an action.
 

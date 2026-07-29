@@ -18,11 +18,6 @@ from webstudio.actions.tree import ensure_action_ids
 from webstudio.app.events import VariablesUpdated
 from webstudio.ai.agent.tools.project import _get_subflow, _project_overview
 from webstudio.ai.agent.tools.registry import execute_tool, prepare_tool
-from webstudio.command_engine.builders import (
-    subflow_add_command, subflow_export_command, subflow_import_command,
-)
-from webstudio.command_engine.engine import carry_out
-from webstudio.command_engine.language import CommandError
 from webstudio.project import load_app_state, save_app_state
 from webstudio.project.archive import read_archive
 from webstudio.project.bundle import (
@@ -325,108 +320,6 @@ class SubflowLibraryTest(unittest.TestCase):
         used = used_subflows(actions, [unused, direct, nested, deep])
         self.assertEqual(
             [item["name"] for item in used], ["Direct", "Nested", "Deep"])
-
-
-class FakeCommandTarget:
-    def __init__(self, directory):
-        self.actions = []
-        self.variables = {}
-        self.subflows = []
-        self.project_inputs = []
-        self.project_outputs = []
-        self.webdriver_config = copy.deepcopy(DEFAULT_WEBDRIVER_CONFIG)
-        self.state_file_path = os.path.join(directory, "project.webstudio")
-        self.project_locked = False
-        self.undo_stack = []
-        self.redo_stack = []
-        self.clipboard_action = None
-        self.is_running = False
-        self.changed = 0
-        self.refreshed = 0
-
-    def edits_locked(self):
-        return self.project_locked
-
-    def push_undo_state(self):
-        self.undo_stack.append(copy.deepcopy(self.actions))
-
-    def command_changed(self, variables=False):
-        self.changed += 1
-
-    def refresh_subflows(self):
-        self.refreshed += 1
-
-    def record_command_history(self, command, text, message, undo_before):
-        pass
-
-    def project_name(self):
-        return "project"
-
-
-class SubflowCommandTest(unittest.TestCase):
-    def setUp(self):
-        self.directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
-        self.previous = subflow_model.SUBFLOW_LIBRARY_DIR
-        subflow_model.SUBFLOW_LIBRARY_DIR = os.path.join(
-            self.directory.name, "library")
-        self.addCleanup(
-            setattr, subflow_model, "SUBFLOW_LIBRARY_DIR", self.previous)
-        self.target = FakeCommandTarget(self.directory.name)
-
-    def run_line(self, line, context=None):
-        return carry_out(self.target, line, context=context)
-
-    def test_add_rename_and_delete(self):
-        context = {}
-        self.run_line(subflow_add_command("Add"), context)
-        self.assertEqual(context["added_subflow"]["name"], "Add")
-        self.assertEqual(self.target.subflows[0]["actions"], [])
-        self.run_line(r"subflows\rename\Add\name=Plus")
-        self.assertEqual(self.target.subflows[0]["name"], "Plus")
-        self.run_line(r"subflows\delete\Plus")
-        self.assertEqual(self.target.subflows, [])
-        self.assertGreaterEqual(self.target.refreshed, 3)
-
-    def test_duplicate_names_are_refused_before_a_change(self):
-        self.run_line(r"subflows\add\name=Same")
-        with self.assertRaises(CommandError):
-            self.run_line(r"subflows\add\name=same")
-        self.assertEqual(len(self.target.subflows), 1)
-
-    def test_extract_creates_a_project_and_replaces_the_action(self):
-        action = new_action("Open_URL")
-        action["url"] = "https://example.com"
-        self.target.actions = [action]
-        ensure_action_ids(self.target.actions)
-        self.run_line(
-            r"subflows\extract\a1\name=Open Site\save_to=site")
-        self.assertEqual(self.target.actions[0]["name"], "Call_Subflow")
-        self.assertEqual(self.target.actions[0]["subflow"], "Open Site")
-        self.assertEqual(self.target.actions[0]["save_to"], "site")
-        extracted = self.target.subflows[0]
-        self.assertEqual(extracted["name"], "Open Site")
-        self.assertEqual(extracted["actions"][0]["name"], "Open_URL")
-        self.assertEqual(extracted["actions"][0]["url"],
-                         "https://example.com")
-        self.assertEqual(extracted["actions"][-1]["name"], "Return")
-
-    def test_import_and_export_a_project_file(self):
-        source = os.path.join(self.directory.name, "source.webstudio")
-        save_app_state(source, [], {"site": "example.com"},
-                       DEFAULT_WEBDRIVER_CONFIG)
-        self.run_line(subflow_import_command(source))
-        self.assertEqual(len(self.target.subflows), 1)
-        self.assertEqual(self.target.subflows[0]["name"], "source")
-        self.assertTrue(os.path.isfile(source))
-        self.assertNotEqual(
-            self.target.subflows[0]["path"], os.path.abspath(source))
-        destination = os.path.join(self.directory.name, "copy.webstudio")
-        self.run_line(subflow_export_command("source", destination))
-        self.assertTrue(os.path.isfile(destination))
-        loaded = load_app_state(
-            destination, DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG)
-        self.assertEqual(loaded[1]["site"], "example.com")
 
 
 class AISubflowToolTest(unittest.TestCase):

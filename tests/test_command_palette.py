@@ -15,11 +15,6 @@ class FakePalette(CommandCompletionsMixin):
             "url": "https://example.com",
         }]
         self.variables = {"cfg": {"email": "a@b.c"}, "count": 1}
-        self.subflows = [{
-            "id": "s1", "name": "Log in",
-            "variables": {"user": "", "remember": True},
-            "actions": [],
-        }]
         self.webdriver_config = dict(DEFAULT_WEBDRIVER_CONFIG)
         self.project_locked = False
 
@@ -37,7 +32,7 @@ class CompletionTest(unittest.TestCase):
     def test_kinds_verbs_and_action_names_come_from_the_definitions(self):
         self.assertEqual(
             [entry[0] for entry in self.palette._command_entries([])],
-            ["actions", "variables", "edit", "settings", "subflows"])
+            ["actions", "variables", "edit", "settings"])
         self.assertEqual(
             [entry[0] for entry in self.palette._command_entries(["actions"])],
             ["add", "edit", "delete", "parent", "unparent",
@@ -64,14 +59,11 @@ class CompletionTest(unittest.TestCase):
             [entry[0] for entry in entries],
             ["XPath", "CSS Selector", "ID", "Class Name", "Name", "Tag Name"])
 
-    def test_subflow_references_come_from_the_project(self):
-        entries = self.palette._command_entries(
-            ["subflows", "delete"], "subflows\\delete\\", "")
-        self.assertEqual([entry[0] for entry in entries], ["Log in"])
-        self.assertIn("2 input(s)", entries[0][1])
-        extractable = self.palette._command_entries(
-            ["subflows", "extract"], "subflows\\extract\\", "")
-        self.assertEqual([entry[0] for entry in extractable], ["a1"])
+    def test_subflow_library_is_not_a_command_kind(self):
+        self.assertEqual(self.palette._command_entries(["subflows"]), [])
+        self.assertNotIn(
+            "subflows",
+            [entry[0] for entry in self.palette._command_entries([])])
 
     def test_the_run_row_appears_only_for_a_complete_command(self):
         self.assertIsNone(self.palette._command_that_can_run(

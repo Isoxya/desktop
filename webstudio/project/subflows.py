@@ -4,7 +4,7 @@
 A subflow is not a special document any more.  It is a project file imported
 into an application-level library; its variables are its inputs and its
 ``Return`` action produces the dictionary a caller receives.  The functions
-here are headless so the runtime, command engine and UI all share one model.
+here are headless so the runtime and UI share one model.
 """
 
 import copy

@@ -110,13 +110,12 @@ def build_system_prompt(window, mode="build"):
         "when no catalog action can express the step.",
         "Use subflows instead of copying the same action block into several "
         "places. A subflow is a normal project file imported into the "
-        "application-level library. Create one with subflows\\add, or move "
-        "an existing action with subflows\\extract, then call it with "
-        "Call_Subflow. The subflow project's variables are its inputs. "
-        "Use the Return action to send a dictionary of variable names and "
-        "values back; the caller stores that dictionary in the Call_Subflow "
-        "output variable. Read project_overview and get_subflow before "
-        "changing an existing subflow.",
+        "application-level library, which is managed outside the command "
+        "engine. Call an installed subflow with Call_Subflow; its project "
+        "file's variables are its inputs. Use the Return action to send a "
+        "dictionary of variable names and values back; the caller stores "
+        "that dictionary in the Call_Subflow output variable. Read "
+        "project_overview and get_subflow before calling a subflow.",
         "Use run_command for every change. It is the only write path. Put "
         "one or more full command lines in its commands array, in exactly "
         "the same syntax as the command palette. For example: "

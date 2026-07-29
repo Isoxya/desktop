@@ -117,7 +117,6 @@ class HeadlessImportTest(unittest.TestCase):
         "webstudio.command_palette.sources.actions",
         "webstudio.command_palette.sources.browser",
         "webstudio.command_palette.sources.project_settings",
-        "webstudio.command_palette.sources.subflows",
         "webstudio.command_palette.sources.variables",
         "webstudio.project.subflows",
         "webstudio.app.session",

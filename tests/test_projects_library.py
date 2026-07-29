@@ -226,6 +226,16 @@ class SettingsModuleLayoutTest(unittest.TestCase):
         self.assertIn("dialog.open(self._dialog_parent()", source)
         self.assertIn("dialog.save(self._dialog_parent()", source)
 
+    def test_subflow_settings_manages_the_app_library_directly(self):
+        source = (PACKAGE_ROOT / "settings" / "ui" / "pages" /
+                  "subflows.py").read_text(encoding="utf-8")
+        self.assertNotIn("command_engine", source)
+        self.assertNotIn("run_edit_command", source)
+        self.assertNotIn("edits_locked", source)
+        for helper in ("create_subflow", "delete_subflow", "export_subflow",
+                       "import_subflow_file", "load_library"):
+            self.assertIn(helper, source)
+
     def test_source_files_stay_under_1000_lines(self):
         for path in python_files():
             with self.subTest(path=path):
