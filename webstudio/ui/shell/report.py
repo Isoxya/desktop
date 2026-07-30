@@ -227,7 +227,9 @@ class WindowReportMixin:
             return
 
         data = report.view_snapshot()
-        dialog = Adw.Window(transient_for=self, modal=True)
+        run_parent = getattr(self, "run_ui_parent", None)
+        parent = run_parent() if callable(run_parent) else self
+        dialog = Adw.Window(transient_for=parent, modal=True)
         dialog.set_default_size(660, 660)
         dialog.set_title("Run Report")
         self._report_dialog = dialog

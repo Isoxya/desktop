@@ -1,0 +1,230 @@
+# -*- coding: utf-8 -*-
+"""Headless WebKitGTK browser window for CLI and unattended runs.
+
+This is a minimal GTK application surface that owns an embedded
+``WebKit.WebView`` inside an ``Adw.TabView``, without any visible window
+decoration or browser chrome.  It satisfies the runtime protocol used by the
+action interpreter and the built-in driver:
+
+* ``ui_queue`` — run events are posted here instead of to GTK widgets
+* ``active_driver`` / ``active_process`` — current automation state
+* ``check_pause_and_stop()`` — consulted between actions
+* ``create_browser_tab()`` / ``create_browser_webview()`` — driver tab creation
+* ``start()`` / ``stop()`` — driver attach/detach lifecycle
+
+No ``webstudio.ui`` modules are imported, so this file stays importable by a
+headless CLI entry point that never opens the application window.
+"""
+
+import os
+import queue
+import signal
+import threading
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+gi.require_version("WebKit", "6.0")
+
+from gi.repository import Gtk, Adw, WebKit, GLib
+
+from webstudio.browser.ui.session import network_session
+
+
+class HeadlessWindow:
+    """A display-less GTK window that hosts one or more WebKit views.
+
+    The window is created hidden and never shown.  It is the browser surface
+    for CLI and headless automation runs; it is not the application window
+    used by the GUI.
+    """
+
+    def __init__(self):
+        # Offscreen mode avoids needing an X11/Wayland compositor on servers
+        # and CI.  WebKitGTK still renders pages and runs JavaScript; it just
+        # never composites to a visible surface.
+        if os.environ.get("WEBSTUDIO_HEADLESS_OFFSCREEN") == "1":
+            try:
+                Gtk.init_check()
+            except Exception:
+                pass
+        else:
+            Gtk.init_check()
+
+        self.window = Gtk.Window()
+        self.window.set_default_size(800, 600)
+        self.window.set_opacity(0.0)
+        self.window.set_visible(False)
+
+        self.browser_tab_view = Adw.TabView()
+        self.browser_tab_view.set_vexpand(True)
+        self.window.set_child(self.browser_tab_view)
+
+        # Runtime protocol surface ----------------------------------------- #
+        self.ui_queue = queue.Queue()
+        self.active_driver = None
+        self.active_process = None
+        self.stop_requested = False
+        self.is_running = False
+        # Pause is checked between actions, matching the editor's runner.
+        self.is_paused = False
+        self.pause_cond = threading.Condition()
+        self.run_id = ""
+        self.state_file_path = None
+        self.web_view = None
+        self._ws_eval_view = None
+        self._ws_dialog_broker = None
+        self.detached_browser_window = None
+        self.overlay_split_view = None
+        self._shutting_down = False
+        self._close_requested = False
+
+        # Application-wide execution config (defaults only; headless has no
+        # Preferences window).  The interpreter reads this through
+        # execution_config().
+        self.default_webdriver_config = {
+            "max_loop_iterations": 10000,
+            "run_timeout": 0,
+            "run_journal": False,
+            "failure_snapshots": False,
+        }
+        self.webdriver_config = {
+            "browser": "Builtin",
+            "browser_type": "builtin",
+            "builtin_profile": "Default",
+            "default_selector": "XPath",
+        }
+
+        self._profile_name = "Default"
+        self._views_created = 0
+
+    # -- GTK surface ------------------------------------------------------- #
+    def create_browser_webview(self, profile_name=None):
+        """Create a WebKit view bound to one built-in profile's session."""
+        name = profile_name or self._profile_name or "Default"
+        session = network_session(name)
+        view = WebKit.WebView(network_session=session)
+
+        actual = view.get_network_session()
+        if actual is not session:
+            raise RuntimeError(
+                "WebKit ignored the requested network session for "
+                f"profile '{name}'.")
+        try:
+            base_dir = actual.get_website_data_manager().get_base_data_directory()
+        except Exception:
+            base_dir = None
+        from webstudio.browser.profiles.paths import profile_dirs
+        from webstudio.browser.profiles.names import sanitize_profile_name
+        data_dir = profile_dirs(sanitize_profile_name(name))[0]
+        if base_dir and os.path.realpath(base_dir) != os.path.realpath(data_dir):
+            raise RuntimeError(
+                f"Profile '{name}' opened with the wrong data directory: "
+                f"{base_dir} (expected {data_dir}).")
+
+        view._ws_profile_name = name
+        view._ws_profile_session = session
+        view._ws_profile_data_dir = data_dir
+        return view
+
+    def create_browser_tab(self, url=None, select=True, profile_name=None,
+                           record_open=False):
+        """Append a WebKit-backed page to the headless tab view."""
+        if url is None:
+            url = "about:blank"
+
+        try:
+            child = self.create_browser_webview(profile_name)
+        except Exception as exc:
+            raise RuntimeError(
+                f"Could not open headless browser tab for profile "
+                f"{profile_name or self._profile_name}: {exc}") from exc
+
+        child.set_vexpand(True)
+        child.set_hexpand(True)
+
+        page = self.browser_tab_view.append(child)
+        page.set_title("New Tab")
+        page.set_tooltip("New Tab")
+        if getattr(child, "_ws_profile_name", None):
+            page._ws_profile_name = child._ws_profile_name
+
+        child.load_uri(url)
+
+        if select:
+            self.browser_tab_view.set_selected_page(page)
+            self.sync_browser_active_view()
+
+        return page
+
+    def sync_browser_active_view(self):
+        """Point ``web_view`` at the selected tab."""
+        page = self.browser_tab_view.get_selected_page() if self.browser_tab_view is not None else None
+        child = page.get_child() if page is not None else None
+        self.web_view = child if hasattr(child, "evaluate_javascript") else None
+
+    # -- runtime protocol -------------------------------------------------- #
+    def check_pause_and_stop(self):
+        """Return ``True`` when the current run should stop.
+
+        Checked between actions by ``FlowState.should_stop``.  When a caller
+        pauses the run (the project manager's pause button), this blocks until
+        the run resumes or stops.  ``stop()`` sets the stop flag and wakes the
+        paused run.
+        """
+        if self.stop_requested:
+            return True
+        with self.pause_cond:
+            while self.is_paused and not self.stop_requested:
+                self.pause_cond.wait(0.1)
+        return bool(self.stop_requested)
+
+    def enqueue_event(self, event):
+        """Post one run event to the headless event queue."""
+        self.ui_queue.put(event)
+
+    def drain_events(self):
+        """Return all queued events and clear the queue."""
+        events = []
+        while True:
+            try:
+                events.append(self.ui_queue.get_nowait())
+            except queue.Empty:
+                break
+        return events
+
+    # -- lifecycle --------------------------------------------------------- #
+    def start(self):
+        """Create the first headless tab and attach the driver protocol."""
+        if self.active_driver is not None:
+            return self.active_driver
+        self.create_browser_tab("about:blank", select=True)
+        return self
+
+    def stop(self):
+        """Request a stop and detach any active driver."""
+        self.stop_requested = True
+        with self.pause_cond:
+            self.is_paused = False
+            self.pause_cond.notify_all()
+        driver = self.active_driver
+        if driver is not None:
+            self.active_driver = None
+            try:
+                driver.quit()
+            except Exception:
+                pass
+
+    # -- signal handling --------------------------------------------------- #
+    def install_signal_handlers(self):
+        """Treat SIGINT/SIGTERM as stop requests during a run."""
+
+        def _handle(_signum, _frame):
+            self.stop_requested = True
+
+        signal.signal(signal.SIGINT, _handle)
+        signal.signal(signal.SIGTERM, _handle)
+
+
+__all__ = ["HeadlessWindow"]

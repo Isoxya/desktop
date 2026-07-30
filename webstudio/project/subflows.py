@@ -81,7 +81,8 @@ def subflow_path(name, directory=None):
     return os.path.join(library_dir(directory), name + PROJECT_EXTENSION)
 
 
-def _record(path, actions, variables, webdriver_config, locked, chat):
+def _record(path, actions, variables, webdriver_config, locked, chat,
+            subflow_inputs=None, subflow_protected=False):
     name = subflow_name(path)
     return {
         "id": name,
@@ -92,6 +93,8 @@ def _record(path, actions, variables, webdriver_config, locked, chat):
         "webdriver_config": webdriver_config,
         "project_locked": bool(locked),
         "chat": chat,
+        "subflow_inputs": subflow_inputs,
+        "subflow_protected": bool(subflow_protected),
         "missing": False,
     }
 
@@ -100,9 +103,12 @@ def load_subflow(path):
     """Read one subflow project file into the shape the UI and runtime use."""
     from webstudio.project.persistence import load_app_state
 
-    actions, variables, config, locked, chat = load_app_state(
-        path, {}, {})
-    return _record(path, actions, variables, config, locked, chat)
+    (actions, variables, config, locked, chat, subflow_inputs,
+     subflow_protected) = load_app_state(
+        path, {}, {}, include_subflow_inputs=True,
+        include_subflow_protected=True)
+    return _record(path, actions, variables, config, locked, chat,
+                   subflow_inputs, subflow_protected)
 
 
 def load_library(directory=None):
@@ -172,7 +178,8 @@ def unique_subflow_name(subflows, wanted):
 
 
 def create_subflow(name, actions=None, variables=None, webdriver_config=None,
-                   chat=None, locked=False, directory=None):
+                   chat=None, locked=False, directory=None,
+                   subflow_inputs=None, subflow_protected=None):
     """Create an empty project file in the app-level subflow library."""
     from webstudio.project.persistence import save_app_state
 
@@ -181,7 +188,9 @@ def create_subflow(name, actions=None, variables=None, webdriver_config=None,
         raise ValueError(f'A subflow named "{subflow_name(path)}" already exists.')
     if not save_app_state(
             path, list(actions or []), dict(variables or {}),
-            dict(webdriver_config or {}), locked=locked, chat=list(chat or [])):
+            dict(webdriver_config or {}), locked=locked, chat=list(chat or []),
+            subflow_inputs=subflow_inputs,
+            subflow_protected=subflow_protected):
         raise OSError(f"Could not write subflow: {path}")
     return path
 
@@ -260,19 +269,60 @@ def export_subflow(path, destination):
 
 
 # --------------------------------------------------------------------------- #
-# Inputs: the imported project file's variables
+# Inputs: selected variables from the imported project file
 # --------------------------------------------------------------------------- #
+def normalize_subflow_inputs(value, variables):
+    """Normalize a saved input selection against the project's variables.
+
+    ``None`` means the project predates explicit input selection, so every
+    top-level variable remains an input.  An empty list is a deliberate
+    choice to expose nothing.  Names that no longer exist are dropped.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, (list, tuple)):
+        raise StateLoadError("'subflow_inputs' is not a list.")
+    selected = set()
+    for item in value:
+        if not isinstance(item, str):
+            raise StateLoadError(
+                "'subflow_inputs' must contain variable names.")
+        selected.add(item)
+    return [str(name) for name in (variables or {}) if str(name) in selected]
+
+
+def normalize_subflow_protected(value):
+    """Validate the reserved ``subflow_protected`` project flag.
+
+    ``None`` means the file predates the flag; callers treat that as false.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, bool):
+        raise StateLoadError("'subflow_protected' must be true or false.")
+    return value
+
+
 def input_names(subflow):
-    """The top-level variable names a subflow accepts."""
+    """The top-level variable names a subflow exposes as inputs."""
     variables = (subflow or {}).get("variables") or {}
-    return [str(name) for name in variables]
+    selection = (subflow or {}).get("subflow_inputs")
+    if selection is None:
+        return [str(name) for name in variables]
+    if not isinstance(selection, (list, tuple, set)):
+        return []
+    chosen = {str(name) for name in selection if isinstance(name, str)}
+    return [str(name) for name in variables if str(name) in chosen]
 
 
 def input_rows(subflow):
     """Readable input rows for a Call_Subflow dialog."""
     variables = (subflow or {}).get("variables") or {}
+    chosen = set(input_names(subflow))
     rows = []
     for name, value in variables.items():
+        if str(name) not in chosen:
+            continue
         if isinstance(value, bool):
             type_name = "boolean"
         elif isinstance(value, int):

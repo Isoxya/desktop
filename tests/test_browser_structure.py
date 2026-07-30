@@ -30,15 +30,17 @@ class BrowserStructureTest(unittest.TestCase):
             "webstudio/browser/builtin/dialogs.py",
             "webstudio/browser/builtin/jobs.py",
             "webstudio/browser/builtin/script.py",
+            "webstudio/browser/builtin/uploads.py",
+            "webstudio/browser/builtin/downloads.py",
+            "webstudio/browser/builtin/cookies.py",
+            "webstudio/browser/builtin/screenshot.py",
             "webstudio/browser/builtin/factory.py",
-            "webstudio/browser/external/__init__.py",
-            "webstudio/browser/external/driver.py",
-            "webstudio/browser/external/shims.py",
+            "webstudio/browser/compat.py",
+            "webstudio/browser/locators.py",
             "webstudio/browser/profiles/__init__.py",
             "webstudio/browser/profiles/names.py",
             "webstudio/browser/profiles/archive.py",
             "webstudio/browser/profiles/library.py",
-            "webstudio/browser/profiles/discovery.py",
             "webstudio/browser/profiles/sync.py",
             "webstudio/browser/ui/embedded.py",
             "webstudio/browser/ui/session.py",
@@ -57,7 +59,8 @@ class BrowserStructureTest(unittest.TestCase):
         self.assertEqual(bases, {
             "BuiltinMainLoopMixin", "BuiltinNavigationMixin",
             "BuiltinElementMixin", "BuiltinScreenshotMixin",
-            "BuiltinCookieMixin", "BuiltinWindowMixin",
+            "BuiltinCookieMixin", "BuiltinDownloadMixin",
+            "BuiltinUploadMixin", "BuiltinWindowMixin",
         })
         self.assertTrue(any(
             isinstance(node, ast.Assign)
@@ -90,8 +93,7 @@ class BrowserStructureTest(unittest.TestCase):
             "list_library_profiles", "create_profile", "import_from_file",
             "import_from_bundle", "export_to_file", "export_to_bundle",
             "duplicate_profile", "rename_profile",
-            "delete_profile", "clear_profile_data", "selectable_browsers",
-            "discover_browser_profiles", "prepare_external_profile",
+            "delete_profile", "clear_profile_data",
             "mark_dirty", "sync_dirty_profiles", "ensure_profile",
             "library_root", "profile_dirs", "working_root", "wsp_path",
         ):

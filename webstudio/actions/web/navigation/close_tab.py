@@ -13,10 +13,9 @@ SPEC = ActionSpec(
     (),
     catalog_summary="Close the active tab",
     notes="Focus moves to the last remaining tab after the close. Closing the "
-          "last tab in the built-in browser opens a new DuckDuckGo tab; with "
-          "an external browser it ends the session, so later browser actions "
-          "need Open_URL or Open_New_Tab to start a new one. Use Close_Browser "
-          "to end the whole automation session. No result is stored.",
+          "last tab in the built-in browser opens a new DuckDuckGo tab, so "
+          "later browser actions still have a page. Use Close_Browser to end "
+          "the whole automation session. No result is stored.",
 )
 
 from webstudio.actions.runtime.browser import require_driver

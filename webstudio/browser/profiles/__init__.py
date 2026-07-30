@@ -17,11 +17,6 @@ from webstudio.browser.config import (
 from webstudio.browser.profiles.archive import (
     extract_wsp, prepare_working_dir, read_manifest, zip_working_dir,
 )
-from webstudio.browser.profiles.discovery import (
-    chrome_profile_directory, discover_browser_profiles, discover_profile_dir,
-    import_from_browser_source, installed_browsers, prepare_external_profile,
-    selectable_browsers,
-)
 from webstudio.browser.profiles.library import (
     adopt_working_dirs, clear_profile_data, create_profile, delete_profile,
     duplicate_profile, export_to_bundle, export_to_file, import_from_bundle,
@@ -65,15 +60,13 @@ __all__ = [
     "CACHE_DIR_NAMES", "CACHE_ROOT", "COPIES_DIRNAME", "DATA_ROOT",
     "DEFAULT_PROFILE", "KNOWN_TOKENS", "LIBRARY_ROOT", "LOCK_FILE_NAMES",
     "ProfileSessionError", "adopt_working_dirs", "browser_token",
-    "chrome_profile_directory", "clear_profile_data", "create_profile",
-    "delete_profile", "discover_browser_profiles", "discover_profile_dir",
+    "clear_profile_data", "create_profile", "delete_profile",
     "duplicate_profile", "ensure_profile", "export_to_bundle",
     "export_to_file", "extract_wsp", "forget_profile",
-    "import_from_browser_source", "import_from_bundle", "import_from_file",
-    "installed_browsers", "library_root", "list_library_profiles",
-    "mark_dirty", "parse_wsp_filename",
-    "prepare_external_profile", "prepare_working_dir", "profile_dirs",
-    "read_manifest", "rename_profile", "sanitize_profile_name",
-    "selectable_browsers", "sync_dirty_profiles", "token_to_label",
-    "working_root", "wsp_filename", "wsp_path", "zip_working_dir",
+    "import_from_bundle", "import_from_file", "library_root",
+    "list_library_profiles", "mark_dirty", "parse_wsp_filename",
+    "prepare_working_dir", "profile_dirs", "read_manifest", "rename_profile",
+    "sanitize_profile_name", "sync_dirty_profiles",
+    "token_to_label", "working_root", "wsp_filename", "wsp_path",
+    "zip_working_dir",
 ]

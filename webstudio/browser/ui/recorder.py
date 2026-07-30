@@ -1,13 +1,19 @@
 # -*- coding: utf-8 -*-
 """Recording page events into actions, and the eyedropper selectors."""
 
+import json
+
 from gi.repository import Adw, GLib, Gdk
 
+from webstudio.browser.locator_probe import (
+    LocatorProbeError, describe_probe, probe_locator,
+)
 from webstudio.browser.ui import frame_scripts
 from webstudio.browser.ui.recorder_actions import (
     format_frame_path, parse_eyedropper_payload, parse_recorded_event,
     wrap_action_with_frame,
 )
+from webstudio.command_engine.builders import action_command
 
 
 def _script_result_text(result):
@@ -23,6 +29,28 @@ def _script_result_text(result):
         except Exception:
             pass
     return str(result)
+
+
+def _locator_match_description(self, strategy, selector):
+    """Probe a locator against the live page and return a short description.
+
+    Returns something like ``"1 match · Visible"`` or ``"⚠ 0 matches"``, or
+    ``None`` when the page cannot be probed.  Never raises.
+    """
+    try:
+        result = probe_locator(self, strategy, selector)
+        title, detail = describe_probe(result)
+        # detail is like "First match: <button> Buy now · Visible." or
+        # "No elements on the current page match this selector. ..."
+        if title == "No matches":
+            return "⚠ 0 matches"
+        parts = detail.split(" · ")
+        visibility = parts[-1].rstrip(".") if parts else ""
+        return f"{title} · {visibility}".strip(" ·")
+    except LocatorProbeError:
+        return None
+    except Exception:
+        return None
 
 
 class BrowserRecorderMixin:
@@ -43,6 +71,7 @@ class BrowserRecorderMixin:
             self.log_browser_message("Browser recording stopped")
             toast = Adw.Toast.new("Browser recording stopped")
             self.toast_overlay.add_toast(toast)
+        self._drag_source = None
         self.inject_recorder_script(enable=self.is_recording)
 
     def inject_recorder_script(self, enable, web_view=None):
@@ -76,12 +105,46 @@ class BrowserRecorderMixin:
             print(f"Could not update browser recording mode: {exc}")
 
     def _append_recorded_actions(self, action_objs, message):
-        """Append a recorded action group with one undo snapshot and save."""
+        """Record actions through the command engine, respecting ignore filters.
+
+        Each action is added via ``actions\\add`` so the command engine handles
+        validation, undo state, and change notification.  Action types listed
+        in ``recorder_ignore_actions`` are skipped.
+        """
         action_objs = [action for action in action_objs if action]
         if not action_objs:
             return False
-        self.push_undo_state()
-        self.actions.extend(action_objs)
+
+        # Filter out ignored action types.
+        ignored = set()
+        config = getattr(self, "webdriver_config", None) or {}
+        raw = config.get("recorder_ignore_actions")
+        if raw:
+            try:
+                ignored = set(json.loads(str(raw)))
+            except (TypeError, ValueError):
+                ignored = set(
+                    item.strip()
+                    for item in str(raw).split(",") if item.strip())
+
+        filtered = [
+            action for action in action_objs
+            if str(action.get("name", "")) not in ignored]
+        if not filtered:
+            return False
+
+        runner = getattr(self, "run_edit_command", None)
+        if not callable(runner):
+            return False
+
+        for action in filtered:
+            try:
+                line = action_command(action, is_new=True)
+            except Exception as exc:  # Keep going even if one action fails.
+                print(f"Could not build command for recorded action: {exc}")
+                continue
+            runner(line, context={"from_recorder": True})
+
         self.log_browser_message(message)
         self.rebuild_list_box()
         self.main_stack.set_visible_child_name("list")
@@ -184,10 +247,80 @@ class BrowserRecorderMixin:
                 }
                 message = f"Recorded scroll by ({sx}, {sy})"
 
+            elif ev_type == "dblclick":
+                action_obj = {
+                    "name": "Double_Click_Element",
+                    "locator_strategy": by_method,
+                    "locator_value": selector,
+                    "children": None,
+                    "collapsed": False
+                }
+                message = f"Recorded double-click on {selector}"
+
+            elif ev_type == "contextmenu":
+                action_obj = {
+                    "name": "Right_Click_Element",
+                    "locator_strategy": by_method,
+                    "locator_value": selector,
+                    "children": None,
+                    "collapsed": False
+                }
+                message = f"Recorded right-click on {selector}"
+
+            elif ev_type == "hover":
+                action_obj = {
+                    "name": "Hover_Over_Element",
+                    "locator_strategy": by_method,
+                    "locator_value": selector,
+                    "children": None,
+                    "collapsed": False
+                }
+                message = f"Recorded hover over {selector}"
+
+            elif ev_type == "dragstart":
+                # Remember the drag source; the matching ``drop`` event
+                # completes the drag-and-drop action.
+                self._drag_source = {
+                    "locator": selector,
+                    "strategy": by_method,
+                    "frame_path": frame_path,
+                }
+                return
+
+            elif ev_type == "drop":
+                source = getattr(self, "_drag_source", None)
+                if source:
+                    action_obj = {
+                        "name": "Drag_and_Drop_Element",
+                        "source_strategy": source["strategy"],
+                        "source_value": source["locator"],
+                        "target_strategy": by_method,
+                        "target_value": selector,
+                        "children": None,
+                        "collapsed": False
+                    }
+                    message = (f"Recorded drag from {source['locator']} "
+                               f"to {selector}")
+                self._drag_source = None
+
+            elif ev_type == "fileinput":
+                action_obj = {
+                    "name": "Upload_File",
+                    "locator_strategy": by_method,
+                    "locator_value": selector,
+                    "file": "@upload_file",
+                    "children": None,
+                    "collapsed": False
+                }
+                message = f"Recorded file input on {selector}"
+
             if action_obj is not None:
                 frame_note = format_frame_path(frame_path)
                 if frame_note:
                     message = f"{message} in frame {frame_note}"
+                match_desc = _locator_match_description(self, by_method, selector)
+                if match_desc:
+                    message = f"{message} ({match_desc})"
                 self._append_recorded_actions(
                     wrap_action_with_frame(action_obj, frame_path), message)
 
@@ -221,6 +354,8 @@ class BrowserRecorderMixin:
             if not xpath_str:
                 return
 
+            match_desc = _locator_match_description(self, method, xpath_str)
+
             display = Gdk.Display.get_default()
             if display is not None:
                 clipboard = display.get_clipboard()
@@ -232,7 +367,10 @@ class BrowserRecorderMixin:
 
             frame_note = format_frame_path(frame_path)
             suffix = f" (frame {frame_note})" if frame_note else ""
-            msg = f"Eyedropper [{method}]{suffix}: {xpath_str}"
+            if match_desc:
+                msg = f"Eyedropper [{method}]{suffix}: {xpath_str} ({match_desc})"
+            else:
+                msg = f"Eyedropper [{method}]{suffix}: {xpath_str}"
             self.log_browser_message(msg)
 
             if frame_note:
@@ -240,6 +378,8 @@ class BrowserRecorderMixin:
                               f"to clipboard: {xpath_str}")
             else:
                 toast_text = f"Copied {method} to clipboard: {xpath_str}"
+            if match_desc:
+                toast_text = f"{toast_text} · {match_desc}"
             toast = Adw.Toast.new(toast_text)
             self.toast_overlay.add_toast(toast)
         except Exception as e:

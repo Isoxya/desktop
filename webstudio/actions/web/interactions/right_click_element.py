@@ -25,9 +25,6 @@ from webstudio.actions.runtime.browser import (
 def run(ctx):
     driver = ctx.driver
     element = wait_for(ctx, EC.element_to_be_clickable)
-    if getattr(driver, "IS_BUILTIN", False):
-        driver.context_click(element)
-    else:
-        ActionChains(driver).context_click(element).perform()
+    ActionChains(driver).context_click(element).perform()
 
 ACTION = action(SPEC, run=run)

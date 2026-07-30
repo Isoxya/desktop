@@ -6,6 +6,6 @@ Icon=com.github.allaeddineomc.webstudio
 Terminal=false
 Type=Application
 Categories=Development;Utility;
-Keywords=automation;scraping;selenium;browser;web;
+Keywords=automation;scraping;browser;web;
 StartupNotify=true
 StartupWMClass=com.github.allaeddineomc.webstudio

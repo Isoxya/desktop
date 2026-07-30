@@ -89,6 +89,9 @@ class BuiltinWindowMixin:
         start = time.monotonic()
         deadline = start + timeout
         while True:
+            if getattr(self.window, "stop_requested", False):
+                raise TimeoutException(
+                    "Stopped by user while waiting for a JavaScript dialog.")
             broker = self._broker()
             alert = broker.take_open_alert()
             if alert is not None:
@@ -165,6 +168,18 @@ class BuiltinWindowMixin:
         try:
             def job():
                 self._sync_views_main()
+                cancel_downloads = getattr(self, "cancel_downloads", None)
+                if callable(cancel_downloads):
+                    try:
+                        cancel_downloads()
+                    except Exception:
+                        pass
+                unhook_downloads = getattr(self, "_unhook_downloads", None)
+                if callable(unhook_downloads):
+                    try:
+                        unhook_downloads()
+                    except Exception:
+                        pass
                 try:
                     self._broker().resolve_all()
                 except Exception:
@@ -186,6 +201,9 @@ class BuiltinWindowMixin:
                 self._sync_views_main()
                 return True
 
-            self._submit(job, "close browser session", timeout=15.0)
+            # Closing is part of stopping: it must still run after the
+            # runner raised stop_requested.
+            self._submit(job, "close browser session", timeout=15.0,
+                         interruptible=False)
         finally:
             self._closed = True

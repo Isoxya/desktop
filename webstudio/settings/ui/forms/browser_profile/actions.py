@@ -2,7 +2,6 @@
 """Browser and WebDriver settings form."""
 
 import copy
-import os
 
 import gi
 
@@ -11,8 +10,6 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Gtk, Adw, Gdk, Gio, GLib
 
-from webstudio.browser.config import BROWSER_TYPE as BUILTIN_BROWSER_TYPE
-from webstudio.browser.ui.import_from_browser import ImportFromBrowserDialog
 from webstudio.command_engine.builders import settings_command
 from webstudio.project import (
     backup_state_file,
@@ -63,18 +60,3 @@ class BrowserProfileActionsMixin:
         clipboard.set(text)
         toast = Adw.Toast.new("Command copied to clipboard!")
         self.parent_window.toast_overlay.add_toast(toast)
-
-    def run_shell_cmd(self, cmd, success_msg):
-        import subprocess
-        try:
-            in_flatpak = os.path.exists("/.flatpak-info")
-            full_cmd = f"flatpak-spawn --host {cmd}" if in_flatpak else cmd
-            res = subprocess.run(full_cmd, shell=True, capture_output=True, text=True, timeout=5)
-            if res.returncode == 0:
-                toast = Adw.Toast.new(success_msg)
-            else:
-                toast = Adw.Toast.new(f"Command failed: {res.stderr.strip() or res.stdout.strip()}")
-            self.parent_window.toast_overlay.add_toast(toast)
-        except Exception as e:
-            toast = Adw.Toast.new(f"Error executing command: {e}")
-            self.parent_window.toast_overlay.add_toast(toast)

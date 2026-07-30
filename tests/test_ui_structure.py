@@ -47,14 +47,140 @@ class WindowStructureTest(unittest.TestCase):
             self.assertTrue(
                 (REPO_ROOT / relative).is_file(), f"{relative} is missing")
 
-    def test_startup_project_loading_is_deferred(self):
+    def test_app_starts_without_opening_a_project(self):
         build = (REPO_ROOT / "webstudio" / "ui" / "shell" / "build.py"
                  ).read_text(encoding="utf-8")
-        loading = (REPO_ROOT / "webstudio" / "ui" / "shell" / "loading.py"
-                   ).read_text(encoding="utf-8")
-        self.assertIn("GLib.idle_add(self._begin_initial_load)", build)
-        self.assertIn("last_project(DEFAULT_STATE_FILE_PATH)", loading)
-        self.assertIn("start_daemon_thread", loading)
+        app = (REPO_ROOT / "webstudio" / "main.py").read_text(encoding="utf-8")
+        recent = (REPO_ROOT / "webstudio" / "projects" / "recent.py"
+                  ).read_text(encoding="utf-8")
+        self.assertIn("self._prepare_empty_project()", build)
+        self.assertNotIn("_begin_initial_load", build)
+        self.assertNotIn("Loading project", build)
+        self.assertNotIn("defer_initial_project_load", app)
+        self.assertNotIn("last_project", recent)
+        self.assertFalse(
+            (REPO_ROOT / "webstudio" / "ui" / "shell" / "loading.py").exists())
+
+    def test_project_manager_is_a_header_window_not_a_settings_page(self):
+        build = (REPO_ROOT / "webstudio" / "ui" / "shell" / "build.py"
+                 ).read_text(encoding="utf-8")
+        settings = (REPO_ROOT / "webstudio" / "settings" / "ui" /
+                    "window.py").read_text(encoding="utf-8")
+        session = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+                   "session.py").read_text(encoding="utf-8")
+        app = (REPO_ROOT / "webstudio" / "main.py").read_text(encoding="utf-8")
+        manager = (REPO_ROOT / "webstudio" / "projects" / "ui" /
+                   "manager.py").read_text(encoding="utf-8")
+        lock = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+                "lock.py").read_text(encoding="utf-8")
+
+        self.assertIn("self.projects_btn = Gtk.Button", build)
+        self.assertIn('icon_name="folder-symbolic"', build)
+        self.assertLess(
+            build.index("self.header_bar.pack_start(self.settings_btn)"),
+            build.index("self.header_bar.pack_start(self.projects_btn)"))
+        self.assertIn("open_project_manager_window", build)
+        self.assertNotIn('"project_manager", "Project Manager"', settings)
+        self.assertNotIn("_dest_project_manager", settings)
+        self.assertIn("def open_project_manager_window", session)
+        self.assertIn("def open_project_manager", app)
+        self.assertIn("def ensure_main_window", app)
+        self.assertIn("def _build_editor_in_background", app)
+        self.assertIn("GLib.idle_add(self._build_editor_in_background)", app)
+        self.assertIn("application=self", app)
+        self.assertIn("_on_project_manager_close_request", app)
+        self.assertIn("standalone=False", manager)
+        self.assertIn("def attach_parent_window", manager)
+        self.assertIn("def _host", manager)
+        self.assertIn("projects_btn", lock)
+
+    def test_settings_window_attaches_to_the_main_window(self):
+        settings = (REPO_ROOT / "webstudio" / "settings" / "ui" /
+                    "window.py").read_text(encoding="utf-8")
+        self.assertIn(
+            "super().__init__(transient_for=parent, modal=True)", settings)
+        self.assertIn("self.parent_window = parent", settings)
+
+    def test_new_projects_start_without_actions_or_variables(self):
+        manager = (REPO_ROOT / "webstudio" / "projects" / "ui" /
+                   "manager.py").read_text(encoding="utf-8")
+        create = manager[manager.index("def on_create_new_project"):]
+        self.assertIn("variables = {}", create)
+        self.assertNotIn("parent.default_variables", create)
+        self.assertIn(
+            "parent._adopt_project(new_filepath, [], variables, config)",
+            create)
+
+    def test_project_manager_plays_in_place_with_the_live_run_surface(self):
+        manager = (REPO_ROOT / "webstudio" / "projects" / "ui" /
+                   "manager.py").read_text(encoding="utf-8")
+        run_view = (REPO_ROOT / "webstudio" / "projects" / "ui" /
+                    "run_view.py").read_text(encoding="utf-8")
+        self.assertIn("ProjectRunHostMixin", manager)
+        self.assertIn(
+            'self._base_title = "WebStudio" if standalone else "Manage Projects"',
+            manager)
+        self.assertIn("_base_title", run_view)
+        self.assertIn("self._build_project_content()", manager)
+        self.assertIn("self._build_bottom_stack()", manager)
+        self.assertIn("self.manager_body.append(self._build_bottom_stack())",
+                      manager)
+        self.assertIn("self._enter_run_mode(project_library.project_name(filepath))", manager)
+
+        play_source = manager[
+            manager.index("    def on_play_project"):
+            manager.index("    def on_open_file_clicked")]
+        self.assertNotIn("_finish_project_switch", play_source)
+        self.assertNotIn("request_open_project", play_source)
+        self.assertIn("load_app_state", play_source)
+
+        self.assertIn("def _enter_run_mode", run_view)
+        self.assertIn("def _restore_run_mode", run_view)
+        self.assertIn("HeadlessWindow", run_view)
+        self.assertIn("execute_actions", run_view)
+        self.assertIn("cleanup_run", run_view)
+        self.assertIn("load_app_state", run_view)
+        self.assertIn("normalize_project_config", run_view)
+        self.assertIn("strip_execution_settings", run_view)
+        self.assertIn("journal_timeline", run_view)
+        self.assertIn("_append_journal", run_view)
+        self.assertNotIn("_build_run_actions_list", run_view)
+        self.assertIn("running-action", run_view)
+        self.assertIn("on_retry_failed_clicked", run_view)
+        self.assertIn("on_skip_failed_clicked", run_view)
+        self.assertIn("GLib.idle_add", run_view)
+        # No browser panel in the manager.
+        self.assertNotIn("browser_toggle_btn", run_view)
+        self.assertNotIn("_borrow_browser_panel", run_view)
+        self.assertNotIn("_return_browser_panel", run_view)
+        self.assertNotIn("_sync_browser_toggle", run_view)
+        self.assertNotIn("run_split_view", run_view)
+        self.assertNotIn("browser_slot", run_view)
+        self.assertNotIn("detach_browser_panel", run_view)
+        self.assertNotIn("attach_browser_panel", run_view)
+        self.assertNotIn("overlay_split_view", run_view)
+
+    def test_browser_panel_recreates_its_last_tab(self):
+        tabs = (REPO_ROOT / "webstudio" / "browser" / "ui" /
+                "tabs.py").read_text(encoding="utf-8")
+        embedded = (REPO_ROOT / "webstudio" / "browser" / "ui" /
+                    "embedded.py").read_text(encoding="utf-8")
+        self.assertIn("def _ensure_browser_tab", tabs)
+        self.assertIn("def on_browser_page_count_changed", tabs)
+        self.assertIn("self._ensure_browser_tab()", tabs)
+        self.assertIn('"notify::n-pages"', embedded)
+        self.assertIn("on_browser_page_count_changed", embedded)
+        self.assertIn("_recreating_browser_tabs", tabs)
+        self.assertIn("_shutting_down", tabs)
+
+    def test_browser_first_tab_is_seeded_before_panel_opens(self):
+        tabs = (REPO_ROOT / "webstudio" / "browser" / "ui" /
+                "tabs.py").read_text(encoding="utf-8")
+        build = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+                 "build.py").read_text(encoding="utf-8")
+        self.assertIn("def _seed_browser_tab_on_map", tabs)
+        self.assertIn('self.connect("map", self._seed_browser_tab_on_map)',
+                      build)
 
     def test_project_import_and_export_run_off_the_ui_thread(self):
         for relative in (
@@ -130,6 +256,20 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("if drag_handle is not None:", editor)
         self.assertIn("user-trash-symbolic", editor)
         self.assertIn("r.set_reveal_child(True)", editor)
+
+    def test_ai_send_button_is_disabled_in_run_mode(self):
+        chat = (REPO_ROOT / "webstudio" / "ai" / "ui" /
+                "chat_view.py").read_text(encoding="utf-8")
+        lock = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+                "lock.py").read_text(encoding="utf-8")
+        self.assertIn(
+            'run_mode = bool(getattr(self, "is_running", False))', chat)
+        self.assertIn("button.set_sensitive(stopping or not run_mode)", chat)
+        self.assertIn(
+            'if text and getattr(self, "is_running", False):', chat)
+        self.assertIn(
+            'update_ai_send = getattr(self, "_ai_update_send_button", None)',
+            lock)
 
     def test_variables_panel_accepts_files_dragged_from_other_apps(self):
         panel = (REPO_ROOT / "webstudio" / "ui" / "panels" /
@@ -207,19 +347,19 @@ class WindowStructureTest(unittest.TestCase):
         self.assertNotIn(".command-history-empty", style)
 
     def test_run_control_buttons_are_square_and_neutral(self):
-        build = (REPO_ROOT / "webstudio" / "ui" / "shell" / "build.py"
-                 ).read_text(encoding="utf-8")
+        status_bar = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+                      "status_bar.py").read_text(encoding="utf-8")
         style = (REPO_ROOT / "webstudio" / "ui" / "shell" /
                  "style_panels.py").read_text(encoding="utf-8")
         runner = (REPO_ROOT / "webstudio" / "ui" / "shell" / "runner.py"
                   ).read_text(encoding="utf-8")
-        self.assertEqual(build.count('"status-square-button"'), 3)
+        self.assertEqual(status_bar.count('"status-square-button"'), 3)
         self.assertNotIn(
-            'retry_failed_btn.add_css_class("suggested-action")', build)
+            'retry_failed_btn.add_css_class("suggested-action")', status_bar)
         self.assertIn(".status-square-button {", style)
         self.assertIn("min-width: 30px;", style)
         self.assertIn("min-height: 30px;", style)
-        self.assertIn("self.pause_btn.set_visible(False)", build)
+        self.assertIn("host.pause_btn.set_visible(False)", status_bar)
         self.assertIn("self.pause_btn.set_visible(False)", runner)
 
     def test_execution_settings_live_only_in_preferences(self):
@@ -235,14 +375,34 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("if self.mode == self.MODE_APP:", layout)
         self.assertIn("These apply to every project.", layout)
         self.assertIn(
-            "if self.mode == self.MODE_PROJECT:\n            page.add(browser_group)",
+            "if self.mode == self.MODE_PROJECT and not self.is_subflow:",
             layout)
+        self.assertIn("page.add(browser_group)", layout)
         self.assertNotIn('cfg["browser"]', config)
         self.assertIn(
             "Execution limits and recovery options are application-wide",
             config)
         self.assertIn("strip_execution_settings(webdriver_config)",
                       persistence)
+
+    def test_subflow_configure_hides_browser_settings_and_selects_inputs(self):
+        build = (REPO_ROOT / "webstudio" / "ui" / "shell" / "build.py"
+                 ).read_text(encoding="utf-8")
+        layout = (REPO_ROOT / "webstudio" / "settings" / "ui" / "forms" /
+                  "browser_profile" / "layout.py").read_text(
+                      encoding="utf-8")
+        session = (REPO_ROOT / "webstudio" / "ui" / "shell" / "session.py"
+                   ).read_text(encoding="utf-8")
+        self.assertIn("is_library_path(getattr(win, \"state_file_path\"", build)
+        self.assertIn("is_subflow=is_subflow", build)
+        self.assertIn("on_subflow_inputs_saved", build)
+        self.assertIn("Subflow Inputs", layout)
+        self.assertIn("_build_subflow_inputs_group", layout)
+        self.assertIn("_sync_subflow_input_switches", layout)
+        self.assertIn("Protected Subflow", layout)
+        self.assertIn("on_subflow_protected_saved", build)
+        self.assertIn("def on_subflow_inputs_saved", session)
+        self.assertIn("def on_subflow_protected_saved", session)
 
     def test_debug_options_hide_breakpoints_and_run_reports(self):
         build = (REPO_ROOT / "webstudio" / "ui" / "shell" / "build.py"

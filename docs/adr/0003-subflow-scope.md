@@ -14,7 +14,12 @@ and made import/export rules diverge.
 - Every subflow is a normal `.webstudio` project file.
 - Subflows are imported into an application-level library, not stored inside
   the project that calls them.
-- The imported project file's variables are the inputs of `Call_Subflow`.
+- A subflow's Configure page chooses which of the imported project file's
+  top-level variables are exposed as inputs of `Call_Subflow`.  A project that
+  predates this setting exposes every variable, preserving its old contract.
+- A subflow also stores a reserved `Protected Subflow` flag.  It currently has
+  no runtime effect; later subflow commands will use it to guard library
+  operations.
 - The call block stores `variable=value` input lines.  A value may be a
   literal or an `@variable`; omitted values keep the project file's defaults.
 - The `Return` action sends a dictionary of variable names and their current
@@ -31,9 +36,9 @@ and made import/export rules diverge.
 - A missing subflow project leaves the call block in place, keeps its input and
   output configuration, marks the block in the UI, and names the missing
   subflow when the project is opened.
-- The subflow settings page lists and manages library files only.  It does not
-  define a separate inputs/outputs contract; the project file's variables and
-  its `Return` action are that contract.
+- The subflow settings page lists and manages library files only.  The open
+  subflow's Configure page chooses its exposed input variables; its `Return`
+  action still defines the output dictionary.
 - Saving a project to the subflow library copies the project file.  The
   original stays where it was and remains available to the project manager.
 

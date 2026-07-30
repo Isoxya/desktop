@@ -5,7 +5,7 @@ import os
 
 from gi.repository import Gtk, Adw, GLib
 
-from webstudio.browser.ui.frame_scripts import FRAME_SCRIPT
+from webstudio.browser.ui.frame_scripts import FRAME_SCRIPT, NETWORK_IDLE_SCRIPT
 
 
 class BrowserTabsMixin:
@@ -55,6 +55,51 @@ class BrowserTabsMixin:
         if page is None or self.active_browser_profile_name() != profile_name:
             self._applied_builtin_profile = None
         return page
+
+    def _seed_browser_tab_on_map(self, *_args):
+        """Warm the browser as the editor appears, before it is opened.
+
+        The editor is built before the startup project manager chooses a
+        project.  Seeding on the first map means the project profile is already
+        loaded, and the panel opens with a usable tab instead of an empty shell.
+        """
+        self._seed_browser_tab()
+
+    def _ensure_browser_tab(self):
+        """Recreate the tab view when its last page disappears.
+
+        The browser panel is a workspace, never an empty shell: tab closures
+        from the UI, the built-in driver, profile maintenance, or the AI tools
+        all share the same invariant.  Profile rebuilds that deliberately
+        remove their old pages are allowed a transient empty state while the
+        replacement pages are being prepared.
+        """
+        tab_view = getattr(self, "browser_tab_view", None)
+        if (tab_view is None or getattr(self, "_shutting_down", False)
+                or getattr(self, "_recreating_browser_tabs", False)):
+            return False
+        try:
+            if tab_view.get_n_pages():
+                return False
+        except Exception:
+            return False
+        profile_name = (getattr(self, "_applied_builtin_profile", None)
+                        or self.builtin_profile_name())
+        return self.create_browser_tab(
+            "https://duckduckgo.com", profile_name=profile_name) is not None
+
+    def on_browser_page_count_changed(self, tab_view, _pspec):
+        """Schedule recovery when the tab view becomes empty.
+
+        Deferred to idle so libadwaita has finished detaching the closing page
+        before a replacement is appended.
+        """
+        try:
+            empty = tab_view is not None and tab_view.get_n_pages() == 0
+        except Exception:
+            empty = False
+        if empty:
+            GLib.idle_add(self._ensure_browser_tab)
 
     def _report_profile_error(self, profile_name, exc):
         """Make a failed profile open visible instead of silently using Default."""
@@ -164,6 +209,17 @@ class BrowserTabsMixin:
                     )
                     content_manager.add_script(frame_script)
                     child._ws_frame_script = frame_script
+                    # Network idle tracking has to start before page scripts
+                    # issue their first fetch/XHR request.
+                    network_script = WebKit.UserScript.new(
+                        NETWORK_IDLE_SCRIPT,
+                        WebKit.UserContentInjectedFrames.ALL_FRAMES,
+                        WebKit.UserScriptInjectionTime.START,
+                        None,
+                        None,
+                    )
+                    content_manager.add_script(network_script)
+                    child._ws_network_script = network_script
                 except Exception as exc:
                     print(f"Could not install browser frame hooks: {exc}")
         else:
@@ -256,15 +312,13 @@ class BrowserTabsMixin:
                 {"name": "Close_Tab", "children": None, "collapsed": False},
                 "Recorded close tab")
 
-        last_tab = tab_view.get_n_pages() <= 1
         # The close selects an adjacent page; that is part of the close, not a
         # user tab switch.
         self._mark_tab_event_from_code()
         tab_view.close_page_finish(page, True)
-        # Never leave the panel without a page to show — unless the tabs are
-        # being rebuilt on purpose (built-in browser profile switch).
-        if last_tab and not getattr(self, "_recreating_browser_tabs", False):
-            self.create_browser_tab("https://duckduckgo.com")
+        # Most closes leave another page selected, but the last one is
+        # replaced immediately so the panel is never shown with zero tabs.
+        self._ensure_browser_tab()
         return True
 
     def on_browser_overview_create_tab(self, overview):

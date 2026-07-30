@@ -10,7 +10,7 @@ def create_builtin_driver(parent_window):
     if not HAS_WEBKIT:
         raise RuntimeError(
             "The built-in browser needs WebKitGTK (WebKit 6.0 gir), which is not "
-            "available. Install python3-webkit6 or pick an external browser in Settings.")
+            "available. Install python3-webkit6.")
     driver = BuiltinBrowserDriver(parent_window)
     driver.startup()
     return driver

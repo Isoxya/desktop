@@ -316,6 +316,10 @@ class AIChatViewMixin:
         stop action on the same button.
         """
         text = self._ai_input_text()
+        if text and getattr(self, "is_running", False):
+            self._set_ai_status(
+                "Stop the running automation before sending a message.")
+            return
         if not text:
             if self.ai_busy:
                 self.on_ai_stop_clicked(button)
@@ -355,20 +359,29 @@ class AIChatViewMixin:
         button = getattr(self, "ai_send_btn", None)
         if button is not None:
             has_text = bool(self._ai_input_text())
-            if self.ai_busy and not has_text:
+            run_mode = bool(getattr(self, "is_running", False))
+            stopping = self.ai_busy and not has_text
+            if stopping:
                 button.set_icon_name("media-playback-stop-symbolic")
                 button.set_tooltip_text("Stop the answer")
                 button.remove_css_class("suggested-action")
                 button.add_css_class("destructive-action")
             else:
                 button.set_icon_name(self._ai_send_icon())
-                if self.ai_busy:
+                if run_mode:
+                    button.set_tooltip_text(
+                        "Stop the running automation to send a message")
+                elif self.ai_busy:
                     button.set_tooltip_text(
                         "Send while the AI is working")
                 else:
                     button.set_tooltip_text("Send")
                 button.remove_css_class("destructive-action")
                 button.add_css_class("suggested-action")
+            # Run mode is read-only for the project.  Keep the same button
+            # available as Stop while the AI is answering, but do not let a
+            # new message reach the model during the automation.
+            button.set_sensitive(stopping or not run_mode)
         clear = getattr(self, "ai_clear_btn", None)
         if clear is not None:
             # Clearing while the model is writing would lose the answer, and

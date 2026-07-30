@@ -34,6 +34,8 @@ def create_browser_sidebar_widget(parent_window):
     tab_view = Adw.TabView()
     tab_view.set_vexpand(True)
     tab_view.connect("close-page", parent_window.on_browser_tab_close_page)
+    tab_view.connect(
+        "notify::n-pages", parent_window.on_browser_page_count_changed)
     tab_view.connect("notify::selected-page", parent_window.on_browser_tab_selected)
     parent_window.browser_tab_view = tab_view
 
@@ -73,6 +75,9 @@ def create_browser_sidebar_widget(parent_window):
 
     browser_status_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     browser_status_bar.add_css_class("status-bar")
+    # Kept on the window so a host view can hide the whole browser chrome
+    # (record/eyedropper/log status) without rebuilding the panel.
+    parent_window.browser_status_bar = browser_status_bar
 
     parent_window.record_btn = Gtk.Button(label="Record Actions")
     parent_window.record_btn.set_icon_name("media-record-symbolic")

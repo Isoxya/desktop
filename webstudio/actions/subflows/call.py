@@ -118,7 +118,7 @@ SPEC = ActionSpec(
               required=False, default="", widget="subflow_arguments",
               placeholder="user_id=@id\ncount=3",
               help="One name=value argument per line for the subflow's "
-                   "project variables. Names are written without @; values "
+                   "exposed input variables. Names are written without @; values "
                    "may be literals or @variables. Blank lines and lines "
                    "starting with # are ignored. Omit a name to keep the "
                    "value saved in the subflow project file; unknown or "
@@ -139,7 +139,7 @@ SPEC = ActionSpec(
     notes="The subflow runs in a local scope: reads fall through to the "
           "caller, writes stay local, and its Return dictionary is stored "
           "whole in Output Variable without merging names into the caller. "
-          "Input Values are one name=value line per subflow project "
+          "Input Values are one name=value line per exposed subflow "
           "variable; omit a name to keep that project variable's saved "
           "value. Unknown names, duplicate names, and literal type "
           "mismatches fail before or during the call. A subflow that ends "

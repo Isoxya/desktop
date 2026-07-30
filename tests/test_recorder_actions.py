@@ -118,6 +118,45 @@ class RecorderActionsTest(unittest.TestCase):
         ):
             self.assertIn(marker, frame_scripts.FRAME_SCRIPT)
 
+    def test_frame_script_supports_new_event_types(self):
+        for marker in (
+            "type: 'dblclick'",
+            "type: 'contextmenu'",
+            "type: 'hover'",
+            "type: 'dragstart'",
+            "type: 'drop'",
+            "type: 'fileinput'",
+        ):
+            self.assertIn(marker, frame_scripts.FRAME_SCRIPT)
+
+    def test_frame_script_records_file_input(self):
+        self.assertIn("target.tagName === 'INPUT' && target.type === 'file'",
+                      frame_scripts.FRAME_SCRIPT)
+
+    def test_frame_script_excludes_file_input_from_input_handler(self):
+        # The 'input' event listener must skip file inputs so they are not
+        # recorded as Type_Text; file inputs are handled by mousedown → fileinput.
+        script = frame_scripts.FRAME_SCRIPT
+        input_handler_start = script.index("document.addEventListener('input'")
+        input_handler_end = script.index("}, true);", input_handler_start)
+        input_handler = script[input_handler_start:input_handler_end]
+        self.assertIn("target.type === 'file'", input_handler)
+        self.assertIn("return;", input_handler)
+
+    def test_frame_script_excludes_file_input_from_change_handler(self):
+        # The 'change' event listener must skip file inputs so they are not
+        # flushed as Type_Text; file inputs are handled by mousedown → fileinput.
+        script = frame_scripts.FRAME_SCRIPT
+        change_handler_start = script.index("document.addEventListener('change'")
+        change_handler_end = script.index("}, true);", change_handler_start)
+        change_handler = script[change_handler_start:change_handler_end]
+        self.assertIn("target.type === 'file'", change_handler)
+        self.assertIn("return;", change_handler)
+
+    def test_frame_script_tracks_drag_source(self):
+        self.assertIn("dragSource", frame_scripts.FRAME_SCRIPT)
+        self.assertIn("drag_source", frame_scripts.FRAME_SCRIPT)
+
     def test_tabs_install_a_user_script_in_every_frame(self):
         tabs_path = REPO_ROOT / "webstudio" / "browser" / "ui" / "tabs.py"
         source = tabs_path.read_text(encoding="utf-8")
@@ -137,6 +176,21 @@ class RecorderActionsTest(unittest.TestCase):
         self.assertIn('getattr(self, "is_recording", False)', source)
         self.assertIn("is_flush", source)
         self.assertIn("frame_path", source)
+
+    def test_recorder_handles_new_event_types(self):
+        recorder_path = REPO_ROOT / "webstudio" / "browser" / "ui" / "recorder.py"
+        source = recorder_path.read_text(encoding="utf-8")
+        self.assertIn('"Double_Click_Element"', source)
+        self.assertIn('"Right_Click_Element"', source)
+        self.assertIn('"Hover_Over_Element"', source)
+        self.assertIn('"Drag_and_Drop_Element"', source)
+        self.assertIn('"Upload_File"', source)
+        self.assertIn("ev_type == \"dblclick\"", source)
+        self.assertIn("ev_type == \"contextmenu\"", source)
+        self.assertIn("ev_type == \"hover\"", source)
+        self.assertIn("ev_type == \"dragstart\"", source)
+        self.assertIn("ev_type == \"drop\"", source)
+        self.assertIn("ev_type == \"fileinput\"", source)
 
 
 if __name__ == "__main__":

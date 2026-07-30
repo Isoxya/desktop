@@ -14,7 +14,7 @@ from webstudio.project import (
 )
 from webstudio.project.naming import is_safe_project_name
 from webstudio.project.subflows import (
-    load_library, missing_subflow_references,
+    is_library_path, load_library, missing_subflow_references,
 )
 from webstudio.projects.recent import forget_project, remember_project
 from webstudio.settings.defaults import DEFAULT_PROJECT_CONFIG
@@ -57,38 +57,6 @@ class WindowSessionMixin:
         dialog.add_response("ok", "OK")
         dialog.present()
 
-    def _recovery_state_path(self, original_path):
-        """A fresh path used when the original project could not be decoded.
-
-        New work is saved here so the unreadable (but possibly recoverable)
-        original file is never overwritten.
-        """
-        directory = os.path.dirname(original_path) or "."
-        base = os.path.basename(original_path)
-        stem, ext = os.path.splitext(base)
-        if not ext:
-            ext = ".webstudio"
-        candidate = os.path.join(directory, f"{stem}.recovered{ext}")
-        counter = 1
-        while os.path.exists(candidate):
-            candidate = os.path.join(directory, f"{stem}.recovered-{counter}{ext}")
-            counter += 1
-        return candidate
-
-    def _show_pending_load_error(self):
-        if not self._pending_load_error:
-            return False
-        original, backup, recovered, detail = self._pending_load_error
-        self._pending_load_error = None
-
-        backup_line = f"\n\nA copy was saved to:\n{backup}" if backup else ""
-        self._show_error_dialog(
-            "Could Not Read Project",
-            f"WebStudio could not read:\n{original}\n\n{detail}{backup_line}\n\n"
-            f"The original file was left untouched. New work will be saved to:\n{recovered}",
-        )
-        return False
-
     def save_app_state(self):
         """Persist the project. Returns ``True`` when the file was written.
 
@@ -109,7 +77,11 @@ class WindowSessionMixin:
                             ai_run=getattr(self, "ai_run", None),
                             ai_mode=getattr(self, "ai_mode", "build"),
                             project_inputs=getattr(self, "project_inputs", []),
-                            project_outputs=getattr(self, "project_outputs", [])):
+                            project_outputs=getattr(self, "project_outputs", []),
+                            subflow_inputs=getattr(
+                                self, "subflow_inputs", None),
+                            subflow_protected=getattr(
+                                self, "subflow_protected", None)):
             self.has_unsaved_changes = False
             self._save_error_path = None
             return True
@@ -292,6 +264,42 @@ class WindowSessionMixin:
         self._sync_applied_builtin_profile()
         return self.save_app_state()
 
+    def on_subflow_inputs_saved(self, selected):
+        """Save which variables a library subflow exposes to callers.
+
+        The subflow library is application-level state, so this writes its
+        project file directly instead of going through the project command
+        engine.  Normal project Configure changes keep their command path.
+        """
+        if not is_library_path(getattr(self, "state_file_path", None)):
+            return False
+        previous = copy.deepcopy(getattr(self, "subflow_inputs", None))
+        self.subflow_inputs = [str(name) for name in selected or []]
+        if not self.save_app_state():
+            self.subflow_inputs = previous
+            return False
+        self._refresh_subflow_library()
+        return True
+
+    def on_subflow_protected_saved(self, protected):
+        """Save the reserved protection flag on a library subflow."""
+        if not is_library_path(getattr(self, "state_file_path", None)):
+            return False
+        previous = copy.deepcopy(getattr(self, "subflow_protected", None))
+        self.subflow_protected = bool(protected)
+        if not self.save_app_state():
+            self.subflow_protected = previous
+            return False
+        self._refresh_subflow_library()
+        return True
+
+    def _refresh_subflow_library(self):
+        """Reload subflow records after changing one of their files."""
+        self.subflows = load_library()
+        settings_window = getattr(self, "_settings_window", None)
+        if settings_window is not None:
+            settings_window.refresh_subflows()
+
     def rename_current_project(self, new_name):
         """Rename the open project's file, keeping the backup and open path in sync.
 
@@ -340,13 +348,17 @@ class WindowSessionMixin:
         remember_project(new_path)
         return True
 
-    def open_settings_window(self, initial="project_manager"):
+    def open_settings_window(self, initial="preferences"):
         """Open (or raise) the Settings window with its sidebar of pages."""
         # Project settings moved into the main window's Configure view.  Keep
         # the old destination name working for saved shortcuts.
         if initial == "project_settings":
             self.show_center_view("configure")
             return None
+        # Project management is now its own window.  Keep the old name working
+        # for shortcuts or callers that still ask Settings for it.
+        if initial == "project_manager":
+            return self.open_project_manager_window()
         existing = getattr(self, "_settings_window", None)
         if existing is not None:
             try:
@@ -363,17 +375,23 @@ class WindowSessionMixin:
         window.present()
         return window
 
+    def open_project_manager_window(self):
+        """Open or raise the standalone project manager window."""
+        application = self.get_application()
+        opener = getattr(application, "open_project_manager", None)
+        if callable(opener):
+            return opener()
+        return None
+
     def on_projects_clicked(self, button):
-        """Projects now live in the unified Settings window."""
-        return self.open_settings_window("project_manager")
+        """Open the project manager from the empty-state button."""
+        return self.open_project_manager_window()
 
     def _adopt_project(self, filepath, actions, variables, webdriver_config, locked=False,
                        chat=None, ai_run=None, ai_mode="build",
-                       project_inputs=None, project_outputs=None):
+                       project_inputs=None, project_outputs=None,
+                       subflow_inputs=None, subflow_protected=None):
         """Switch the whole editor over to a project that has already loaded."""
-        # If the startup read is still running, discard its result: this
-        # project is now the one the user asked for.
-        self._cancel_initial_load()
         # A worker from the old project must be stopped while the old project
         # is still the active file, so its cancelled run is written there and
         # not into the project we are about to open.
@@ -387,6 +405,10 @@ class WindowSessionMixin:
         self._warn_about_missing_subflows()
         self.project_inputs = list(project_inputs or [])
         self.project_outputs = list(project_outputs or [])
+        self.subflow_inputs = (list(subflow_inputs)
+                               if subflow_inputs is not None else None)
+        self.subflow_protected = (bool(subflow_protected)
+                                  if subflow_protected is not None else None)
         settings_window = getattr(self, "_settings_window", None)
         if settings_window is not None:
             settings_window.refresh_subflows()
@@ -438,22 +460,17 @@ class WindowSessionMixin:
     @staticmethod
     def _apply_profile_choice(config, profile_name, token=None):
         """Point a loaded project config at an installed profile."""
-        from webstudio.browser import profiles as browser_profiles
-
-        token = token or browser_profiles.browser_token(
-            config.get("browser"), config.get("browser_type"))
-        key = ("builtin_profile"
-               if token == browser_profiles.BUILTIN_TOKEN else "profile")
-        config[key] = profile_name
+        config["builtin_profile"] = profile_name
 
     def load_project_from_path(self, filepath, profile_name=None,
-                               profile_token=None):
+                               profile_token=None, transient_for=None):
         """Open ``filepath``.  Returns ``False`` and keeps the current project
         untouched if the file cannot be read."""
         try:
             (actions, variables, webdriver_config, locked, chat,
              ai_run, ai_mode, project_inputs,
-             project_outputs) = read_state_file(
+             project_outputs, subflow_inputs,
+             subflow_protected) = read_state_file(
                 filepath,
                 self.default_variables,
                 getattr(self, "default_project_config",
@@ -461,12 +478,15 @@ class WindowSessionMixin:
                 include_run=True,
                 include_mode=True,
                 include_project=True,
+                include_subflow_inputs=True,
+                include_subflow_protected=True,
             )
         except StateLoadError as exc:
             self._show_error_dialog(
                 "Could Not Open Project",
                 f"WebStudio could not read:\n{filepath}\n\n{exc}\n\n"
                 "The current project was left open and unchanged.",
+                transient_for=transient_for,
             )
             return False
 
@@ -478,7 +498,9 @@ class WindowSessionMixin:
                             locked=locked, chat=chat, ai_run=ai_run,
                             ai_mode=ai_mode,
                             project_inputs=project_inputs,
-                            project_outputs=project_outputs)
+                            project_outputs=project_outputs,
+                            subflow_inputs=subflow_inputs,
+                            subflow_protected=subflow_protected)
         return True
 
     def _open_project_with_extras(self, filepath, on_loaded,
@@ -492,7 +514,8 @@ class WindowSessionMixin:
             if self.load_project_from_path(
                     filepath,
                     profile_name=choice.get("profile_name"),
-                    profile_token=choice.get("profile_token")) and on_loaded:
+                    profile_token=choice.get("profile_token"),
+                    transient_for=transient_for) and on_loaded:
                 on_loaded()
 
         def failed(exc):

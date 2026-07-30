@@ -8,7 +8,6 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Gtk, Adw, Gio
 
-from webstudio.browser.ui.import_from_browser import ImportFromBrowserDialog
 from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui.dialog_helpers import (
     _fmt_mtime, _fmt_size, _open_profile_bundle, _run_bg,
@@ -61,13 +60,6 @@ class ProfileManagerDialog(Adw.Window):
 
         # The two import actions sit in a quiet bar at the bottom, big and
         # centred so they read as the one obvious thing to do next.
-        self.btn_import_browser = Gtk.Button(label="Import from Browser")
-        self.btn_import_browser.add_css_class("suggested-action")
-        self.btn_import_browser.add_css_class("pill")
-        self.btn_import_browser.add_css_class("large-pill-btn")
-        self.btn_import_browser.set_tooltip_text("Copy a profile away from a browser")
-        self.btn_import_browser.connect("clicked", self.on_import_browser_clicked)
-
         self.btn_import_file = Gtk.Button(label="Import from File…")
         self.btn_import_file.add_css_class("pill")
         self.btn_import_file.add_css_class("large-pill-btn")
@@ -126,7 +118,6 @@ class ProfileManagerDialog(Adw.Window):
 
         import_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         import_bar.set_halign(Gtk.Align.CENTER)
-        import_bar.append(self.btn_import_browser)
         import_bar.append(self.btn_import_file)
 
         # `set_center_widget` ignores the widget's own margins, so the padding
@@ -277,8 +268,7 @@ class ProfileManagerDialog(Adw.Window):
         for widget in (self.btn_rename, self.btn_duplicate,
                        self.btn_export, self.btn_delete, self.btn_clear):
             widget.set_sensitive(editable)
-        for widget in (self.btn_import_browser, self.btn_import_file):
-            widget.set_sensitive(not self._busy)
+        self.btn_import_file.set_sensitive(not self._busy)
         child = self.profile_list.get_first_child()
         while child is not None:
             items = getattr(child, "_ws_items", None) or {}
@@ -344,15 +334,6 @@ class ProfileManagerDialog(Adw.Window):
             print(f"Could not update the active profile selection: {exc}")
 
     # -- import --------------------------------------------------------------- #
-    def on_import_browser_clicked(self, button):
-        dlg = ImportFromBrowserDialog(self, on_imported=self._after_import)
-        self._import_dialog = dlg
-        dlg.present()
-
-    def _after_import(self, record):
-        self._finish(record.get("name"),
-                     "Imported profile '%s'" % record.get("name"))
-
     def on_import_file_clicked(self, button):
         _open_profile_bundle(self, self._do_import_file)
 

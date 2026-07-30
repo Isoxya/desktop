@@ -54,19 +54,27 @@ def _check_project_settings(provided, project, command):
             and canonical_selector(settings["default_selector"]) is None):
         return False
 
+    if "recorder_ignore_actions" in settings:
+        try:
+            import json
+            ignored = json.loads(str(settings["recorder_ignore_actions"]))
+            if not isinstance(ignored, list):
+                return False
+        except (TypeError, ValueError):
+            # Comma-separated list is also acceptable
+            text = str(settings["recorder_ignore_actions"] or "").strip()
+            if text and not all(
+                    item.strip() for item in text.split(",")):
+                return False
+
     if "browser" in settings:
         try:
-            browser = resolve_browser(settings["browser"])
+            resolve_browser(settings["browser"])
         except SelectionError:
             return False
-        token = browser_token_for_config({
-            "browser": browser.get("name"),
-            "browser_type": browser.get("type"),
-        })
-    else:
+    if "profile" in settings:
         token = browser_token_for_config(
             getattr(project, "webdriver_config", None))
-    if "profile" in settings:
         try:
             resolve_profile(settings["profile"], token)
         except SelectionError:

@@ -11,8 +11,9 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Gtk, Adw, Gdk, Gio, GLib
 
-from webstudio.browser.config import BROWSER_TYPE as BUILTIN_BROWSER_TYPE
-from webstudio.browser.ui.import_from_browser import ImportFromBrowserDialog
+from webstudio.browser.config import (
+    BROWSER_LABEL, BROWSER_NAME, BROWSER_TYPE as BUILTIN_BROWSER_TYPE,
+)
 from webstudio.command_engine.builders import settings_command
 from webstudio.project import (
     backup_state_file,
@@ -35,19 +36,36 @@ class BrowserProfileLayoutMixin:
     def __init__(self, parent, config_dict, on_saved, on_reset=None, title=None,
                  mode="app", project_name=None, project_locked=False,
                  on_rename=None, on_lock_toggle=None, ui_config=None,
-                 on_ui_saved=None):
+                 on_ui_saved=None, is_subflow=False,
+                 subflow_variables=None, subflow_inputs=None,
+                 subflow_protected=False,
+                 on_subflow_inputs_saved=None,
+                 on_subflow_protected_saved=None):
         super().__init__(transient_for=parent, modal=True)
         self.parent_window = parent
         self.config_dict = config_dict
         self.on_saved = on_saved
         self.on_reset = on_reset
         self.mode = mode
+        self.is_subflow = bool(is_subflow and mode == self.MODE_PROJECT)
         self.project_name = project_name
         self._project_locked = bool(project_locked)
         self.on_rename = on_rename
         self.on_lock_toggle = on_lock_toggle
         self.ui_config = ui_config if isinstance(ui_config, dict) else None
         self.on_ui_saved = on_ui_saved
+        self.subflow_variables = (
+            copy.deepcopy(subflow_variables)
+            if isinstance(subflow_variables, dict) else {})
+        self.subflow_inputs = (
+            list(subflow_inputs)
+            if isinstance(subflow_inputs, (list, tuple)) else None)
+        self.subflow_protected = bool(subflow_protected)
+        self.on_subflow_inputs_saved = on_subflow_inputs_saved
+        self.on_subflow_protected_saved = on_subflow_protected_saved
+        self.subflow_input_switches = {}
+        self.subflow_inputs_group = None
+        self.subflow_protected_switch = None
         self.thumbnail_switch = None
         # Building the page selects widgets, which emits "changed" signals.
         # Keep those from looking like user edits; construction turns this
@@ -79,9 +97,12 @@ class BrowserProfileLayoutMixin:
         self.lock_switch = None
         if self.mode == self.MODE_PROJECT:
             project_group = Adw.PreferencesGroup()
-            project_group.set_title("This Project")
+            project_group.set_title(
+                "This Subflow" if self.is_subflow else "This Project")
             project_group.set_description(
-                "Applies only to the project that is currently open.")
+                "Applies only to this subflow's own project file."
+                if self.is_subflow
+                else "Applies only to the project that is currently open.")
 
             name_row = Adw.EntryRow()
             name_row.set_title("Name")
@@ -105,60 +126,71 @@ class BrowserProfileLayoutMixin:
             self.lock_switch = lock_row
             project_group.add(lock_row)
 
+            if self.is_subflow:
+                protected_row = Adw.SwitchRow()
+                protected_row.set_title("Protected Subflow")
+                protected_row.set_subtitle(
+                    "Reserved for future subflow commands. This does not "
+                    "change how the subflow runs yet.")
+                protected_row.set_active(self.subflow_protected)
+                protected_row.connect(
+                    "notify::active", self._on_subflow_protected_toggled)
+                self.subflow_protected_switch = protected_row
+                project_group.add(protected_row)
+
             page.add(project_group)
+
+        if self.is_subflow:
+            self._build_subflow_inputs_group(page)
 
         # Browser, profile and selector choices belong to the open project.
         # Preferences only edits application-wide execution and UI behavior,
-        # so it neither displays nor persists these controls.
+        # so it neither displays nor persists these controls.  Projects always
+        # use the built-in browser now; only its profile and the default
+        # locator method remain user choices.
         browser_group = Adw.PreferencesGroup()
-        browser_group.set_title("Browser")
-        if self.mode == self.MODE_PROJECT:
+        browser_group.set_title("Built-in Browser")
+        browser_group.set_description(
+            "This project uses the embedded WebKitGTK browser. Each profile "
+            "keeps its own cookies and site data.")
+        if self.mode == self.MODE_PROJECT and not self.is_subflow:
             page.add(browser_group)
         self.browser_group = browser_group
 
-        # The built-in browser ships with WebStudio and needs no driver, so it
-        # is always the first choice in the dropdown.
-        self.available_browsers = self.scan_installed_browsers()
-        browser_labels = [b["label"] for b in self.available_browsers]
-
-        if not browser_labels:
-            browser_labels = ["Chrome"]
-            self.available_browsers = [{"label": "Chrome", "name": "Chrome", "type": "system", "app_id": "com.google.Chrome", "exec": "google-chrome"}]
-
+        # The browser selector is not user-facing: the built-in browser is the
+        # only choice.  The widget is kept for the shared profile helpers.
+        self.available_browsers = [{
+            "label": BROWSER_LABEL,
+            "name": BROWSER_NAME,
+            "type": BUILTIN_BROWSER_TYPE,
+            "app_id": "",
+            "exec": "",
+        }]
+        browser_labels = [item["label"] for item in self.available_browsers]
         self.browser_model = Gtk.StringList.new(browser_labels)
         self.browser_dropdown = Adw.ComboRow()
         self.browser_dropdown.set_title("Browser")
         self.browser_dropdown.set_model(self.browser_model)
-        self.browser_dropdown.connect("notify::selected", self.on_browser_row_changed)
-
-        curr_browser_name = self.config_dict.get("browser", "Chrome")
-        curr_browser_type = self.config_dict.get("browser_type", "system")
-        curr_app_id = self.config_dict.get("browser_app_id", "com.google.Chrome")
-
-        selected_idx = 0
-        for i, b in enumerate(self.available_browsers):
-            if b["name"] == curr_browser_name and b["type"] == curr_browser_type and b["app_id"] == curr_app_id:
-                selected_idx = i
-                break
-        else:
-            # Older configs may miss browser_app_id; still restore name+type.
-            for i, b in enumerate(self.available_browsers):
-                if b["name"] == curr_browser_name and b["type"] == curr_browser_type:
-                    selected_idx = i
-                    break
-        self.browser_dropdown.set_selected(selected_idx)
-        self.browser_group.add(self.browser_dropdown)
+        self.browser_dropdown.set_selected(0)
+        self.browser_dropdown.connect(
+            "notify::selected", self.on_browser_row_changed)
 
         self.profile_model = Gtk.StringList.new(["Default"])
         self.profile_dropdown = Adw.ComboRow()
-        self.profile_dropdown.set_title("Profile")
+        self.profile_dropdown.set_title("Built-in Profile")
+        self.profile_dropdown.set_subtitle(
+            "Cookies and site data are kept separately for each profile.")
+        self.profile_dropdown.set_use_subtitle(True)
         self.profile_dropdown.set_model(self.profile_model)
-        self.profile_dropdown.connect("notify::selected", self._on_profile_row_changed)
-        self.browser_group.add(self.profile_dropdown)
+        self.profile_dropdown.connect(
+            "notify::selected", self._on_profile_row_changed)
+        if self.mode == self.MODE_PROJECT and not self.is_subflow:
+            self.browser_group.add(self.profile_dropdown)
 
         selector_row = Adw.ComboRow()
         selector_row.set_title("Default Selector")
-        selector_row.set_subtitle("How elements are located by default")
+        selector_row.set_subtitle(
+            "Locator method actions use when they do not choose one")
         self.selectors_list = list(DEFAULT_SELECTORS)
         self.selector_model = Gtk.StringList.new(self.selectors_list)
         self.selector_dropdown = selector_row
@@ -169,7 +201,20 @@ class BrowserProfileLayoutMixin:
         except ValueError:
             selector_row.set_selected(0)
         selector_row.connect("notify::selected", self._on_setting_changed)
-        self.browser_group.add(selector_row)
+        self.selector_group = None
+        if self.is_subflow:
+            # A subflow still has actions of its own, but its browser and
+            # profile come from the calling project.  Keep only the selector
+            # that those actions use.
+            selector_group = Adw.PreferencesGroup()
+            selector_group.set_title("Actions")
+            selector_group.set_description(
+                "How elements are located by default inside this subflow.")
+            selector_group.add(selector_row)
+            self.selector_group = selector_group
+            page.add(selector_group)
+        elif self.mode == self.MODE_PROJECT:
+            self.browser_group.add(selector_row)
 
         self.execution_group = None
         if self.mode == self.MODE_APP:
@@ -274,67 +319,6 @@ class BrowserProfileLayoutMixin:
             debug_group.add(debug_row)
             page.add(debug_group)
 
-        # ---- Flatpak helper (only relevant to a flatpak Firefox) ----------- #
-        self.override_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        self.override_box.add_css_class("code-editor-frame")
-        self.override_box.set_margin_top(8)
-        self.override_box.set_margin_bottom(8)
-        self.override_box.set_margin_start(12)
-        self.override_box.set_margin_end(12)
-
-        override_desc = Gtk.Label(
-            label="To let GeckoDriver reach a flatpak Firefox profile, grant "
-                  "host filesystem access with these overrides:"
-        )
-        override_desc.set_halign(Gtk.Align.START)
-        override_desc.set_wrap(True)
-        self.override_box.append(override_desc)
-
-        cmd1_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.cmd1_entry = Gtk.Entry()
-        self.cmd1_entry.set_text("flatpak override --user --filesystem=host org.mozilla.firefox")
-        self.cmd1_entry.set_hexpand(True)
-        self.cmd1_entry.set_editable(False)
-        cmd1_box.append(self.cmd1_entry)
-
-        copy1_btn = Gtk.Button(icon_name="edit-copy-symbolic")
-        copy1_btn.set_tooltip_text("Copy Override Command")
-        copy1_btn.connect("clicked", lambda b: self.copy_to_clipboard(self.cmd1_entry.get_text()))
-        cmd1_box.append(copy1_btn)
-
-        run1_btn = Gtk.Button(label="Apply")
-        run1_btn.add_css_class("suggested-action")
-        run1_btn.set_tooltip_text("Apply override immediately via background process")
-        run1_btn.connect("clicked", lambda b: self.run_shell_cmd(self.cmd1_entry.get_text(), "Firefox Flatpak override applied successfully!"))
-        cmd1_box.append(run1_btn)
-        self.override_box.append(cmd1_box)
-
-        cmd2_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.cmd2_entry = Gtk.Entry()
-        self.cmd2_entry.set_text("flatpak override --user --reset org.mozilla.firefox")
-        self.cmd2_entry.set_hexpand(True)
-        self.cmd2_entry.set_editable(False)
-        cmd2_box.append(self.cmd2_entry)
-
-        copy2_btn = Gtk.Button(icon_name="edit-copy-symbolic")
-        copy2_btn.set_tooltip_text("Copy Reset Command")
-        copy2_btn.connect("clicked", lambda b: self.copy_to_clipboard(self.cmd2_entry.get_text()))
-        cmd2_box.append(copy2_btn)
-
-        run2_btn = Gtk.Button(label="Reset")
-        run2_btn.add_css_class("destructive-action")
-        run2_btn.set_tooltip_text("Reset overrides immediately via background process")
-        run2_btn.connect("clicked", lambda b: self.run_shell_cmd(self.cmd2_entry.get_text(), "Firefox Flatpak override reset successfully!"))
-        cmd2_box.append(run2_btn)
-        self.override_box.append(cmd2_box)
-
-        flatpak_group = Adw.PreferencesGroup()
-        flatpak_group.set_title("Firefox Flatpak Helper")
-        flatpak_group.add(self.override_box)
-        self.flatpak_group = flatpak_group
-        if self.mode == self.MODE_PROJECT:
-            page.add(flatpak_group)
-
         if self.mode == self.MODE_APP:
             # Only the application-wide defaults can be reset; a single project
             # has no "reset" that would not also wipe the user's work.
@@ -353,7 +337,6 @@ class BrowserProfileLayoutMixin:
             page.add(reset_group)
 
         self.populate_profile_list()
-        self._sync_flatpak_helper()
         self._loading = False
 
     def build_page(self):
@@ -364,6 +347,91 @@ class BrowserProfileLayoutMixin:
         if getattr(self, "_loading", False):
             return
         self._apply_config()
+
+    @staticmethod
+    def _subflow_value_type(value):
+        if isinstance(value, bool):
+            return "True or false"
+        if isinstance(value, int):
+            return "Whole number"
+        if isinstance(value, float):
+            return "Decimal number"
+        if isinstance(value, dict):
+            return "Dictionary"
+        if isinstance(value, list):
+            return "List"
+        return "Text"
+
+    def _build_subflow_inputs_group(self, page):
+        """Choose the variables a Call_Subflow block may set."""
+        group = Adw.PreferencesGroup()
+        group.set_title("Subflow Inputs")
+        group.set_description(
+            "Choose which variables Call_Subflow can set. Unselected "
+            "variables stay available inside the subflow but are not exposed "
+            "to the calling project.")
+        self.subflow_inputs_group = group
+
+        chosen = (set(self.subflow_variables)
+                  if self.subflow_inputs is None
+                  else {str(name) for name in self.subflow_inputs
+                        if isinstance(name, str)})
+        for name, value in self.subflow_variables.items():
+            row = Adw.SwitchRow()
+            row.set_title(str(name))
+            row.set_subtitle(self._subflow_value_type(value))
+            row.set_active(str(name) in chosen)
+            row.connect("notify::active", self._on_subflow_input_toggled)
+            group.add(row)
+            self.subflow_input_switches[str(name)] = row
+
+        if not self.subflow_input_switches:
+            empty = Adw.ActionRow(title="No variables yet")
+            empty.set_subtitle(
+                "Add a variable in the Edit view to make it available here.")
+            empty.set_activatable(False)
+            group.add(empty)
+        page.add(group)
+
+    def _on_subflow_protected_toggled(self, row, _pspec):
+        if getattr(self, "_loading", False) or not self.is_subflow:
+            return
+        protected = bool(row.get_active())
+        handler = self.on_subflow_protected_saved
+        if callable(handler) and handler(protected) is False:
+            self._loading = True
+            try:
+                row.set_active(bool(getattr(
+                    self.parent_window, "subflow_protected", False)))
+            finally:
+                self._loading = False
+            return
+        self.subflow_protected = protected
+
+    def _on_subflow_input_toggled(self, _row, _pspec):
+        if getattr(self, "_loading", False) or not self.is_subflow:
+            return
+        selected = [
+            name for name, row in self.subflow_input_switches.items()
+            if row.get_active()
+        ]
+        handler = self.on_subflow_inputs_saved
+        if callable(handler) and handler(selected) is False:
+            self._sync_subflow_input_switches()
+            return
+        self.subflow_inputs = selected
+
+    def _sync_subflow_input_switches(self):
+        """Restore the switches after a failed save."""
+        saved = getattr(self.parent_window, "subflow_inputs", None)
+        chosen = (set(self.subflow_input_switches) if saved is None
+                  else {str(name) for name in saved})
+        self._loading = True
+        try:
+            for name, row in self.subflow_input_switches.items():
+                row.set_active(name in chosen)
+        finally:
+            self._loading = False
 
     def _on_thumbnail_toggled(self, row, _pspec):
         """Save the variables-list preview preference immediately."""

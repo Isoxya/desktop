@@ -28,9 +28,9 @@ from webstudio.project.schema import SCHEMA_VERSION, migrate_project_data
 from webstudio.project.subflow_usage import used_subflows
 from webstudio.project.subflows import (
     apply_input_defaults, create_subflow, find_subflow, import_subflow_file,
-    input_names, load_library, missing_subflow_references, normalize_param,
-    normalize_project_inputs, params_document, parse_output_names,
-    parse_params_document,
+    input_names, input_rows, load_library, missing_subflow_references,
+    normalize_param, normalize_project_inputs, params_document,
+    parse_output_names, parse_params_document,
 )
 from webstudio.settings.defaults import (
     DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
@@ -59,7 +59,8 @@ class FakeWindow:
 
 
 
-def _record(name="Add", variables=None, body=None):
+def _record(name="Add", variables=None, body=None, subflow_inputs=None,
+            subflow_protected=False):
     body = body or []
     ensure_action_ids(body)
     return {
@@ -67,6 +68,8 @@ def _record(name="Add", variables=None, body=None):
         "variables": {"a": 1, "b": 2} if variables is None else variables,
         "actions": body,
         "webdriver_config": {}, "project_locked": False, "chat": [],
+        "subflow_inputs": subflow_inputs,
+        "subflow_protected": subflow_protected,
         "missing": False,
     }
 
@@ -101,6 +104,21 @@ class SchemaTest(unittest.TestCase):
         self.assertNotIn("subflows", data)
         self.assertEqual(data["inputs"], [])
         self.assertEqual(data["outputs"], [])
+
+    def test_version_three_keeps_implicit_all_inputs(self):
+        data = migrate_project_data({
+            "schema_version": 3, "actions": [], "variables": {"a": 1},
+        })
+        self.assertEqual(data["schema_version"], SCHEMA_VERSION)
+        self.assertIsNone(data["subflow_inputs"])
+        self.assertIsNone(data["subflow_protected"])
+
+    def test_version_four_keeps_protection_unset(self):
+        data = migrate_project_data({
+            "schema_version": 4, "actions": [], "variables": {"a": 1},
+        })
+        self.assertEqual(data["schema_version"], SCHEMA_VERSION)
+        self.assertIsNone(data["subflow_protected"])
 
     def test_newer_schema_is_refused(self):
         with self.assertRaises(Exception):
@@ -228,6 +246,21 @@ class SubflowRuntimeTest(unittest.TestCase):
         with self.assertRaisesRegex(ActionError, "no variable"):
             self.run_actions(window, [_call(arguments="nope=2")], {})
 
+    def test_unselected_variables_stay_internal_to_the_subflow(self):
+        returning = new_action("Return")
+        returning["variables"] = "internal"
+        record = _record(
+            variables={"visible": "caller", "internal": "kept"},
+            body=[returning], subflow_inputs=["visible"])
+        window = FakeWindow([record])
+        variables = {}
+        self.run_actions(
+            window, [_call(arguments="visible=changed")], variables)
+        self.assertEqual(variables["result"], {"internal": "kept"})
+        with self.assertRaisesRegex(ActionError, "no variable"):
+            self.run_actions(
+                window, [_call(arguments="internal=changed")], variables)
+
     def test_a_wrong_literal_type_is_reported_before_the_run(self):
         record = _record(variables={"count": 1}, body=[])
         problems = validate_action(
@@ -278,6 +311,43 @@ class SubflowLibraryTest(unittest.TestCase):
         self.assertEqual([item["name"] for item in loaded], ["Add"])
         self.assertEqual(input_names(loaded[0]), ["a", "b"])
         self.assertEqual(loaded[0]["actions"][0]["name"], "Math_Operation")
+
+    def test_legacy_subflow_without_selection_exposes_every_variable(self):
+        path = create_subflow("Legacy", variables={"a": 1, "b": 2})
+        loaded = load_library()[0]
+        self.assertIsNone(loaded["subflow_inputs"])
+        self.assertFalse(loaded["subflow_protected"])
+        self.assertEqual(input_names(loaded), ["a", "b"])
+        self.assertEqual([row["name"] for row in input_rows(loaded)],
+                         ["a", "b"])
+        self.assertTrue(os.path.isfile(path))
+
+    def test_protected_subflow_flag_round_trips(self):
+        path = create_subflow(
+            "Guard", variables={"a": 1}, subflow_protected=True)
+        loaded = load_library()[0]
+        self.assertTrue(loaded["subflow_protected"])
+
+        self.assertTrue(save_app_state(
+            path, [], {"a": 1}, DEFAULT_WEBDRIVER_CONFIG,
+            subflow_protected=False))
+        loaded = load_library()[0]
+        self.assertFalse(loaded["subflow_protected"])
+
+    def test_input_selection_round_trips_and_ignores_removed_variables(self):
+        path = create_subflow(
+            "Picked", variables={"a": 1, "b": 2, "internal": 3},
+            subflow_inputs=["b"])
+        loaded = load_library()[0]
+        self.assertEqual(input_names(loaded), ["b"])
+        self.assertEqual([row["name"] for row in input_rows(loaded)], ["b"])
+
+        self.assertTrue(save_app_state(
+            path, [], {"a": 1, "b": 2, "internal": 3},
+            DEFAULT_WEBDRIVER_CONFIG,
+            subflow_inputs=["internal", "removed"]))
+        loaded = load_library()[0]
+        self.assertEqual(input_names(loaded), ["internal"])
 
     def test_import_copies_any_normal_project_file(self):
         source = os.path.join(self.directory.name, "normal.webstudio")
@@ -347,6 +417,19 @@ class AISubflowToolTest(unittest.TestCase):
         self.assertEqual([item["path"] for item in payload["inputs"]],
                          ["a", "b"])
         self.assertEqual(len(payload["actions"]), 3)
+
+    def test_overview_and_get_subflow_report_exposed_inputs_only(self):
+        self.window.subflows = [_record(
+            variables={"shown": 1, "internal": 2},
+            body=_add_body(), subflow_inputs=["shown"])]
+        overview = _project_overview(self.window)
+        self.assertEqual(
+            [item["name"] for item in overview["subflows"][0]["inputs"]],
+            ["shown"])
+        prepared = prepare_tool(self.window, "get_subflow", {"id": "Add"})
+        payload = json.loads(execute_tool(self.window, prepared)["content"])
+        self.assertEqual(
+            [item["path"] for item in payload["inputs"]], ["shown"])
 
     def test_missing_reference_is_reported(self):
         prepared = prepare_tool(

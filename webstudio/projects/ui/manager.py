@@ -11,14 +11,17 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Gtk, Adw, Gio
 
-from webstudio.project import backup_state_file
+from webstudio.project import backup_state_file, load_app_state
 from webstudio.project.subflows import import_subflow_file, load_library
 from webstudio.projects import library as project_library
 from webstudio.projects import recent as recent_projects
 from webstudio.projects.ui.confirm_replace import confirm_replace
 from webstudio.projects.ui.export_dialog import ProjectExportDialog
 from webstudio.projects.ui.import_project import open_or_import_project
-from webstudio.settings.defaults import DEFAULT_PROJECT_CONFIG
+from webstudio.projects.ui.run_view import ProjectRunHostMixin
+from webstudio.settings.defaults import (
+    DEFAULT_PROJECT_CONFIG, DEFAULT_VARIABLES,
+)
 from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui.dialog_helpers import (
     _is_safe_project_name, _plain_row, _scroll_boxed_list,
@@ -26,21 +29,55 @@ from webstudio.ui.dialog_helpers import (
 )
 
 
-class ProjectsDialog(Adw.Window):
-    def __init__(self, parent, on_project_opened=None):
-        super().__init__(transient_for=parent, modal=True)
+class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
+    def __init__(self, parent, on_project_opened=None, *, standalone=False,
+                 application=None):
+        # The startup manager opens before the main window exists, so it
+        # cannot be a transient child of that window.  In that mode it becomes
+        # the first application window instead.
+        if standalone:
+            super().__init__()
+            application = application or (
+                parent.get_application() if parent is not None else None)
+            if application is not None:
+                self.set_application(application)
+        else:
+            super().__init__(transient_for=parent, modal=True)
         self.parent_window = parent
         self.on_project_opened = on_project_opened
-        self.set_default_size(520, 560)
-        self.set_title("Manage Projects")
+        # Live run state.  Projects run headlessly, so the manager owns the
+        # run lifecycle instead of borrowing the editor's browser panel.
+        self._run_active = False
+        self._run_in_progress = False
+        self._run_exit_after = False
+        self._close_after_run = False
+        self._run_failed_pending = False
+        self._failed_index = None
+        self._failed_snapshot = None
+        self._failed_error = None
+        self._failed_action = None
+        self._run_deadline = None
+        self._headless_window = None
+        self._current_project_path = None
+        self._run_poll_id = None
+        self.set_default_size(720, 720)
+        # At launch this window represents the application itself, so it shows
+        # the app name.  Reopening it from the headerbar is a project action,
+        # so it keeps the manager title.
+        self._base_title = "WebStudio" if standalone else "Manage Projects"
+        self._base_subtitle = "Choose a project to edit or run"
+        self.set_title(self._base_title)
 
-        toolbar_view = Adw.ToolbarView()
-        self.set_content(toolbar_view)
+        self.toast_overlay = Adw.ToastOverlay()
+        self.set_content(self.toast_overlay)
+
+        # The manager is one column: the project list, with a bottom stack
+        # that switches between Create/Open and the live headless run surface.
+        self.toast_overlay.set_child(self._build_project_content())
 
         header_bar = Adw.HeaderBar()
-        toolbar_view.add_top_bar(header_bar)
-
-        toolbar_view.set_content(self._build_body())
+        self._build_run_header(header_bar)
+        self.project_toolbar.add_top_bar(header_bar)
 
         # Create/Open live in a bottom bar, matching the Profile Manager.
         self.btn_new_project = Gtk.Button(label="Create New Project")
@@ -57,14 +94,16 @@ class ProjectsDialog(Adw.Window):
             "Open a project file, or import a copy into your library")
         self.btn_open_file.connect("clicked", self.on_open_file_clicked)
 
-        # One action bar, built once: the Settings window reuses this very bar
-        # rather than building a second one (a widget can only have one parent).
-        toolbar_view.add_bottom_bar(self.build_bottom_bar())
+        # One full-width bottom stack: Create/Open while browsing, the live
+        # run controls while a project is playing.  It sits outside the split
+        # view so it also stays visible when the browser overlays the list.
+        self.manager_body.append(self._build_bottom_stack())
+        self.connect("close-request", self._on_run_close_request)
 
         self.refresh_projects_list()
 
     def build_page(self):
-        """The dialog's content, reusable by the Settings window.
+        """Return the manager's content for callers that embed it.
 
         The page already exists (``__init__`` built it); reusing it keeps the
         list and its live handlers intact rather than building a second set.
@@ -72,7 +111,7 @@ class ProjectsDialog(Adw.Window):
         return getattr(self, "page", None) or self._build_body()
 
     def build_bottom_bar(self):
-        """The Create/Open action bar, reusable by the Settings window.
+        """Return the Create/Open action bar, built once and cached.
 
         Built once and cached: the buttons can only live in one place, so a
         second call hands back the same bar instead of re-parenting them.
@@ -82,14 +121,19 @@ class ProjectsDialog(Adw.Window):
             return existing
 
         bar = Gtk.ActionBar()
+        bar.set_valign(Gtk.Align.END)
         wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         wrap.set_halign(Gtk.Align.CENTER)
+        wrap.set_valign(Gtk.Align.CENTER)
         wrap.set_margin_top(10)
         wrap.set_margin_bottom(10)
         wrap.set_margin_start(12)
         wrap.set_margin_end(12)
         inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         inner.set_halign(Gtk.Align.CENTER)
+        inner.set_valign(Gtk.Align.CENTER)
+        for button in (self.btn_new_project, self.btn_open_file):
+            button.set_valign(Gtk.Align.CENTER)
         inner.append(self.btn_new_project)
         inner.append(self.btn_open_file)
         wrap.append(inner)
@@ -130,13 +174,13 @@ class ProjectsDialog(Adw.Window):
             proj_name = project_library.project_name(filepath)
 
             row = _plain_row(title=proj_name, subtitle=filepath)
-            
-            play_btn = Gtk.Button(icon_name="media-playback-start-symbolic")
-            play_btn.add_css_class("suggested-action")
-            play_btn.add_css_class("flat")
-            play_btn.set_valign(Gtk.Align.CENTER)
-            play_btn.set_tooltip_text("Run Automation Immediately")
-            play_btn.connect("clicked", lambda b, path=filepath: self.on_play_project(path))
+            # Lets the run surface pulse the row of the project being run.
+            row._ws_project_path = filepath
+
+            play_btn = self._icon_button(
+                "media-playback-start-symbolic",
+                "Run this project in the browser panel",
+                lambda _b, path=filepath: self.on_play_project(path))
             row.add_suffix(play_btn)
 
             edit_btn = self._icon_button(
@@ -206,44 +250,93 @@ class ProjectsDialog(Adw.Window):
         return button
 
     def _show_error(self, heading, body, transient_for=None):
-        self.parent_window._show_error_dialog(heading, body, transient_for=transient_for or self)
+        parent = self._host()
+        if parent is not None:
+            parent._show_error_dialog(
+                heading, body, transient_for=transient_for or self)
+            return
+        dialog = Adw.MessageDialog(
+            transient_for=transient_for or self, heading=heading, body=body)
+        dialog.add_response("ok", "OK")
+        dialog.present()
+
+    def _toast(self, message):
+        """Show manager-scoped feedback, including during startup."""
+        self.toast_overlay.add_toast(Adw.Toast.new(message))
 
     def _dialog_parent(self):
-        """The window dialogs should sit above, usually the embedded Settings."""
-        return getattr(self.parent_window, "_settings_window", None) or self
+        """The window dialogs should sit above: this manager."""
+        return self
+
+    def attach_parent_window(self, parent):
+        """Attach the editor once the deferred startup build finishes."""
+        self.parent_window = parent
+
+    def _host(self):
+        """Return the editor window, building it if the manager needs it."""
+        parent = self.parent_window
+        if parent is None:
+            application = self.get_application()
+            ensure = getattr(application, "ensure_main_window", None)
+            if callable(ensure):
+                parent = ensure()
+                self.parent_window = parent
+        return parent
 
     def _finish_project_switch(self):
-        """Leave the manager after a project opens, closing Settings if embedded."""
-        self.close()
+        """Show the chosen project's window, then close the manager."""
         callback = self.on_project_opened
         if callable(callback):
             callback()
+        self.close()
+
+    def _blocked_by_run(self):
+        """True when a headless run must finish before switching projects."""
+        if getattr(self, "_run_active", False):
+            self._toast("Stop the current run before switching projects.")
+            return True
+        return False
 
     def on_edit_project(self, filepath):
+        if self._blocked_by_run():
+            return
+        parent = self._host()
+        if parent is None:
+            self._toast("The editor is still starting. Try again in a moment.")
+            return
+
         def loaded():
             self.refresh_projects_list()
             toast = Adw.Toast.new(
                 f"Opened project: {project_library.project_name(filepath)}")
-            self.parent_window.toast_overlay.add_toast(toast)
+            parent.toast_overlay.add_toast(toast)
             self._finish_project_switch()
 
-        self.parent_window.request_open_project(
+        parent.request_open_project(
             filepath, on_loaded=loaded, transient_for=self._dialog_parent()
         )
 
     def on_play_project(self, filepath):
-        def loaded():
-            self.refresh_projects_list()
-            self._finish_project_switch()
-            if hasattr(self.parent_window, "on_play_stop_clicked"):
-                self.parent_window.on_play_stop_clicked(None)
-            toast = Adw.Toast.new(
-                f"Running project: {project_library.project_name(filepath)}")
-            self.parent_window.toast_overlay.add_toast(toast)
-
-        self.parent_window.request_open_project(
-            filepath, on_loaded=loaded, transient_for=self._dialog_parent()
-        )
+        if getattr(self, "_run_active", False):
+            self._toast("Stop the current run before starting another project.")
+            return
+        # Load the project to get its actions, then run headlessly.
+        try:
+            actions, project_vars, config, _locked, _chat = load_app_state(
+                filepath, DEFAULT_VARIABLES, DEFAULT_PROJECT_CONFIG)
+        except Exception as exc:
+            self._show_error(
+                "Could Not Open Project",
+                f"WebStudio could not read:\n{filepath}\n\n{exc}",
+                transient_for=self._dialog_parent(),
+            )
+            return
+        if not actions:
+            name = project_library.project_name(filepath)
+            self._toast(f"'{name}' has no actions to run.")
+            return
+        self._current_project_path = filepath
+        self._enter_run_mode(project_library.project_name(filepath))
 
     def on_open_file_clicked(self, button):
         dialog = Gtk.FileDialog.new()
@@ -265,16 +358,21 @@ class ProjectsDialog(Adw.Window):
                 return
             path = file.get_path() if file is not None else None
             if path:
+                parent = self._host()
+                if parent is None:
+                    self._toast(
+                        "The editor is still starting. Try again in a moment.")
+                    return
                 open_or_import_project(
-                    self.parent_window, self._dialog_parent(), path,
+                    parent, self._dialog_parent(), path,
                     on_open=self.on_edit_project, on_error=self._show_error)
 
         dialog.open(self._dialog_parent(), None, on_file_selected)
 
     def on_export_project(self, filepath, proj_name):
         def exported(path):
-            self.parent_window.toast_overlay.add_toast(Adw.Toast.new(
-                f"Exported '{proj_name}' to {os.path.basename(path)}."))
+            self._toast(
+                f"Exported '{proj_name}' to {os.path.basename(path)}.")
         ProjectExportDialog(self._dialog_parent(), filepath, proj_name,
                             on_exported=exported).present()
 
@@ -306,7 +404,10 @@ class ProjectsDialog(Adw.Window):
                           install_embedded_profile=True,
                           install_embedded_subflows=True,
                           profile_name=None, profile_token=None):
-        parent = self.parent_window
+        parent = self._host()
+        if parent is None:
+            self._toast("The editor is still starting. Try again in a moment.")
+            return
         active = getattr(parent, "state_file_path", None)
         if active and os.path.abspath(active) == os.path.abspath(filepath):
             if not parent.save_app_state():
@@ -332,11 +433,13 @@ class ProjectsDialog(Adw.Window):
         if callable(refresh):
             refresh()
         saved_as = str(subflow.get("name") or proj_name)
-        parent.toast_overlay.add_toast(Adw.Toast.new(
-            f"Saved '{proj_name}' to Subflows as '{saved_as}'."))
+        self._toast(
+            f"Saved '{proj_name}' to Subflows as '{saved_as}'.")
 
     def on_delete_project(self, filepath, proj_name):
-        active = getattr(self.parent_window, "state_file_path", None)
+        if self._blocked_by_run():
+            return
+        active = getattr(self._host(), "state_file_path", None)
         if active and os.path.abspath(filepath) == os.path.abspath(active):
             self._show_error(
                 "Project Is Open",
@@ -362,8 +465,8 @@ class ProjectsDialog(Adw.Window):
             if response_id == "keep":
                 recent_projects.forget_project(filepath)
                 self.refresh_projects_list()
-                self.parent_window.toast_overlay.add_toast(Adw.Toast.new(
-                    f"Removed '{proj_name}' from the list. The file was kept."))
+                self._toast(
+                    f"Removed '{proj_name}' from the list. The file was kept.")
                 return
             if response_id != "delete":
                 return
@@ -391,12 +494,14 @@ class ProjectsDialog(Adw.Window):
             message = f"Deleted project '{proj_name}' from disk."
             if backup:
                 message += f" Backup: {os.path.basename(backup)}"
-            self.parent_window.toast_overlay.add_toast(Adw.Toast.new(message))
+            self._toast(message)
 
         dialog.connect("response", on_response)
         dialog.present()
 
     def on_rename_project(self, old_filepath, old_name):
+        if self._blocked_by_run():
+            return
         dialog = Adw.Window(transient_for=self._dialog_parent(), modal=True)
         dialog.set_default_size(360, 200)
         dialog.set_title("Rename Project")
@@ -456,18 +561,25 @@ class ProjectsDialog(Adw.Window):
                         transient_for=dialog,
                     )
                     return
-                if os.path.abspath(self.parent_window.state_file_path or "") == os.path.abspath(old_filepath):
-                    self.parent_window.state_file_path = new_filepath
+                parent = self._host()
+                if (parent is not None
+                        and os.path.abspath(
+                            parent.state_file_path or "") == os.path.abspath(
+                                old_filepath)):
+                    parent.state_file_path = new_filepath
                 recent_projects.forget_project(old_filepath)
                 recent_projects.remember_project(new_filepath)
                 self.refresh_projects_list()
                 dialog.close()
-                self.parent_window.toast_overlay.add_toast(
-                    Adw.Toast.new(f"Project renamed to '{new_name}'.")
-                )
+                self._toast(f"Project renamed to '{new_name}'.")
 
+            parent = self._host()
+            if parent is None:
+                self._toast(
+                    "The editor is still starting. Try again in a moment.")
+                return
             confirm_replace(
-                self.parent_window, new_filepath, do_rename,
+                parent, new_filepath, do_rename,
                 f"A project named '{new_name}' already exists.\n\n"
                 "Replacing it will permanently overwrite that project file.",
                 transient_for=dialog, on_error=self._show_error,
@@ -520,7 +632,11 @@ class ProjectsDialog(Adw.Window):
                 )
                 return
 
-            parent = self.parent_window
+            parent = self._host()
+            if parent is None:
+                self._toast(
+                    "The editor is still starting. Try again in a moment.")
+                return
             if parent.is_running:
                 self._show_error(
                     "Automation Running",
@@ -532,7 +648,10 @@ class ProjectsDialog(Adw.Window):
             new_filepath = project_library.project_path(name)
 
             def do_create():
-                variables = copy.deepcopy(parent.default_variables)
+                # A new project starts truly empty: no starter actions and no
+                # starter variables.  The open project's values and the
+                # application templates are not inherited.
+                variables = {}
                 # New projects always start with the embedded browser and its
                 # Default profile.  Browser choices are project-only, so they
                 # are neither inherited from the open project nor from app
@@ -559,7 +678,7 @@ class ProjectsDialog(Adw.Window):
 
             def after_unsaved_guard():
                 confirm_replace(
-                    self.parent_window, new_filepath, do_create,
+                    parent, new_filepath, do_create,
                     f"A project named '{name}' already exists.\n\n"
                     "Creating this project will replace its contents with an empty project "
                     "(a backup copy is kept first).",

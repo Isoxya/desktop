@@ -26,10 +26,8 @@ class WebDriverConfigDialog(
     # selecting a profile.  The selector itself only lists imported .wsp
     # profiles from the profile library.
     NEW_PROFILE_ITEM = "New Profile…"
-    IMPORT_BROWSER_ITEM = "Import from Browser…"
     IMPORT_FILE_ITEM = "Import from File…"
-    SENTINEL_ITEMS = (NEW_PROFILE_ITEM, IMPORT_BROWSER_ITEM,
-                      IMPORT_FILE_ITEM)
+    SENTINEL_ITEMS = (NEW_PROFILE_ITEM, IMPORT_FILE_ITEM)
 
     # In "app" mode it edits application-wide execution and UI preferences;
     # in "project" mode it edits the open project's browser/profile choices

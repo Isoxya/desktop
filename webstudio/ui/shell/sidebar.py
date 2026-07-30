@@ -15,6 +15,12 @@ class WindowSidebarMixin:
 
     def on_browser_sidebar_notify_show(self, split_view, pspec):
         self.browser_sidebar_toggle_btn.set_icon_name(self.BROWSER_SIDEBAR_ICON)
+        if split_view.get_show_sidebar():
+            # The tab view starts empty until its profile is known.  Showing
+            # the editor's browser must never leave it as an empty shell.
+            seed = getattr(self, "_seed_browser_tab", None)
+            if callable(seed):
+                seed()
 
     def on_var_detach_toggle_clicked(self, button):
         if self.detached_var_window is None:
@@ -102,6 +108,9 @@ class WindowSidebarMixin:
 
     def on_detach_toggle_clicked(self, button):
         if self.detached_browser_window is None:
+            seed = getattr(self, "_seed_browser_tab", None)
+            if callable(seed):
+                seed()
             self.detached_browser_window = Adw.Window(transient_for=self)
             self.detached_browser_window.set_default_size(850, 650)
             self.detached_browser_window.set_title("")
@@ -172,6 +181,9 @@ class WindowSidebarMixin:
 
     def on_toggle_browser_sidebar(self, button):
         if self.detached_browser_window is not None:
+            seed = getattr(self, "_seed_browser_tab", None)
+            if callable(seed):
+                seed()
             self.detached_browser_window.present()
             return
         stack = getattr(self, "sidebar_stack", None)
@@ -207,6 +219,9 @@ class WindowSidebarMixin:
         # When opening the browser and only two panels can be shown, the
         # variables panel must close so the browser can take its place.
         if name == "browser":
+            seed = getattr(self, "_seed_browser_tab", None)
+            if callable(seed):
+                seed()
             if self.get_width() < self.WIDTH_ALL_THREE:
                 self._vars_shown = False
                 self._vars_overlay_requested = False

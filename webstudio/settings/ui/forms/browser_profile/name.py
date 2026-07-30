@@ -12,7 +12,6 @@ gi.require_version("Adw", "1")
 from gi.repository import Gtk, Adw, Gdk, Gio, GLib
 
 from webstudio.browser.config import BROWSER_TYPE as BUILTIN_BROWSER_TYPE
-from webstudio.browser.ui.import_from_browser import ImportFromBrowserDialog
 from webstudio.command_engine.builders import settings_command
 from webstudio.project import (
     backup_state_file,

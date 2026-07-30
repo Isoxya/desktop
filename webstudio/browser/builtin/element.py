@@ -4,11 +4,12 @@
 import json
 
 from webstudio.browser.builtin.common import (
-    NoAlertPresentException, NoSuchElementException, NoSuchFrameException,
-    NoSuchWindowException, StaleElementReferenceException, WebDriverException,
-    _CLICK_SEQ, _FLAG_KEYS, _KEY_TABLE, _MOD_FLAGS,
+    InvalidSelectorException, NoAlertPresentException, NoSuchElementException,
+    NoSuchFrameException, NoSuchWindowException, StaleElementReferenceException,
+    WebDriverException, _CLICK_SEQ, _FLAG_KEYS, _KEY_TABLE, _MOD_FLAGS,
 )
 from webstudio.browser.builtin.script import _wrap
+from webstudio.browser.locators import SUPPORTED_BY, missing_element_message
 
 
 class SwitchTo(object):
@@ -289,10 +290,13 @@ class BuiltinElement(object):
     def find_element(self, by, value):
         found = self.find_elements(by, value)
         if not found:
-            raise NoSuchElementException("Unable to locate element: {%s: %s}" % (by, value))
+            raise NoSuchElementException(missing_element_message(by, value))
         return found[0]
 
     def find_elements(self, by, value):
+        if str(by) not in SUPPORTED_BY:
+            raise InvalidSelectorException(
+                "Unsupported locator strategy: %s" % (by,))
         body = (
             "var el = wsGet(%s);\n"
             "var list = wsAll(el, el, %s, %s);\n"

@@ -13,6 +13,7 @@ import time
 
 from webstudio import variables as variable_module
 from webstudio.actions.tree import ensure_action_ids
+from webstudio.browser.config import normalize_project_config
 from webstudio.project.archive import (
     is_archive, read_archive, read_project_json, write_archive,
 )
@@ -26,6 +27,7 @@ from webstudio.secrets import (
 )
 from webstudio.project.subflows import (
     normalize_project_inputs, normalize_project_outputs,
+    normalize_subflow_inputs, normalize_subflow_protected,
     validate_project_inputs, validate_project_outputs,
 )
 from webstudio.settings.execution import strip_execution_settings
@@ -76,7 +78,8 @@ def backup_state_file(state_file_path, reason="backup"):
 
 def save_app_state(state_file_path, actions, variables, webdriver_config, locked=False,
                    chat=None, ai_run=None, ai_mode=None,
-                   project_inputs=None, project_outputs=None):
+                   project_inputs=None, project_outputs=None,
+                   subflow_inputs=None, subflow_protected=None):
     """Write the project archive atomically.  Returns ``True`` on success.
 
     Serialization happens *before* the destination is touched, so a variable
@@ -93,7 +96,11 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
     or ``agent``.
 
     ``project_inputs`` and ``project_outputs`` describe how a headless run
-    supplies values and what it reports back.
+    supplies values and what it reports back.  ``subflow_inputs`` is the
+    optional list of variables a subflow exposes to ``Call_Subflow``; ``None``
+    leaves it unset, which keeps the pre-selection behaviour of exposing every
+    top-level variable.  ``subflow_protected`` is a reserved subflow flag;
+    ``None`` leaves it unset and therefore false.
     """
     if not state_file_path:
         print("Error saving app state: no project file path is set")
@@ -113,7 +120,8 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
         # Execution safety and recovery settings are application-wide; a
         # project must not carry a stale copy that silently disagrees with
         # Preferences on another machine.
-        "webdriver_config": strip_execution_settings(webdriver_config),
+        "webdriver_config": normalize_project_config(
+            strip_execution_settings(webdriver_config)),
         "locked": bool(locked),
         # Transcripts and pending agent arguments may contain a secret a
         # tool or model copied into ordinary text.  They are redacted before
@@ -122,6 +130,20 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
         "inputs": normalize_project_inputs(project_inputs or []),
         "outputs": normalize_project_outputs(project_outputs or []),
     }
+    if subflow_inputs is not None:
+        try:
+            state_data["subflow_inputs"] = normalize_subflow_inputs(
+                subflow_inputs, variables)
+        except StateLoadError as exc:
+            print(f"Error saving app state: {exc}")
+            return False
+    if subflow_protected is not None:
+        try:
+            state_data["subflow_protected"] = normalize_subflow_protected(
+                subflow_protected)
+        except StateLoadError as exc:
+            print(f"Error saving app state: {exc}")
+            return False
     if isinstance(ai_run, dict) and ai_run:
         state_data["ai_run"] = redact_value(ai_run)
     if ai_mode in ("build", "agent"):
@@ -166,8 +188,8 @@ def _validate_actions(actions, path="actions"):
 
 def load_project_config(state_file_path, default_webdriver_config):
     """Read only the WebDriver config, without extracting project assets."""
-    fallback = strip_execution_settings(
-        copy.deepcopy(default_webdriver_config))
+    fallback = normalize_project_config(strip_execution_settings(
+        copy.deepcopy(default_webdriver_config)))
     if not state_file_path or not os.path.exists(state_file_path):
         return fallback
     try:
@@ -182,8 +204,8 @@ def load_project_config(state_file_path, default_webdriver_config):
     if not isinstance(data, dict):
         return fallback
     config = data.get("webdriver_config", default_webdriver_config)
-    return (strip_execution_settings(copy.deepcopy(config))
-            if isinstance(config, dict) else fallback)
+    return (normalize_project_config(strip_execution_settings(
+        copy.deepcopy(config))) if isinstance(config, dict) else fallback)
 
 
 def load_project_actions(state_file_path):
@@ -204,7 +226,8 @@ def load_project_actions(state_file_path):
 
 def load_app_state(state_file_path, default_variables, default_webdriver_config,
                    include_run=False, include_mode=False,
-                   include_project=False):
+                   include_project=False, include_subflow_inputs=False,
+                   include_subflow_protected=False):
     """Read a project file.
 
     Raises :class:`StateLoadError` when the file exists but cannot be decoded.
@@ -214,18 +237,26 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
     With ``include_run`` the agent's saved run state is returned after the
     conversation.  With ``include_mode`` the saved AI mode follows it.  With
     ``include_project`` the project inputs and outputs are returned last.
+    ``include_subflow_inputs`` appends the saved input selection, or ``None``
+    when the project predates it.  ``include_subflow_protected`` appends the
+    reserved protection flag, also ``None`` when it predates the flag.
     """
     if not state_file_path or not os.path.exists(state_file_path):
         variables = variable_module.as_variable_lists(
             copy.deepcopy(default_variables))
-        result = ([], variables, strip_execution_settings(
-            copy.deepcopy(default_webdriver_config)), False, [])
+        result = ([], variables, normalize_project_config(
+            strip_execution_settings(
+                copy.deepcopy(default_webdriver_config))), False, [])
         if include_run:
             result += (None,)
         if include_mode:
             result += ("build",)
         if include_project:
             result += ([], [])
+        if include_subflow_inputs:
+            result += (None,)
+        if include_subflow_protected:
+            result += (None,)
         return result
 
     try:
@@ -263,8 +294,10 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
         raise StateLoadError("'webdriver_config' is not a dictionary.")
     # Older projects stored execution limits or verbose logging here.  They
     # are ignored in favour of the application-wide values, and dropped when
-    # saved again.
-    webdriver_config = strip_execution_settings(webdriver_config)
+    # saved again.  External browser choices are likewise reduced to the
+    # built-in browser so an old project opens without a missing backend.
+    webdriver_config = normalize_project_config(
+        strip_execution_settings(webdriver_config))
 
     input_problems = validate_project_inputs(data.get("inputs", []))
     output_problems = validate_project_outputs(data.get("outputs", []))
@@ -273,6 +306,10 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
         raise StateLoadError(" ".join(problems))
     project_inputs = normalize_project_inputs(data.get("inputs", []))
     project_outputs = normalize_project_outputs(data.get("outputs", []))
+    subflow_inputs = normalize_subflow_inputs(
+        data.get("subflow_inputs"), variables)
+    subflow_protected = normalize_subflow_protected(
+        data.get("subflow_protected"))
 
     locked = bool(data.get("locked"))
 
@@ -293,4 +330,8 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
         result += (ai_mode,)
     if include_project:
         result += (project_inputs, project_outputs)
+    if include_subflow_inputs:
+        result += (subflow_inputs,)
+    if include_subflow_protected:
+        result += (subflow_protected,)
     return result

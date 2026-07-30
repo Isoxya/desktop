@@ -21,9 +21,9 @@ _ERROR_CODES = (
     (RuntimeError, "runtime_error"),
 )
 
-# Selenium's exceptions do not share a base class outside the WebDriver
-# package, so their class names are the stable, import-free way to map them.
-_SELENIUM_CODES = {
+# Browser exception classes use stable names, so mapping by class name keeps
+# error codes consistent across releases without importing exception classes.
+_BROWSER_CODES = {
     "TimeoutException": "timeout",
     "WebDriverTimeoutException": "timeout",
     "NoSuchElementException": "element_not_found",
@@ -31,12 +31,22 @@ _SELENIUM_CODES = {
     "ElementClickInterceptedException": "element_click_intercepted",
     "ElementNotInteractableException": "element_not_interactable",
     "InvalidSelectorException": "invalid_selector",
+    "JavascriptException": "javascript_error",
+    "JavaScriptException": "javascript_error",
+    "LoadFailureException": "load_failed",
+    "NoSuchFrameException": "no_such_frame",
+    "NoSuchWindowException": "no_such_window",
+    "NoAlertPresentException": "no_alert",
+    "UnexpectedTagNameException": "unexpected_tag",
+    "FileUploadException": "file_upload_blocked",
+    "DownloadException": "download_failed",
+    "UnsupportedFeatureException": "unsupported_feature",
     "WebDriverException": "webdriver_error",
 }
 
 _RETRYABLE_CODES = frozenset({
     "timeout", "connection_error", "io_error", "stale_element",
-    "element_click_intercepted",
+    "element_click_intercepted", "load_failed",
 })
 
 
@@ -61,12 +71,12 @@ class ActionError(Exception):
 
 
 def error_code(exc):
-    """A stable code for a built-in or Selenium exception."""
+    """A stable code for a browser exception."""
     if isinstance(exc, ActionError):
         return exc.code
-    selenium_code = _SELENIUM_CODES.get(type(exc).__name__)
-    if selenium_code is not None:
-        return selenium_code
+    browser_code = _BROWSER_CODES.get(type(exc).__name__)
+    if browser_code is not None:
+        return browser_code
     for error_type, code in _ERROR_CODES:
         if isinstance(exc, error_type):
             return code

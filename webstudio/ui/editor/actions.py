@@ -195,12 +195,13 @@ def populate_action_level(window_self, action_list, container, level):
             if len(first_line) > 35:
                 first_line = first_line[:32] + "..."
             chips_box.append(create_chip(f"Code: {first_line}", "string"))
-        elif name == "Execute_JavaScript":
+        elif name in ("Execute_JavaScript", "Execute_Async_JavaScript"):
             js_text = action_obj.get("code", "")
             first_line = js_text.splitlines()[0] if js_text else "console.log();"
             if len(first_line) > 35:
                 first_line = first_line[:32] + "..."
-            chips_box.append(create_chip(f"JS: {first_line}", "string"))
+            label = "async JS" if name == "Execute_Async_JavaScript" else "JS"
+            chips_box.append(create_chip(f"{label}: {first_line}", "string"))
         elif name == "Run_Shell_Command_Script":
             cmd = action_obj.get("command", "")
             dest = action_obj.get("save_to", "shell_output")

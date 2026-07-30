@@ -13,6 +13,22 @@ from webstudio.browser.profiles.paths import (
 from webstudio.browser.profiles.sync import mark_dirty
 
 
+def session_paths(name):
+    """``(data_dir, cache_dir, cookie_db)`` for a built-in profile.
+
+    Kept separate from :func:`network_session` so path isolation can be tested
+    without starting WebKit.  Preparing the working directory is idempotent.
+    """
+    name = sanitize_profile_name(name)
+    try:
+        data_dir = prepare_working_dir(name, BUILTIN_TOKEN)
+        _data_dir, cache_dir = profile_dirs(name)
+    except Exception as exc:
+        raise ProfileSessionError(
+            f"Could not prepare the built-in profile '{name}': {exc}") from exc
+    return data_dir, cache_dir, os.path.join(data_dir, "cookies.sqlite")
+
+
 def network_session(name):
     """The process-wide ``WebKit.NetworkSession`` of a built-in profile.
 
@@ -29,9 +45,8 @@ def network_session(name):
     name = sanitize_profile_name(name)
     # Unpack the archive on first use; browsing marks the profile dirty so
     # mutations are written back after runs and on close.
+    data_dir, cache_dir, cookie_db = session_paths(name)
     try:
-        data_dir = prepare_working_dir(name, BUILTIN_TOKEN)
-        _data_dir, cache_dir = profile_dirs(name)
         os.makedirs(cache_dir, exist_ok=True)
     except Exception as exc:
         raise ProfileSessionError(
@@ -47,7 +62,7 @@ def network_session(name):
             if session is None:
                 raise RuntimeError("WebKit did not create a network session.")
             session.get_cookie_manager().set_persistent_storage(
-                os.path.join(data_dir, "cookies.sqlite"),
+                cookie_db,
                 WebKit.CookiePersistentStorage.SQLITE,
             )
         except Exception as exc:

@@ -18,8 +18,6 @@ DEFAULT_VARIABLES = {
 DEFAULT_PROJECT_CONFIG = {
     "browser": "Builtin",
     "browser_type": "builtin",
-    "browser_app_id": "",
-    "browser_exec": "",
     "builtin_profile": "Default",
     "default_selector": "XPath",
 }
@@ -62,9 +60,6 @@ DEFAULT_UI_PREFERENCES = {
 DEFAULT_SELECTORS = (
     "XPath", "CSS Selector", "ID", "Class Name", "Name", "Tag Name",
 )
-
-DEFAULT_STATE_FILE_PATH = os.path.expanduser(
-    "~/.config/webstudio/projects/default_project.webstudio")
 
 # Application-wide settings live next to the projects.  They hold execution
 # and interface preferences, not browser choices: editing *Configure* only

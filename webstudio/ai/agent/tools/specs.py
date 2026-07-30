@@ -53,7 +53,8 @@ def tool_specs(mode="build"):
                     "Read one subflow project's variables and compact "
                     "action tree. Use an id or name returned by "
                     "project_overview. Subflow action ids are local to that "
-                    "project file; its variables are the Call_Subflow inputs."
+                    "project file; its selected variables are the "
+                    "Call_Subflow inputs."
                 ),
                 "parameters": {
                     "type": "object",

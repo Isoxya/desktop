@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
-"""Finding programs on the host and launching host applications."""
+"""Finding programs on the host."""
 
 import os
 import shutil
+
 
 def find_executable(names):
     search_paths = os.environ.get("PATH", "").split(os.pathsep) + [
@@ -21,41 +22,3 @@ def find_executable(names):
         if found:
             return found
     return None
-def create_host_browser_wrapper(app_id, native_names):
-    wrapper_dir = os.path.expanduser("~/.config/webstudio/bin")
-    os.makedirs(wrapper_dir, exist_ok=True)
-    wrapper_path = os.path.join(wrapper_dir, f"launch_{app_id.replace('.', '_')}.sh")
-
-    native_checks = " ".join([f'command -v {name} 2>/dev/null' for name in native_names])
-
-    script_content = f"""#!/bin/sh
-if command -v flatpak-spawn >/dev/null 2>&1; then
-    exec flatpak-spawn --host sh -c '
-        if flatpak info --user {app_id} >/dev/null 2>&1; then
-            exec flatpak run --user {app_id} "$@"
-        elif flatpak info --system {app_id} >/dev/null 2>&1; then
-            exec flatpak run --system {app_id} "$@"
-        else
-            NATIVE_BIN=$({native_checks} | head -n 1)
-            if [ -n "$NATIVE_BIN" ]; then
-                exec "$NATIVE_BIN" "$@"
-            else
-                exec flatpak run {app_id} "$@"
-            fi
-        fi
-    ' -- "$@"
-else
-    if flatpak info --user {app_id} >/dev/null 2>&1; then
-        exec flatpak run --user {app_id} "$@"
-    elif flatpak info --system {app_id} >/dev/null 2>&1; then
-        exec flatpak run --system {app_id} "$@"
-    else
-        exec {native_names[0]} "$@"
-    fi
-fi
-"""
-    with open(wrapper_path, "w", encoding="utf-8") as f:
-        f.write(script_content)
-
-    os.chmod(wrapper_path, 0o755)
-    return wrapper_path

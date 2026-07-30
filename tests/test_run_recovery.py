@@ -7,7 +7,7 @@ import unittest
 
 from webstudio.actions.registry import new_action
 from webstudio.actions.runtime.execution.errors import ActionError
-from webstudio.app.events import RunFailed, RunFinished
+from webstudio.app.events import RunFailed, RunFinished, VariablesUpdated
 try:
     from webstudio.ui.shell.report import WindowReportMixin
     from webstudio.ui.shell.runner import WindowRunnerMixin
@@ -46,6 +46,20 @@ class FakeRunner(WindowRunnerMixin, WindowReportMixin):
         self.quit_drivers.append(driver)
 
 
+class QueueOnlyRunner(FakeRunner):
+    """Minimal runner for exercising the UI event drain."""
+
+    def __init__(self):
+        super().__init__([], {})
+        self.rebuilt_vars = 0
+
+    def _finish_run_success(self, message):
+        self.is_running = False
+
+    def rebuild_var_list(self):
+        self.rebuilt_vars += 1
+
+
 def drain(queue_):
     events = []
     while True:
@@ -56,6 +70,30 @@ def drain(queue_):
 
 
 class RunRecoveryTest(unittest.TestCase):
+    def test_finishing_a_run_keeps_a_pending_variable_rebuild(self):
+        runner = QueueOnlyRunner()
+        runner.ui_queue.put(VariablesUpdated({"last": "value"}))
+        runner.ui_queue.put(RunFinished("done"))
+
+        runner.process_ui_queue()
+
+        self.assertEqual(runner.runtime_snapshot, {"last": "value"})
+        self.assertEqual(runner.rebuilt_vars, 1)
+
+    def test_success_publishes_the_final_snapshot_before_finishing(self):
+        actions = [make("Set_Variable", assignment="last = value")]
+        runner = FakeRunner(actions, {})
+        runner.worker_thread_func({})
+
+        events = drain(runner.ui_queue)
+        updates = [i for i, event in enumerate(events)
+                   if isinstance(event, VariablesUpdated)]
+        finished = [i for i, event in enumerate(events)
+                    if isinstance(event, RunFinished)]
+        self.assertEqual(len(finished), 1)
+        self.assertEqual(events[updates[-1]].snapshot, {"last": "value"})
+        self.assertLess(updates[-1], finished[0])
+
     def test_a_failure_reports_the_action_and_the_snapshot_before_it(self):
         actions = [
             make("Set_Variable", assignment="step = one"),

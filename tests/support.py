@@ -44,6 +44,7 @@ GTK_ALLOWED = (
     "webstudio/ui/",
     "webstudio/browser/builtin/",
     "webstudio/browser/ai/",
+    "webstudio/browser/headless.py",
     # Target locations, so a file that moves does not have to be re-added here.
     "webstudio/actions/ui/",
     "webstudio/variables/ui/",
