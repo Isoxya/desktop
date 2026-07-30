@@ -24,6 +24,11 @@ class WindowLockMixin:
         search_btn = getattr(self, "search_btn", None)
         if search_btn is not None:
             search_btn.set_sensitive(interactive)
+        # Project settings must not change underneath a running automation.
+        # The view stays readable, but every control inside it is disabled.
+        configure_view = getattr(self, "configure_view", None)
+        if configure_view is not None:
+            configure_view.set_sensitive(interactive)
         self.var_type_dropdown.set_sensitive(editable)
         self.add_var_btn.set_sensitive(editable)
         self.rebuild_var_list()
