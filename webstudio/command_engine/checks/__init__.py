@@ -2,7 +2,7 @@
 """Readiness checks, by the name a command definition gives."""
 
 from webstudio.command_engine.checks import (
-    actions, edit, settings, subflows, variables,
+    actions, edit, settings, variables,
 )
 
 CHECKS = {
@@ -10,7 +10,6 @@ CHECKS = {
     **variables.CHECKS,
     **edit.CHECKS,
     **settings.CHECKS,
-    **subflows.CHECKS,
 }
 
 __all__ = ["CHECKS"]

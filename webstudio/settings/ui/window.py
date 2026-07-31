@@ -378,7 +378,7 @@ class SettingsWindow(Adw.Window):
         return self._wrap(page.build_page(), page.build_bottom_bar())
 
     def refresh_subflows(self):
-        """Redraw the subflow page after a command changed the list."""
+        """Redraw the subflow page after the library changed."""
         page = getattr(self, "_subflows_page", None)
         if page is not None:
             page.refresh()

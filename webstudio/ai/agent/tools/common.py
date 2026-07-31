@@ -34,12 +34,6 @@ AGENT_COMMAND_IDS = (
     "edit/copy_to_clipboard",
     "edit/paste",
     "settings/set",
-    "subflows/add",
-    "subflows/rename",
-    "subflows/delete",
-    "subflows/extract",
-    "subflows/import",
-    "subflows/export",
 )
 _AGENT_COMMAND_SET = set(AGENT_COMMAND_IDS)
 

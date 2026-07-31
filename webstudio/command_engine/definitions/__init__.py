@@ -3,17 +3,17 @@
 
 from webstudio.actions.tree import ACTION_PLACEMENT_KEYS
 from webstudio.command_engine.definitions import (
-    actions, edit, settings, subflows, variables,
+    actions, edit, settings, variables,
 )
 
 # The kinds of thing commands work on.  Both the singular and the plural are
-# understood.
+# understood.  The subflow library is application state, not project state,
+# so it is managed by its settings page instead of by commands.
 KINDS = {
     "action": "actions", "actions": "actions",
     "variable": "variables", "variables": "variables",
     "edit": "edit", "edits": "edit",
     "setting": "settings", "settings": "settings",
-    "subflow": "subflows", "subflows": "subflows",
 }
 
 # What each kind is, for the first row of the palette.
@@ -25,8 +25,6 @@ KIND_INFO = (
      "summary": "Undo, redo, save, and copy or paste workflow actions."},
     {"id": "settings",
      "summary": "The open project's name, lock and browser settings."},
-    {"id": "subflows",
-     "summary": "Reusable action lists, their inputs and their outputs."},
 )
 
 PLACEMENT_LABELS = {
@@ -54,7 +52,6 @@ COMMANDS = [
     *variables.COMMANDS,
     *edit.COMMANDS,
     *settings.COMMANDS,
-    *subflows.COMMANDS,
 ]
 
 

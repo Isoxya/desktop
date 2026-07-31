@@ -150,15 +150,6 @@ class WindowCommandTarget:
             except Exception:
                 pass
 
-    def refresh_subflows(self):
-        settings_window = getattr(self._window, "_settings_window", None)
-        refresh = getattr(settings_window, "refresh_subflows", None)
-        if callable(refresh):
-            try:
-                refresh()
-            except Exception:
-                pass
-
 
 def command_target(window):
     """The command target of a window, cached for its lifetime."""
