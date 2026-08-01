@@ -490,7 +490,8 @@ B5 implementation notes:
   the shared status bar (no duplicate actions list).  The journal is collapsed
   by default, header included, so the bottom bar stays compact; expanding it
   reveals the full timeline.  A failed run keeps the browser session alive and
-  shows the same Retry/Skip recovery controls as the editor.  The running
+  shows the same Retry/Skip recovery controls as the editor, while the red
+  Stop Automation button remains available to abandon the run.  The running
   project's row pulses with the editor's `.running-action` styling.
   The status bar is built by `webstudio/ui/shell/status_bar.py`, the single
   builder used by both the editor and the manager, so pause/stop/play-again,

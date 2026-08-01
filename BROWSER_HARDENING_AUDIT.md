@@ -373,8 +373,9 @@ the project test notes.
   the run journal plus the shared status bar.  The journal is collapsed by
   default (header included) and the running project row pulses.  Retry/Skip
   recovery is the same widget set as the editor because both windows use
-  `webstudio/ui/shell/status_bar.py`.  The manager has no browser panel and no
-  duplicate actions list.
+  `webstudio/ui/shell/status_bar.py`; the red Stop button remains available
+  after a failure.  The manager has no browser panel and no duplicate actions
+  list.
 * **Profile migration** — preserve built-in profile names; map legacy
   `profile` only when the built-in library has it; otherwise use `Default`.
 * **Downloads/uploads** — must stay inside the run/VFS-scoped directories and

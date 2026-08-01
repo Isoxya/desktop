@@ -192,7 +192,7 @@ class ProjectRunHostMixin:
             self, include_commands=False, include_report=False,
             include_history=False, include_debug=False)
         status_bar.set_valign(Gtk.Align.CENTER)
-        self.expand_journal_btn.set_icon_name("go-down-symbolic")
+        self.expand_journal_btn.set_icon_name("go-up-symbolic")
         self.expand_journal_btn.set_tooltip_text("Expand Journal")
         run_bottom.append(status_bar)
 
@@ -243,7 +243,7 @@ class ProjectRunHostMixin:
         self._set_running_controls(True)
         # Each new run starts with the journal collapsed.
         self.journal_panel.set_visible(False)
-        self.expand_journal_btn.set_icon_name("go-down-symbolic")
+        self.expand_journal_btn.set_icon_name("go-up-symbolic")
         self.expand_journal_btn.set_tooltip_text("Expand Journal")
         self._mark_running_project(self._current_project_path)
         self.bottom_stack.set_visible_child_name("run")
@@ -551,8 +551,17 @@ class ProjectRunHostMixin:
             self.play_again_btn.set_sensitive(True)
 
     def _show_recovery_controls(self):
-        """A failed run waits for Retry or Skip instead of ending."""
-        self.play_btn.set_visible(False)
+        """A failed run waits for Retry or Skip, but Stop stays available."""
+        # Keep the red Stop Automation button: the user can still abandon the
+        # failed run instead of choosing Retry or Skip.
+        self.play_btn.set_visible(True)
+        self.play_btn.set_sensitive(True)
+        self.play_btn.set_label("Stop Automation")
+        self.play_btn.set_icon_name("media-playback-stop-symbolic")
+        self.play_btn.set_tooltip_text(
+            "Stop the failed run and return to projects")
+        self.play_btn.remove_css_class("suggested-action")
+        self.play_btn.add_css_class("destructive-action")
         self.pause_btn.set_visible(False)
         self.pause_btn.set_sensitive(False)
         self.play_again_btn.set_visible(False)
@@ -678,10 +687,12 @@ class ProjectRunHostMixin:
         visible = not panel.get_visible()
         panel.set_visible(visible)
         if visible:
-            button.set_icon_name("go-up-symbolic")
+            # Match the editor: expanding opens upward, collapsing closes
+            # downward.
+            button.set_icon_name("go-down-symbolic")
             button.set_tooltip_text("Collapse Journal")
         else:
-            button.set_icon_name("go-down-symbolic")
+            button.set_icon_name("go-up-symbolic")
             button.set_tooltip_text("Expand Journal")
 
     # -- leaving run mode -------------------------------------------------- #
