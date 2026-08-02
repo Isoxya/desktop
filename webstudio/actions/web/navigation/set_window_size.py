@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""The Set_Window_Size action: its catalog entry and settings."""
+"""Legacy runtime-only Set_Window_Size action.
+
+Kept so projects saved with it still run; it is no longer in the catalog.
+"""
 
 from webstudio.actions.spec import (
     ActionSpec, Param, ParamType,
@@ -32,4 +35,4 @@ def run(ctx):
     width, height = parse_pair(ctx.res(ctx.action.get("size")))
     driver.set_window_size(int(width), int(height))
 
-ACTION = action(SPEC, run=run)
+ACTION = action(SPEC, run=run, legacy=True)

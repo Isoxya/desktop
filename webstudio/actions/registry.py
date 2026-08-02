@@ -42,7 +42,7 @@ GROUP_ORDER = (
     "Subflows",
     "Organization",
     "Browser - Navigation & Tabs",
-    "Browser - Windows & Cookies",
+    "Browser - Cookies",
     "Browser - Page Interactions",
     "Browser - Extraction & Waits",
 )
@@ -82,12 +82,10 @@ ORDER = (
     "Action_Group", "Comment",
     # Browser - Navigation & Tabs
     "Open_URL", "Go_Back", "Go_Forward", "Refresh_Page", "Open_New_Tab",
-    "Open_New_Window", "Switch_Tab", "Close_Tab", "Close_Browser",
+    "Switch_Tab", "Close_Tab", "Close_Browser",
     "Switch_to_Frame", "Switch_to_Parent_Frame",
-    # Browser - Windows & Cookies
-    "Maximize_Window", "Minimize_Window", "Fullscreen_Window",
-    "Set_Window_Size", "Add_Cookie", "Delete_Cookie",
-    "Delete_All_Cookies",
+    # Browser - Cookies
+    "Add_Cookie", "Delete_Cookie", "Delete_All_Cookies",
     # Browser - Page Interactions
     "Type_Text", "Press_Key", "Press_Element", "Double_Click_Element",
     "Right_Click_Element", "Hover_Over_Element", "Drag_and_Drop_Element",
@@ -138,7 +136,6 @@ _MODULES = (
     "webstudio.actions.web.navigation.go_forward",
     "webstudio.actions.web.navigation.refresh_page",
     "webstudio.actions.web.navigation.open_new_tab",
-    "webstudio.actions.web.navigation.open_new_window",
     "webstudio.actions.web.navigation.switch_tab",
     "webstudio.actions.web.navigation.close_tab",
     "webstudio.actions.web.navigation.close_browser",

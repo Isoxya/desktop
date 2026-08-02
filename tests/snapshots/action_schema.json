@@ -1,6 +1,7 @@
 {
   "aliases": {
     "Comment_Note": "Action_Group",
+    "Open_New_Window": "Open_New_Tab",
     "Return_Value": "Return",
     "Save_Dictionary_as_JSON": "Save_as_JSON"
   },
@@ -282,10 +283,6 @@
           "Open a new blank tab"
         ],
         [
-          "Open_New_Window",
-          "Open a new browser window"
-        ],
-        [
           "Switch_Tab",
           "Switch to a tab by index"
         ],
@@ -308,24 +305,8 @@
       ]
     },
     {
-      "group": "Browser - Windows & Cookies",
+      "group": "Browser - Cookies",
       "actions": [
-        [
-          "Maximize_Window",
-          "Maximize the browser window"
-        ],
-        [
-          "Minimize_Window",
-          "Minimize the browser window"
-        ],
-        [
-          "Fullscreen_Window",
-          "Make the browser fullscreen"
-        ],
-        [
-          "Set_Window_Size",
-          "Set the window width and height"
-        ],
         [
           "Add_Cookie",
           "Add a cookie to the browser"
@@ -549,19 +530,14 @@
     "Go_Forward": "Browser - Navigation & Tabs",
     "Refresh_Page": "Browser - Navigation & Tabs",
     "Open_New_Tab": "Browser - Navigation & Tabs",
-    "Open_New_Window": "Browser - Navigation & Tabs",
     "Switch_Tab": "Browser - Navigation & Tabs",
     "Close_Tab": "Browser - Navigation & Tabs",
     "Close_Browser": "Browser - Navigation & Tabs",
     "Switch_to_Frame": "Browser - Navigation & Tabs",
     "Switch_to_Parent_Frame": "Browser - Navigation & Tabs",
-    "Maximize_Window": "Browser - Windows & Cookies",
-    "Minimize_Window": "Browser - Windows & Cookies",
-    "Fullscreen_Window": "Browser - Windows & Cookies",
-    "Set_Window_Size": "Browser - Windows & Cookies",
-    "Add_Cookie": "Browser - Windows & Cookies",
-    "Delete_Cookie": "Browser - Windows & Cookies",
-    "Delete_All_Cookies": "Browser - Windows & Cookies",
+    "Add_Cookie": "Browser - Cookies",
+    "Delete_Cookie": "Browser - Cookies",
+    "Delete_All_Cookies": "Browser - Cookies",
     "Type_Text": "Browser - Page Interactions",
     "Press_Key": "Browser - Page Interactions",
     "Press_Element": "Browser - Page Interactions",
@@ -5655,17 +5631,6 @@
       "params": []
     },
     {
-      "name": "Open_New_Window",
-      "group": "Browser - Navigation & Tabs",
-      "summary": "Open a new browser tab and make it the active window. The built-in browser uses its panel's single tab strip; separate OS-level windows are not available.",
-      "kind": "leaf",
-      "block_role": "",
-      "danger": false,
-      "notes": "The new tab starts at about:blank, so call Open_URL next to load a page. Because the built-in browser uses one tab strip, this behaves like Open_New_Tab and does not create a separate OS window. Focus moves to the new tab; use Switch_Tab to move between tabs. No result is stored.",
-      "is_block": false,
-      "params": []
-    },
-    {
       "name": "Switch_Tab",
       "group": "Browser - Navigation & Tabs",
       "summary": "Switch the active tab to the tab at a zero-based index, or to a negative index counted from the end. All later browser actions use the newly selected tab.",
@@ -5771,77 +5736,8 @@
       "params": []
     },
     {
-      "name": "Maximize_Window",
-      "group": "Browser - Windows & Cookies",
-      "summary": "Maximize the browser window to fill the available screen. The page viewport grows, which can change responsive layouts.",
-      "kind": "leaf",
-      "block_role": "",
-      "danger": false,
-      "notes": "Affects the whole browser window, not one tab. The larger viewport may change responsive layout, so take a screenshot or read content after resizing. Use Set_Window_Size for exact dimensions and Fullscreen_Window to hide browser chrome. No result is stored.",
-      "is_block": false,
-      "params": []
-    },
-    {
-      "name": "Minimize_Window",
-      "group": "Browser - Windows & Cookies",
-      "summary": "Minimize the browser window, hiding it from the desktop while keeping the session and its tabs open.",
-      "kind": "leaf",
-      "block_role": "",
-      "danger": false,
-      "notes": "Does not close the browser or any tab. Some window managers ignore minimize requests. Screenshots taken while the window is minimized may fail or miss the page; restore it with Maximize_Window or Set_Window_Size first. No result is stored.",
-      "is_block": false,
-      "params": []
-    },
-    {
-      "name": "Fullscreen_Window",
-      "group": "Browser - Windows & Cookies",
-      "summary": "Put the browser window into fullscreen mode, hiding window decorations and using the whole display. The page viewport changes to the display size.",
-      "kind": "leaf",
-      "block_role": "",
-      "danger": false,
-      "notes": "Unlike Maximize_Window this uses the display's fullscreen state, so browser chrome may be hidden and the viewport may change more. Responsive layouts can reflow at the new size. Use Maximize_Window when window decorations should remain. No result is stored.",
-      "is_block": false,
-      "params": []
-    },
-    {
-      "name": "Set_Window_Size",
-      "group": "Browser - Windows & Cookies",
-      "summary": "Resize the browser window to a width and height in pixels. The page viewport changes to fit the new window size.",
-      "kind": "leaf",
-      "block_role": "",
-      "danger": false,
-      "notes": "Values are pixels for the outer browser window, not the inner viewport. The browser or window manager may adjust the request to fit the screen. Use Maximize_Window or Fullscreen_Window when exact dimensions are not required. No result is stored.",
-      "is_block": false,
-      "params": [
-        {
-          "key": "size",
-          "label": "Window Width, Height",
-          "type": "coordinates",
-          "options": null,
-          "options_from": "",
-          "required": true,
-          "default": "",
-          "accepts": [],
-          "ref_prefix": "",
-          "project_default": "",
-          "aliases": [],
-          "upgrade": null,
-          "placeholder": "1280, 800",
-          "help": "Two positive numbers in pixels, written as width, height. A comma, x, or space may separate them (1280, 800 or 1280x800). An @variable holding a pair is also accepted.",
-          "advanced": false,
-          "danger": false,
-          "section": "",
-          "widget": "",
-          "visible_when": [],
-          "option_labels": null,
-          "empty_label": "",
-          "allows_variable": true
-        }
-      ]
-    },
-    {
       "name": "Add_Cookie",
-      "group": "Browser - Windows & Cookies",
+      "group": "Browser - Cookies",
       "summary": "Add a cookie to the current browser session for the active page's domain. Accepts Name=Value text or a dictionary variable with optional domain, path, and flags.",
       "kind": "leaf",
       "block_role": "",
@@ -5877,7 +5773,7 @@
     },
     {
       "name": "Delete_Cookie",
-      "group": "Browser - Windows & Cookies",
+      "group": "Browser - Cookies",
       "summary": "Delete one cookie by name from the active page's domain. Does nothing if the cookie is not present.",
       "kind": "leaf",
       "block_role": "",
@@ -5913,7 +5809,7 @@
     },
     {
       "name": "Delete_All_Cookies",
-      "group": "Browser - Windows & Cookies",
+      "group": "Browser - Cookies",
       "summary": "Delete all cookies visible to the current browser session. Site data such as localStorage, IndexedDB, and cached files is left unchanged.",
       "kind": "leaf",
       "block_role": "",

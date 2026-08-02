@@ -225,9 +225,10 @@ class BrowserUiStructureTest(unittest.TestCase):
         self.assertIn("if self.mode == self.MODE_PROJECT:", profiles)
 
     def test_action_descriptions_state_builtin_limits(self):
-        open_window = ACTION_SCHEMA["Open_New_Window"]
-        self.assertNotIn("external", open_window.notes.lower())
-        self.assertIn("OS-level", open_window.summary)
+        self.assertNotIn("Open_New_Window", ACTION_SCHEMA)
+        open_tab = ACTION_SCHEMA["Open_New_Tab"]
+        self.assertNotIn("external", open_tab.notes.lower())
+        self.assertIn("blank browser tab", open_tab.summary)
         close_tab = ACTION_SCHEMA["Close_Tab"]
         self.assertNotIn("external", close_tab.notes.lower())
         self.assertIn("built-in", close_tab.notes.lower())

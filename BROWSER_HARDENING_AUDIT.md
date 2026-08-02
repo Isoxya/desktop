@@ -321,22 +321,22 @@ Status values:
 | Close_Tab | Existing | — | Closing the last tab | Built-in `close` |
 | Delete_All_Cookies | Existing | — | Clears every cookie in the active profile | WebKit cookie-manager iteration |
 | Delete_Cookie | Existing | — | Matching is scoped to the current host | WebKit cookie-manager delete |
-| Fullscreen_Window | Existing | — | Window-manager dependent | Host/detached window call |
 | Go_Back | Existing | — | No-op at history start | WebKit history |
 | Go_Forward | Existing | — | No-op at history end | WebKit history |
-| Maximize_Window | Existing | — | Window-manager dependent | Host/detached window call |
-| Minimize_Window | Existing | — | Window-manager dependent | Host/detached window call |
 | Open_New_Tab | Existing | — | — | Embedded tab strip |
-| Open_New_Window | Partial | Opens a tab, not an OS window | Workflows expecting separate windows | B4: document tab fallback |
 | Open_URL | Existing | — | Load errors | WebKit navigation |
 | Refresh_Page | Existing | — | — | WebKit reload |
-| Set_Window_Size | Existing | — | Affects whole app/detached window | Host window resize |
 | Switch_Tab | Existing | — | Index order is tab-strip order | Embedded tab list |
 | Switch_to_Frame | Partial | Same-origin frames only | Cross-origin frame workflows fail with a clear error | B3 decision: no native web-process extension shipped; limitation documented |
 | Switch_to_Parent_Frame | Existing | — | — | Frame path pop |
 | Take_Screenshot | Existing | Element larger than viewport is cropped to its visible portion | Very tall elements need manual scrolling | WebKit visible/full-document snapshot plus element crop |
 
-All 51 actions in `webstudio/actions/web/**` are represented above.
+All 48 catalog browser actions in `webstudio/actions/web/**` are represented
+above.  `Maximize_Window`, `Minimize_Window`, `Fullscreen_Window`, and
+`Set_Window_Size` remain runtime-only for projects that already contain them;
+they are no longer offered in the catalog because the built-in browser lives
+inside the application window.  `Open_New_Window` was removed outright and old
+projects migrate it to `Open_New_Tab`.
 
 ## 5. Tests that assume Selenium or external-browser layout
 

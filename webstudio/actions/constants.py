@@ -5,6 +5,8 @@ from typing import Any
 
 ACTION_NAME_ALIASES = {
     "Comment_Note": "Action_Group",
+    # Separate browser windows are gone; the built-in browser uses tabs.
+    "Open_New_Window": "Open_New_Tab",
     "Save_Dictionary_as_JSON": "Save_as_JSON",
     "Return_Value": "Return",
 }
