@@ -10,15 +10,12 @@ from webstudio.browser.config import (
 
 DEFAULT_PROFILE = "Default"
 
-KNOWN_TOKENS = {
-    "webstudio", "chrome", "google-chrome", "chromium", "chromium-browser",
-    "firefox", "firefox-esr", "edge", "microsoft-edge", "brave", "vivaldi",
-    "opera",
-}
+KNOWN_TOKENS = {BUILTIN_TOKEN}
 
 
 class ProfileSessionError(RuntimeError):
     """A built-in profile could not be opened without risking the wrong data."""
+
 
 def sanitize_profile_name(name):
     """Reduce ``name`` to a single, filesystem-safe path component."""
@@ -30,26 +27,22 @@ def sanitize_profile_name(name):
         return DEFAULT_PROFILE
     return name[:80]
 
+
 def browser_token(browser_name, browser_type=None):
-    """Archive token of a browser, e.g. ``Chrome`` -> ``chrome``."""
-    if browser_type == BROWSER_TYPE or browser_name in (BROWSER_NAME, "Built-in Browser"):
-        return BUILTIN_TOKEN
-    token = str(browser_name or "").strip().lower().replace(" ", "-")
-    return token or "unknown"
+    """Archive token of a browser.
+
+    The built-in browser is the only browser backend, so every browser name
+    maps to the built-in token.
+    """
+    return BUILTIN_TOKEN
+
 
 def token_to_label(token):
     """Human-readable browser label of an archive token."""
-    labels = {
-        "webstudio": "Built-in Browser", "chrome": "Chrome",
-        "google-chrome": "Chrome", "chromium": "Chromium",
-        "chromium-browser": "Chromium-browser", "firefox": "Firefox",
-        "firefox-esr": "Firefox ESR", "edge": "Microsoft Edge",
-        "microsoft-edge": "Microsoft Edge", "brave": "Brave",
-        "vivaldi": "Vivaldi", "opera": "Opera",
-    }
     if not token:
         return "Browser"
-    return labels.get(token, token.capitalize())
+    return BROWSER_LABEL
+
 
 def parse_wsp_filename(filename):
     """``(profile_name, browser_token)`` of a ``name.browser.wsp`` file.
@@ -69,6 +62,7 @@ def parse_wsp_filename(filename):
     if dot and name and token in KNOWN_TOKENS:
         return name, token
     return stem, None
+
 
 def wsp_filename(name, token=BUILTIN_TOKEN):
     """Canonical archive file name of a profile."""

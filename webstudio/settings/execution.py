@@ -21,8 +21,6 @@ EXECUTION_SETTING_KEYS = (
 BROWSER_SETTING_KEYS = (
     "browser",
     "browser_type",
-    "browser_app_id",
-    "browser_exec",
     "profile",
     "builtin_profile",
     "default_selector",

@@ -21,7 +21,5 @@ build/
 # Profile archives are user data, never source
 *.wsp
 
-# ChromeDriver is resolved by Selenium Manager against the installed Chrome.
-# A checked-in copy goes stale and then refuses to talk to the browser; keep
-# local copies out of the repository so nobody bundles one again.
+# Local browser driver copies are never bundled; keep them out of the repo.
 webstudio/drivers/chromedriver

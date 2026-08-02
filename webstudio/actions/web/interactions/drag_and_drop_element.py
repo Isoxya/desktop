@@ -18,8 +18,9 @@ SPEC = ActionSpec(
                   options=DRAG_LOCATOR_STRATEGIES, default="XPath",
                   project_default="default_selector",
                   help="How Source Locator Value is read: XPath, CSS Selector, "
-                       "ID, Class Name, Name, or Tag Name. Link text is not "
-                       "offered for drag sources or targets."),
+                       "Shadow CSS, Shadow Text, ID, Class Name, Name, or Tag "
+                       "Name. Shadow strategies search open shadow roots. Link "
+                       "text is not offered for drag sources or targets."),
             Param("source_value", "Source Locator Value", ParamType.TEXT,
                   placeholder="//div[@id='card']  |  .card  |  @selector",
                   help="Selector text for the source element, or an @variable "
@@ -29,8 +30,9 @@ SPEC = ActionSpec(
                   options=DRAG_LOCATOR_STRATEGIES, default="XPath",
                   project_default="default_selector",
                   help="How Target Locator Value is read: XPath, CSS Selector, "
-                       "ID, Class Name, Name, or Tag Name. Link text is not "
-                       "offered for drag sources or targets."),
+                       "Shadow CSS, Shadow Text, ID, Class Name, Name, or Tag "
+                       "Name. Shadow strategies search open shadow roots. Link "
+                       "text is not offered for drag sources or targets."),
             Param("target_value", "Target Locator Value", ParamType.TEXT,
                   placeholder="//div[@id='drop-zone']  |  .drop-zone  |  @selector",
                   help="Selector text for the target element, or an @variable "
@@ -61,9 +63,6 @@ def run(ctx):
         EC.presence_of_element_located(source_locator))
     target = WebDriverWait(driver, ctx.timeout).until(
         EC.presence_of_element_located(target_locator))
-    if getattr(driver, "IS_BUILTIN", False):
-        driver.drag_and_drop(source, target)
-    else:
-        ActionChains(driver).drag_and_drop(source, target).perform()
+    ActionChains(driver).drag_and_drop(source, target).perform()
 
 ACTION = action(SPEC, run=run)

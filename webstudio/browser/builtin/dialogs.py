@@ -98,12 +98,14 @@ class DialogBroker(object):
             self._prune()
             return GLib.SOURCE_REMOVE
         running = bool(getattr(self.window, "is_running", False))
+        stopped = bool(getattr(self.window, "stop_requested", False))
         held_ms = (time.monotonic() - rec.created) * 1000.0
         # Keep holding while an automation may still answer it (the worker
         # thread runs idle callbacks while a page script waits on the dialog,
         # so "Accept Alert" can land mid-click).  Only let go when the run
-        # ended or the dialog was never handled for too long.
-        if not running or held_ms >= DIALOG_MAX_HOLD_MS:
+        # ended, Stop was pressed, or the dialog was never handled for too
+        # long.  A held dialog keeps the whole page script blocked.
+        if not running or stopped or held_ms >= DIALOG_MAX_HOLD_MS:
             self.resolve(rec, accept=True)
         else:
             GLib.timeout_add(DIALOG_GRACE_MS, self._grace_tick, rec)

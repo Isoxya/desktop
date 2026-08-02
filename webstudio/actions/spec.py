@@ -220,9 +220,14 @@ def locator(key: str = "locator_strategy") -> Param:
         project_default="default_selector",
         help="How Locator Value is interpreted. XPath uses expressions such "
              "as //button[@id='buy']; CSS Selector uses rules such as "
-             "button.buy; ID, Class Name, Name, and Tag Name match that HTML "
-             "attribute; Link Text and Partial Link Text match visible link "
-             "text. The project may supply a different default strategy.",
+             "button.buy; Shadow CSS searches that rule across open shadow "
+             "roots; Shadow Text matches exact visible text across open "
+             "shadow roots; ID, Class Name, Name, and Tag Name match that "
+             "HTML attribute; Link Text and Partial Link Text match visible "
+             "link text. Closed shadow roots cannot be searched. Same-origin "
+             "frames are searched after Switch_to_Frame; cross-origin frames "
+             "cannot be inspected by the built-in browser. The project may "
+             "supply a different default strategy.",
     )
 
 
@@ -233,7 +238,10 @@ def locator_value(key: str = "locator_value") -> Param:
         help="The selector text for Element Selection Method, or an explicit "
              "@variable that holds it. Do not prefix XPath with xpath= or CSS "
              "with css=; the method already says which kind it is. Choose a "
-             "locator that matches exactly one element.",
+             "locator that matches exactly one element. Use Test to check a "
+             "literal value against the page already open in the Browser "
+             "panel; testing does not start or navigate the browser and uses "
+             "the current frame when a run session has one.",
     )
 
 

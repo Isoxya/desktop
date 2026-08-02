@@ -17,6 +17,7 @@ from webstudio.project import (
     StateLoadError, is_safe_project_name, load_app_state, load_project_actions,
     load_project_config, save_app_state, strip_project_extension,
 )
+from webstudio.browser.config import normalize_project_config
 from webstudio.project.archive import asset_root, is_archive, read_archive
 from webstudio.project.asset_copy import internalize_assets
 from webstudio.settings.defaults import DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG
@@ -27,7 +28,8 @@ def _default_variables():
     return variable_module.as_variable_lists(copy.deepcopy(DEFAULT_VARIABLES))
 
 
-PROJECT_CONFIG = strip_execution_settings(DEFAULT_WEBDRIVER_CONFIG)
+PROJECT_CONFIG = normalize_project_config(
+    strip_execution_settings(DEFAULT_WEBDRIVER_CONFIG))
 
 
 class ProjectRoundTripTest(unittest.TestCase):
@@ -84,7 +86,7 @@ class ProjectRoundTripTest(unittest.TestCase):
         config = dict(DEFAULT_WEBDRIVER_CONFIG, profile="Work")
         self.assertTrue(save_app_state(
             self.path, [], {}, config))
-        expected = strip_execution_settings(config)
+        expected = normalize_project_config(strip_execution_settings(config))
         self.assertEqual(
             load_project_config(self.path, DEFAULT_WEBDRIVER_CONFIG), expected)
         self.assertEqual(
@@ -100,7 +102,7 @@ class ProjectRoundTripTest(unittest.TestCase):
             json.dumps({"webdriver_config": config}), encoding="utf-8")
         self.assertEqual(
             load_project_config(legacy, DEFAULT_WEBDRIVER_CONFIG),
-            strip_execution_settings(config))
+            normalize_project_config(strip_execution_settings(config)))
 
     def test_load_project_actions_reads_only_the_archive_actions(self):
         actions = [{"id": "a1", "name": "Open_URL",

@@ -21,9 +21,9 @@ from webstudio.actions.ui.dialog_special import (
     AssignmentView, ConditionView, ExpressionView, MathView,
 )
 from webstudio.actions.ui.dialog_views import (
-    AttachmentsView, FieldsView, SECTION_HINTS, SelectView,
-    SubflowArgumentsView, SwitchView, TextEntryView, TextView, VariableView,
-    VariablesView, param_summary,
+    AttachmentsView, FieldsView, LOCATOR_VALUE_STRATEGIES, LocatorTextView,
+    SECTION_HINTS, SelectView, SubflowArgumentsView, SwitchView,
+    TextEntryView, TextView, VariableView, VariablesView, param_summary,
 )
 
 
@@ -157,6 +157,8 @@ class ActionDialog(Adw.Window):
             view = self._make_view(param, self.initial_action.get(param.key))
             self.views[param.key] = view
             groups[section].add(view.row)
+            for extra in getattr(view, "extra_rows", ()):
+                groups[section].add(extra)
             view.connect_changed(self._on_changed)
 
         arguments_view = self.views.get("arguments")
@@ -237,6 +239,8 @@ class ActionDialog(Adw.Window):
             return TextView(self, param, value, height=150, monospace=True)
         if param.type is ParamType.MULTILINE:
             return TextView(self, param, value, height=150)
+        if param.type is ParamType.TEXT and param.key in LOCATOR_VALUE_STRATEGIES:
+            return LocatorTextView(self, param, value)
         return TextEntryView(self, param, value)
 
     def option_pairs(self, param, value):

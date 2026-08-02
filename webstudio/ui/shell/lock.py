@@ -21,6 +21,9 @@ class WindowLockMixin:
         settings_btn = getattr(self, "settings_btn", None)
         if settings_btn is not None:
             settings_btn.set_sensitive(interactive)
+        projects_btn = getattr(self, "projects_btn", None)
+        if projects_btn is not None:
+            projects_btn.set_sensitive(interactive)
         search_btn = getattr(self, "search_btn", None)
         if search_btn is not None:
             search_btn.set_sensitive(interactive)
@@ -33,6 +36,9 @@ class WindowLockMixin:
         self.add_var_btn.set_sensitive(editable)
         self.rebuild_var_list()
         self.rebuild_list_box()
+        update_ai_send = getattr(self, "_ai_update_send_button", None)
+        if callable(update_ai_send):
+            update_ai_send()
 
     def edits_locked(self):
         """True while the open project is locked against edits."""

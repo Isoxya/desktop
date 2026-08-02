@@ -7,8 +7,6 @@ the two host helpers stay available from the package for existing callers.
 
 _EXPORTS = {
     "find_executable": ("webstudio.utils.host", "find_executable"),
-    "create_host_browser_wrapper": (
-        "webstudio.utils.host", "create_host_browser_wrapper"),
 }
 
 __all__ = list(_EXPORTS)

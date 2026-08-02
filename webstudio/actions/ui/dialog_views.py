@@ -67,6 +67,108 @@ class TextEntryView(_View):
     def get(self):
         return self.row.get_text()
 
+
+LOCATOR_VALUE_STRATEGIES = {
+    "locator_value": "locator_strategy",
+    "source_value": "source_strategy",
+    "target_value": "target_strategy",
+    # Take_Screenshot names its element fields differently.
+    "target": "target_by",
+}
+
+
+class LocatorTextView(TextEntryView):
+    """A selector value with a button that tests it on the live page.
+
+    The test is deliberately read-only.  It never starts a browser or loads a
+    page, and it uses the current frame context when a run has one.
+    """
+
+    def __init__(self, dialog, param, value):
+        super().__init__(dialog, param, value)
+        self.strategy_key = LOCATOR_VALUE_STRATEGIES.get(param.key, "")
+        self._status_visible = False
+        self.status_row = Adw.ActionRow()
+        self.status_row.set_use_markup(False)
+        self.status_row.set_title_lines(1)
+        self.status_row.set_subtitle_lines(3)
+        self.status_row.set_activatable(False)
+        self.status_row.set_visible(False)
+        self.extra_rows = [self.status_row]
+
+        self.test_button = Gtk.Button(label="Test")
+        self.test_button.add_css_class("flat")
+        self.test_button.set_valign(Gtk.Align.CENTER)
+        self.test_button.set_tooltip_text(
+            "Check this literal selector against the page or frame already "
+            "open in the Browser panel. Testing does not start a browser, "
+            "navigate, or change the page.")
+        self.test_button.connect("clicked", self._test_locator)
+        self.row.add_suffix(self.test_button)
+        self.row.connect("changed", self._on_value_changed)
+
+    def set_visible(self, visible):
+        super().set_visible(visible)
+        if not hasattr(self, "status_row"):
+            return
+        if not visible:
+            self._status_visible = False
+            self.status_row.set_visible(False)
+        else:
+            self.status_row.set_visible(self._status_visible)
+
+    def _on_value_changed(self, *_args):
+        if self._status_visible:
+            self._status_visible = False
+            self.status_row.set_visible(False)
+
+    def _show_status(self, title, subtitle):
+        self.status_row.set_title(title)
+        self.status_row.set_subtitle(subtitle)
+        self._status_visible = True
+        self.status_row.set_visible(True)
+
+    def _test_locator(self, _button):
+        from webstudio.browser.locator_probe import (
+            LocatorProbeError, describe_probe, probe_locator,
+        )
+
+        value = self.get().strip()
+        if not value:
+            self._show_status(
+                "Locator error", "Enter a locator value before testing.")
+            return
+        if value.startswith("@") and len(value) > 1:
+            self._show_status(
+                "Locator error",
+                f"The locator is the variable {value}. Testing only resolves "
+                "literal selectors; run the action to use a variable.")
+            return
+
+        strategy_view = self.dialog.views.get(self.strategy_key)
+        strategy = strategy_view.get() if strategy_view is not None else ""
+        if not strategy:
+            self._show_status(
+                "Locator error",
+                "Choose an element selection method before testing.")
+            return
+
+        self.test_button.set_sensitive(False)
+        try:
+            result = probe_locator(
+                self.dialog.parent_window, strategy, value)
+        except LocatorProbeError as exc:
+            self._show_status("Locator error", str(exc))
+        except Exception as exc:  # Keep a backend failure visible, not silent.
+            self._show_status(
+                "Locator error", f"{type(exc).__name__}: {exc}")
+        else:
+            title, subtitle = describe_probe(result)
+            self._show_status(title, subtitle)
+        finally:
+            self.test_button.set_sensitive(True)
+
+
 class TextView(_View):
     """A several-line setting, shown in an expander with a monospace option."""
 
@@ -531,8 +633,8 @@ class SubflowArgumentsView(_View):
         if not self.entries:
             empty = Adw.ActionRow(title="No inputs")
             empty.set_subtitle(
-                "Choose a subflow above to see its variables."
-                if subflow is None else "This subflow project has no variables.")
+                "Choose a subflow above to see its inputs."
+                if subflow is None else "This subflow has no exposed inputs.")
             self.row.add_row(empty)
             self.rows.append(empty)
 

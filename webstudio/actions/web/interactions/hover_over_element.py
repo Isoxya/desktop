@@ -26,9 +26,6 @@ from webstudio.actions.runtime.browser import (
 def run(ctx):
     driver = ctx.driver
     element = wait_for(ctx, EC.visibility_of_element_located)
-    if getattr(driver, "IS_BUILTIN", False):
-        driver.move_to(element)
-    else:
-        ActionChains(driver).move_to_element(element).perform()
+    ActionChains(driver).move_to_element(element).perform()
 
 ACTION = action(SPEC, run=run)

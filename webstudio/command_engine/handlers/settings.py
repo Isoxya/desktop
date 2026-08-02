@@ -2,7 +2,9 @@
 """What ``settings\\set`` does to the open project."""
 
 import copy
+import json
 import os
+import re
 
 from webstudio import variables as variable_module
 from webstudio.browser.selection import (
@@ -54,8 +56,6 @@ def _set_browser(config, browser):
     """Write one browser record into a project configuration."""
     config["browser"] = str(browser.get("name", ""))
     config["browser_type"] = str(browser.get("type", ""))
-    config["browser_app_id"] = str(browser.get("app_id", ""))
-    config["browser_exec"] = str(browser.get("exec", ""))
 
 
 def _save_project_settings(target, config):
@@ -157,6 +157,21 @@ def set_project_settings(target, tail, context=None):
                 + "\" is not a default selector. Use one of: "
                 + ", ".join(DEFAULT_SELECTORS) + ".")
         new_config["default_selector"] = selector
+
+    if "recorder_ignore_actions" in values:
+        text = str(values["recorder_ignore_actions"] or "").strip()
+        if text:
+            try:
+                ignored = json.loads(text)
+            except (TypeError, ValueError):
+                ignored = [item.strip()
+                           for item in text.split(",") if item.strip()]
+            if not isinstance(ignored, list):
+                raise CommandError(
+                    "recorder_ignore_actions must be a list of action names.")
+            new_config["recorder_ignore_actions"] = ignored
+        else:
+            new_config["recorder_ignore_actions"] = []
 
     if rename_to is not None:
         if target.rename_current_project(rename_to) is False:

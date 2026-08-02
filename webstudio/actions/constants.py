@@ -24,12 +24,13 @@ CHIP_COLOR_LABELS = {
 
 
 LOCATOR_STRATEGIES = (
-    "XPath", "CSS Selector", "ID", "Class Name", "Name", "Tag Name",
-    "Link Text", "Partial Link Text",
+    "XPath", "CSS Selector", "Shadow CSS", "Shadow Text", "ID",
+    "Class Name", "Name", "Tag Name", "Link Text", "Partial Link Text",
 )
 
 DRAG_LOCATOR_STRATEGIES = (
-    "XPath", "CSS Selector", "ID", "Class Name", "Name", "Tag Name",
+    "XPath", "CSS Selector", "Shadow CSS", "Shadow Text", "ID",
+    "Class Name", "Name", "Tag Name",
 )
 
 HTTP_METHODS = ("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS")

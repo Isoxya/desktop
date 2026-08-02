@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Minimal stand-ins for the pieces of Selenium that WebStudio uses.
+"""Backend-neutral WebDriver-shaped helpers for the browser actions.
 
-These are imported only when the ``selenium`` package is not installed, so
-automations keep working on the built-in browser without any external
-dependency. They implement just enough of the WebDriver surface for element
-waits, key codes and locators; anything that truly requires an external
-browser raises a clear error instead of a ``NameError``.
+The action catalog must not depend on Selenium.  This module owns the small
+subset of the WebDriver API the catalog uses: locator and key constants,
+waits, expected conditions, ``Select`` and the mouse action chains.  The
+built-in driver implements the same shape directly.
 """
+
 import time
 
 
@@ -90,7 +90,7 @@ class Keys:
 
 
 class WebDriverException(Exception):
-    """Base class for all WebDriver errors."""
+    """Base class for all browser errors raised by the compatibility helpers."""
 
 
 class TimeoutException(WebDriverException):
@@ -129,11 +129,47 @@ class InvalidSelectorException(WebDriverException):
     pass
 
 
+class JavascriptException(WebDriverException):
+    """A page script raised an exception or could not be evaluated."""
+
+
+class LoadFailureException(WebDriverException):
+    """A navigation request failed or could not be started."""
+
+
+class FileUploadException(WebDriverException):
+    """A page tried to use a file input the browser cannot fill."""
+
+
+class DownloadException(WebDriverException):
+    """A browser download failed, was cancelled, or could not be saved."""
+
+
+class UnsupportedFeatureException(WebDriverException):
+    """The selected browser backend cannot perform this operation."""
+
+
+def _named_like(exc, classes):
+    """Match by type or class name so Selenium exceptions keep working.
+
+    External drivers raise Selenium's own exception classes.  Those classes
+    are not subclasses of the compatibility errors, but their names are stable
+    across Selenium releases, so matching the name keeps a single wait loop
+    working for both backends during the transition.
+    """
+    for cls in classes:
+        if isinstance(exc, cls) or type(exc).__name__ == cls.__name__:
+            return True
+    return False
+
+
 class WebDriverWait:
     """Polls ``method(driver)`` until it returns a truthy value.
 
-    Mirrors selenium's behaviour: non-ignored exceptions propagate, the wait
-    ends with :class:`TimeoutException`.
+    Non-ignored exceptions propagate and an exhausted wait raises
+    :class:`TimeoutException`.  When the driver can pump its main loop, the
+    wait uses that instead of sleeping so page timers, loads and dialogs keep
+    moving while an action polls.
     """
 
     def __init__(self, driver, timeout, poll_frequency=0.5, ignored_exceptions=None):
@@ -144,22 +180,39 @@ class WebDriverWait:
             ignored_exceptions = (NoSuchElementException,)
         self._ignored = tuple(ignored_exceptions)
 
+    def _stop_requested(self):
+        owner = getattr(self._driver, "window", None)
+        return bool(getattr(owner, "stop_requested", False))
+
+    def _pause(self):
+        pump = getattr(self._driver, "pump_main", None)
+        if callable(pump):
+            pump(self._poll)
+        else:
+            time.sleep(self._poll)
+        if self._stop_requested():
+            raise TimeoutException("Stopped by user while waiting.")
+
     def until(self, method):
         end = time.monotonic() + self._timeout
         last_exc = None
         while True:
+            if self._stop_requested():
+                raise TimeoutException("Stopped by user while waiting.")
             try:
                 value = method(self._driver)
                 if value:
                     return value
                 last_exc = None
-            except self._ignored as exc:
+            except Exception as exc:
+                if not _named_like(exc, self._ignored):
+                    raise
                 last_exc = exc
             if time.monotonic() >= end:
                 raise TimeoutException(
                     f"Message: \nStacktrace:\n{last_exc}" if last_exc else "Message: "
                 )
-            time.sleep(self._poll)
+            self._pause()
 
     def __call__(self, driver=None):
         return self
@@ -182,8 +235,10 @@ def invisibility_of_element_located(locator):
     def predicate(driver):
         try:
             element = driver.find_element(*locator)
-        except NoSuchElementException:
-            return True
+        except Exception as exc:
+            if _named_like(exc, (NoSuchElementException,)):
+                return True
+            raise
         return not element.is_displayed()
     return predicate
 
@@ -200,9 +255,15 @@ def element_to_be_clickable(locator):
 def staleness_of(element):
     def predicate(driver):
         try:
-            return not element.is_connected()
-        except WebDriverException:
-            return True
+            connected = getattr(element, "is_connected", None)
+            if callable(connected):
+                return not connected()
+            element.is_enabled()
+        except Exception as exc:
+            if _named_like(exc, (StaleElementReferenceException,)):
+                return True
+            raise
+        return False
     return predicate
 
 
@@ -225,15 +286,18 @@ def alert_is_present(driver=None):
             alert = d.switch_to.alert
             _ = alert.text
             return alert
-        except (NoAlertPresentException, WebDriverException):
-            return False
+        except Exception as exc:
+            if _named_like(exc, (NoAlertPresentException, WebDriverException,
+                                 NoSuchWindowException)):
+                return False
+            raise
     if driver is None:
         return predicate
     return predicate(driver)
 
 
 class EC:
-    """Namespace mirroring ``selenium.webdriver.support.expected_conditions``."""
+    """Namespace mirroring the expected conditions used by the action catalog."""
     presence_of_element_located = staticmethod(presence_of_element_located)
     visibility_of_element_located = staticmethod(visibility_of_element_located)
     invisibility_of_element_located = staticmethod(invisibility_of_element_located)
@@ -245,7 +309,7 @@ class EC:
 
 
 class Select:
-    """Small ``selenium.webdriver.support.ui.Select`` equivalent."""
+    """Small ``Select`` equivalent for native ``<select>`` controls."""
 
     def __init__(self, element):
         if element.tag_name.lower() != "select":
@@ -281,14 +345,50 @@ class Select:
         raise NoSuchElementException(f"Cannot locate option with value: {value}")
 
     def deselect_all(self):
-        raise WebDriverException("deselect_all requires the selenium package.")
+        for opt in self.options:
+            if opt.is_selected():
+                opt.click()
 
 
 class ActionChains:
-    """Only used for external browsers, which require selenium itself."""
+    """Backend-neutral equivalent of the mouse chains used by the catalog.
+
+    Built-in drivers expose the operations directly (``double_click``,
+    ``context_click``, ``move_to`` and ``drag_and_drop``).
+    """
 
     def __init__(self, driver, *args, **kwargs):
-        raise RuntimeError(
-            "Mouse action chains require the selenium package. "
-            "Choose 'Built-in Browser' in settings, or install selenium for external browsers."
-        )
+        self._driver = driver
+
+    def _dispatch(self, driver_method, *args):
+        method = getattr(self._driver, driver_method, None)
+        if callable(method):
+            method(*args)
+        return self
+
+    def double_click(self, element):
+        return self._dispatch("double_click", element)
+
+    def context_click(self, element):
+        return self._dispatch("context_click", element)
+
+    def move_to_element(self, element):
+        return self._dispatch("move_to", element)
+
+    def drag_and_drop(self, source, target):
+        return self._dispatch("drag_and_drop", source, target)
+
+    def perform(self):
+        return None
+
+
+__all__ = [
+    "ActionChains", "By", "DownloadException", "EC",
+    "ElementNotInteractableException", "FileUploadException",
+    "InvalidSelectorException", "JavascriptException",
+    "Keys", "LoadFailureException", "NoAlertPresentException",
+    "NoSuchElementException", "NoSuchFrameException", "NoSuchWindowException",
+    "Select", "StaleElementReferenceException", "TimeoutException",
+    "UnexpectedTagNameException", "UnsupportedFeatureException",
+    "WebDriverException", "WebDriverWait",
+]

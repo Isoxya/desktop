@@ -96,6 +96,9 @@ class WindowRunnerMixin:
             try:
                 if isinstance(event, (Highlight, ActionStarted)):
                     self.current_running_action = event.action
+                    name = (event.action or {}).get("name")
+                    if getattr(self, "is_running", False) and name:
+                        self.status_label.set_text(f"Running: {name}")
                     rebuild_list = True
                     rebuild_journal = True
                 elif isinstance(event, StatusUpdate):
@@ -107,8 +110,10 @@ class WindowRunnerMixin:
                         self.runtime_snapshot = event.snapshot
                     rebuild_vars = True
                 elif isinstance(event, UserPrompt):
+                    run_parent = getattr(self, "run_ui_parent", None)
+                    parent = run_parent() if callable(run_parent) else self
                     dialog = UserPromptDialog(
-                        parent=self,
+                        parent=parent,
                         prompt_title=event.title,
                         prompt_message=event.message,
                         on_submitted=event.callback
@@ -149,7 +154,10 @@ class WindowRunnerMixin:
                     else:
                         self._finish_run_success(event.message)
                         self._append_journal_status("success")
-                    rebuild_list = rebuild_vars = False
+                    # Keep a pending variable rebuild.  A fast final action can
+                    # put VariablesUpdated and RunFinished in the same batch;
+                    # clearing rebuild_vars here would hide the last change.
+                    rebuild_list = False
             except Exception:
                 # An exception escaping this callback would silently cancel the GLib timer.
                 traceback.print_exc()
@@ -285,6 +293,9 @@ class WindowRunnerMixin:
         self._sync_status_bar_mode()
         self.refresh_journal_view()
         self.toast_overlay.add_toast(Adw.Toast.new(message))
+        notify = getattr(self, "_notify_run_ui_observer", None)
+        if callable(notify):
+            notify()
 
     def worker_thread_func(self, initial_vars_snapshot, start_index=0,
                            apply_defaults=True, skip_index=None,
@@ -388,6 +399,13 @@ class WindowRunnerMixin:
             journal.finish("success")
         if not self.stop_requested:
             self._finish_run_report("success", finish_msg)
+            # Guarantee the UI sees the post-run state even if the final
+            # action mutated variables without notifying or its update was
+            # coalesced with RunFinished in the same UI tick.
+            final_snapshot = snapshot_vars(self.runtime_variables)
+            if final_snapshot != getattr(self, "_last_notified_vars", None):
+                self._last_notified_vars = final_snapshot
+                self.ui_queue.put(VariablesUpdated(final_snapshot))
         report_status, report_duration, report_path = self._run_report_fields()
         self.ui_queue.put(RunFinished(
             finish_msg, stopped=bool(self.stop_requested),
@@ -464,6 +482,9 @@ class WindowRunnerMixin:
             if report is not None:
                 report.action_skipped(index, action, error=skip_error)
         self.refresh_journal_view()
+        notify = getattr(self, "_notify_run_ui_observer", None)
+        if callable(notify):
+            notify()
         start_index = index if skip_index is None else index + 1
         start_daemon_thread(
             self.worker_thread_func, copy.deepcopy(snapshot),
@@ -503,6 +524,9 @@ class WindowRunnerMixin:
         self.status_label.set_text(first_line)
         self.refresh_journal_view()
         self.toast_overlay.add_toast(Adw.Toast.new(message))
+        notify = getattr(self, "_notify_run_ui_observer", None)
+        if callable(notify):
+            notify()
 
     def _exit_run_mode(self, message):
         """Leave run mode, close the run browser and restore saved variables."""
@@ -545,6 +569,9 @@ class WindowRunnerMixin:
         self.status_label.set_text(first_line)
         self.refresh_journal_view()
         self.toast_overlay.add_toast(Adw.Toast.new(message))
+        notify = getattr(self, "_notify_run_ui_observer", None)
+        if callable(notify):
+            notify()
 
     def _stop_failed_run(self):
         self.run_failed_pending = False
@@ -652,6 +679,9 @@ class WindowRunnerMixin:
         if self.run_report is not None:
             self.run_report.start(snapshot_vars(self.runtime_variables))
         self.refresh_journal_view()
+        notify = getattr(self, "_notify_run_ui_observer", None)
+        if callable(notify):
+            notify()
         start_daemon_thread(
             self.worker_thread_func, initial_variables,
             apply_defaults=False, journal=getattr(

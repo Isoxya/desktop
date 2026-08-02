@@ -4,9 +4,10 @@
 import json
 
 from webstudio.browser.builtin.common import (
-    ElementNotInteractableException, InvalidSelectorException,
-    NoAlertPresentException, NoSuchElementException, NoSuchFrameException,
-    NoSuchWindowException, StaleElementReferenceException, WebDriverException,
+    ElementNotInteractableException, FileUploadException,
+    InvalidSelectorException, JavascriptException, NoAlertPresentException,
+    NoSuchElementException, NoSuchFrameException, NoSuchWindowException,
+    StaleElementReferenceException, WebDriverException,
 )
 
 
@@ -96,12 +97,103 @@ function wsCtx(path) {
 }
 function wsQuoted(v) { return '"' + String(v).replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"'; }
 function wsNorm(s) { return String(s).replace(/\s+/g, " ").replace(/^\s|\s$/g, ""); }
+function wsAddRoot(roots, root) {
+    if (root && roots.indexOf(root) < 0) roots.push(root);
+}
+function wsOpenRoots(scope) {
+    var roots = [];
+    if (!scope) return roots;
+    if (scope.nodeType === 1) {
+        wsAddRoot(roots, scope);
+        try { wsAddRoot(roots, scope.shadowRoot); } catch (e) {}
+    } else {
+        wsAddRoot(roots, scope);
+    }
+    // TreeWalker stops at shadow boundaries, so walk each root's elements and
+    // append every open shadow root.  The loop sees the appended roots too,
+    // which makes the search recursive for nested components.
+    for (var i = 0; i < roots.length; i++) {
+        var root = roots[i];
+        if (!root || typeof root.querySelectorAll !== "function") continue;
+        var elements;
+        try { elements = root.querySelectorAll("*"); }
+        catch (e) { continue; }
+        for (var j = 0; j < elements.length; j++) {
+            try { wsAddRoot(roots, elements[j].shadowRoot); } catch (e) {}
+        }
+    }
+    return roots;
+}
+function wsShadowCss(scope, value) {
+    var roots = wsOpenRoots(scope), out = [];
+    for (var i = 0; i < roots.length; i++) {
+        var root = roots[i];
+        if (!root || typeof root.querySelectorAll !== "function") continue;
+        try {
+            var nodes = root.querySelectorAll(value);
+            for (var j = 0; j < nodes.length; j++) out.push(nodes[j]);
+        } catch (e) {
+            wsErr("invalidSelector", "Invalid CSS selector '" + value + "': " + e.message);
+        }
+    }
+    return out;
+}
+function wsContains(ancestor, node) {
+    // Node.contains() stops at shadow boundaries.  Walk parentNode links and
+    // continue through each shadow root's host instead.
+    while (node) {
+        if (node === ancestor) return true;
+        if (node.parentNode) {
+            node = node.parentNode;
+            continue;
+        }
+        try { node = node.getRootNode().host || null; }
+        catch (e) { node = null; }
+    }
+    return false;
+}
+function wsShadowText(scope, value) {
+    var roots = wsOpenRoots(scope), out = [], want = wsNorm(value);
+    for (var i = 0; i < roots.length; i++) {
+        var root = roots[i];
+        if (!root || typeof root.querySelectorAll !== "function") continue;
+        var nodes = root.querySelectorAll("*");
+        for (var j = 0; j < nodes.length; j++) {
+            var node = nodes[j];
+            var text = node.innerText;
+            if (text === undefined) text = node.textContent;
+            if (wsNorm(text || "") === want) out.push(node);
+        }
+    }
+    if (out.length > 1) {
+        // Keep the deepest matching element.  A button and its text span often
+        // share the same text; returning the span avoids selecting a wrapper
+        // whose click target is the whole container.
+        var deepest = [];
+        for (var k = 0; k < out.length; k++) {
+            var keep = true;
+            for (var m = 0; m < out.length; m++) {
+                if (m !== k && wsContains(out[k], out[m])) {
+                    keep = false;
+                    break;
+                }
+            }
+            if (keep) deepest.push(out[k]);
+        }
+        out = deepest;
+    }
+    return out;
+}
 function wsAll(scope, ctxNode, by, value) {
     var res = [];
     value = String(value);
     if (by === "css selector") {
         try { res = Array.prototype.slice.call(scope.querySelectorAll(value)); }
         catch (e) { wsErr("invalidSelector", "Invalid CSS selector '" + value + "': " + e.message); }
+    } else if (by === "shadow css") {
+        res = wsShadowCss(scope, value);
+    } else if (by === "shadow text") {
+        res = wsShadowText(scope, value);
     } else if (by === "id") {
         if (scope.getElementById) { var byId = scope.getElementById(value); if (byId) res = [byId]; }
         else res = Array.prototype.slice.call(scope.querySelectorAll("#" + (window.CSS && CSS.escape ? CSS.escape(value) : value)));
@@ -458,6 +550,34 @@ _JS_WRAP = (
     "})()"
 )
 
+_JS_ASYNC_WRAP = (
+    "%s\n"
+    "var A = %s;\n"
+    "try {\n"
+    "  var __f = wsCtx(%s);\n"
+    "  var __settled = false;\n"
+    "  var __resolve;\n"
+    "  var __gate = new Promise(function(resolve) { __resolve = resolve; });\n"
+    "  function __done(value) {\n"
+    "    if (__settled) return;\n"
+    "    __settled = true;\n"
+    "    __resolve({ok: wsEnc(value)});\n"
+    "  }\n"
+    "  var __user = async function() {\n"
+    "    var document = __f.doc, window = __f.win, location = __f.win.location;\n"
+    "    %s\n"
+    "  };\n"
+    "  var __args = wsDec(A);\n"
+    "  __args.push(__done);\n"
+    "  var __ret = await __user.apply(null, __args);\n"
+    "  if (__ret !== undefined) return {ok: wsEnc(__ret)};\n"
+    "  return await __gate;\n"
+    "} catch (e) {\n"
+    "  return {e: {code: (e && e.__code) ? e.__code : \"javascriptError\",\n"
+    "              msg: String((e && e.message !== undefined && e.message !== null) ? e.message : e)}};\n"
+    "}\n"
+)
+
 _JS_EXCEPTIONS = {
     "noSuchElement": NoSuchElementException,
     "stale": StaleElementReferenceException,
@@ -466,14 +586,25 @@ _JS_EXCEPTIONS = {
     "notInteractable": ElementNotInteractableException,
     "noAlert": NoAlertPresentException,
     "noSuchWindow": NoSuchWindowException,
-    "fileUpload": WebDriverException,
+    "fileUpload": FileUploadException,
     "invalidArgument": WebDriverException,
-    "javascriptError": WebDriverException,
+    "javascriptError": JavascriptException,
 }
 
 def _wrap(body):
     """Wrap a JS statement body so page errors come back as protocol data."""
     return _JS_WRAP % (_JS_HELPERS, body)
+
+
+def _wrap_async(body, args_json="[]", frame_path=None):
+    """Wrap a body for WebKit's async function runner.
+
+    The callback passed as the last argument mirrors the Selenium async-script
+    contract.  A returned promise or value is also accepted, which keeps the
+    action code backend-neutral and lets page code use modern ``await``.
+    """
+    return _JS_ASYNC_WRAP % (
+        _JS_HELPERS, args_json, json.dumps(list(frame_path or [])), body)
 
 def _decode(result):
     """Turn a ``{ok: ...}`` / ``{e: ...}`` payload into a value or an exception."""

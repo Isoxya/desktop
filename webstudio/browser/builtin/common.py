@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Shared WebKit, Selenium and WebDriver key-code definitions."""
+"""Shared WebKit and browser key-code definitions."""
 
 import gi
 
@@ -19,30 +19,22 @@ if HAS_WEBKIT:
 else:  # pragma: no cover - keeps the module importable without WebKit
     WebKit = None
 
-try:
-    from selenium.common.exceptions import (
-        TimeoutException,
-        NoSuchElementException,
-        StaleElementReferenceException,
-        NoAlertPresentException,
-        NoSuchFrameException,
-        NoSuchWindowException,
-        ElementNotInteractableException,
-        InvalidSelectorException,
-        WebDriverException,
-    )
-except ImportError:
-    from webstudio.browser.external.shims import (
-        TimeoutException,
-        NoSuchElementException,
-        StaleElementReferenceException,
-        NoAlertPresentException,
-        NoSuchFrameException,
-        NoSuchWindowException,
-        ElementNotInteractableException,
-        InvalidSelectorException,
-        WebDriverException,
-    )
+from webstudio.browser.compat import (
+    TimeoutException,
+    NoSuchElementException,
+    StaleElementReferenceException,
+    NoAlertPresentException,
+    NoSuchFrameException,
+    NoSuchWindowException,
+    ElementNotInteractableException,
+    InvalidSelectorException,
+    DownloadException,
+    FileUploadException,
+    JavascriptException,
+    LoadFailureException,
+    UnsupportedFeatureException,
+    WebDriverException,
+)
 
 from webstudio.browser.config import (
     BROWSER_LABEL, BROWSER_NAME, BROWSER_TYPE, is_builtin_config,

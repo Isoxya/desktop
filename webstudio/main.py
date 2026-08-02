@@ -5,13 +5,14 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw
+from gi.repository import Adw, GLib
 from webstudio.ui.a11y import describe_icon_controls
-from webstudio.app.window import MyAppWindow
 
 class WebStudioApp(Adw.Application):
     def __init__(self):
         super().__init__(application_id="com.github.allaeddineomc.webstudio")
+        self._main_window = None
+        self._project_manager_window = None
         # Dialogs are normal windows, so this covers them too: every icon-only
         # control gets its tooltip as its accessible name when it is shown.
         self.connect("window-added", self._on_window_added)
@@ -27,15 +28,118 @@ class WebStudioApp(Adw.Application):
         if getattr(self, "_main_window", None) is window:
             self._main_window = None
 
+    def _main_window_is_visible(self):
+        window = getattr(self, "_main_window", None)
+        return bool(window is not None and window.get_visible())
+
+    def ensure_main_window(self):
+        """Build the editor window on demand, after the manager is visible."""
+        window = getattr(self, "_main_window", None)
+        if window is not None:
+            return window
+
+        # Imported lazily as well: the editor's UI modules are the heavy part
+        # of startup and are not needed to show the project manager.
+        from webstudio.app.window import MyAppWindow
+
+        window = MyAppWindow(application=self)
+        self._main_window = window
+        window.connect("destroy", self._on_window_destroyed)
+
+        manager = getattr(self, "_project_manager_window", None)
+        if manager is not None:
+            manager.attach_parent_window(window)
+        return window
+
+    def _show_main_window(self):
+        self.ensure_main_window().present()
+
+    def open_project_manager(self):
+        """Open or raise the project manager as its own window."""
+        existing = getattr(self, "_project_manager_window", None)
+        if existing is not None:
+            try:
+                existing.present()
+                return existing
+            except Exception:
+                self._project_manager_window = None
+
+        main_window = getattr(self, "_main_window", None)
+
+        # Imported here so the project manager's page modules are only loaded
+        # when the user actually needs them.
+        from webstudio.projects.ui.manager import ProjectsDialog
+
+        manager = ProjectsDialog(
+            main_window,
+            on_project_opened=self._show_main_window,
+            standalone=not (
+                main_window is not None and main_window.get_visible()),
+            application=self,
+        )
+        self._project_manager_window = manager
+        manager.connect(
+            "close-request", self._on_project_manager_close_request)
+        manager.connect("destroy", self._on_project_manager_destroyed)
+        manager.present()
+        return manager
+
+    def _on_project_manager_close_request(self, manager):
+        # The manager borrows the editor's browser and run controls while a
+        # project is playing.  Its own close handler has already refused this
+        # close in that case; keep the reference intact even if another signal
+        # handler is reached.
+        pending = getattr(manager, "run_close_is_pending", None)
+        if callable(pending) and pending():
+            return True
+        if getattr(self, "_project_manager_window", None) is manager:
+            self._project_manager_window = None
+        if getattr(self, "_editor_build_scheduled_for", None) is manager:
+            self._editor_build_scheduled_for = None
+        # Closing the startup manager without choosing a project exits the
+        # application instead of leaving an empty hidden editor alive.
+        if not self._main_window_is_visible():
+            GLib.idle_add(self.quit)
+        return False
+
+    def _on_project_manager_destroyed(self, manager):
+        if getattr(self, "_project_manager_window", None) is manager:
+            self._project_manager_window = None
+        if getattr(self, "_editor_build_scheduled_for", None) is manager:
+            self._editor_build_scheduled_for = None
+        # Destroying a manager without going through close-request is rare, but
+        # must not leave an empty startup application running.
+        if not self._main_window_is_visible():
+            GLib.idle_add(self.quit)
+
     def do_activate(self):
+        # Install the stylesheet before the manager is built.  The editor also
+        # installs it, but the manager is now the first window on screen.
+        from webstudio.ui.shell.styles import install_window_css
+        install_window_css()
+
         # Reuse the existing window.  Two windows would edit the same project
         # file and silently overwrite each other's work.
         win = getattr(self, "_main_window", None)
-        if win is None:
-            win = MyAppWindow(application=self)
-            self._main_window = win
-            win.connect("destroy", self._on_window_destroyed)
-        win.present()
+        if win is not None and win.get_visible():
+            win.present()
+            return
+        # Show the project manager immediately so the app opens quickly.
+        self.open_project_manager()
+        # Start building the editor in the background so it is ready when the
+        # user opens a project, without freezing the manager.  GLib.idle_add
+        # runs once the main loop can process events, keeping the manager
+        # responsive while the heavy editor UI is constructed.
+        GLib.idle_add(self._build_editor_in_background)
+
+    def _build_editor_in_background(self):
+        """Build the editor window on the idle loop.
+
+        Returns False so GLib does not repeat the call.  The editor is built
+        once and then kept alive; opening a project simply presents it.
+        """
+        self.ensure_main_window()
+        return False
 
 def main():
     app = WebStudioApp()

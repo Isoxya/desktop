@@ -67,13 +67,17 @@ def _normalized_project(source, destination):
     )
 
     (actions, variables, config, locked, chat, ai_run, ai_mode,
-     inputs, outputs) = load_app_state(
+     inputs, outputs, subflow_inputs,
+     subflow_protected) = load_app_state(
         source, DEFAULT_VARIABLES, DEFAULT_PROJECT_CONFIG,
-        include_run=True, include_mode=True, include_project=True)
+        include_run=True, include_mode=True, include_project=True,
+        include_subflow_inputs=True, include_subflow_protected=True)
     if not save_app_state(
             destination, actions, variables, config, locked=locked, chat=chat,
             ai_run=ai_run, ai_mode=ai_mode,
-            project_inputs=inputs, project_outputs=outputs):
+            project_inputs=inputs, project_outputs=outputs,
+            subflow_inputs=subflow_inputs,
+            subflow_protected=subflow_protected):
         raise ValueError("The legacy project could not be converted.")
     return destination
 
@@ -401,9 +405,11 @@ def _rewrite_project(path, renames, profile_renames=None):
     )
 
     (actions, variables, config, locked, chat, ai_run, ai_mode,
-     inputs, outputs) = load_app_state(
+     inputs, outputs, subflow_inputs,
+     subflow_protected) = load_app_state(
         path, DEFAULT_VARIABLES, DEFAULT_PROJECT_CONFIG,
-        include_run=True, include_mode=True, include_project=True)
+        include_run=True, include_mode=True, include_project=True,
+        include_subflow_inputs=True, include_subflow_protected=True)
     changed = _rewrite_calls(actions, renames or {})
     folded_profiles = {str(key).lower(): value
                        for key, value in (profile_renames or {}).items()}
@@ -418,7 +424,9 @@ def _rewrite_project(path, renames, profile_renames=None):
     save_app_state(
         path, actions, variables, config, locked=locked, chat=chat,
         ai_run=ai_run, ai_mode=ai_mode,
-        project_inputs=inputs, project_outputs=outputs)
+        project_inputs=inputs, project_outputs=outputs,
+        subflow_inputs=subflow_inputs,
+        subflow_protected=subflow_protected)
 
 
 def install_bundle_extras(path, subflow_directory=None, project_path=None,
@@ -520,8 +528,8 @@ def import_profile_bundle(path):
 def set_project_profile(path, profile_name, token=None):
     """Rewrite a project's saved browser-profile selection.
 
-    The profile key follows the project's browser: built-in projects use
-    ``builtin_profile`` while external browsers use ``profile``.
+    The built-in browser is the only backend, so the profile is always stored
+    under ``builtin_profile``.
     """
     name = str(profile_name or "").strip()
     if not name:
@@ -532,21 +540,20 @@ def set_project_profile(path, profile_name, token=None):
     )
 
     (actions, variables, config, locked, chat, ai_run, ai_mode,
-     inputs, outputs) = load_app_state(
+     inputs, outputs, subflow_inputs,
+     subflow_protected) = load_app_state(
         path, DEFAULT_VARIABLES, DEFAULT_PROJECT_CONFIG,
-        include_run=True, include_mode=True, include_project=True)
-    from webstudio.browser import profiles as browser_profiles
-    token = token or browser_profiles.browser_token(
-        config.get("browser"), config.get("browser_type"))
-    key = ("builtin_profile"
-           if token == browser_profiles.BUILTIN_TOKEN else "profile")
-    if config.get(key) == name:
+        include_run=True, include_mode=True, include_project=True,
+        include_subflow_inputs=True, include_subflow_protected=True)
+    if config.get("builtin_profile") == name:
         return False
-    config[key] = name
+    config["builtin_profile"] = name
     if not save_app_state(
             path, actions, variables, config, locked=locked, chat=chat,
             ai_run=ai_run, ai_mode=ai_mode,
-            project_inputs=inputs, project_outputs=outputs):
+            project_inputs=inputs, project_outputs=outputs,
+            subflow_inputs=subflow_inputs,
+            subflow_protected=subflow_protected):
         raise ValueError("The project's profile selection could not be saved.")
     return True
 

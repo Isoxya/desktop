@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""Choosing an installed browser or one of its profile names.
+"""Browser and profile name resolution.
 
-The project settings, the command palette and the command engine all resolve
-browser names the same way.  Profile storage itself stays in
-:mod:`webstudio.browser.profiles`.
+The built-in browser is the only backend, so every browser name resolves to
+the built-in browser and every profile name resolves to a profile in the
+built-in library.
 """
 
 
@@ -12,35 +12,25 @@ class SelectionError(ValueError):
 
 
 def browser_choices():
-    """Every browser a project can choose, with the built-in one first."""
-    from webstudio.browser import profiles as browser_profiles
-    return browser_profiles.selectable_browsers()
+    """The only browser a project can choose: the built-in browser."""
+    return [{
+        "label": "Built-in Browser",
+        "name": "Builtin",
+        "type": "builtin",
+        "app_id": "",
+        "exec": "",
+    }]
 
 
 def resolve_browser(value):
-    """An installed browser record named by a label or, if unique, a name."""
+    """The built-in browser record named by a label or name."""
     text = str(value or "").strip()
-    if not text:
-        raise SelectionError("Name a browser to select.")
-    choices = browser_choices()
     lowered = text.lower()
-    labels = [item for item in choices
-              if str(item.get("label", "")).lower() == lowered]
-    if len(labels) == 1:
-        return labels[0]
-    names = [item for item in choices
-             if str(item.get("name", "")).lower() == lowered]
-    if len(names) == 1:
-        return names[0]
-    if len(labels) > 1 or len(names) > 1:
-        options = ", ".join(str(item.get("label", ""))
-                            for item in (labels or names))
-        raise SelectionError(
-            f"More than one browser is called \"{text}\": {options}.")
-    options = ", ".join(str(item.get("label", "")) for item in choices)
+    if lowered in ("builtin", "built-in browser", "webstudio"):
+        return browser_choices()[0]
     raise SelectionError(
         f"There is no installed browser called \"{text}\". "
-        f"Choose one of: {options}.")
+        f"Choose one of: Built-in Browser.")
 
 
 def profile_names(token):
@@ -69,7 +59,4 @@ def resolve_profile(value, token):
 
 def browser_token_for_config(config):
     """The profile-library token of a project configuration."""
-    from webstudio.browser import profiles as browser_profiles
-    config = config if isinstance(config, dict) else {}
-    return browser_profiles.browser_token(
-        config.get("browser"), config.get("browser_type"))
+    return "webstudio"

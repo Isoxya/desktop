@@ -92,8 +92,10 @@ class WindowJournalMixin:
                 "\n\nThe project has changed since this journal was written, "
                 "so it cannot be resumed safely. Start over to run the "
                 "current project from the beginning.")
+        run_parent = getattr(self, "run_ui_parent", None)
+        parent = run_parent() if callable(run_parent) else self
         dialog = Adw.MessageDialog(
-            transient_for=self,
+            transient_for=parent,
             modal=True,
             heading="Resume Unfinished Run?",
             body=body,
@@ -121,6 +123,11 @@ class WindowJournalMixin:
                     self._begin_new_run(discard_existing=False)
             finally:
                 dialog.destroy()
+                # A cancelled resume starts no run; tell the manager so it
+                # can hand the browser and status bar back.
+                notify = getattr(self, "_notify_run_ui_observer", None)
+                if callable(notify):
+                    notify()
 
         dialog.connect("response", on_response)
         dialog.present()
@@ -158,6 +165,9 @@ class WindowJournalMixin:
             if callable(add_status):
                 add_status("failed")
             self.set_app_interactive(False)
+            notify = getattr(self, "_notify_run_ui_observer", None)
+            if callable(notify):
+                notify()
             return
         start_index = min(journal.next_index, len(self.actions))
         self.is_running = True
@@ -185,6 +195,9 @@ class WindowJournalMixin:
         self.play_again_btn.set_visible(False)
         self.set_app_interactive(False)
         journal.mark_running()
+        notify = getattr(self, "_notify_run_ui_observer", None)
+        if callable(notify):
+            notify()
         start_daemon_thread(
             self.worker_thread_func, copy.deepcopy(journal.variables),
             start_index=start_index, apply_defaults=False,

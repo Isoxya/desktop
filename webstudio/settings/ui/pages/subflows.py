@@ -29,8 +29,9 @@ class SubflowsPage:
         self.list_group = Adw.PreferencesGroup()
         self.list_group.set_title("Subflow Library")
         self.list_group.set_description(
-            "Any normal WebStudio project file can be imported here. Its "
-            "variables are the inputs of the Call_Subflow block.")
+            "Any normal WebStudio project file can be imported here. Edit a "
+            "subflow and open Configure to choose which variables are "
+            "exposed to the Call_Subflow block.")
         self.page.add(self.list_group)
         self.refresh()
         return self.page

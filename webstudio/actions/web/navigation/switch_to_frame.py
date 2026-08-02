@@ -21,8 +21,11 @@ SPEC = ActionSpec(
         notes="The target is looked up in the current page or current frame; "
               "calling this again enters a nested frame. Numeric text is sent "
               "as an index, and other text is matched as a frame name or id. "
-              "Use Switch_to_Parent_Frame to leave one level, or Switch_Tab, "
-              "Open_URL, or Refresh_Page to reset to the top page.",
+              "Same-origin frames are fully supported; cross-origin frames "
+              "cannot be inspected by the embedded browser and fail with a "
+              "clear cross-origin error. Use Switch_to_Parent_Frame to leave "
+              "one level, or Switch_Tab, Open_URL, or Refresh_Page to reset "
+              "to the top page.",
     )
 
 import re

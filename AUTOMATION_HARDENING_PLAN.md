@@ -523,44 +523,81 @@ workflow-level: `List_Operation`/`For_Each` plus URL expressions are enough.
 
 ## 10. Phase 5 — Browser hardening
 
+### Current baseline
+
+- Browser, profile, and default-selector choices are project-only Configure
+  settings. New projects start with the built-in browser and its Default
+  profile.
+- There are two backends: the embedded WebKitGTK `BuiltinBrowserDriver`, which
+  exposes a Selenium-compatible surface, and external Chrome/Chromium/Firefox
+  sessions started by Selenium from managed `.wsp` profile copies.
+- Locators, waits, frame switching, alerts, cookies, screenshots, upload
+  validation, and a plain-URL download helper already exist.
+- `Execute_JavaScript` deliberately discards its return value. The built-in
+  driver can execute synchronous scripts but explicitly rejects async scripts.
+  Waits cover elements, titles, URLs, and page load, not network activity or
+  custom conditions.
+- Shadow roots are not traversed. The built-in browser rejects file uploads,
+  has no download manager, and runs one unnamed driver at a time.
+
 ### Outcome
 
 The browser layer can handle modern web apps without immediately falling back
-to Python.
+to Python, and both backends behave predictably where their capabilities
+overlap.
 
 ### Work
 
-- `Execute_JavaScript`:
-  - add `save_to` and save JSON-serializable results;
-  - add `Execute_Async_JavaScript` for external browsers;
-  - clear errors for non-serializable results.
-- Add `Wait_for_Network_Idle` and `Wait_for_Condition` (custom JS predicate,
-  poll interval, timeout).
-- Add shadow-DOM locator strategies:
-  - `Shadow CSS`;
-  - `Shadow Text`;
-  - implement traversal through open shadow roots for built-in and external
-    browsers.
-- Built-in browser:
-  - handle the WebKit file chooser so `Upload_File` works;
-  - add a download manager with `Wait_for_Download`/`Save_Download`;
-  - improve iframe handling and document cross-origin limits;
-  - add network-idle detection based on WebKit load/resource events.
-- Add a selector tester in the action dialog: run the selector against the live
-  page and show match count, first match text, and visibility.
+- Result-bearing JavaScript:
+  - add `Execute_JavaScript.save_to` and store a JSON-safe decoded result;
+  - define one result contract for built-in and external drivers, with a clear
+    error for values that cannot be represented safely;
+  - add `Execute_Async_JavaScript` for external drivers. Keep the built-in
+    browser's explicit unsupported error unless a time-boxed WebKit callback
+    spike proves reliable; validate backend support before the action runs.
+- Add `Wait_for_Network_Idle` and `Wait_for_Condition`:
+  - custom JS predicate, poll interval, timeout, and optional save-to result;
+  - use WebKit load/resource events for the built-in browser and a documented
+    best-effort strategy for external browsers;
+  - errors must distinguish a timeout from a predicate/script failure.
+- Add open-shadow-root support:
+  - `Shadow CSS` and `Shadow Text` locator strategies;
+  - centralize strategy mapping so both backends use the same semantics;
+  - document that closed shadow roots and cross-origin frame contents remain
+    unavailable.
+- Complete built-in browser parity:
+  - handle the WebKit file chooser so `Upload_File` can select a project asset
+    or VFS file;
+  - add a run-scoped download manager and `Wait_for_Download` /
+    `Save_Download`, with external-driver support where the browser exposes it;
+  - keep downloads out of the user's normal Downloads folder unless explicitly
+    requested;
+  - improve iframe coverage and surface cross-origin limits as actionable
+    errors.
+- Add a selector tester to the action dialog:
+  - run the locator against the active live page;
+  - show match count, first match text, and visibility;
+  - never start a browser or mutate the page from the tester.
 - Add named browser sessions:
-  - `Open_Browser_Session`, `Switch_Browser_Session`, `Close_Browser_Session`;
-  - one active driver at a time first;
-  - true parallel sessions deferred to a later phase.
-- Add browser profile/session tests with local HTML fixtures.
-- Document CAPTCHA/2FA as manual; add a clear `User_Prompt`/pause pattern.
+  - `Open_Browser_Session`, `Switch_Browser_Session`, and
+    `Close_Browser_Session`;
+  - keep one active driver at a time, with all sessions closed at run end;
+  - leave true parallel sessions out of this phase.
+- Extend tests with local HTTP/HTML fixtures:
+  - built-in tests skip cleanly when WebKitGTK is unavailable;
+  - external-browser tests skip when the browser or driver is absent;
+  - no test requires public network access.
+- Document CAPTCHA/2FA as manual and show the recommended `User_Prompt`/pause
+  pattern.
 
 ### Acceptance
 
-- JS results can be saved and used in expressions.
-- Shadow-DOM elements can be located by at least CSS and text.
-- Built-in browser can upload a file and wait for a download.
-- Selector tester reports useful results.
+- JavaScript results can be saved and used by expressions.
+- Network-idle and custom-condition waits report useful timeouts.
+- Open-shadow-root elements can be located by CSS and text in both backends.
+- The built-in browser can upload a file and wait for a download.
+- The selector tester reports match count, first match text, and visibility.
+- Named sessions can be opened, switched, and closed without leaking drivers.
 - Browser tests run headless where possible; GTK tests skip cleanly.
 
 ---
@@ -716,99 +753,218 @@ unsafe escape hatches are contained.
 
 ## 13. Phase 8 — Scale, templates, headless CLI, bounded undo
 
+### Current baseline
+
+- A project is a zip `.webstudio` archive with `project.json`, embedded assets,
+  chat data, and incremental saves. Bundle import/export already carries
+  assets, subflows, selected subflow inputs, protection flags, and browser
+  profiles between projects.
+- Subflows live in the application-level library as ordinary project files.
+  The UI creates, imports, exports, and deletes them through direct helpers in
+  `project/subflows.py`; `rename_subflow` exists as a helper but is not wired
+  into the page. There is no subflow command group.
+- Subflow settings persist `subflow_inputs` and `subflow_protected` at schema
+  version 5. A missing input list keeps the legacy “all variables” behavior.
+  Protection is persisted by the Configure switch but currently has no runtime
+  or command effect.
+- Undo stores deep-copied action, variable, project-input, and project-output
+  snapshots. The stack has no count or size bound; command history is session
+  state and is cleared when the open project changes.
+- Run reports, durable journals/resume, secret redaction, and environment-backed
+  secrets exist. There is no headless CLI or `HeadlessWindow`, and no template
+  catalog.
+- AI tools and prompts cover project structure, variables, and subflow details,
+  but not future library or template commands.
+
 ### Outcome
 
-Workflows can be reused, run outside the GUI, and edited without memory blowups.
+Workflows can be reused through a template catalog, run outside the GUI, and
+edited for long sessions without unbounded memory growth. Subflow library
+commands have explicit, consistent protection rules.
 
 ### Work
 
 - Bound undo:
-  - cap the stack (e.g. 50 entries);
-  - cap per-entry size;
-  - skip/summarize snapshots above the cap with a warning;
-  - long term, move to command-based inverse operations.
-- Add subflow/template import/export and a small built-in template library.
-- Add headless CLI:
+  - cap both entry count (for example 50) and per-entry serialized size;
+  - drop the oldest entries first and mark their command-history rows as no
+    longer undoable instead of leaving broken checkpoints;
+  - measure snapshots with the project serializer, but never include archive
+    asset bytes or subflow library files; file/folder variables stay paths;
+  - add a stress test with a 1,000-action project and large variables;
+  - keep command-based inverse operations out of this phase unless the snapshot
+    cap proves insufficient.
+- Add a deliberate subflow library command surface:
+  - build create/import/export/rename/delete commands on the existing direct
+    helpers and `load_library`, rather than duplicating file operations;
+  - define `subflow_protected` semantics before shipping commands (for example,
+    whether it blocks delete, overwrite-on-import, or both) and enforce the same
+    rule in the UI, command engine, and AI tools;
+  - keep library edits outside project undo, but provide clear confirmation and
+    failure reporting for destructive operations;
+  - refresh the in-memory library after every command, as the Configure UI does
+    today.
+- Add a template catalog using the current formats:
+  - templates are normal `.webstudio` project files; use the existing bundle
+    machinery to carry assets, subflows, selected inputs, protection flags, and
+    browser profiles;
+  - do not introduce a second template document format;
+  - make template install handle name collisions, missing profiles, and missing
+    subflow inputs explicitly;
+  - support importing/exporting a project template and standalone subflows.
+- Add the headless CLI:
 
 ```text
 python -m webstudio.cli run project.webstudio \
   --input env=prod \
   --input tenant=acme \
+  --subflow-library ~/.config/webstudio/subflows \
   --report report.json \
   --resume
 ```
 
 - CLI features:
-  - `--dry-run` validates the tree and variables without executing;
-  - `--json` machine-readable output;
+  - `--dry-run` validates actions, variables, expressions, project inputs, and
+    subflow references without executing or writing project files;
+  - `--json` machine-readable stdout and report output;
   - exit codes: 0 success, 1 run failure, 2 validation error, 3 stopped;
-  - `--set`/`--input` project inputs;
-  - secret values from environment variables;
-  - no GTK imports.
-- Add a `HeadlessWindow` implementing the runtime’s window protocol
-  (`check_pause_and_stop`, `ui_queue`, `active_driver`, `active_process`).
+  - `--input` project inputs and `--set` runtime variables, with clear
+    precedence;
+  - secret values from the existing environment-backed store;
+  - redact secrets and credential-like values from stdout/stderr, reports, and
+    structured events;
+  - no GTK or `webstudio.ui` imports.
+- Resolve subflows from the application library by default, with an explicit
+  `--subflow-library` override for CI and scheduled jobs. Dry-run must report
+  every missing subflow before execution starts.
+- Handle browser and asset lifecycles explicitly:
+  - load project assets through the archive/VFS path and clean run-scoped
+    directories on exit;
+  - honor the project’s browser/profile/default-selector settings;
+  - external browsers may run headless, but the built-in WebKit browser is
+    GUI-bound and must fail with a clear message rather than trying to start GTK;
+  - stage managed `.wsp` profile copies per run and remove temporary copies
+    afterwards.
+- Add a `HeadlessWindow` implementing the runtime window protocol
+  (`check_pause_and_stop`, `ui_queue`, `active_driver`, `active_process`) plus
+  the driver and process shutdown hooks used by the GUI runner.
+- Handle `SIGINT`/`SIGTERM` as a normal stop request: signal the interpreter,
+  terminate child process groups, quit the driver, and finish the run journal
+  before exiting.
 - Add scheduler documentation for cron/systemd/Kubernetes; no built-in
   scheduler.
 - Add performance benchmarks:
-  - 1,000-action project load/edit/save;
-  - large variable snapshots;
-  - run event throughput.
-- Update AI tools/prompts to prefer expressions, subflows, and first-class
-  actions; use Python only as a last resort.
+  - 1,000-action project load/edit/save with assets;
+  - large variable snapshots and bounded undo trimming;
+  - journal/report event throughput;
+  - CLI startup time and peak memory.
+- Update AI tools and prompts after the command and protection rules exist:
+  - expose template discovery and library commands only through the same
+    permission and redaction checks as other tools;
+  - keep the existing preference for expressions, subflows, and first-class
+    actions; use Python only as a last resort.
 
 ### Acceptance
 
-- CLI runs a project headlessly and returns correct exit codes.
-- Dry-run catches invalid actions, missing variables, and bad expressions.
-- Resume works from the CLI.
-- Undo memory is bounded.
-- Template export/import round-trips.
+- CLI runs a project headlessly with an external browser and returns the
+  documented exit codes.
+- A project configured for the built-in browser fails validation with a clear
+  headless-mode error.
+- Dry-run catches invalid actions, missing variables, bad expressions, unknown
+  project inputs, and missing subflows.
+- Resume works from the CLI without bypassing the project-hash check.
+- Undo memory is bounded and command history reports trimmed checkpoints.
+- Project templates and standalone subflows round-trip with assets, profiles,
+  selected inputs, and protection flags.
+- `subflow_protected` behavior is documented and enforced consistently.
 - Benchmarks are documented and within agreed budgets.
 
 ---
 
 ## 14. Phase 9 — Migration, documentation, release
 
+### Current baseline
+
+- `SCHEMA_VERSION = 5` is implemented with ordered migrations from schema 0
+  (files without a version field) through project inputs/outputs, expression
+  changes, secret variables, Python trusted mode, API optional fields, zip
+  archives/assets, subflow input selection, and the reserved protection flag.
+- Legacy plain-JSON projects and current zip archives load through the same
+  migration entry point. A project written by a newer schema is refused instead
+  of downgraded, and archive saves use the atomic archive writer.
+- Bundle import/export preserves assets, subflows, selected inputs, protection
+  flags, and browser profiles.
+- ADRs 0001–0007 cover expressions, control flow, subflow scope, errors/retries
+  and journals, secret storage, Python isolation, and project archives.
+- There is no migration dry-run command, no release rollback checklist, and
+  documentation is split between ADRs and implementation notes.
+
 ### Outcome
 
-Existing users upgrade without surprises, and the new capabilities are
-discoverable.
+Existing users upgrade without surprises, every historical schema has a tested
+path to the current format, and the new capabilities are discoverable.
 
 ### Work
 
-- Add project migrations:
-  - schema version 2;
-  - empty subflows/inputs/outputs;
-  - expression syntax upgrades;
-  - secret variable conversion;
-  - Python trusted-mode migration;
-  - API_Call new optional fields.
-- Add a migration dry-run command and a backup before migration.
-- Write documentation:
+- Audit and harden the existing migration chain:
+  - add fixtures for every schema age from 0 through 5, in both legacy JSON and
+    archive form;
+  - verify project inputs/outputs, expression syntax, secret variables, Python
+    trusted mode, API optional fields, asset tokens, `subflow_inputs`, and
+    `subflow_protected` at each step;
+  - verify bundle import/export of older projects, including assets, profiles,
+    and subflow metadata;
+  - add a migration dry-run command built on the Phase 8 CLI boundary:
+    report source and target versions, planned changes, missing subflows, and
+    unsupported files without writing;
+  - keep a pre-migration backup before the first rewrite, and never silently
+    downgrade a newer schema.
+- Consolidate documentation:
   - expression language reference and examples;
-  - subflows and scoping;
-  - error codes and retry policy;
-  - durable resume semantics and warnings;
-  - secrets and redaction;
-  - CLI and scheduler examples;
-  - browser capability matrix (built-in vs external);
-  - migration notes.
-- Update in-app help/tooltips and AI prompts.
+  - subflow scope, the app-level library, selected inputs, legacy all-variable
+    behavior, and the final `subflow_protected` semantics;
+  - error codes, retry policy, durable resume, project-hash checks, and journal
+    warnings;
+  - secrets, redaction boundaries, environment-backed CLI stores, and keyring
+    limitations;
+  - Python isolated mode versus Trusted Mode, including network policy status;
+  - browser capability matrix covering built-in WebKit, external browsers,
+    shadow roots, uploads/downloads, frames, and Phase 5 limits;
+  - project archives, assets, bundles, and template installation;
+  - CLI, scheduler, migration, and rollback examples.
+- Update the ADRs:
+  - revise ADR 0003 for selected subflow inputs and the protection flag;
+  - revise ADR 0007 for current bundle/template behavior;
+  - add an ADR for the subflow library command surface and protection rules if
+    Phase 8 defines new command semantics.
+- Update in-app help/tooltips and AI prompts so the UI matches the documented
+  behavior, especially for subflow inputs, protection, run mode, and headless
+  restrictions.
 - Run full verification:
   - `python3 -m unittest discover -s tests -t .`;
   - `ruff check .`;
   - `python3 -m compileall -q webstudio tests`;
   - `git diff --check`;
   - GTK smoke tests;
-  - Meson/Flatpak build.
-- Produce release notes and a rollback plan.
+  - Meson/Flatpak build;
+  - CLI smoke tests for dry-run, inputs, reports, exit codes, and resume;
+  - bundle/template round-trips with assets, subflows, profiles, and metadata.
+- Produce release notes and a rollback plan:
+  - document that schema upgrades are one-way and newer files require a newer
+    app;
+  - tell users to keep a pre-upgrade project copy or export;
+  - list known limitations for the built-in browser, headless CLI, secrets, and
+    Trusted Mode.
 
 ### Acceptance
 
-- Legacy fixtures migrate and run.
+- Fixtures from every schema age migrate, save, reload, and run.
+- Migration dry-run writes nothing and returns the documented validation exit
+  code on failure.
 - Full test suite passes.
 - GTK/Flatpak verification is green in an environment with working GTK.
-- Documentation covers every new action and failure mode.
+- Documentation covers every action, browser limitation, subflow protection
+  rule, migration path, and failure mode.
+- Release notes and rollback instructions are complete.
 
 ---
 

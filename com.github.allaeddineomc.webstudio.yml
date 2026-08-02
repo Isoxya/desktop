@@ -34,9 +34,7 @@ finish-args:
   - --filesystem=~/.var/app:ro
 modules:
   - webstudio/python-modules.json
-  # Only GeckoDriver is bundled.  ChromeDriver must match the installed Chrome
-  # exactly, so Selenium Manager resolves it (and caches it) at run time
-  # instead of shipping a copy that goes stale within weeks.
+  # Only GeckoDriver is bundled for headless WebKitGTK automation.
   - name: geckodriver
     buildsystem: simple
     sources:

@@ -9,10 +9,10 @@ gi.require_version("Adw", "1")
 from gi.repository import Gtk, Adw
 
 from webstudio.browser.ui.profile_manager import ProfileManagerDialog
-from webstudio.projects.ui.manager import ProjectsDialog
 from webstudio.settings.ui.forms.ai_provider import AISettingsDialog
 from webstudio.settings.ui.forms.browser_profile import WebDriverConfigDialog
 from webstudio.settings.ui.pages.about import AboutPage
+from webstudio.settings.ui.pages.recorder import RecorderPage
 from webstudio.settings.ui.pages.shortcuts import KeyboardShortcutsDialog
 from webstudio.settings.ui.pages.subflows import SubflowsPage
 from webstudio.ui.a11y import describe_icon_controls
@@ -21,23 +21,23 @@ from webstudio.ui.a11y import describe_icon_controls
 class SettingsWindow(Adw.Window):
     """A GNOME Settings-style window: sidebar on the left, page on the right.
 
-    Each sidebar entry mirrors a header-menu item and shows the *same* content
-    the corresponding dialog would show, by reusing that dialog's page builder
-    rather than duplicating the widgets.  Pages are built on first use and the
-    settings window does not keep a registry of dialog instances alive.
+    Each sidebar entry is an application settings area and reuses that
+    dialog's page builder rather than duplicating the widgets.  Pages are built
+    on first use and the settings window does not keep a registry of dialog
+    instances alive.
     """
 
     # (id, sidebar title, subtitle, icon name)
     DESTINATIONS = [
-        ("project_manager", "Project Manager", "Create, import and open projects",
-         "folder-symbolic"),
         ("subflows", "Subflows", "Project files reused as subflows by every project",
          "view-list-symbolic"),
-        ("profile_manager", "Profile Manager", "Imported browser profiles",
+        ("profile_manager", "Profile Manager", "Built-in browser profiles",
          "avatar-default-symbolic"),
         ("preferences", "Preferences",
          "Execution, variables and debugging defaults",
          "preferences-system-symbolic"),
+        ("recorder", "Recorder", "Browser recorder action filters",
+         "media-record-symbolic"),
         ("ai_settings", "AI Settings", "Provider, model and request options",
          "chat-message-new-symbolic"),
         ("shortcuts", "Keyboard Shortcuts", "Keys for common actions",
@@ -46,8 +46,10 @@ class SettingsWindow(Adw.Window):
          "help-about-symbolic"),
     ]
 
-    def __init__(self, parent, initial="project_manager"):
-        super().__init__(transient_for=parent, modal=False)
+    def __init__(self, parent, initial="preferences"):
+        # Settings belongs to the editor window, exactly like the project
+        # manager: it opens attached and blocks the parent until closed.
+        super().__init__(transient_for=parent, modal=True)
         self.parent_window = parent
         self.set_default_size(940, 680)
         self.set_title("Settings")
@@ -332,14 +334,14 @@ class SettingsWindow(Adw.Window):
         status.set_description(message)
         return self._wrap(status)
 
-    def _dest_project_manager(self):
-        dlg = ProjectsDialog(self.parent_window, on_project_opened=self.close)
-        return self._wrap(dlg.build_page(), dlg.build_bottom_bar())
-
     def _dest_profile_manager(self):
         dlg = ProfileManagerDialog(self.parent_window)
         dlg.set_transient_for(self)
         return self._wrap(dlg.build_page(), dlg.build_bottom_bar())
+
+    def _dest_recorder(self):
+        page = RecorderPage(self.parent_window, self)
+        return self._wrap(page.build_page(), page.build_bottom_bar())
 
     def _dest_shortcuts(self):
         dlg = KeyboardShortcutsDialog(self.parent_window)

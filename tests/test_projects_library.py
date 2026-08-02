@@ -117,17 +117,6 @@ class RecentProjectsTest(unittest.TestCase):
         self.assertEqual(recent.recent_projects(), [second])
         self.assertNotIn(hidden, recent.recent_projects())
 
-    def test_last_project_uses_the_newest_recent_or_default(self):
-        self.assertEqual(recent.last_project("fallback"), "fallback")
-        first = self._write("first.webstudio")
-        second = self._write("second.webstudio")
-        recent.remember_project(first)
-        recent.remember_project(second)
-        self.assertEqual(recent.last_project("fallback"), second)
-        recent.forget_project(first)
-        recent.forget_project(second)
-        self.assertEqual(recent.last_project("fallback"), "fallback")
-
     def test_recent_projects_ignore_stale_and_subflow_paths(self):
         visible = self._write("visible.webstudio")
         hidden = self._write("hidden.webstudio", self.subflow_dir)
@@ -172,7 +161,6 @@ class SettingsModuleLayoutTest(unittest.TestCase):
             "webstudio/settings/ui/forms/ai_provider.py",
             "webstudio/settings/ui/pages/shortcuts.py",
             "webstudio/settings/ui/pages/about.py",
-            "webstudio/browser/ui/import_from_browser.py",
             "webstudio/browser/ui/profile_manager.py",
             "webstudio/actions/ui/user_prompt.py",
             "webstudio/actions/ui/rows.py",
@@ -259,8 +247,10 @@ class SettingsModuleLayoutTest(unittest.TestCase):
             encoding="utf-8")
         self.assertNotIn("_dialogs", source)
         self.assertNotIn("_project_settings_dialog", source)
+        self.assertNotIn("ProjectsDialog", source)
+        self.assertNotIn("_dest_project_manager", source)
         for name in (
-            "ProjectsDialog", "ProfileManagerDialog", "KeyboardShortcutsDialog",
+            "ProfileManagerDialog", "KeyboardShortcutsDialog",
             "WebDriverConfigDialog", "AISettingsDialog",
         ):
             self.assertIn(name, source)

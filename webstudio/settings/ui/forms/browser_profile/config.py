@@ -11,7 +11,6 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Gtk, Adw, Gdk, Gio, GLib
 
-from webstudio.browser.ui.import_from_browser import ImportFromBrowserDialog
 from webstudio.command_engine.builders import settings_command
 from webstudio.project import (
     backup_state_file,
@@ -88,22 +87,15 @@ class BrowserProfileConfigMixin:
         """Turn the changed project widgets into one ``settings\\set`` line."""
         if getattr(self, "_loading", False):
             return True
-        live = self._live_config()
-        live = live if isinstance(live, dict) else {}
+        from webstudio.browser.config import normalize_project_config
+
+        live = normalize_project_config(self._live_config())
         settings = []
 
-        browser = self._selected_browser()
-        browser_changed = (browser is not None
-                           and not self._same_browser(browser, live))
-        if browser_changed:
-            label = str(browser.get("label") or browser.get("name") or "")
-            if label:
-                settings.append(("browser", label))
-        else:
-            profile = self._selected_profile_name()
-            if (profile is not None
-                    and profile != self._live_profile_name(live)):
-                settings.append(("profile", profile))
+        profile = self._selected_profile_name()
+        if (profile is not None
+                and profile != self._live_profile_name(live)):
+            settings.append(("profile", profile))
 
         selector_index = self.selector_dropdown.get_selected()
         selector = (self.selectors_list[selector_index]
@@ -122,8 +114,12 @@ class BrowserProfileConfigMixin:
 
     def _sync_from_window(self):
         """Show the live project values after a command (or a refusal)."""
+        from webstudio.browser.config import normalize_project_config
+
         parent = self.parent_window
         live = self._live_config()
+        if self.mode == self.MODE_PROJECT and isinstance(live, dict):
+            live = normalize_project_config(live)
         if isinstance(live, dict) and self.config_dict is not live:
             self.config_dict.clear()
             self.config_dict.update(copy.deepcopy(live))
@@ -193,22 +189,6 @@ class BrowserProfileConfigMixin:
                     ui_live.get("debug_options", True)))
         finally:
             self._loading = False
-        self._sync_flatpak_helper()
-
-    def _sync_flatpak_helper(self):
-        """Show the Flatpak helper only for a flatpak Firefox.
-
-        Hiding the whole group matters: hiding just the inner box leaves the
-        "Firefox Flatpak Helper" heading behind with nothing under it.
-        """
-        b_idx = self.browser_dropdown.get_selected()
-        browser_obj = (self.available_browsers[b_idx]
-                       if 0 <= b_idx < len(self.available_browsers) else None)
-        show = bool(browser_obj
-                    and browser_obj["name"] == "Firefox"
-                    and browser_obj["type"] == "flatpak")
-        self.override_box.set_visible(show)
-        self.flatpak_group.set_visible(show)
 
     def _collect_config(self):
         """Write the application-wide widget choices back and return them.

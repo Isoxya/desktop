@@ -12,7 +12,6 @@ gi.require_version("Adw", "1")
 from gi.repository import Gtk, Adw, Gdk, Gio, GLib
 
 from webstudio.browser.config import BROWSER_TYPE as BUILTIN_BROWSER_TYPE
-from webstudio.browser.ui.import_from_browser import ImportFromBrowserDialog
 from webstudio.command_engine.builders import settings_command
 from webstudio.project import (
     backup_state_file,
@@ -67,9 +66,7 @@ class BrowserProfileProfilesMixin:
                 or str(choice.get("type") or "")
                 != str(config.get("browser_type") or "")):
             return False
-        configured_app_id = str(config.get("browser_app_id") or "")
-        return (not configured_app_id
-                or str(choice.get("app_id") or "") == configured_app_id)
+        return str(choice.get("app_id") or "") == str(config.get("app_id") or "")
 
     @staticmethod
     def _live_profile_name(config):
@@ -85,7 +82,6 @@ class BrowserProfileProfilesMixin:
         """Reflect the new browser's options, then persist the change."""
         if getattr(self, "_loading", False):
             return
-        self._sync_flatpak_helper()
         self.on_browser_selection_changed()
         # Changing the browser is a real setting edit, so it must auto-save
         # like every other control (the selector's own handler already does).
@@ -105,10 +101,7 @@ class BrowserProfileProfilesMixin:
         token = self.current_browser_token()
         records = browser_profiles.list_library_profiles(token)
         names = [r["name"] for r in records]
-        if token == browser_profiles.BUILTIN_TOKEN:
-            sentinels = [self.NEW_PROFILE_ITEM, self.IMPORT_FILE_ITEM]
-        else:
-            sentinels = [self.IMPORT_BROWSER_ITEM, self.IMPORT_FILE_ITEM]
+        sentinels = [self.NEW_PROFILE_ITEM, self.IMPORT_FILE_ITEM]
         all_names = names + sentinels
         # Replacing the model destroys the dropdown's internal list view.
         # When only the selection changed there is no reason to do that, and
@@ -126,7 +119,8 @@ class BrowserProfileProfilesMixin:
                 self.profile_dropdown.set_model(Gtk.StringList.new(all_names))
             try:
                 self.profile_dropdown.set_tooltip_text(
-                    "Imported profiles for the selected browser:\n"
+                    "Built-in browser profiles. Each profile keeps separate "
+                    "cookies and site data:\n"
                     + browser_profiles.library_root())
             except Exception:
                 pass
@@ -140,7 +134,6 @@ class BrowserProfileProfilesMixin:
             self._ignore_profile_select = False
 
         self.profile_dropdown.set_visible(True)
-        self._sync_flatpak_helper()
 
     def select_profile_by_name(self, name):
         """Select ``name`` (or the first entry) without firing the handler."""
@@ -166,19 +159,22 @@ class BrowserProfileProfilesMixin:
             self._apply_config()
 
     def current_browser_token(self):
-        """Library token (``webstudio``/``chrome``/...) of the chosen browser."""
+        """Library token of the project browser, always the built-in one.
+
+        Preferences and Configure no longer offer a browser selector, so the
+        profile library is always read for the embedded browser.
+        """
         from webstudio.browser import profiles as browser_profiles
-        idx = self.browser_dropdown.get_selected()
-        browser_obj = (self.available_browsers[idx]
-                       if 0 <= idx < len(self.available_browsers) else None)
-        if browser_obj is None:
-            return browser_profiles.BUILTIN_TOKEN
-        return browser_profiles.browser_token(browser_obj["name"],
-                                              browser_obj["type"])
+        return browser_profiles.BUILTIN_TOKEN
 
     def scan_installed_browsers(self):
-        from webstudio.browser import profiles as browser_profiles
-        return browser_profiles.selectable_browsers()
+        return [{
+            "label": "Built-in Browser",
+            "name": "Builtin",
+            "type": "builtin",
+            "app_id": "",
+            "exec": "",
+        }]
 
     def import_profile_from_file(self):
         """Pick a .webstudio profile bundle and add it to the library."""
@@ -202,22 +198,6 @@ class BrowserProfileProfilesMixin:
 
         _run_bg(work, done, lambda exc: self._show_profile_error("Import Failed", str(exc)))
 
-    def open_import_from_browser(self):
-        """Open the dialog that copies a browser's own profile into the library."""
-        dlg = ImportFromBrowserDialog(self, on_imported=self._on_browser_profile_imported)
-        self._import_browser_dialog = dlg
-        dlg.present()
-        return dlg
-
-    def _on_browser_profile_imported(self, record):
-        from webstudio.browser import profiles as browser_profiles
-        token = self.current_browser_token()
-        self.populate_profile_list()
-        if record["token"] == token:
-            self._select_profile_and_apply(record["name"])
-        _toast(self, "Imported profile '%s' (%s)"
-               % (record["name"], browser_profiles.token_to_label(record["token"])))
-
     def _show_profile_error(self, heading, body):
         dialog = Adw.MessageDialog(
             transient_for=self, heading=heading, body=body)
@@ -239,16 +219,10 @@ class BrowserProfileProfilesMixin:
         if not (0 <= idx < len(names)) or names[idx] not in self.SENTINEL_ITEMS:
             return
         item = names[idx]
-        token = self.current_browser_token()
-        from webstudio.browser import profiles as browser_profiles
-        configured = (self.config_dict.get("builtin_profile")
-                      if token == browser_profiles.BUILTIN_TOKEN
-                      else self.config_dict.get("profile"))
-        self.select_profile_by_name(configured)
+        self.select_profile_by_name(
+            self.config_dict.get("builtin_profile") or "Default")
         if item == self.NEW_PROFILE_ITEM:
             self.prompt_new_builtin_profile()
-        elif item == self.IMPORT_BROWSER_ITEM:
-            self.open_import_from_browser()
         elif item == self.IMPORT_FILE_ITEM:
             self.import_profile_from_file()
 

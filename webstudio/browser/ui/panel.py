@@ -26,7 +26,7 @@ class BrowserPanelMixin:
         self.browser_sidebar_back_btn.set_tooltip_text("Return to the Actions Editor")
         self.browser_sidebar_back_btn.add_css_class("panel-exit")
         self.browser_sidebar_back_btn.connect(
-            "clicked", lambda *_: self.overlay_split_view.set_show_sidebar(False)
+            "clicked", self.on_browser_sidebar_back_clicked
         )
         self.browser_sidebar_back_btn.set_visible(False)
 
@@ -428,6 +428,16 @@ class BrowserPanelMixin:
         web_view = getattr(self, "web_view", None)
         if web_view is not None and web_view.can_go_forward():
             web_view.go_forward()
+
+    def on_browser_sidebar_back_clicked(self, _button):
+        """Leave the overlay, or close it in whichever window owns the panel."""
+        host = getattr(self, "_browser_panel_host", None)
+        if host is not None:
+            toggle = getattr(host, "on_toggle_browser_panel", None)
+            if callable(toggle):
+                toggle()
+                return
+        self.overlay_split_view.set_show_sidebar(False)
 
     def on_url_activated(self, entry):
         url = entry.get_text().strip()

@@ -46,17 +46,18 @@ def _project_overview(window):
             "children": _child_count(value),
         })
 
+    from webstudio.project.subflows import input_rows
+
     subflows = []
     for subflow in getattr(window, "subflows", None) or []:
         actions_body = subflow.get("actions") or []
-        variables_body = subflow.get("variables") or {}
         subflows.append({
             "id": str(subflow.get("id") or ""),
             "name": str(subflow.get("name") or ""),
             "path": str(subflow.get("path") or ""),
             "inputs": [
-                {"name": str(name), "type": _value_kind(value)}
-                for name, value in variables_body.items()
+                {"name": item["name"], "type": item["type"]}
+                for item in input_rows(subflow)
             ],
             "action_count": len(list(walk_actions(actions_body))),
         })
@@ -134,8 +135,8 @@ def _get_action(window, arguments):
     }
 
 def _get_subflow(window, arguments):
-    """Read one subflow project's variables and action tree."""
-    from webstudio.project.subflows import find_subflow
+    """Read one subflow project's exposed inputs and action tree."""
+    from webstudio.project.subflows import find_subflow, input_rows
 
     reference = str(arguments.get("id") or arguments.get("name")
                     or arguments.get("subflow") or "").strip()
@@ -155,15 +156,15 @@ def _get_subflow(window, arguments):
             "depth": depth,
             "children": len(action.get("children") or []),
         })
-    variables = []
-    for path, value in variable_module.walk(
-            subflow.get("variables") or {}):
-        variables.append({"path": path, "type": _value_kind(value)})
+    inputs = [
+        {"path": item["name"], "type": item["type"]}
+        for item in input_rows(subflow)
+    ]
     return {
         "id": str(subflow.get("id") or ""),
         "name": str(subflow.get("name") or ""),
         "path": str(subflow.get("path") or ""),
-        "inputs": variables,
+        "inputs": inputs,
         "actions": actions,
     }
 

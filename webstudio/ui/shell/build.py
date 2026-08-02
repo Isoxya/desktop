@@ -12,12 +12,36 @@ from webstudio.app.application_state import ApplicationState
 from webstudio.settings.defaults import (
     DEFAULT_PROJECT_CONFIG, DEFAULT_VARIABLES,
 )
+from webstudio.project.subflows import is_library_path
 from webstudio.settings.ui.forms.browser_profile import WebDriverConfigDialog
+from webstudio.ui.shell.status_bar import build_run_status_bar
 from webstudio.ui.shell.styles import install_window_css
 from webstudio import variables as variable_module
 
 
 class WindowBuildMixin:
+
+    def _prepare_empty_project(self):
+        """Start with a blank editor; projects are opened explicitly."""
+        self.state_file_path = None
+        self.actions = []
+        self.variables = copy.deepcopy(self.default_variables)
+        project_config = getattr(
+            self, "default_project_config", DEFAULT_PROJECT_CONFIG)
+        self.webdriver_config = copy.deepcopy(project_config)
+        self.subflows = []
+        self.project_inputs = []
+        self.project_outputs = []
+        self.subflow_inputs = None
+        self.subflow_protected = None
+        self.runtime_variables = copy.deepcopy(self.variables)
+        self.project_locked = False
+        self.ai_chat = []
+        self.ai_run = None
+        self.ai_mode = "build"
+        self.has_unsaved_changes = False
+        self.command_history = []
+        self._command_history_seq = 0
 
     def _build_window_shell(self):
 
@@ -103,10 +127,9 @@ class WindowBuildMixin:
         self._profile_sync_again = False
         self._profile_sync_callbacks = []
         self._close_after_profiles = False
-        # Start from defaults and the last project path.  The project itself is
-        # read on a worker after the window is on screen, so a large archive
-        # does not delay the first frame.
-        self._prepare_initial_load()
+        # Start with a blank editor.  Nothing is read at launch; the project
+        # manager chooses a project explicitly.
+        self._prepare_empty_project()
         # The profile the browser panel currently runs on; a settings change
         # compares against it to know when the tabs must be rebuilt.
         self._applied_builtin_profile = self.builtin_profile_name()
@@ -128,8 +151,9 @@ class WindowBuildMixin:
         self.var_sidebar_toggle_btn.connect("clicked", self.on_toggle_var_sidebar)
         self.header_bar.pack_start(self.var_sidebar_toggle_btn)
 
-        # Project Manager and Save moved: projects are switched from the
-        # Settings window, and every edit auto-saves, so no header buttons.
+        # Project Manager and Save moved: saving is automatic, so there is no
+        # save button.  Projects and Settings are the two permanent header
+        # entry points; the project manager used to live inside Settings.
 
         # Editing lock.  A locked project stays fully runnable and browsable,
         # but actions and variables become read-only, so a working automation
@@ -141,15 +165,21 @@ class WindowBuildMixin:
         self.lock_btn.connect("clicked", self.on_toggle_project_lock_clicked)
         self.lock_btn.set_visible(False)
 
-        # The cog is the single entry point to everything except project
-        # settings: Project Manager, Profile Manager, Preferences, Shortcuts.
-        # The actions below stay registered so shortcuts and tests can still
-        # drive them, they just no longer hang off a hamburger menu.
+        # Settings sits beside Projects in the header; both open their own
+        # window.  The actions below stay registered so shortcuts and tests
+        # can still drive them, they just no longer hang off a hamburger menu.
+        self.projects_btn = Gtk.Button(icon_name="folder-symbolic")
+        self.projects_btn.set_tooltip_text("Project Manager")
+        self.projects_btn.add_css_class("flat")
+        self.projects_btn.connect(
+            "clicked", lambda b: self.open_project_manager_window())
+
         self.settings_btn = Gtk.Button(icon_name="preferences-other-symbolic")
         self.settings_btn.set_tooltip_text("Settings")
         self.settings_btn.add_css_class("flat")
         self.settings_btn.connect("clicked", lambda b: self.open_settings_window())
         self.header_bar.pack_start(self.settings_btn)
+        self.header_bar.pack_start(self.projects_btn)
 
         # The command palette: a field to write in, over the window.
         self.search_btn = Gtk.Button(icon_name="system-search-symbolic")
@@ -170,7 +200,7 @@ class WindowBuildMixin:
         self.setup_command_palette(self.window_overlay)
 
         action_pm = Gio.SimpleAction.new("open_project_manager", None)
-        action_pm.connect("activate", lambda _action, _parameter: self.open_settings_window("project_manager"))
+        action_pm.connect("activate", lambda _action, _parameter: self.open_project_manager_window())
         self.add_action(action_pm)
 
         action_ps = Gio.SimpleAction.new("open_project_settings", None)
@@ -283,19 +313,7 @@ class WindowBuildMixin:
         self.main_stack.set_transition_duration(220)
         self.main_stack.add_named(status_box, "empty")
         self.main_stack.add_named(scrolled, "list")
-
-        loading_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        loading_box.set_valign(Gtk.Align.CENTER)
-        loading_box.set_halign(Gtk.Align.CENTER)
-        self.loading_spinner = Gtk.Spinner()
-        self.loading_spinner.set_size_request(36, 36)
-        loading_box.append(self.loading_spinner)
-        loading_box.append(Gtk.Label(label="Loading project…"))
-        self.main_stack.add_named(loading_box, "loading")
-
-        # The startup project is read on a worker thread.  Show the spinner
-        # until it arrives instead of blocking the first frame.
-        self.main_stack.set_visible_child_name("loading")
+        self.main_stack.set_visible_child_name("empty")
 
         clamp.set_child(self.main_stack)
         self.actions_view.append(clamp)
@@ -404,123 +422,7 @@ class WindowBuildMixin:
         self.command_history_revealer.set_reveal_child(False)
         self.command_history_revealer.set_child(self.command_history_panel)
 
-        self.status_bar_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        self.status_bar_box.add_css_class("status-bar")
-
-        self.play_btn = Gtk.Button(label="Run Automation")
-        self.play_btn.set_icon_name("media-playback-start-symbolic")
-        self.play_btn.set_tooltip_text("Run the automation workflow")
-        self.play_btn.add_css_class("suggested-action")
-        self.play_btn.add_css_class("pill")
-        self.play_btn.connect("clicked", self.on_play_stop_clicked)
-        self.status_bar_box.append(self.play_btn)
-
-        self.pause_btn = Gtk.Button(icon_name="media-playback-pause-symbolic")
-        self.pause_btn.set_tooltip_text("Pause/Resume Execution")
-        for css_class in ("flat", "circular", "status-square-button"):
-            self.pause_btn.add_css_class(css_class)
-        self.pause_btn.set_size_request(30, 30)
-        self.pause_btn.set_sensitive(False)
-        self.pause_btn.set_visible(False)
-        self.pause_btn.connect("clicked", self.on_pause_clicked)
-        self.status_bar_box.append(self.pause_btn)
-
-        # After a successful run the pause button is replaced by this one,
-        # while the red stop button turns into the "finish" button.
-        self.play_again_btn = Gtk.Button(label="Play Again")
-        self.play_again_btn.set_icon_name("media-playback-start-symbolic")
-        self.play_again_btn.set_tooltip_text("Run the workflow again from the start")
-        self.play_again_btn.add_css_class("pill")
-        self.play_again_btn.connect("clicked", self.on_play_again_clicked)
-        self.play_again_btn.set_visible(False)
-        self.status_bar_box.append(self.play_again_btn)
-
-        # Recovery choices sit beside Pause and Stop, where the user is
-        # already looking when a run stops.  They stay hidden until needed.
-        self.recovery_box = Gtk.Box(
-            orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        self.recovery_box.set_visible(False)
-        self.retry_failed_btn = Gtk.Button(icon_name="view-refresh-symbolic")
-        self.retry_failed_btn.set_tooltip_text(
-            "Retry from the action that failed")
-        for css_class in ("flat", "circular", "status-square-button"):
-            self.retry_failed_btn.add_css_class(css_class)
-        self.retry_failed_btn.set_size_request(30, 30)
-        self.retry_failed_btn.connect(
-            "clicked", self.on_retry_failed_clicked)
-        self.recovery_box.append(self.retry_failed_btn)
-        self.skip_failed_btn = Gtk.Button(
-            icon_name="media-skip-forward-symbolic")
-        self.skip_failed_btn.set_tooltip_text(
-            "Skip the failed action and continue the run")
-        for css_class in ("flat", "circular", "status-square-button"):
-            self.skip_failed_btn.add_css_class(css_class)
-        self.skip_failed_btn.set_size_request(30, 30)
-        self.skip_failed_btn.connect("clicked", self.on_skip_failed_clicked)
-        self.recovery_box.append(self.skip_failed_btn)
-        self.status_bar_box.append(self.recovery_box)
-
-        # Debug controls appear only while paused at a breakpoint or step.
-        self.debug_box = Gtk.Box(
-            orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        self.debug_box.add_css_class("debug-box")
-        self.debug_box.set_visible(False)
-        self.debug_continue_btn = self._debug_button(
-            "media-playback-start-symbolic", "Continue (F5)", "continue")
-        self.debug_box.append(self.debug_continue_btn)
-        self.step_over_btn = self._debug_button(
-            "go-down-symbolic", "Step Over (F10)", "over")
-        self.debug_box.append(self.step_over_btn)
-        self.step_into_btn = self._debug_button(
-            "go-next-symbolic", "Step Into (F11)", "into")
-        self.debug_box.append(self.step_into_btn)
-        self.step_out_btn = self._debug_button(
-            "go-up-symbolic", "Step Out (Shift+F11)", "out")
-        self.debug_box.append(self.step_out_btn)
-        self.status_bar_box.append(self.debug_box)
-
-        self.status_label = Gtk.Label(label="Ready")
-        self.status_label.set_halign(Gtk.Align.START)
-        self.status_label.set_hexpand(True)
-        self.status_label.set_ellipsize(3)
-        self.status_label.set_single_line_mode(True)
-        self.status_label.set_max_width_chars(32)
-        self.status_bar_box.append(self.status_label)
-
-        # The newest command is always visible here.  The History button
-        # reveals the full shared log, including commands from the AI and
-        # dialogs, which never pass through the palette.
-        self.command_status_label = Gtk.Label(label="No commands in session")
-        self.command_status_label.add_css_class("command-status")
-        self.command_status_label.add_css_class("dim-label")
-        self.command_status_label.set_halign(Gtk.Align.FILL)
-        self.command_status_label.set_hexpand(True)
-        self.command_status_label.set_ellipsize(3)
-        self.command_status_label.set_single_line_mode(True)
-        self.command_status_label.set_max_width_chars(32)
-        self.command_status_label.set_tooltip_text(
-            "Commands run by you, the AI, or a dialog appear here.")
-        self.status_bar_box.append(self.command_status_label)
-
-        self.report_btn = Gtk.Button(
-            icon_name="document-open-recent-symbolic")
-        self.report_btn.add_css_class("flat")
-        self.report_btn.set_tooltip_text("Show Run Report")
-        self.report_btn.connect("clicked", self.on_show_run_report_clicked)
-        self.status_bar_box.append(self.report_btn)
-
-        self.expand_journal_btn = Gtk.Button(icon_name="go-up-symbolic")
-        self.expand_journal_btn.add_css_class("flat")
-        self.expand_journal_btn.set_tooltip_text("Expand Journal")
-        self.expand_journal_btn.connect(
-            "clicked", self.on_expand_journal_clicked)
-        self.status_bar_box.append(self.expand_journal_btn)
-
-        self.history_btn = Gtk.Button(icon_name="view-list-ordered-symbolic")
-        self.history_btn.add_css_class("flat")
-        self.history_btn.set_tooltip_text("Show Command History")
-        self.history_btn.connect("clicked", self.on_command_history_clicked)
-        self.status_bar_box.append(self.history_btn)
+        build_run_status_bar(self)
 
         # The action editor and the AI prompt share the central view.  The
         # switcher sits in the header bar where the window title used to be,
@@ -587,21 +489,46 @@ class WindowBuildMixin:
         main_content_box.append(self.command_history_revealer)
         main_content_box.append(self.status_bar_box)
 
+        # Keep the content box reachable so the editor's run chrome can be
+        # re-homed without rebuilding the window.
+        self.main_content_box = main_content_box
         self.content_toolbar.set_content(main_content_box)
         self.main_split_view.set_content(self.content_toolbar)
 
     def _ensure_configure_view(self):
         """Build the embedded project-settings page on first use."""
         if self._configure_page is not None:
+            if self._configure_variables_changed():
+                self.refresh_project_settings()
             return
         page = self._build_configure_view()
         self.configure_view.append(page)
         self._configure_page = page
 
+    def _configure_variables_changed(self):
+        """Whether a subflow's input switches need rebuilding.
+
+        Variables are edited in the other center view.  Rebuild Configure when
+        its top-level names or value types no longer match, so a newly added
+        variable can be exposed instead of silently staying internal.
+        """
+        dlg = getattr(self, "_configure_dialog", None)
+        if not getattr(dlg, "is_subflow", False):
+            return False
+        previous = getattr(dlg, "subflow_variables", None)
+        if not isinstance(previous, dict):
+            return True
+        current = getattr(self, "variables", None) or {}
+        if list(previous) != list(current):
+            return True
+        return any(type(previous[name]) is not type(value)
+                   for name, value in current.items())
+
     def _build_configure_view(self):
         """Create the project settings form and detach its standalone page."""
         win = self
         proj_name = win.project_name()
+        is_subflow = is_library_path(getattr(win, "state_file_path", None))
         dlg = WebDriverConfigDialog(
             parent=win,
             # The form must not change the live project until its command has
@@ -614,6 +541,14 @@ class WindowBuildMixin:
             on_lock_toggle=lambda button: win.on_toggle_project_lock_clicked(
                 button, use_command=True),
             title=f"Configure — {proj_name}",
+            is_subflow=is_subflow,
+            subflow_variables=copy.deepcopy(win.variables),
+            subflow_inputs=copy.deepcopy(
+                getattr(win, "subflow_inputs", None)),
+            subflow_protected=bool(
+                getattr(win, "subflow_protected", False)),
+            on_subflow_inputs_saved=win.on_subflow_inputs_saved,
+            on_subflow_protected_saved=win.on_subflow_protected_saved,
         )
         # The detached page keeps the dialog alive through signal handlers.
         # Keep a strong reference while it is embedded and a weak one for the
@@ -720,10 +655,9 @@ class WindowBuildMixin:
         # Establish the panel layout for the state the window actually opens in.
         self._apply_panel_layout()
 
-        if self._pending_load_error:
-            GLib.idle_add(self._show_pending_load_error)
+        # Seed the first browser tab as soon as the editor is mapped.  The
+        # editor may be built behind the startup project manager, so waiting
+        # for map also means the chosen project's profile is already applied.
+        self.connect("map", self._seed_browser_tab_on_map)
 
-        # The window is fully built; start reading the startup project.  The
-        # idle callback runs after the first frame is presented.
-        GLib.idle_add(self._begin_initial_load)
         GLib.timeout_add(50, self.process_ui_queue)
