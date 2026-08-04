@@ -34,6 +34,11 @@ class WindowBuildMixin:
         self.project_outputs = []
         self.subflow_inputs = None
         self.subflow_protected = None
+        self.subflow_description = ""
+        self.subflow_input_descriptions = {}
+        self.editor_context = "project"
+        self._main_project_path = None
+        self.active_subflow_id = None
         self.runtime_variables = copy.deepcopy(self.variables)
         self.project_locked = False
         self.ai_chat = []
@@ -540,15 +545,22 @@ class WindowBuildMixin:
             project_locked=win.edits_locked(),
             on_lock_toggle=lambda button: win.on_toggle_project_lock_clicked(
                 button, use_command=True),
-            title=f"Configure — {proj_name}",
+            title=(f"Configure — Subflow: {proj_name}" if is_subflow
+                   else f"Configure — {proj_name}"),
             is_subflow=is_subflow,
             subflow_variables=copy.deepcopy(win.variables),
             subflow_inputs=copy.deepcopy(
                 getattr(win, "subflow_inputs", None)),
             subflow_protected=bool(
                 getattr(win, "subflow_protected", False)),
+            subflow_description=getattr(win, "subflow_description", ""),
+            subflow_input_descriptions=copy.deepcopy(
+                getattr(win, "subflow_input_descriptions", {})),
             on_subflow_inputs_saved=win.on_subflow_inputs_saved,
             on_subflow_protected_saved=win.on_subflow_protected_saved,
+            on_subflow_description_saved=win.on_subflow_description_saved,
+            on_subflow_input_descriptions_saved=(
+                win.on_subflow_input_descriptions_saved),
         )
         # The detached page keeps the dialog alive through signal handlers.
         # Keep a strong reference while it is embedded and a weak one for the

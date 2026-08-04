@@ -4,6 +4,7 @@
 import os
 import threading
 
+from webstudio.app.paths import app_cache_dir, app_data_dir
 from webstudio.browser.profiles.names import (
     BUILTIN_TOKEN, DEFAULT_PROFILE, sanitize_profile_name, wsp_filename,
 )
@@ -11,9 +12,9 @@ from webstudio.browser.profiles.names import (
 
 LIBRARY_ROOT = None
 
-DATA_ROOT = os.path.expanduser("~/.config/webstudio/browser_profiles")
+DATA_ROOT = os.path.join(app_data_dir(), "browser_profiles")
 
-CACHE_ROOT = os.path.expanduser("~/.cache/webstudio/browser_profiles")
+CACHE_ROOT = os.path.join(app_cache_dir(), "browser_profiles")
 
 COPIES_DIRNAME = "_browser_copies"
 

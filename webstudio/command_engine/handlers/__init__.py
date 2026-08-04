@@ -2,7 +2,7 @@
 """What each command does, by command id."""
 
 from webstudio.command_engine.handlers import (
-    actions, edit, settings, variables,
+    actions, edit, settings, subflows, variables,
 )
 
 HANDLERS = {
@@ -10,6 +10,7 @@ HANDLERS = {
     **variables.HANDLERS,
     **edit.HANDLERS,
     **settings.HANDLERS,
+    **subflows.HANDLERS,
 }
 
 __all__ = ["HANDLERS"]

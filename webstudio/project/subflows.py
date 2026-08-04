@@ -13,11 +13,12 @@ import json
 import os
 
 from webstudio import variables as variable_module
+from webstudio.app.paths import app_data_dir
 from webstudio.project.errors import StateLoadError
 from webstudio.project.naming import is_safe_project_name, strip_project_extension
 from webstudio.utils.files import atomic_copy_file
 
-SUBFLOW_LIBRARY_DIR = "~/.config/webstudio/subflows"
+SUBFLOW_LIBRARY_DIR = os.path.join(app_data_dir(), "subflows")
 PROJECT_EXTENSION = ".webstudio"
 
 PARAM_TYPES = (
@@ -82,7 +83,8 @@ def subflow_path(name, directory=None):
 
 
 def _record(path, actions, variables, webdriver_config, locked, chat,
-            subflow_inputs=None, subflow_protected=False):
+            subflow_inputs=None, subflow_protected=False,
+            subflow_description=None, subflow_input_descriptions=None):
     name = subflow_name(path)
     return {
         "id": name,
@@ -95,6 +97,9 @@ def _record(path, actions, variables, webdriver_config, locked, chat,
         "chat": chat,
         "subflow_inputs": subflow_inputs,
         "subflow_protected": bool(subflow_protected),
+        "subflow_description": str(subflow_description or ""),
+        "subflow_input_descriptions": dict(
+            subflow_input_descriptions or {}),
         "missing": False,
     }
 
@@ -104,11 +109,14 @@ def load_subflow(path):
     from webstudio.project.persistence import load_app_state
 
     (actions, variables, config, locked, chat, subflow_inputs,
-     subflow_protected) = load_app_state(
+     subflow_protected, subflow_description,
+     subflow_input_descriptions) = load_app_state(
         path, {}, {}, include_subflow_inputs=True,
-        include_subflow_protected=True)
+        include_subflow_protected=True, include_subflow_description=True,
+        include_subflow_input_descriptions=True)
     return _record(path, actions, variables, config, locked, chat,
-                   subflow_inputs, subflow_protected)
+                   subflow_inputs, subflow_protected, subflow_description,
+                   subflow_input_descriptions)
 
 
 def load_library(directory=None):
@@ -179,7 +187,9 @@ def unique_subflow_name(subflows, wanted):
 
 def create_subflow(name, actions=None, variables=None, webdriver_config=None,
                    chat=None, locked=False, directory=None,
-                   subflow_inputs=None, subflow_protected=None):
+                   subflow_inputs=None, subflow_protected=None,
+                   subflow_description=None,
+                   subflow_input_descriptions=None):
     """Create an empty project file in the app-level subflow library."""
     from webstudio.project.persistence import save_app_state
 
@@ -190,7 +200,9 @@ def create_subflow(name, actions=None, variables=None, webdriver_config=None,
             path, list(actions or []), dict(variables or {}),
             dict(webdriver_config or {}), locked=locked, chat=list(chat or []),
             subflow_inputs=subflow_inputs,
-            subflow_protected=subflow_protected):
+            subflow_protected=subflow_protected,
+            subflow_description=subflow_description,
+            subflow_input_descriptions=subflow_input_descriptions):
         raise OSError(f"Could not write subflow: {path}")
     return path
 
@@ -303,6 +315,39 @@ def normalize_subflow_protected(value):
     return value
 
 
+def normalize_subflow_description(value):
+    """Validate the human-readable description of a subflow."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise StateLoadError("'subflow_description' must be text.")
+    return value.strip()
+
+
+def normalize_subflow_input_descriptions(value, variables):
+    """Validate per-input descriptions against the project's variables.
+
+    Descriptions for variables that no longer exist are dropped, mirroring
+    how :func:`normalize_subflow_inputs` treats removed inputs.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise StateLoadError("'subflow_input_descriptions' is not a dictionary.")
+    names = {str(name) for name in (variables or {})}
+    result = {}
+    for name, description in value.items():
+        if not isinstance(name, str) or name not in names:
+            continue
+        if not isinstance(description, str):
+            raise StateLoadError(
+                "'subflow_input_descriptions' values must be text.")
+        text = description.strip()
+        if text:
+            result[name] = text
+    return result
+
+
 def input_names(subflow):
     """The top-level variable names a subflow exposes as inputs."""
     variables = (subflow or {}).get("variables") or {}
@@ -319,6 +364,7 @@ def input_rows(subflow):
     """Readable input rows for a Call_Subflow dialog."""
     variables = (subflow or {}).get("variables") or {}
     chosen = set(input_names(subflow))
+    descriptions = (subflow or {}).get("subflow_input_descriptions") or {}
     rows = []
     for name, value in variables.items():
         if str(name) not in chosen:
@@ -335,8 +381,62 @@ def input_rows(subflow):
             type_name = "list"
         else:
             type_name = "text"
-        rows.append({"name": str(name), "value": value, "type": type_name})
+        rows.append({
+            "name": str(name), "value": value, "type": type_name,
+            "description": str(descriptions.get(str(name)) or ""),
+        })
     return rows
+
+
+def subflow_output_names(subflow):
+    """Explicit variable names returned by a subflow's ``Return`` actions.
+
+    A ``Return`` with no names returns every local variable, so those blocks
+    contribute nothing to this explicit list.
+    """
+    from webstudio.actions.tree import iter_actions
+
+    names = []
+    for action in iter_actions((subflow or {}).get("actions") or []):
+        if action.get("name") != "Return":
+            continue
+        for name in parse_output_names(action.get("variables")):
+            if name not in names:
+                names.append(name)
+    return names
+
+
+def subflow_documentation(subflow):
+    """Everything a caller or an AI agent needs to use one subflow."""
+    if not isinstance(subflow, dict):
+        return None
+    inputs = input_rows(subflow)
+    return {
+        "id": str(subflow.get("id") or ""),
+        "name": str(subflow.get("name") or ""),
+        "path": str(subflow.get("path") or ""),
+        "description": str(subflow.get("subflow_description") or ""),
+        "protected": bool(subflow.get("subflow_protected")),
+        "editable": not bool(subflow.get("subflow_protected")),
+        "inputs": [
+            {
+                "name": row["name"],
+                "type": row["type"],
+                "default": copy.deepcopy(row["value"]),
+                "description": row["description"],
+            }
+            for row in inputs
+        ],
+        "outputs": subflow_output_names(subflow),
+        "action_count": sum(
+            1 for _action, _parent, _depth in _walk_subflow_actions(
+                subflow.get("actions") or [])),
+    }
+
+
+def _walk_subflow_actions(actions):
+    from webstudio.actions.tree import walk_actions
+    return walk_actions(actions)
 
 
 def parse_argument_lines(text):

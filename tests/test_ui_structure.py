@@ -393,6 +393,8 @@ class WindowStructureTest(unittest.TestCase):
                       encoding="utf-8")
         session = (REPO_ROOT / "webstudio" / "ui" / "shell" / "session.py"
                    ).read_text(encoding="utf-8")
+        pages = (REPO_ROOT / "webstudio" / "settings" / "ui" / "pages" /
+                 "subflows.py").read_text(encoding="utf-8")
         self.assertIn("is_library_path(getattr(win, \"state_file_path\"", build)
         self.assertIn("is_subflow=is_subflow", build)
         self.assertIn("on_subflow_inputs_saved", build)
@@ -400,9 +402,19 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("_build_subflow_inputs_group", layout)
         self.assertIn("_sync_subflow_input_switches", layout)
         self.assertIn("Protected Subflow", layout)
+        self.assertIn("_build_subflow_description_row", layout)
+        self.assertIn("Gtk.TextView", layout)
+        self.assertIn("subflow_description_buffer", layout)
+        self.assertIn("Protected", pages)
         self.assertIn("on_subflow_protected_saved", build)
+        self.assertIn("subflow_description", build)
+        self.assertIn("on_subflow_description_saved", build)
+        self.assertIn("on_subflow_input_descriptions_saved", build)
         self.assertIn("def on_subflow_inputs_saved", session)
         self.assertIn("def on_subflow_protected_saved", session)
+        self.assertIn("def on_subflow_description_saved", session)
+        self.assertIn("def on_subflow_input_descriptions_saved", session)
+        self.assertIn("_on_subflow_input_description_changed", layout)
 
     def test_debug_options_hide_breakpoints_and_run_reports(self):
         build = (REPO_ROOT / "webstudio" / "ui" / "shell" / "build.py"

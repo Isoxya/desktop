@@ -188,6 +188,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     if args.command == "run":
+        # The headless command may be the first entry point used after an
+        # update, so migrate before loading the project or its settings.
+        from webstudio.app.migration import migrate_legacy_data
+        migrate_legacy_data()
         variables = _parse_variables(args.var)
         return run_project(
             args.project, variables=variables, run_timeout=args.timeout,

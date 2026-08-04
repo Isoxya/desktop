@@ -34,6 +34,8 @@ AGENT_COMMAND_IDS = (
     "edit/copy_to_clipboard",
     "edit/paste",
     "settings/set",
+    "subflows/switch_to",
+    "subflows/switch_back",
 )
 _AGENT_COMMAND_SET = set(AGENT_COMMAND_IDS)
 
@@ -287,7 +289,8 @@ def _guard_writable(window, command_id="", pieces=()):
     # Mirror the command engine: a locked project still allows saving, copying
     # an action, and changing the lock itself.  Every other write waits until
     # the project is unlocked.
-    if command_id in ("edit/save", "edit/copy_to_clipboard"):
+    if command_id in ("edit/save", "edit/copy_to_clipboard",
+                      "subflows/switch_to", "subflows/switch_back"):
         return
     if command_id == "settings/set":
         keys = []

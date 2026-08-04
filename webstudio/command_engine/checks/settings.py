@@ -2,6 +2,7 @@
 """Readiness checks for ``settings\\set``."""
 
 import os
+import re
 
 from webstudio import variables as variable_module
 from webstudio.browser.selection import (
@@ -10,7 +11,7 @@ from webstudio.browser.selection import (
 from webstudio.command_engine.checks.common import (
     project_is_locked, settings_of,
 )
-from webstudio.command_engine.definitions import PROJECT_SETTING_KEYS
+from webstudio.command_engine.definitions import setting_keys_for
 from webstudio.project.naming import (
     is_safe_project_name, strip_project_extension,
 )
@@ -25,18 +26,41 @@ def _check_project_settings(provided, project, command):
     settings = settings_of(command, provided)
     if not settings:
         return False
+    allowed = set(setting_keys_for(project))
     for key, value in settings.items():
-        if key not in PROJECT_SETTING_KEYS:
+        if key not in allowed:
             return False
-        if key == "lock":
+        if key == "lock" or key == "subflow_protected":
             if not variable_module.parses("boolean", value):
                 return False
+        elif key in ("subflow_description", "subflow_inputs",
+                     "subflow_input_description"):
+            if key == "subflow_input_description":
+                name, sep, _description = str(value or "").partition("=")
+                if not sep or not name.strip().lstrip("@"):
+                    return False
         elif not str(value or "").strip():
             return False
 
     keys = set(settings)
     if project_is_locked(project) and keys != {"lock"}:
         return False
+
+    if "subflow_inputs" in settings:
+        wanted = {
+            str(name).strip().lstrip("@")
+            for name in re.split(r"[,\n]", str(
+                settings["subflow_inputs"] or ""))
+            if str(name).strip().lstrip("@")
+        }
+        variables = set(getattr(project, "variables", None) or {})
+        if not wanted.issubset(variables):
+            return False
+    if "subflow_input_description" in settings:
+        name = str(settings["subflow_input_description"] or "").partition("=")[0]
+        variables = set(getattr(project, "variables", None) or {})
+        if name.strip().lstrip("@") not in variables:
+            return False
 
     if "project_name" in settings:
         name = strip_project_extension(str(settings["project_name"]).strip())

@@ -48,6 +48,42 @@ def tool_specs(mode="build"):
         {
             "type": "function",
             "function": {
+                "name": "list_subflows",
+                "description": (
+                    "List every installed library subflow with its "
+                    "description, protection state, and documented inputs. "
+                    "Use this to choose a subflow to call or edit."
+                ),
+                "parameters": {"type": "object", "properties": {}},
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "get_subflow_documentation",
+                "description": (
+                    "Read one subflow's description, documented inputs and "
+                    "defaults, outputs, action count, and whether it can be "
+                    "opened for editing. Use this before calling a subflow or "
+                    "switching the editor to it."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "id": {
+                            "type": "string",
+                            "description": (
+                                "The subflow id or name, for example Log in."
+                            ),
+                        },
+                    },
+                    "required": ["id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
                 "name": "get_subflow",
                 "description": (
                     "Read one subflow project's variables and compact "

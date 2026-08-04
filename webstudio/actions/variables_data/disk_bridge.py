@@ -33,7 +33,8 @@ SAVE_SPEC = ActionSpec(
               help="Real destination path rooted at the home directory: / is "
                    "home, and /Documents/report.csv means "
                    "~/Documents/report.csv. Missing folders are created. An "
-                   "existing folder receives the source inside it."),
+                   "existing folder receives the source inside it. In the "
+                   "Flatpak sandbox, use Desktop, Documents, or Downloads."),
         Param("on_exists", "If the File Exists", ParamType.SELECT,
               options=SAVE_COLLISIONS, default="Error",
               help="Choose what happens when the destination file or folder "
@@ -50,7 +51,9 @@ SAVE_SPEC = ActionSpec(
           "never overwritten: Error stops, Rename writes name (2), and Skip "
           "leaves the existing file unchanged. An existing folder as "
           "Destination receives the source inside it. This is one of the only "
-          "actions that writes to the real disk.",
+          "actions that writes to the real disk. In the Flatpak sandbox, the "
+          "home folder is private; Desktop, Documents, and Downloads are "
+          "available.",
 )
 
 LOAD_SPEC = ActionSpec(
@@ -63,7 +66,8 @@ LOAD_SPEC = ActionSpec(
               help="Real source path rooted at the home directory: / is home "
                    "and /Documents/report.csv means ~/Documents/report.csv. A "
                    "@variable holding a path is accepted. The item must "
-                   "exist."),
+                   "exist. In the Flatpak sandbox, use Desktop, Documents, or "
+                   "Downloads."),
         Param("load_as", "Load As", ParamType.SELECT,
               options=LOAD_FORMATS, default="Auto (text/base64)",
               help="Auto imports a folder as a run path and reads a file as "
@@ -83,7 +87,9 @@ LOAD_SPEC = ActionSpec(
           "vfs:/// path; Load As Folder does the same but fails when Path is "
           "a file. Auto imports a folder, and for a file returns text or "
           "base64 by content. Text and Base64 read a file only and fail on a "
-          "folder, and a missing path raises an error.",
+          "folder, and a missing path raises an error. In the Flatpak sandbox, "
+          "the home folder is private; Desktop, Documents, and Downloads are "
+          "available.",
 )
 
 

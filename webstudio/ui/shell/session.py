@@ -14,7 +14,8 @@ from webstudio.project import (
 )
 from webstudio.project.naming import is_safe_project_name
 from webstudio.project.subflows import (
-    is_library_path, load_library, missing_subflow_references,
+    find_subflow, is_library_path, load_library, missing_subflow_references,
+    normalize_subflow_input_descriptions, subflow_name,
 )
 from webstudio.projects.recent import forget_project, remember_project
 from webstudio.settings.defaults import DEFAULT_PROJECT_CONFIG
@@ -81,7 +82,12 @@ class WindowSessionMixin:
                             subflow_inputs=getattr(
                                 self, "subflow_inputs", None),
                             subflow_protected=getattr(
-                                self, "subflow_protected", None)):
+                                self, "subflow_protected", None),
+                            subflow_description=(getattr(
+                                self, "subflow_description", "") or None),
+                            subflow_input_descriptions=(getattr(
+                                self, "subflow_input_descriptions", {})
+                                or None)):
             self.has_unsaved_changes = False
             self._save_error_path = None
             return True
@@ -293,6 +299,68 @@ class WindowSessionMixin:
         self._refresh_subflow_library()
         return True
 
+    def on_subflow_description_saved(self, description):
+        """Save the human-readable description of a library subflow."""
+        if not is_library_path(getattr(self, "state_file_path", None)):
+            return False
+        previous = getattr(self, "subflow_description", "")
+        self.subflow_description = str(description or "").strip()
+        if not self.save_app_state():
+            self.subflow_description = previous
+            return False
+        self._refresh_subflow_library()
+        return True
+
+    def on_subflow_input_descriptions_saved(self, descriptions):
+        """Save the per-input descriptions of a library subflow."""
+        if not is_library_path(getattr(self, "state_file_path", None)):
+            return False
+        previous = copy.deepcopy(
+            getattr(self, "subflow_input_descriptions", {}))
+        self.subflow_input_descriptions = dict(descriptions or {})
+        if not self.save_app_state():
+            self.subflow_input_descriptions = previous
+            return False
+        self._refresh_subflow_library()
+        return True
+
+    def switch_to_subflow(self, reference):
+        """Open a library subflow in the editor.
+
+        Protection is a command-engine rule, not an editor rule: the user can
+        still open a protected subflow from the library, while
+        ``subflows\\switch_to`` refuses it so AI cannot edit it.
+
+        The project that was open stays remembered so ``switch_back_to_project``
+        can return to it.  The caller is responsible for asking about unsaved
+        changes; commands refuse to switch instead of discarding them.
+        """
+        if getattr(self, "is_running", False):
+            return False
+        subflow = find_subflow(getattr(self, "subflows", None) or [], reference)
+        if subflow is None:
+            return False
+        path = str(subflow.get("path") or "")
+        if not is_library_path(path):
+            return False
+        current = getattr(self, "state_file_path", None)
+        if current and not is_library_path(current):
+            self._main_project_path = current
+        if not self.load_project_from_path(path):
+            return False
+        return True
+
+    def switch_back_to_project(self):
+        """Return the editor from a subflow to the project it was opened from."""
+        if getattr(self, "is_running", False):
+            return False
+        path = getattr(self, "_main_project_path", None)
+        if not path or not os.path.isfile(path):
+            return False
+        if not is_library_path(path) and self.load_project_from_path(path):
+            return True
+        return False
+
     def _refresh_subflow_library(self):
         """Reload subflow records after changing one of their files."""
         self.subflows = load_library()
@@ -344,6 +412,13 @@ class WindowSessionMixin:
             except Exception as exc:
                 print(f"Could not move project backup: {exc}")
         self.state_file_path = new_path
+        if is_library_path(new_path):
+            self.editor_context = "subflow"
+            self.active_subflow_id = subflow_name(new_path)
+        else:
+            self.editor_context = "project"
+            self.active_subflow_id = None
+            self._main_project_path = new_path
         forget_project(old_path)
         remember_project(new_path)
         return True
@@ -390,13 +465,28 @@ class WindowSessionMixin:
     def _adopt_project(self, filepath, actions, variables, webdriver_config, locked=False,
                        chat=None, ai_run=None, ai_mode="build",
                        project_inputs=None, project_outputs=None,
-                       subflow_inputs=None, subflow_protected=None):
+                       subflow_inputs=None, subflow_protected=None,
+                       subflow_description=None,
+                       subflow_input_descriptions=None):
         """Switch the whole editor over to a project that has already loaded."""
         # A worker from the old project must be stopped while the old project
         # is still the active file, so its cancelled run is written there and
         # not into the project we are about to open.
         if getattr(self, "ai_busy", False):
             self.on_ai_stop_clicked(None)
+        previous_path = getattr(self, "state_file_path", None)
+        on_subflow = is_library_path(filepath)
+        if on_subflow:
+            self.editor_context = "subflow"
+            self.active_subflow_id = subflow_name(filepath)
+            if (not getattr(self, "_main_project_path", None)
+                    and previous_path
+                    and not is_library_path(previous_path)):
+                self._main_project_path = previous_path
+        else:
+            self.editor_context = "project"
+            self.active_subflow_id = None
+            self._main_project_path = filepath
         self.state_file_path = filepath
         remember_project(filepath)
         self.actions = actions
@@ -409,6 +499,9 @@ class WindowSessionMixin:
                                if subflow_inputs is not None else None)
         self.subflow_protected = (bool(subflow_protected)
                                   if subflow_protected is not None else None)
+        self.subflow_description = str(subflow_description or "")
+        self.subflow_input_descriptions = dict(
+            subflow_input_descriptions or {})
         settings_window = getattr(self, "_settings_window", None)
         if settings_window is not None:
             settings_window.refresh_subflows()
@@ -470,7 +563,8 @@ class WindowSessionMixin:
             (actions, variables, webdriver_config, locked, chat,
              ai_run, ai_mode, project_inputs,
              project_outputs, subflow_inputs,
-             subflow_protected) = read_state_file(
+             subflow_protected, subflow_description,
+             subflow_input_descriptions) = read_state_file(
                 filepath,
                 self.default_variables,
                 getattr(self, "default_project_config",
@@ -480,6 +574,8 @@ class WindowSessionMixin:
                 include_project=True,
                 include_subflow_inputs=True,
                 include_subflow_protected=True,
+                include_subflow_description=True,
+                include_subflow_input_descriptions=True,
             )
         except StateLoadError as exc:
             self._show_error_dialog(
@@ -500,7 +596,9 @@ class WindowSessionMixin:
                             project_inputs=project_inputs,
                             project_outputs=project_outputs,
                             subflow_inputs=subflow_inputs,
-                            subflow_protected=subflow_protected)
+                            subflow_protected=subflow_protected,
+                            subflow_description=subflow_description,
+                            subflow_input_descriptions=subflow_input_descriptions)
         return True
 
     def _open_project_with_extras(self, filepath, on_loaded,

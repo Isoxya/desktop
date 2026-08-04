@@ -108,7 +108,9 @@ def atomic_copy_file(src, dest):
     try:
         os.close(fd)
         clone_file(src, tmp_path)
-        with open(tmp_path, "rb+") as copied:
+        # The cloned file keeps the source mode, which may be read-only.  An
+        # fsync only needs a readable descriptor, so never request write mode.
+        with open(tmp_path, "rb") as copied:
             os.fsync(copied.fileno())
         os.replace(tmp_path, dest)
         tmp_path = None

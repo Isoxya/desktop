@@ -8,6 +8,24 @@ external Selenium browser support has been removed from the project tree.
 
 ## What changed
 
+### XDG paths and a stricter Flatpak sandbox
+
+- Application settings, projects, subflows, browser profiles, caches, run
+  reports, journals and run scratch files now follow the XDG Base Directory
+  specification instead of hard-coded `~/.config` and `~/.cache` paths.
+- The first launch copies durable data from the old `~/.config/webstudio`
+  tree into the new locations and rewrites recent-project paths.  The old
+  files stay in place as a backup.  Large files use copy-on-write clones where
+  the filesystem supports them, so the copy is nearly instant on btrfs and
+  XFS.  Browser working copies, project asset caches and run scratch files are
+  rebuilt instead of copied.
+- The Flatpak manifest no longer grants full host filesystem access.  Desktop,
+  Documents and Downloads remain available to the `Save_to_Disk` and
+  `Load_from_Disk` actions, and a read-only transitional permission lets the
+  first launch import the old configuration.
+- Removed the unused GeckoDriver module and binary, the old app-directory
+  permission, and the unnecessary NetworkManager system-bus permission.
+
 ### External browser support removed (B7)
 
 - Deleted `webstudio/browser/external/` — the Selenium Chrome/Firefox driver
@@ -95,6 +113,31 @@ external Selenium browser support has been removed from the project tree.
   `webstudio/ui/shell/status_bar.py` and reused by both windows.
 - The project row that is currently running pulses with the editor's
   `.running-action` styling.
+
+### Subflow documentation and AI editing
+
+- Subflow projects now carry a description and an optional description for
+  every exposed input.  Both appear in Configure and in the Subflow Library,
+  and are saved in the project archive (schema version 6).  The subflow
+  description is a multi-line editor, so it can explain a whole workflow.
+- Configure still chooses which variables `Call_Subflow` exposes; each exposed
+  variable now has its own description field.
+- Protected subflows show a "Protected" badge in the Subflow Library.  Users
+  can still open and edit them there; protection only stops the command engine
+  and AI from opening them.
+- New AI tools:
+  - `list_subflows` lists installed subflows with descriptions, protection
+    state, and documented inputs.
+  - `get_subflow_documentation` returns a subflow's description, documented
+    inputs and defaults, outputs, action count, and whether it can be edited.
+- New palette and AI commands:
+  - `subflows\switch_to\<name>` opens an unprotected subflow in the editor.
+  - `subflows\switch_back` returns to the project the subflow was opened from.
+  - Protected subflows are refused by the switch command.
+- While a subflow is open, `settings\set` also accepts
+  `subflow_description`, `subflow_protected`, `subflow_inputs`, and
+  `subflow_input_description`.  On a normal project these keys are refused,
+  so existing `settings\set` behavior is unchanged.
 
 ## What still works
 

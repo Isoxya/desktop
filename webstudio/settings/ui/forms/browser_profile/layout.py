@@ -39,8 +39,12 @@ class BrowserProfileLayoutMixin:
                  on_ui_saved=None, is_subflow=False,
                  subflow_variables=None, subflow_inputs=None,
                  subflow_protected=False,
+                 subflow_description="",
+                 subflow_input_descriptions=None,
                  on_subflow_inputs_saved=None,
-                 on_subflow_protected_saved=None):
+                 on_subflow_protected_saved=None,
+                 on_subflow_description_saved=None,
+                 on_subflow_input_descriptions_saved=None):
         super().__init__(transient_for=parent, modal=True)
         self.parent_window = parent
         self.config_dict = config_dict
@@ -61,11 +65,23 @@ class BrowserProfileLayoutMixin:
             list(subflow_inputs)
             if isinstance(subflow_inputs, (list, tuple)) else None)
         self.subflow_protected = bool(subflow_protected)
+        self.subflow_description = str(subflow_description or "")
+        self.subflow_input_descriptions = dict(
+            subflow_input_descriptions or {})
         self.on_subflow_inputs_saved = on_subflow_inputs_saved
         self.on_subflow_protected_saved = on_subflow_protected_saved
+        self.on_subflow_description_saved = on_subflow_description_saved
+        self.on_subflow_input_descriptions_saved = (
+            on_subflow_input_descriptions_saved)
         self.subflow_input_switches = {}
+        self.subflow_input_description_rows = {}
         self.subflow_inputs_group = None
         self.subflow_protected_switch = None
+        self.subflow_description_row = None
+        self.subflow_description_view = None
+        self.subflow_description_buffer = None
+        self._subflow_description_debounce_id = None
+        self._subflow_inputs_description_debounce_id = None
         self.thumbnail_switch = None
         # Building the page selects widgets, which emits "changed" signals.
         # Keep those from looking like user edits; construction turns this
@@ -116,6 +132,9 @@ class BrowserProfileLayoutMixin:
             self.name_row = name_row
             project_group.add(name_row)
 
+            if self.is_subflow:
+                self._build_subflow_description_row(project_group)
+
             lock_row = Adw.SwitchRow()
             lock_row.set_title("Lock Editing")
             lock_row.set_subtitle(
@@ -130,8 +149,8 @@ class BrowserProfileLayoutMixin:
                 protected_row = Adw.SwitchRow()
                 protected_row.set_title("Protected Subflow")
                 protected_row.set_subtitle(
-                    "Reserved for future subflow commands. This does not "
-                    "change how the subflow runs yet.")
+                    "Prevents the editor and AI from opening this subflow for "
+                    "editing. It can still be called by Call_Subflow.")
                 protected_row.set_active(self.subflow_protected)
                 protected_row.connect(
                     "notify::active", self._on_subflow_protected_toggled)
@@ -343,6 +362,43 @@ class BrowserProfileLayoutMixin:
         """The settings page, reusable by the Settings window."""
         return self.page
 
+    def _build_subflow_description_row(self, group):
+        """A multi-line description editor for the open subflow."""
+        row = Adw.ExpanderRow()
+        row.set_title("Description")
+        row.set_subtitle(
+            "Explain what this subflow does and when to call it.")
+        row.set_title_lines(1)
+        row.set_subtitle_lines(2)
+
+        text_view = Gtk.TextView()
+        text_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        text_view.set_top_margin(8)
+        text_view.set_bottom_margin(8)
+        text_view.set_left_margin(8)
+        text_view.set_right_margin(8)
+        buffer = text_view.get_buffer()
+        buffer.set_text(self.subflow_description)
+
+        scrolled = Gtk.ScrolledWindow()
+        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scrolled.set_child(text_view)
+        scrolled.set_size_request(-1, 96)
+        scrolled.set_has_frame(True)
+
+        wrapper = Gtk.ListBoxRow()
+        wrapper.set_child(scrolled)
+        wrapper.set_activatable(False)
+        wrapper.set_selectable(False)
+        row.add_row(wrapper)
+        row.set_expanded(True)
+
+        buffer.connect("changed", self._on_subflow_description_changed)
+        self.subflow_description_row = row
+        self.subflow_description_view = text_view
+        self.subflow_description_buffer = buffer
+        group.add(row)
+
     def _on_setting_changed(self, *_args):
         if getattr(self, "_loading", False):
             return
@@ -385,6 +441,21 @@ class BrowserProfileLayoutMixin:
             group.add(row)
             self.subflow_input_switches[str(name)] = row
 
+            description_row = Adw.EntryRow()
+            description_row.set_title("Description")
+            description_row.set_text(
+                self.subflow_input_descriptions.get(str(name), ""))
+            description_row.set_tooltip_text(
+                f"Describe the Call_Subflow argument \"{name}\".")
+            description_row.set_show_apply_button(True)
+            description_row.set_visible(str(name) in chosen)
+            description_row.connect(
+                "changed", self._on_subflow_input_description_changed)
+            description_row.connect(
+                "apply", self._on_subflow_input_description_applied)
+            group.add(description_row)
+            self.subflow_input_description_rows[str(name)] = description_row
+
         if not self.subflow_input_switches:
             empty = Adw.ActionRow(title="No variables yet")
             empty.set_subtitle(
@@ -420,6 +491,84 @@ class BrowserProfileLayoutMixin:
             self._sync_subflow_input_switches()
             return
         self.subflow_inputs = selected
+        self._sync_subflow_input_description_visibility()
+
+    def _sync_subflow_input_description_visibility(self):
+        for name, row in self.subflow_input_description_rows.items():
+            switch = self.subflow_input_switches.get(name)
+            row.set_visible(
+                bool(switch is not None and switch.get_active()))
+
+    def _on_subflow_description_changed(self, _buffer):
+        if getattr(self, "_loading", False) or not self.is_subflow:
+            return
+        if self._subflow_description_debounce_id is not None:
+            return
+        self._subflow_description_debounce_id = GLib.timeout_add(
+            600, self._commit_subflow_description)
+
+    def _commit_subflow_description(self):
+        self._subflow_description_debounce_id = None
+        buffer = self.subflow_description_buffer
+        if buffer is None:
+            return False
+        text = buffer.get_text(
+            buffer.get_start_iter(), buffer.get_end_iter(), True).strip()
+        handler = self.on_subflow_description_saved
+        if callable(handler) and handler(text) is False:
+            self._loading = True
+            try:
+                buffer.set_text(str(getattr(
+                    self.parent_window, "subflow_description", "") or ""))
+            finally:
+                self._loading = False
+        else:
+            self.subflow_description = text
+        return False
+
+    def _on_subflow_input_description_changed(self, row):
+        if getattr(self, "_loading", False) or not self.is_subflow:
+            return
+        name = self._subflow_input_name_for_row(row)
+        if not name:
+            return
+        if self._subflow_inputs_description_debounce_id is not None:
+            return
+        self._subflow_inputs_description_debounce_id = GLib.timeout_add(
+            600, self._commit_subflow_input_descriptions)
+
+    def _on_subflow_input_description_applied(self, _row):
+        if self._subflow_inputs_description_debounce_id is not None:
+            GLib.source_remove(
+                self._subflow_inputs_description_debounce_id)
+        self._commit_subflow_input_descriptions()
+
+    def _subflow_input_name_for_row(self, row):
+        for name, candidate in self.subflow_input_description_rows.items():
+            if candidate is row:
+                return name
+        return ""
+
+    def _commit_subflow_input_descriptions(self):
+        self._subflow_inputs_description_debounce_id = None
+        descriptions = {}
+        for name, row in self.subflow_input_description_rows.items():
+            text = str(row.get_text() or "").strip()
+            if text:
+                descriptions[name] = text
+        handler = self.on_subflow_input_descriptions_saved
+        if callable(handler) and handler(descriptions) is False:
+            saved = getattr(
+                self.parent_window, "subflow_input_descriptions", {}) or {}
+            self._loading = True
+            try:
+                for name, row in self.subflow_input_description_rows.items():
+                    row.set_text(str(saved.get(name, "") or ""))
+            finally:
+                self._loading = False
+        else:
+            self.subflow_input_descriptions = descriptions
+        return False
 
     def _sync_subflow_input_switches(self):
         """Restore the switches after a failed save."""
@@ -432,6 +581,7 @@ class BrowserProfileLayoutMixin:
                 row.set_active(name in chosen)
         finally:
             self._loading = False
+        self._sync_subflow_input_description_visibility()
 
     def _on_thumbnail_toggled(self, row, _pspec):
         """Save the variables-list preview preference immediately."""

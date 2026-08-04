@@ -7,7 +7,7 @@ refused instead of being silently downgraded.
 
 from webstudio.project.errors import StateLoadError
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 def _version(value):
@@ -68,6 +68,14 @@ def migrate_project_data(data):
         data.setdefault("subflow_protected", None)
         data["schema_version"] = 5
         version = 5
+
+    # Version 6 adds a subflow description and per-input descriptions.  They
+    # remain ``None`` on projects that never set them.
+    if version < 6:
+        data.setdefault("subflow_description", None)
+        data.setdefault("subflow_input_descriptions", None)
+        data["schema_version"] = 6
+        version = 6
 
     data["schema_version"] = SCHEMA_VERSION
     return data

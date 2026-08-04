@@ -2215,7 +2215,7 @@
       "kind": "leaf",
       "block_role": "",
       "danger": true,
-      "notes": "Saves to the output variable, default file_content. Path is a real path rooted at home: / is home and /Documents/x is ~/Documents/x. Load As File imports into imports/ under the run and saves the vfs:/// path; Load As Folder does the same but fails when Path is a file. Auto imports a folder, and for a file returns text or base64 by content. Text and Base64 read a file only and fail on a folder, and a missing path raises an error.",
+      "notes": "Saves to the output variable, default file_content. Path is a real path rooted at home: / is home and /Documents/x is ~/Documents/x. Load As File imports into imports/ under the run and saves the vfs:/// path; Load As Folder does the same but fails when Path is a file. Auto imports a folder, and for a file returns text or base64 by content. Text and Base64 read a file only and fail on a folder, and a missing path raises an error. In the Flatpak sandbox, the home folder is private; Desktop, Documents, and Downloads are available.",
       "is_block": false,
       "params": [
         {
@@ -2232,7 +2232,7 @@
           "aliases": [],
           "upgrade": null,
           "placeholder": "/Documents/report.csv",
-          "help": "Real source path rooted at the home directory: / is home and /Documents/report.csv means ~/Documents/report.csv. A @variable holding a path is accepted. The item must exist.",
+          "help": "Real source path rooted at the home directory: / is home and /Documents/report.csv means ~/Documents/report.csv. A @variable holding a path is accepted. The item must exist. In the Flatpak sandbox, use Desktop, Documents, or Downloads.",
           "advanced": false,
           "danger": false,
           "section": "",
@@ -2305,7 +2305,7 @@
       "kind": "leaf",
       "block_role": "",
       "danger": true,
-      "notes": "Variable must hold a run file or folder, usually a vfs:/// path from Load_from_Disk or a write action. Destination is a real path rooted at home: / means the home folder and /Documents/x is ~/Documents/x; missing folders are created. Existing files are never overwritten: Error stops, Rename writes name (2), and Skip leaves the existing file unchanged. An existing folder as Destination receives the source inside it. This is one of the only actions that writes to the real disk.",
+      "notes": "Variable must hold a run file or folder, usually a vfs:/// path from Load_from_Disk or a write action. Destination is a real path rooted at home: / means the home folder and /Documents/x is ~/Documents/x; missing folders are created. Existing files are never overwritten: Error stops, Rename writes name (2), and Skip leaves the existing file unchanged. An existing folder as Destination receives the source inside it. This is one of the only actions that writes to the real disk. In the Flatpak sandbox, the home folder is private; Desktop, Documents, and Downloads are available.",
       "is_block": false,
       "params": [
         {
@@ -2348,7 +2348,7 @@
           "aliases": [],
           "upgrade": null,
           "placeholder": "/Documents/report.csv",
-          "help": "Real destination path rooted at the home directory: / is home, and /Documents/report.csv means ~/Documents/report.csv. Missing folders are created. An existing folder receives the source inside it.",
+          "help": "Real destination path rooted at the home directory: / is home, and /Documents/report.csv means ~/Documents/report.csv. Missing folders are created. An existing folder receives the source inside it. In the Flatpak sandbox, use Desktop, Documents, or Downloads.",
           "advanced": false,
           "danger": false,
           "section": "",

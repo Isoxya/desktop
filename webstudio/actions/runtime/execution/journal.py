@@ -18,14 +18,14 @@ import os
 import threading
 import time
 
+from webstudio.app.paths import app_state_dir
 from webstudio.secrets import (
     decode_secret_values, encode_secret_values, redact_value,
 )
-from webstudio.settings.defaults import APP_SETTINGS_PATH
 from webstudio.utils.files import atomic_write_text
 
 JOURNAL_VERSION = 1
-JOURNAL_DIR = os.path.join(os.path.dirname(APP_SETTINGS_PATH), "journals")
+JOURNAL_DIR = os.path.join(app_state_dir(), "journals")
 
 # Only settings that change what a run does belong in the project hash.
 # Retired settings and the journal opt-in must not invalidate a saved run.

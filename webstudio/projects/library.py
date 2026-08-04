@@ -10,6 +10,7 @@ import copy
 import glob
 import os
 
+from webstudio.app.paths import app_data_dir
 from webstudio.project.bundle import (
     bundle_members, install_bundle_extras, set_project_profile,
 )
@@ -20,7 +21,7 @@ from webstudio.settings.defaults import DEFAULT_PROJECT_CONFIG
 from webstudio.utils.files import atomic_copy_file
 
 PROJECT_EXTENSION = ".webstudio"
-DEFAULT_PROJECTS_DIR = "~/.config/webstudio/projects"
+DEFAULT_PROJECTS_DIR = os.path.join(app_data_dir(), "projects")
 
 
 def projects_dir(directory=None):
@@ -33,6 +34,20 @@ def projects_dir(directory=None):
 def project_name(path):
     """Bare project name of a project path."""
     return strip_project_extension(os.path.basename(str(path or "")))
+
+
+def project_matches(path, query):
+    """Whether a project path matches a manager search query.
+
+    Matching is case-insensitive and checks both the bare project name and the
+    full path.  An empty query matches every project.
+    """
+    needle = str(query or "").strip().casefold()
+    if not needle:
+        return True
+    text = str(path or "")
+    return (needle in project_name(text).casefold()
+            or needle in text.casefold())
 
 
 def project_path(name, directory=None):
@@ -114,5 +129,6 @@ def create_project(path, variables, webdriver_config=None):
 __all__ = [
     "DEFAULT_PROJECTS_DIR", "PROJECT_EXTENSION", "create_project",
     "delete_project", "export_project", "import_project", "list_projects",
-    "project_name", "project_path", "projects_dir", "rename_project",
+    "project_matches", "project_name", "project_path", "projects_dir",
+    "rename_project",
 ]

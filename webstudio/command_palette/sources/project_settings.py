@@ -2,10 +2,11 @@
 """Project settings and their values for the palette."""
 
 from webstudio.command_engine.definitions import (
-    PROJECT_SETTING_KEYS, PROJECT_SETTING_LABELS,
+    setting_keys_for, setting_labels_for,
 )
 from webstudio.command_engine.language import SEPARATOR, escape_piece
 from webstudio.command_palette.sources import browser
+from webstudio.project.subflows import input_names
 from webstudio.settings.defaults import DEFAULT_SELECTORS
 
 
@@ -36,14 +37,24 @@ def current_project_setting(palette, key, choices=None):
     if key == "default_selector":
         return str(config.get("default_selector")
                    or DEFAULT_SELECTORS[0])
+    if key == "subflow_description":
+        return str(getattr(palette, "subflow_description", "") or "")
+    if key == "subflow_protected":
+        return ("true" if getattr(palette, "subflow_protected", False)
+                else "false")
+    if key == "subflow_inputs":
+        return ", ".join(input_names({
+            "variables": getattr(palette, "variables", None) or {},
+            "subflow_inputs": getattr(palette, "subflow_inputs", None),
+        }))
     return ""
 
 
 def project_setting_key_entries(palette, typing):
     """The project settings a ``settings\\set`` line can change."""
     needle = str(typing or "").strip().lower()
-    labels = PROJECT_SETTING_LABELS
-    keys = [key for key in PROJECT_SETTING_KEYS
+    labels = setting_labels_for(palette)
+    keys = [key for key in setting_keys_for(palette)
             if not needle or needle in key.lower()
             or needle in labels.get(key, key).lower()]
     choices = (browser.selectable_browsers()
@@ -51,7 +62,7 @@ def project_setting_key_entries(palette, typing):
                else None)
     entries = []
     for key in keys:
-        label = PROJECT_SETTING_LABELS.get(key, key)
+        label = labels.get(key, key)
         current = current_project_setting(palette, key, choices)
         detail = label
         if current:
@@ -94,5 +105,25 @@ def project_setting_value_entries(palette, provided, key, value, more):
                       + (" · now" if option == current else ""))
                 for option in DEFAULT_SELECTORS
                 if needle in option.lower()]
+
+    if key == "subflow_protected":
+        current = current_project_setting(palette, key)
+        return [entry(option,
+                      f"Protect subflow: {option}"
+                      + (" · now" if option == current else ""))
+                for option in ("true", "false")
+                if needle in option]
+
+    if key == "subflow_inputs":
+        variables = getattr(palette, "variables", None) or {}
+        return [(str(name), "Expose this variable",
+                 f"{key}={escape_piece(str(name))}{SEPARATOR}")
+                for name in variables if needle in str(name).lower()]
+
+    if key == "subflow_input_description":
+        variables = getattr(palette, "variables", None) or {}
+        return [(str(name), "Describe this input",
+                 f"{key}={escape_piece(str(name))}=")
+                for name in variables if needle in str(name).lower()]
 
     return []

@@ -78,9 +78,7 @@ class ProjectRunHostMixin:
         header_bar.pack_start(self.run_back_btn)
 
         self.title_widget = Adw.WindowTitle(
-            title=getattr(self, "_base_title", "Manage Projects"),
-            subtitle=getattr(
-                self, "_base_subtitle", "Choose a project to edit or run"))
+            title=getattr(self, "_base_title", "Manage Projects"))
         header_bar.set_title_widget(self.title_widget)
 
     def _build_project_content(self):
@@ -234,7 +232,6 @@ class ProjectRunHostMixin:
         self._run_deadline = None
 
         self.title_widget.set_title(str(project_name or "Project"))
-        self.title_widget.set_subtitle("Automation Run")
         self.run_back_btn.set_visible(True)
         self.run_back_btn.set_sensitive(True)
         self.status_label.set_text("Starting automation…")
@@ -742,8 +739,6 @@ class ProjectRunHostMixin:
         self.run_back_btn.set_sensitive(True)
         self.title_widget.set_title(
             getattr(self, "_base_title", "Manage Projects"))
-        self.title_widget.set_subtitle(getattr(
-            self, "_base_subtitle", "Choose a project to edit or run"))
         self._clear_running_project()
 
     def _mark_running_project(self, path):
