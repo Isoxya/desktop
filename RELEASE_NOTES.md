@@ -81,7 +81,8 @@ external Selenium browser support has been removed from the project tree.
 - The journal is collapsed by default, header included, so the bottom bar
   stays compact; the expand button reveals the full timeline.
 - A failed run keeps the browser session alive and offers the same Retry and
-  Skip controls as the editor.  The status bar is built once in
+  Skip controls as the editor.  The red Stop Automation button stays available
+  so the run can still be abandoned.  The status bar is built once in
   `webstudio/ui/shell/status_bar.py` and reused by both windows.
 - The project row that is currently running pulses with the editor's
   `.running-action` styling.
