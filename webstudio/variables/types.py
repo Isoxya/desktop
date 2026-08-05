@@ -8,6 +8,7 @@ from typing import Any, Callable
 
 from webstudio.secrets.values import SecretRef, SecretStr
 from webstudio.variables.errors import VariableError
+from webstudio.variables.file_value import FileValue
 
 def _parse_text(text):
     return str(text or "")
@@ -182,6 +183,9 @@ def parse_value(type_name, text):
 
 def parse_like(text, old_value):
     """Make a value of the same kind as one that already exists."""
+    if isinstance(old_value, FileValue):
+        raise VariableError(
+            "A file value is replaced with the file picker, not typed text.")
     if isinstance(old_value, (SecretRef, SecretStr)):
         return _parse_secret(text)
     if isinstance(old_value, bool):
@@ -216,22 +220,28 @@ def parses_like(text, old_value):
 
 
 _TYPE_CLASS_NAMES = (
-    (SecretRef, "secret"), (SecretStr, "secret"), (bool, "boolean"),
-    (int, "integer"), (float, "float"), (str, "string"),
+    (SecretRef, "secret"), (SecretStr, "secret"), (FileValue, "file"),
+    (bool, "boolean"), (int, "integer"), (float, "float"), (str, "string"),
     (dict, "dictionary"), (list, "list"),
 )
+
+FILE_TYPE_LABEL = "File"
 
 
 def type_class_label(kind):
     """The menu label for a value class, for validation messages."""
     for candidate, name in _TYPE_CLASS_NAMES:
         if kind is candidate:
+            if name == "file":
+                return FILE_TYPE_LABEL
             return BY_NAME[name].label
     return getattr(kind, "__name__", str(kind))
 
 
 def type_label(value):
     """The menu label for the kind of an existing value."""
+    if isinstance(value, FileValue):
+        return FILE_TYPE_LABEL
     if isinstance(value, (SecretRef, SecretStr)):
         return BY_NAME["secret"].label
     if isinstance(value, bool):
@@ -251,6 +261,8 @@ def type_label(value):
 
 def describe(value):
     """What a value holds, in a few words."""
+    if isinstance(value, FileValue):
+        return f"{value.name} ({value.size} bytes)"
     if isinstance(value, dict):
         return f"a dictionary of {len(value)}"
     if isinstance(value, list):

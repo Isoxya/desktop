@@ -22,6 +22,12 @@ from webstudio.variables.containers import (
     list_names, pop_list_item, VariableList,
 )
 from webstudio.variables.errors import VariableError
+from webstudio.variables.file_value import (
+    BlobCache, BlobError, BlobIntegrityError, BlobMissingError, BlobRef,
+    BlobResolver, BlobSource, FileValue, MemoryBlob, PathBlobSource,
+    ProjectBlobStore, RunBlobStore, decode_file_values, encode_file_values,
+    is_file_descriptor,
+)
 from webstudio.variables.names import (
     name_from_path, name_problem, needs_value, normalize_name,
 )
@@ -46,6 +52,10 @@ from webstudio.variables.types import (
 
 __all__ = [
     "VariableError", "VariableList", "VariableType", "VariableRef",
+    "FileValue", "BlobRef", "BlobSource", "MemoryBlob", "PathBlobSource",
+    "BlobCache", "RunBlobStore", "ProjectBlobStore", "BlobResolver",
+    "BlobError", "BlobMissingError", "BlobIntegrityError",
+    "encode_file_values", "decode_file_values", "is_file_descriptor",
     "SecretRef", "SecretStr", "is_secret", "secret_display", "secret_key",
     "VARIABLE_TYPES", "BY_NAME", "TYPE_NAMES", "FILE_TYPE_NAMES",
     "COMMAND_TYPE_NAMES", "FILE_TYPE_MENU", "TYPE_MENU_LABELS",

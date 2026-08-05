@@ -42,6 +42,15 @@ class VariableTypeLabelTest(unittest.TestCase):
         self.assertEqual(v.type_label(True), "True or false")
         self.assertEqual(v.type_class_label(int), "Whole number")
         self.assertEqual(v.type_class_label(float), "Decimal number")
+        file_value = v.FileValue.from_text("notes.txt", "hello")
+        self.assertEqual(v.type_label(file_value), "File")
+        self.assertEqual(v.type_class_label(v.FileValue), "File")
+        self.assertEqual(v.describe(file_value), "notes.txt (5 bytes)")
+
+    def test_file_values_are_not_parsed_as_text(self):
+        file_value = v.FileValue.from_text("notes.txt", "hello")
+        with self.assertRaises(v.VariableError):
+            v.parse_like("new text", file_value)
 
     def test_numeric_parse_errors_use_menu_labels(self):
         with self.assertRaises(v.VariableError) as raised:
