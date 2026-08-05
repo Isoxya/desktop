@@ -7,7 +7,7 @@ from webstudio.actions.spec import (
 from webstudio.actions.registry import action
 
 SPEC = ActionSpec(
-        "Add_Cookie", "Browser - Windows & Cookies",
+        "Add_Cookie", "Browser - Cookies",
         "Add a cookie to the current browser session for the active page's "
         "domain. Accepts Name=Value text or a dictionary variable with "
         "optional domain, path, and flags.",

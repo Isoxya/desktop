@@ -7,7 +7,7 @@ from webstudio.actions.spec import (
 from webstudio.actions.registry import action
 
 SPEC = ActionSpec(
-        "Delete_Cookie", "Browser - Windows & Cookies",
+        "Delete_Cookie", "Browser - Cookies",
         "Delete one cookie by name from the active page's domain. Does "
         "nothing if the cookie is not present.",
         (

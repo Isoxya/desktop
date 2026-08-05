@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""The Fullscreen_Window action: its catalog entry and settings."""
+"""Legacy runtime-only Fullscreen_Window action.
+
+Kept so projects saved with it still run; it is no longer in the catalog.
+"""
 
 from webstudio.actions.spec import (
     ActionSpec,
@@ -23,4 +26,4 @@ from webstudio.actions.runtime.browser import require_driver
 def run(ctx):
     require_driver(ctx.driver, ctx.name).fullscreen_window()
 
-ACTION = action(SPEC, run=run)
+ACTION = action(SPEC, run=run, legacy=True)

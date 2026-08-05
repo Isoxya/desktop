@@ -7,7 +7,7 @@ from webstudio.actions.spec import (
 from webstudio.actions.registry import action
 
 SPEC = ActionSpec(
-    "Delete_All_Cookies", "Browser - Windows & Cookies",
+    "Delete_All_Cookies", "Browser - Cookies",
     "Delete all cookies visible to the current browser session. Site data "
     "such as localStorage, IndexedDB, and cached files is left unchanged.",
     (),

@@ -72,6 +72,15 @@ external Selenium browser support has been removed from the project tree.
   (`actions\\add`), so undo state and validation behave exactly like actions
   added from the palette.
 
+### Action catalog cleanup
+
+- Removed `Open_New_Window`: the built-in browser uses tabs, and old projects
+  are migrated to `Open_New_Tab` automatically.
+- `Maximize_Window`, `Minimize_Window`, `Fullscreen_Window`, and
+  `Set_Window_Size` are no longer offered in the catalog.  They remain
+  runtime-only so existing projects still open and run.
+- The remaining cookie actions now live in the **Browser - Cookies** group.
+
 ### Headless project runs (B8)
 
 - The project manager no longer has a browser panel.  Projects run

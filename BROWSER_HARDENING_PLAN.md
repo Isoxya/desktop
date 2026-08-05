@@ -598,7 +598,8 @@ Work:
   - network-idle limits;
   - profile behaviour;
   - headless/CLI requirements;
-  - legacy project migration.
+  - legacy project migration;
+  - retired window-only actions and their compatibility path.
 - Update the browser capability matrix in the main hardening plan.
 - Update ADRs that mention browser choices or external profiles.
 - Run:
