@@ -45,13 +45,14 @@ class CommandTableSnapshotTest(unittest.TestCase):
     def test_kinds_have_a_description(self):
         descriptions = {info["id"]: info["summary"] for info in KIND_INFO}
         self.assertEqual(set(descriptions), {"actions", "variables", "edit",
-                                             "settings"})
+                                             "settings", "subflows"})
         self.assertTrue(all(descriptions.values()))
 
-    def test_the_app_subflow_library_has_no_commands(self):
+    def test_subflow_commands_open_and_leave_a_library_subflow(self):
         self.assertEqual(
             [command["id"] for command in COMMANDS
-             if command["id"].startswith("subflows/")], [])
+             if command["id"].startswith("subflows/")],
+            ["subflows/switch_to", "subflows/switch_back"])
 
 
 class CommandParsingTest(unittest.TestCase):

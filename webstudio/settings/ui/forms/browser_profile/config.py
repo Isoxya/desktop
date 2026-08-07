@@ -129,7 +129,10 @@ class BrowserProfileConfigMixin:
             if callable(name_getter):
                 self.project_name = str(name_getter() or "")
                 self._set_name_text(self.project_name)
-                self.set_title(f"Configure — {self.project_name}")
+                self.set_title(
+                    f"Configure — Subflow: {self.project_name}"
+                    if getattr(self, "is_subflow", False)
+                    else f"Configure — {self.project_name}")
             locked_getter = getattr(parent, "edits_locked", None)
             locked = (bool(locked_getter()) if callable(locked_getter)
                       else bool(getattr(parent, "project_locked", False)))

@@ -65,7 +65,6 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
         # the app name.  Reopening it from the headerbar is a project action,
         # so it keeps the manager title.
         self._base_title = "WebStudio" if standalone else "Manage Projects"
-        self._base_subtitle = "Choose a project to edit or run"
         self.set_title(self._base_title)
 
         self.toast_overlay = Adw.ToastOverlay()
@@ -142,33 +141,102 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
         return bar
 
     def _build_body(self):
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        body.set_hexpand(True)
+        body.set_vexpand(True)
+        self.page = body
+
+        self.project_search_entry = Gtk.SearchEntry()
+        self.project_search_entry.set_placeholder_text("Search projects...")
+        self.project_search_entry.set_tooltip_text(
+            "Filter projects by name or file path")
+        self.project_search_entry.set_width_chars(34)
+        self.project_search_entry.connect(
+            "search-changed", self.on_project_search_changed)
+
+        search_box = Gtk.CenterBox()
+        search_box.set_hexpand(True)
+        search_box.set_margin_top(24)
+        search_box.set_margin_bottom(12)
+        search_box.set_margin_start(24)
+        search_box.set_margin_end(24)
+        search_box.set_center_widget(self.project_search_entry)
+        body.append(search_box)
+
         page = Adw.PreferencesPage()
-        self.page = page
+        page.set_hexpand(True)
+        page.set_vexpand(True)
 
         group = Adw.PreferencesGroup()
-        group.set_title("Recent Projects")
-        group.set_description(
-            "Recently opened project files that are still on disk")
         page.add(group)
 
         self.list_box = Gtk.ListBox()
         self.list_box.add_css_class("boxed-list")
         self.list_box.set_valign(Gtk.Align.START)
-        group.add(_scroll_boxed_list(self.list_box))
-        return page
+
+        list_scroller = _scroll_boxed_list(self.list_box)
+        list_scroller.set_vexpand(True)
+
+        self.project_empty_page = Adw.StatusPage(
+            icon_name="folder-symbolic",
+            title="No Projects Yet",
+            description=("Create a new project or open an existing project "
+                         "file to get started."),
+        )
+        self.project_empty_page.set_vexpand(True)
+        self.project_empty_page.set_margin_top(24)
+        self.project_empty_page.set_margin_bottom(24)
+        self.project_empty_page.set_margin_start(24)
+        self.project_empty_page.set_margin_end(24)
+
+        self.project_stack = Gtk.Stack()
+        self.project_stack.set_transition_type(
+            Gtk.StackTransitionType.CROSSFADE)
+        self.project_stack.set_transition_duration(180)
+        self.project_stack.set_vexpand(True)
+        self.project_stack.add_named(list_scroller, "list")
+        self.project_stack.add_named(self.project_empty_page, "empty")
+        self.project_stack.set_visible_child_name("empty")
+        group.add(self.project_stack)
+
+        body.append(page)
+        return body
+
+    def on_project_search_changed(self, _entry):
+        """Filter the project list as the search field changes."""
+        self.refresh_projects_list()
 
     def refresh_projects_list(self):
         while child := self.list_box.get_first_child():
             self.list_box.remove(child)
 
-        files = recent_projects.visible_projects()
+        all_files = recent_projects.visible_projects()
+        entry = getattr(self, "project_search_entry", None)
+        query = entry.get_text().strip() if entry is not None else ""
+        files = all_files
+        if query:
+            files = [
+                filepath for filepath in files
+                if project_library.project_matches(filepath, query)
+            ]
 
         if not files:
-            row = _plain_row(
-                title="No projects found",
-                subtitle="Open a project file or create a new one")
-            self.list_box.append(row)
+            if query and all_files:
+                self.project_empty_page.set_icon_name(
+                    "system-search-symbolic")
+                self.project_empty_page.set_title("No Projects Found")
+                self.project_empty_page.set_description(
+                    f"Nothing matches '{query}'.")
+            else:
+                self.project_empty_page.set_icon_name("folder-symbolic")
+                self.project_empty_page.set_title("No Projects Yet")
+                self.project_empty_page.set_description(
+                    "Create a new project or open an existing project file "
+                    "to get started.")
+            self.project_stack.set_visible_child_name("empty")
             return
+
+        self.project_stack.set_visible_child_name("list")
 
         for filepath in files:
             proj_name = project_library.project_name(filepath)

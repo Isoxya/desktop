@@ -11,6 +11,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from webstudio.actions.tree import ensure_action_ids
 from webstudio.command_engine.builders import (
@@ -42,6 +43,16 @@ class FakeTarget:
         self.saved = 0
         self.renamed = []
         self.refreshed = 0
+        self.subflows = []
+        self.subflow_inputs = None
+        self.subflow_protected = None
+        self.subflow_description = ""
+        self.subflow_input_descriptions = {}
+        self.has_unsaved_changes = False
+        self.editor_context = "project"
+        self._main_project_path = None
+        self.main_project_path = None
+        self.subflow_refreshed = 0
 
     def project_name(self):
         return os.path.basename(self.state_file_path).removesuffix(
@@ -112,6 +123,17 @@ class FakeTarget:
 
     def refresh_project_settings(self):
         self.refreshed += 1
+
+    def refresh_subflows(self):
+        self.subflow_refreshed += 1
+
+    def switch_to_subflow(self, reference):
+        self.switched_to = reference
+        return True
+
+    def switch_back_to_project(self):
+        self.switched_back = True
+        return True
 
 
 class CommandEngineTest(unittest.TestCase):
@@ -261,6 +283,64 @@ class CommandEngineTest(unittest.TestCase):
 
         self.run_line(r"settings\set\lock=false")
         self.assertFalse(self.target.project_locked)
+
+    def test_settings_do_not_accept_subflow_metadata_on_a_normal_project(self):
+        for line in (
+                r"settings\set\subflow_description=Adds numbers",
+                r"settings\set\subflow_protected=true",
+                r"settings\set\subflow_inputs=a",
+                r"settings\set\subflow_input_description=a=First"):
+            with self.assertRaises(CommandError):
+                self.run_line(line)
+
+    def test_subflow_metadata_is_a_setting_only_while_a_subflow_is_open(self):
+        library = os.path.join(self._directory.name, "subflows")
+        os.makedirs(library, exist_ok=True)
+        self.target.state_file_path = os.path.join(
+            library, "Add.webstudio")
+        self.target.variables = {"a": 1, "b": 2}
+        from webstudio.project import subflows as subflow_model
+        with mock.patch.object(
+                subflow_model, "SUBFLOW_LIBRARY_DIR", library):
+            self.run_line(r"settings\set\subflow_description=Adds numbers")
+            self.assertEqual(self.target.subflow_description,
+                             "Adds numbers")
+            self.run_line(r"settings\set\subflow_inputs=a")
+            self.assertEqual(self.target.subflow_inputs, ["a"])
+            self.run_line(
+                r"settings\set\subflow_input_description=a=First number")
+            self.assertEqual(
+                self.target.subflow_input_descriptions,
+                {"a": "First number"})
+            self.run_line(r"settings\set\subflow_protected=true")
+            self.assertTrue(self.target.subflow_protected)
+            self.assertEqual(self.target.subflow_refreshed, 4)
+            self.assertGreaterEqual(self.target.saved, 4)
+
+    def test_editor_context_alone_enables_subflow_settings(self):
+        self.target.editor_context = "subflow"
+        self.target.variables = {"a": 1}
+        self.run_line(r"settings\set\subflow_description=Adds numbers")
+        self.assertEqual(self.target.subflow_description, "Adds numbers")
+        self.assertEqual(self.target.subflow_refreshed, 1)
+
+    def test_switch_commands_open_unprotected_subflows_and_return(self):
+        self.target.subflows = [
+            {"id": "Add", "name": "Add", "path": "/tmp/Add.webstudio",
+             "subflow_protected": False},
+            {"id": "Secret", "name": "Secret", "path": "/tmp/Secret.webstudio",
+             "subflow_protected": True},
+        ]
+        self.run_line(r"subflows\switch_to\Add")
+        self.assertEqual(self.target.switched_to, "Add")
+        self.target.main_project_path = "/tmp/demo.webstudio"
+        self.run_line(r"subflows\switch_back")
+        self.assertTrue(self.target.switched_back)
+        with self.assertRaises(CommandError):
+            self.run_line(r"subflows\switch_to\Secret")
+        self.target.has_unsaved_changes = True
+        with self.assertRaises(CommandError):
+            self.run_line(r"subflows\switch_to\Add")
 
     def test_execution_settings_are_not_project_settings(self):
         for key, value in (

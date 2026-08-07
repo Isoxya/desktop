@@ -133,6 +133,11 @@ class BuildPromptTest(unittest.TestCase):
             "Use subflows instead of copying",
             "Return action",
             "get_subflow",
+            "list_subflows",
+            "get_subflow_documentation",
+            "subflows\\switch_to\\<name>",
+            "subflows\\switch_back",
+            "subflow_description=<text>",
         ):
             self.assertIn(phrase, prompt)
 
@@ -475,7 +480,10 @@ class AgentLoopTest(unittest.TestCase):
         self.assertIn("run_command", build_names)
         self.assertIn("project_overview", build_names)
         self.assertIn("get_subflow", build_names)
+        self.assertIn("list_subflows", build_names)
+        self.assertIn("get_subflow_documentation", build_names)
         self.assertNotIn("get_subflow", names)
+        self.assertNotIn("list_subflows", names)
 
 
 if __name__ == "__main__":

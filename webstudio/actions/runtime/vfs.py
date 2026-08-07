@@ -21,8 +21,10 @@ import tempfile
 import threading
 import time
 
+from webstudio.app.paths import app_runtime_dir
+
 VFS_PREFIX = "vfs:///"
-VFS_ROOT = os.path.expanduser("~/.config/webstudio/run_tmp")
+VFS_ROOT = os.path.join(app_runtime_dir(), "run_tmp")
 _STALE_AFTER = 24 * 60 * 60
 _UNSAFE_RUN_ID = re.compile(r"[^A-Za-z0-9_-]+")
 

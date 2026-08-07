@@ -24,6 +24,15 @@ class ProjectsLibraryTest(unittest.TestCase):
             self.assertEqual(library.project_name(path), "demo")
             self.assertEqual(library.project_name("a.webstudio.bak"), "a.webstudio.bak")
 
+    def test_project_search_matches_name_or_path(self):
+        path = "/tmp/My_Project.webstudio"
+        self.assertTrue(library.project_matches(path, ""))
+        self.assertTrue(library.project_matches(path, "my_pro"))
+        self.assertTrue(library.project_matches(path, "MY_PROJECT"))
+        self.assertTrue(library.project_matches(path, "/tmp/"))
+        self.assertTrue(library.project_matches(path, "  my_project  "))
+        self.assertFalse(library.project_matches(path, "another"))
+
     def test_list_export_import_rename_delete(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = os.path.join(tmp, "source.webstudio")
@@ -182,6 +191,12 @@ class SettingsModuleLayoutTest(unittest.TestCase):
         self.assertIn("Open File", source)
         self.assertIn("Save to Subflows", source)
         self.assertIn("visible_projects", source)
+        self.assertIn("project_search_entry = Gtk.SearchEntry()", source)
+        self.assertIn("Search projects...", source)
+        self.assertIn("project_matches", source)
+        self.assertIn("No Projects Yet", source)
+        self.assertIn("No Projects Found", source)
+        self.assertIn("project_empty_page = Adw.StatusPage(", source)
         self.assertIn("document-edit-symbolic", source)
         self.assertIn("open_or_import_project", source)
         self.assertIn("Export Project", source)

@@ -131,6 +131,9 @@ class SubflowsPage:
         names = input_names(subflow)
         path = str(subflow.get("path") or "")
         details = []
+        description = str(subflow.get("subflow_description") or "").strip()
+        if description:
+            details.append(description)
         if names:
             details.append("Inputs: " + ", ".join(names))
         else:
@@ -138,7 +141,7 @@ class SubflowsPage:
         if path:
             details.append(path)
         row = Adw.ActionRow(title=name, subtitle=" · ".join(details))
-        row.set_subtitle_lines(2)
+        row.set_subtitle_lines(3)
         row.set_activatable(False)
 
         running = bool(self.parent_window.is_running)
@@ -152,6 +155,14 @@ class SubflowsPage:
             "user-trash-symbolic", "Remove from the subflow library",
             lambda _b: self._on_delete(subflow))
         delete.add_css_class("error")
+        if subflow.get("subflow_protected"):
+            protected = Gtk.Label(label="Protected")
+            protected.add_css_class("dim-label")
+            protected.set_valign(Gtk.Align.CENTER)
+            protected.set_tooltip_text(
+                "The command engine and AI cannot open this subflow. You can "
+                "still edit it here.")
+            row.add_suffix(protected)
         for button in (open_button, export, delete):
             button.set_sensitive(not running)
             row.add_suffix(button)
@@ -253,6 +264,8 @@ class SubflowsPage:
         dialog.present()
 
     def _on_open(self, subflow):
+        # Protection only hides the subflow from the command engine and AI.
+        # The user may always open and edit it from this library.
         path = str(subflow.get("path") or "")
         if not path:
             return

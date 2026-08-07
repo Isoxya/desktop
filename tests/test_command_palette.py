@@ -17,6 +17,19 @@ class FakePalette(CommandCompletionsMixin):
         self.variables = {"cfg": {"email": "a@b.c"}, "count": 1}
         self.webdriver_config = dict(DEFAULT_WEBDRIVER_CONFIG)
         self.project_locked = False
+        self.state_file_path = "/tmp/demo.webstudio"
+        self.subflows = [
+            {"id": "Log in", "name": "Log in", "path": "/tmp/Log in.webstudio",
+             "subflow_description": "Signs the user in.",
+             "subflow_protected": False},
+            {"id": "Secret", "name": "Secret",
+             "path": "/tmp/Secret.webstudio",
+             "subflow_description": "Protected helper.",
+             "subflow_protected": True},
+        ]
+        self.subflow_description = ""
+        self.subflow_protected = False
+        self.subflow_inputs = None
 
     def project_name(self):
         return "demo"
@@ -32,11 +45,14 @@ class CompletionTest(unittest.TestCase):
     def test_kinds_verbs_and_action_names_come_from_the_definitions(self):
         self.assertEqual(
             [entry[0] for entry in self.palette._command_entries([])],
-            ["actions", "variables", "edit", "settings"])
+            ["actions", "variables", "edit", "settings", "subflows"])
         self.assertEqual(
             [entry[0] for entry in self.palette._command_entries(["actions"])],
             ["add", "edit", "delete", "parent", "unparent",
              "move_above", "move_under"])
+        self.assertEqual(
+            [entry[0] for entry in self.palette._command_entries(["subflows"])],
+            ["switch_to", "switch_back"])
         self.assertIn(
             "Open_URL",
             [entry[0] for entry in self.palette._command_entries(
@@ -59,11 +75,16 @@ class CompletionTest(unittest.TestCase):
             [entry[0] for entry in entries],
             ["XPath", "CSS Selector", "ID", "Class Name", "Name", "Tag Name"])
 
-    def test_subflow_library_is_not_a_command_kind(self):
-        self.assertEqual(self.palette._command_entries(["subflows"]), [])
-        self.assertNotIn(
-            "subflows",
-            [entry[0] for entry in self.palette._command_entries([])])
+    def test_subflow_switch_commands_list_only_unprotected_subflows(self):
+        entries = self.palette._command_entries(
+            ["subflows", "switch_to"], "subflows\\switch_to\\", "")
+        self.assertEqual([entry[0] for entry in entries], ["Log in"])
+        self.assertEqual(entries[0][1], "Signs the user in.")
+        self.assertEqual(entries[0][2], "Log in")
+        switch_back = self.palette._command_that_can_run(
+            "subflows\\switch_back")
+        self.assertIsNotNone(switch_back)
+        self.assertEqual(switch_back["id"], "subflows/switch_back")
 
     def test_the_run_row_appears_only_for_a_complete_command(self):
         self.assertIsNone(self.palette._command_that_can_run(

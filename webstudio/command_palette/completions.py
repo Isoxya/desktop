@@ -12,7 +12,7 @@ from webstudio.command_engine.language import (
     split_line, without_trailing_separator,
 )
 from webstudio.command_palette.sources import (
-    actions, project_settings, variables,
+    actions, project_settings, subflows, variables,
 )
 
 
@@ -144,6 +144,10 @@ class CommandCompletionsMixin:
 
         if source == "project_setting":
             return project_settings.project_setting_key_entries(self, typing)
+
+        if source == "subflow_ref":
+            return subflows.subflow_choice_entries(
+                self, typing, insert_separator=more)
 
         if source in ("choice", "value"):
             options = options_for(step, provided)

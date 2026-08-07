@@ -55,8 +55,11 @@ def _project_overview(window):
             "id": str(subflow.get("id") or ""),
             "name": str(subflow.get("name") or ""),
             "path": str(subflow.get("path") or ""),
+            "description": str(subflow.get("subflow_description") or ""),
+            "protected": bool(subflow.get("subflow_protected")),
             "inputs": [
-                {"name": item["name"], "type": item["type"]}
+                {"name": item["name"], "type": item["type"],
+                 "description": item.get("description", "")}
                 for item in input_rows(subflow)
             ],
             "action_count": len(list(walk_actions(actions_body))),
@@ -89,6 +92,9 @@ def _project_overview(window):
             "path": str(getattr(window, "state_file_path", "") or ""),
             "locked": _project_locked(window),
             "running": bool(getattr(window, "is_running", False)),
+            "context": str(getattr(window, "editor_context", "project")),
+            "active_subflow": str(
+                getattr(window, "active_subflow_id", "") or ""),
             "action_count": len(actions),
             "variable_count": len(variables),
             "subflow_count": len(subflows),
@@ -157,16 +163,87 @@ def _get_subflow(window, arguments):
             "children": len(action.get("children") or []),
         })
     inputs = [
-        {"path": item["name"], "type": item["type"]}
+        {"path": item["name"], "type": item["type"],
+         "description": item.get("description", "")}
         for item in input_rows(subflow)
     ]
     return {
         "id": str(subflow.get("id") or ""),
         "name": str(subflow.get("name") or ""),
         "path": str(subflow.get("path") or ""),
+        "description": str(subflow.get("subflow_description") or ""),
+        "protected": bool(subflow.get("subflow_protected")),
         "inputs": inputs,
         "actions": actions,
     }
+
+
+def _list_subflows(window):
+    """List every installed subflow with its inputs and protection state."""
+    from webstudio.project.subflows import input_rows, subflow_output_names
+
+    result = []
+    for subflow in getattr(window, "subflows", None) or []:
+        inputs = [
+            {"name": item["name"], "type": item["type"],
+             "description": item.get("description", "")}
+            for item in input_rows(subflow)
+        ]
+        outputs = subflow_output_names(subflow)
+        result.append({
+            "id": str(subflow.get("id") or ""),
+            "name": str(subflow.get("name") or ""),
+            "path": str(subflow.get("path") or ""),
+            "description": str(subflow.get("subflow_description") or ""),
+            "protected": bool(subflow.get("subflow_protected")),
+            "inputs": inputs,
+            "input_count": len(inputs),
+            "outputs": outputs,
+            "output_count": len(outputs),
+        })
+    return {
+        "subflows": result,
+        "current_context": str(getattr(window, "editor_context", "project")),
+        "hint": (
+            "Open an unprotected subflow with subflows\\switch_to\\<name>. "
+            "Use get_subflow_documentation before editing or calling one."),
+    }
+
+
+def _get_subflow_documentation(window, arguments):
+    """Read the complete documentation for one installed subflow."""
+    from webstudio.project.subflows import (
+        find_subflow, subflow_documentation,
+    )
+
+    reference = str(arguments.get("id") or arguments.get("name")
+                    or arguments.get("subflow") or "").strip()
+    if not reference:
+        raise ToolError("The subflow id or name is required.")
+    subflow = find_subflow(
+        getattr(window, "subflows", None) or [], reference)
+    if subflow is None:
+        raise ToolError(f'There is no subflow called "{reference}".')
+    documentation = subflow_documentation(subflow)
+    if documentation is None:
+        raise ToolError(f'There is no subflow called "{reference}".')
+    name = documentation["name"]
+    documentation["call_action"] = {
+        "action": "Call_Subflow",
+        "subflow": name,
+        "arguments": "\n".join(
+            f"{item['name']}=" for item in documentation["inputs"]),
+    }
+    documentation["switch_command"] = (
+        None if documentation["protected"]
+        else f"subflows\\switch_to\\{name}")
+    documentation["notes"] = (
+        "This subflow is protected. The command engine and AI cannot open "
+        "it; the user can still open and edit it manually in the library."
+        if documentation["protected"] else
+        "After editing, return with subflows\\switch_back."
+    )
+    return documentation
 
 
 def _walk_value(variables, value, parts):

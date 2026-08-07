@@ -626,7 +626,8 @@ class SubflowArgumentsView(_View):
             known.add(name)
             saved = values.get(name, "")
             shown = saved if saved != "" else self._default_text(item["value"])
-            self._add_entry(name, shown, item["type"])
+            self._add_entry(name, shown, item["type"],
+                            item.get("description", ""))
         for name, value in values.items():
             if name not in known:
                 self._add_entry(name, value, "")
@@ -648,12 +649,17 @@ class SubflowArgumentsView(_View):
             return "true" if value else "false"
         return str(value)
 
-    def _add_entry(self, name, value, type_name):
+    def _add_entry(self, name, value, type_name, description=""):
         row = Adw.EntryRow(title=name)
         row.set_text(str(value or ""))
         row.set_show_apply_button(False)
+        details = []
         if type_name:
-            row.set_tooltip_text(f"{name}: {type_name}")
+            details.append(type_name)
+        if description:
+            details.append(str(description))
+        if details:
+            row.set_tooltip_text(f"{name}: {' — '.join(details)}")
         row.connect("changed", lambda *_: self._emit())
         self.entries[name] = row
         self.row.add_row(row)

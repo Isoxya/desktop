@@ -142,6 +142,10 @@ class WebStudioApp(Adw.Application):
         return False
 
 def main():
+    # Move data from the pre-XDG layout before anything reads the settings or
+    # libraries.  This is a no-op after the first successful launch.
+    from webstudio.app.migration import migrate_legacy_data
+    migrate_legacy_data()
     app = WebStudioApp()
     return app.run(sys.argv)
 

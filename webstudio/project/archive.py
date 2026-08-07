@@ -27,6 +27,7 @@ import time
 import warnings
 import zipfile
 
+from webstudio.app.paths import app_cache_dir
 from webstudio.project.chat_archive import read_chat_member, update_chat_member, write_chat_member
 from webstudio.utils.files import clone_file
 
@@ -35,7 +36,7 @@ ARCHIVE_VERSION = 1
 PROJECT_MEMBER = "project.json"
 MANIFEST_MEMBER = "manifest.json"
 ASSET_KEY = "__webstudio_asset__"
-ASSET_ROOT = os.path.expanduser("~/.config/webstudio/project_assets")
+ASSET_ROOT = os.path.join(app_cache_dir(), "project_assets")
 INPUT_ASSET_TYPES = ("file", "folder")
 BACKUP_SUFFIX = ".bak"
 

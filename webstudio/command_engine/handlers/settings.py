@@ -11,12 +11,16 @@ from webstudio.browser.selection import (
     browser_token_for_config, resolve_browser, resolve_profile,
 )
 from webstudio.command_engine.definitions import (
-    PROJECT_SETTING_KEYS, PROJECT_SETTING_LABELS,
+    PROJECT_SETTING_LABELS, SUBFLOW_SETTING_KEYS, SUBFLOW_SETTING_LABELS,
+    setting_keys_for,
 )
 from webstudio.command_engine.handlers.common import arguments, guard
 from webstudio.command_engine.language import CommandError
 from webstudio.project.naming import (
     is_safe_project_name, strip_project_extension,
+)
+from webstudio.project.subflows import (
+    normalize_subflow_input_descriptions, normalize_subflow_inputs,
 )
 from webstudio.settings.encoding import canonical_selector
 from webstudio.settings.defaults import DEFAULT_SELECTORS
@@ -87,9 +91,17 @@ def set_project_settings(target, tail, context=None):
         raise CommandError("Name a project setting to change.")
 
     values = {}
+    allowed = setting_keys_for(target)
     for key, value in settings:
-        if key not in PROJECT_SETTING_KEYS:
-            choices = ", ".join(PROJECT_SETTING_KEYS)
+        if key not in allowed:
+            if key in SUBFLOW_SETTING_KEYS:
+                raise CommandError(
+                    f'"{key}" is only available while a subflow is open.')
+            if key in ("browser", "profile"):
+                raise CommandError(
+                    f'"{key}" is only available while a normal project is '
+                    "open.")
+            choices = ", ".join(allowed)
             raise CommandError(
                 f"\"{key}\" is not a project setting. Use one of: {choices}.")
         values[key] = value
@@ -173,8 +185,65 @@ def set_project_settings(target, tail, context=None):
         else:
             new_config["recorder_ignore_actions"] = []
 
+    subflow_changes = {}
+    subflow_previous = {}
+    if "subflow_description" in values:
+        subflow_previous["subflow_description"] = getattr(
+            target, "subflow_description", "")
+        subflow_changes["subflow_description"] = str(
+            values["subflow_description"] or "").strip()
+    if "subflow_protected" in values:
+        try:
+            protected = variable_module.parse_value(
+                "boolean", values["subflow_protected"])
+        except variable_module.VariableError as exc:
+            raise CommandError(str(exc)) from exc
+        subflow_previous["subflow_protected"] = getattr(
+            target, "subflow_protected", None)
+        subflow_changes["subflow_protected"] = protected
+    if "subflow_inputs" in values:
+        text = str(values["subflow_inputs"] or "").replace(",", "\n")
+        selected = [piece.strip().lstrip("@")
+                    for piece in text.splitlines() if piece.strip()]
+        try:
+            selected = normalize_subflow_inputs(selected, target.variables) or []
+        except Exception as exc:
+            raise CommandError(str(exc)) from exc
+        subflow_previous["subflow_inputs"] = copy.deepcopy(
+            getattr(target, "subflow_inputs", None))
+        subflow_changes["subflow_inputs"] = selected
+    if "subflow_input_description" in values:
+        name, separator, description = str(
+            values["subflow_input_description"] or "").partition("=")
+        name = name.strip().lstrip("@")
+        if not separator or not name:
+            raise CommandError(
+                "Write subflow_input_description=<variable>=<description>.")
+        if name not in (target.variables or {}):
+            raise CommandError(
+                f'The subflow has no variable called "{name}".')
+        mapping = copy.deepcopy(
+            getattr(target, "subflow_input_descriptions", {}) or {})
+        subflow_previous["subflow_input_descriptions"] = copy.deepcopy(mapping)
+        description = description.strip()
+        if description:
+            mapping[name] = description
+        else:
+            mapping.pop(name, None)
+        try:
+            mapping = normalize_subflow_input_descriptions(
+                mapping, target.variables) or {}
+        except Exception as exc:
+            raise CommandError(str(exc)) from exc
+        subflow_changes["subflow_input_descriptions"] = mapping
+
+    for key, value in subflow_changes.items():
+        setattr(target, key, value)
+
     if rename_to is not None:
         if target.rename_current_project(rename_to) is False:
+            for key, value in subflow_previous.items():
+                setattr(target, key, value)
             raise CommandError("The project could not be renamed.")
 
     lock_changed = False
@@ -186,15 +255,23 @@ def set_project_settings(target, tail, context=None):
         target.apply_project_lock()
 
     config_keys = [key for key in values
-                   if key not in ("project_name", "lock")]
+                   if key not in ("project_name", "lock")
+                   and key not in SUBFLOW_SETTING_KEYS]
+    subflow_keys = [key for key in subflow_changes]
+    saved = True
     if config_keys:
-        if not _save_project_settings(target, new_config):
-            raise CommandError(
-                "The project settings could not be saved.")
-    elif lock_changed:
-        if target.save_app_state() is False:
-            raise CommandError(
-                "The project lock could not be saved.")
+        saved = _save_project_settings(target, new_config)
+    elif subflow_keys or lock_changed:
+        saved = target.save_app_state() is not False
+    if not saved:
+        for key, value in subflow_previous.items():
+            setattr(target, key, value)
+        raise CommandError(
+            "The project settings could not be saved.")
+    if subflow_keys:
+        refresh = getattr(target, "refresh_subflows", None)
+        if callable(refresh):
+            refresh()
 
     # A Configure control already has the live values on screen.  It syncs
     # itself after the command, so rebuilding the page here would throw away
@@ -204,7 +281,9 @@ def set_project_settings(target, tail, context=None):
     changed_keys = [key for key in values
                     if key != "project_name"
                     and not (key == "lock" and not lock_changed)]
-    changed = [PROJECT_SETTING_LABELS[key] for key in changed_keys]
+    labels = dict(PROJECT_SETTING_LABELS)
+    labels.update(SUBFLOW_SETTING_LABELS)
+    changed = [labels[key] for key in changed_keys]
     if changed_keys == ["lock"]:
         return ("Project locked. Editing is disabled." if requested_lock
                 else "Project unlocked. Editing is enabled.")
@@ -214,7 +293,10 @@ def set_project_settings(target, tail, context=None):
     if rename_to is not None:
         return f'Renamed the project to "{rename_to}".'
     if changed:
-        return f"Changed project settings: {', '.join(changed)}."
+        heading = ("Changed subflow settings"
+                   if any(key in SUBFLOW_SETTING_KEYS for key in changed_keys)
+                   else "Changed project settings")
+        return f"{heading}: {', '.join(changed)}."
     return "Nothing changed."
 
 

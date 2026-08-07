@@ -27,6 +27,7 @@ from webstudio.secrets import (
 )
 from webstudio.project.subflows import (
     normalize_project_inputs, normalize_project_outputs,
+    normalize_subflow_description, normalize_subflow_input_descriptions,
     normalize_subflow_inputs, normalize_subflow_protected,
     validate_project_inputs, validate_project_outputs,
 )
@@ -79,7 +80,9 @@ def backup_state_file(state_file_path, reason="backup"):
 def save_app_state(state_file_path, actions, variables, webdriver_config, locked=False,
                    chat=None, ai_run=None, ai_mode=None,
                    project_inputs=None, project_outputs=None,
-                   subflow_inputs=None, subflow_protected=None):
+                   subflow_inputs=None, subflow_protected=None,
+                   subflow_description=None,
+                   subflow_input_descriptions=None):
     """Write the project archive atomically.  Returns ``True`` on success.
 
     Serialization happens *before* the destination is touched, so a variable
@@ -100,7 +103,8 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
     optional list of variables a subflow exposes to ``Call_Subflow``; ``None``
     leaves it unset, which keeps the pre-selection behaviour of exposing every
     top-level variable.  ``subflow_protected`` is a reserved subflow flag;
-    ``None`` leaves it unset and therefore false.
+    ``None`` leaves it unset and therefore false.  ``subflow_description`` and
+    ``subflow_input_descriptions`` document a subflow for people and AI tools.
     """
     if not state_file_path:
         print("Error saving app state: no project file path is set")
@@ -141,6 +145,21 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
         try:
             state_data["subflow_protected"] = normalize_subflow_protected(
                 subflow_protected)
+        except StateLoadError as exc:
+            print(f"Error saving app state: {exc}")
+            return False
+    if subflow_description is not None:
+        try:
+            state_data["subflow_description"] = normalize_subflow_description(
+                subflow_description)
+        except StateLoadError as exc:
+            print(f"Error saving app state: {exc}")
+            return False
+    if subflow_input_descriptions is not None:
+        try:
+            state_data["subflow_input_descriptions"] = (
+                normalize_subflow_input_descriptions(
+                    subflow_input_descriptions, variables))
         except StateLoadError as exc:
             print(f"Error saving app state: {exc}")
             return False
@@ -227,7 +246,9 @@ def load_project_actions(state_file_path):
 def load_app_state(state_file_path, default_variables, default_webdriver_config,
                    include_run=False, include_mode=False,
                    include_project=False, include_subflow_inputs=False,
-                   include_subflow_protected=False):
+                   include_subflow_protected=False,
+                   include_subflow_description=False,
+                   include_subflow_input_descriptions=False):
     """Read a project file.
 
     Raises :class:`StateLoadError` when the file exists but cannot be decoded.
@@ -240,6 +261,8 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
     ``include_subflow_inputs`` appends the saved input selection, or ``None``
     when the project predates it.  ``include_subflow_protected`` appends the
     reserved protection flag, also ``None`` when it predates the flag.
+    ``include_subflow_description`` and
+    ``include_subflow_input_descriptions`` append the optional descriptions.
     """
     if not state_file_path or not os.path.exists(state_file_path):
         variables = variable_module.as_variable_lists(
@@ -256,6 +279,10 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
         if include_subflow_inputs:
             result += (None,)
         if include_subflow_protected:
+            result += (None,)
+        if include_subflow_description:
+            result += (None,)
+        if include_subflow_input_descriptions:
             result += (None,)
         return result
 
@@ -310,6 +337,10 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
         data.get("subflow_inputs"), variables)
     subflow_protected = normalize_subflow_protected(
         data.get("subflow_protected"))
+    subflow_description = normalize_subflow_description(
+        data.get("subflow_description"))
+    subflow_input_descriptions = normalize_subflow_input_descriptions(
+        data.get("subflow_input_descriptions"), variables)
 
     locked = bool(data.get("locked"))
 
@@ -334,4 +365,8 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
         result += (subflow_inputs,)
     if include_subflow_protected:
         result += (subflow_protected,)
+    if include_subflow_description:
+        result += (subflow_description,)
+    if include_subflow_input_descriptions:
+        result += (subflow_input_descriptions,)
     return result

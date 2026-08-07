@@ -1,25 +1,19 @@
 # WebStudio automation hardening plan
 
 Status: in progress  
-Progress: Phases 0, 1, and 2 are implemented and tested. Phase 3A
-(structured errors, Catch filters, `Rethrow`, and guaranteed `Finally`),
-Phase 3B (per-action retries with backoff, run deadlines, and in-run
-Retry/Skip recovery), and Phase 3C (durable run journals, opt-in resume,
-project-hash checks, and HTTP idempotency keys) are implemented. Phase 6
-(structured run events, breakpoints and step controls, bounded run reports,
-the report dialog, and opt-in failure screenshots/DOM snapshots) is also
-implemented. Phase 7 (secret variables and stores, centralized redaction for
-projects/history/AI/reports, argv-by-default shell execution, and isolated
-Python with an explicit Trusted Mode) is also implemented; the optional Python
-network policy and CLI-output redaction wait for the Phase 8 CLI. The CLI
-`--resume` flag waits for the Phase 8 headless CLI. Phase 4 (virtual file
-runtime, disk bridges, JSON/CSV/string/list/dictionary/date actions, HTTP v2,
-and SQLite) is implemented. Phases 5, 8, and 9 remain open. The subflow design
-was revised after Phase 2:
-subflows are now normal project files imported into an app-level library, and
-new project files are zip archives that also carry file/folder variable assets.
-The older embedded-subflow and `.wssubflow` plan text below is retained as
-history.  
+Progress: Phases 0, 1, 2, 3A, 3B, 3C, 5, 6, and 7 are complete. Phase 4
+(virtual file runtime, disk bridges, JSON/CSV/string/list/dictionary/date
+actions, HTTP v2, and SQLite) is implemented, but its file model is being
+revised by `FILE_VARIABLE_OVERHAUL_PLAN.md`. Phase 5 (browser hardening) was
+completed through `BROWSER_HARDENING_PLAN.md` phases B0–B8. The remaining
+Phase 8 scope is the headless CLI; bounded undo and scale work are tracked in
+`PERFORMANCE_OPTIMIZATION_PLAN.md`, and the template catalog is deferred and
+not currently required. Phases 8 and 9 are blocked until the other plans are
+finished: Phase 8 waits for the performance and file-variable overhaul plans;
+Phase 9 waits for those plans and Phase 8. The subflow design was revised after Phase 2: subflows are now
+normal project files imported into an app-level library, and new project files
+are zip archives that also carry file/folder variable assets. The older
+embedded-subflow and `.wssubflow` plan text below is retained as history.
 Goal: remove the architectural roadblocks that stop WebStudio from handling
 large, long-running, multi-site automations, without turning the visual editor
 into a thin wrapper around Python.
@@ -79,7 +73,9 @@ and old projects still loading.
 - Secrets: secret variables, OS keyring storage, redaction.
 - Shell and Python hardening: timeouts, isolation, captured stderr/exit code.
 - Headless CLI, dry-run, resume, JSON reports, scheduler guidance.
-- Bounded undo, template/subflow import/export, schema migrations.
+- Headless CLI, subflow import/export, and schema migrations. Bounded undo and
+  scale are tracked in `PERFORMANCE_OPTIMIZATION_PLAN.md`; templates are
+  deferred.
 - Tests, documentation, and migration tooling.
 
 ### Out of scope for this plan
@@ -124,8 +120,8 @@ Recommended defaults are listed first.
 | 5 | Browser hardening | 12–15 days |
 | 6 | Debugger, run reports, observability | 8–10 days |
 | 7 | Secrets, shell hardening, Python isolation | 8–10 days |
-| 8 | Scale, templates, headless CLI, bounded undo | 8–10 days |
-| 9 | Migration, docs, full verification, release | 5 days |
+| 8 | Headless CLI (blocked) | 3–5 days |
+| 9 | Migration, docs, full verification, release (blocked) | 5 days |
 
 Estimates assume one senior engineer and no major platform surprises. Add
 30–50% contingency. Phases 4, 5, and 7 can run in parallel with the critical
@@ -403,7 +399,7 @@ structured fields (`save_error`, `save_error_code`, `save_error_details`).
 - Journals are opt-in application-wide through the `run_journal` Execution
   setting in Preferences (default off).
 - Journals live in
-  `~/.config/webstudio/journals/<sha256(abs project path)[:24]>.json` and are
+  `$XDG_STATE_HOME/webstudio/journals/<sha256(abs project path)[:24]>.json` and are
   written atomically after every completed top-level action.
 - Statuses are `running`, `failed`, `success`, and `stopped`. Success and stop
   remove the file; running and failed journals stay resumable.
@@ -434,7 +430,7 @@ JSON, CSV, string cleanup, list processing, or ordinary REST calls.
 
 Runtime file operations never touch the user's disk or the project's loaded
 files. They read and write `vfs:///` paths in a scratch directory owned by the
-current run (`~/.config/webstudio/run_tmp/<run-id>`). The scratch tree is
+current run (`$XDG_RUNTIME_DIR/webstudio/run_tmp/<run-id>`, or the cache fallback). The scratch tree is
 removed when the next run starts, at the end of one-off calls, or after it
 becomes stale (24 hours), so a crash cannot leave a permanent working tree.
 
@@ -447,7 +443,7 @@ Only two bridge actions may resolve a real path:
 - `Load_from_Disk` explicitly imports a real file or folder into the run, or
   reads its text/base64 content into a variable.
 
-Project assets (`~/.config/webstudio/project_assets/...`) are read-only inputs.
+Project assets (`$XDG_CACHE_HOME/webstudio/project_assets/...`) are read-only inputs.
 Runtime actions may copy from them but never edit or delete them; a write,
 append, move or delete aimed at a real asset operates on a run copy. The legacy
 `Open_File` name is a hidden compatibility action that reads a home file.
@@ -521,7 +517,13 @@ workflow-level: `List_Operation`/`For_Each` plus URL expressions are enough.
 
 ---
 
-## 10. Phase 5 — Browser hardening
+## 10. Phase 5 — Browser hardening (implemented)
+
+**Status:** complete. Delivered through `BROWSER_HARDENING_PLAN.md` phases
+B0–B8. Remaining deferred browser work is tracked there, and the file-boundary
+migration for uploads, downloads, and screenshots is tracked in
+`FILE_VARIABLE_OVERHAUL_PLAN.md`. The baseline and acceptance text below is
+retained as the original phase record.
 
 ### Current baseline
 
@@ -590,15 +592,28 @@ overlap.
 - Document CAPTCHA/2FA as manual and show the recommended `User_Prompt`/pause
   pattern.
 
-### Acceptance
+### Acceptance (completed)
 
-- JavaScript results can be saved and used by expressions.
-- Network-idle and custom-condition waits report useful timeouts.
-- Open-shadow-root elements can be located by CSS and text in both backends.
-- The built-in browser can upload a file and wait for a download.
-- The selector tester reports match count, first match text, and visibility.
-- Named sessions can be opened, switched, and closed without leaking drivers.
-- Browser tests run headless where possible; GTK tests skip cleanly.
+- [x] JavaScript results can be saved and used by expressions.
+- [x] Network-idle and custom-condition waits report useful timeouts.
+- [x] Open-shadow-root elements can be located by CSS and text in the built-in
+      browser. External backends were removed, so "both backends" no longer
+      applies.
+- [x] The built-in browser can upload a file and wait for a download.
+- [x] The selector tester reports match count, first match text, and visibility.
+- [x] Session handling is defined: tabs plus built-in profiles are the
+      supported model. Named sessions were deliberately deferred and are
+      tracked in `BROWSER_HARDENING_PLAN.md`.
+- [x] Browser tests run headless where possible; GTK tests skip cleanly.
+
+Remaining browser items are not Phase 5 work:
+
+- Future named sessions, multi-file uploads, cross-origin frame automation,
+  native input events, and DevTools/network interception are tracked in
+  `BROWSER_HARDENING_PLAN.md`.
+- The `FileValue`/blob migration for `Upload_File`, `Wait_for_Download`,
+  `Save_Download`, `Save_Element_to_Disk`, and screenshots is tracked in
+  `FILE_VARIABLE_OVERHAUL_PLAN.md`.
 
 ---
 
@@ -648,7 +663,7 @@ A user can debug a 200-action workflow without reading a wall of logs.
 - The debug toolbar has Continue, Step Over, Step Into, and Step Out, with
   F5/F10/F11/Shift+F11 shortcuts while paused. The toolbar is hidden outside a
   paused run.
-- Reports are JSON in `~/.config/webstudio/reports/`, capped at 20 files.
+- Reports are JSON in `$XDG_STATE_HOME/webstudio/reports/`, capped at 20 files.
   Nested actions and repeated loop iterations each get their own record, with
   paths, durations, retries, and structured errors. Secret-looking variable and
   detail names are replaced by `***`.
@@ -751,7 +766,16 @@ unsafe escape hatches are contained.
 
 ---
 
-## 13. Phase 8 — Scale, templates, headless CLI, bounded undo
+## 13. Phase 8 — Headless CLI (blocked)
+
+**Status:** blocked until `PERFORMANCE_OPTIMIZATION_PLAN.md` and
+`FILE_VARIABLE_OVERHAUL_PLAN.md` are finished, for the same reasons as Phase 9.
+The remaining Phase 8 scope is the headless CLI. Bounded undo and
+scale/performance work are tracked in `PERFORMANCE_OPTIMIZATION_PLAN.md` (see
+P1-9 and the scale benchmarks). The template catalog is deferred and not
+currently required. The subflow library command surface is implemented
+separately. The original scale, template, and undo text below is retained for
+context.
 
 ### Current baseline
 
@@ -760,31 +784,28 @@ unsafe escape hatches are contained.
   assets, subflows, selected subflow inputs, protection flags, and browser
   profiles between projects.
 - Subflows live in the application-level library as ordinary project files.
-  The UI creates, imports, exports, and deletes them through direct helpers in
-  `project/subflows.py`; `rename_subflow` exists as a helper but is not wired
-  into the page. There is no subflow command group.
+  The UI and command surface create, import, export, rename, and delete them
+  through the library helpers.
 - Subflow settings persist `subflow_inputs` and `subflow_protected` at schema
   version 5. A missing input list keeps the legacy “all variables” behavior.
-  Protection is persisted by the Configure switch but currently has no runtime
-  or command effect.
-- Undo stores deep-copied action, variable, project-input, and project-output
-  snapshots. The stack has no count or size bound; command history is session
-  state and is cleared when the open project changes.
+- Undo/redo bounds and scale work are tracked in
+  `PERFORMANCE_OPTIMIZATION_PLAN.md`; they are not Phase 8 work here.
 - Run reports, durable journals/resume, secret redaction, and environment-backed
-  secrets exist. There is no headless CLI or `HeadlessWindow`, and no template
-  catalog.
-- AI tools and prompts cover project structure, variables, and subflow details,
-  but not future library or template commands.
+  secrets exist. A first headless CLI and `HeadlessWindow` exist from
+  `BROWSER_HARDENING_PLAN.md` B6, but the Phase 8 CLI features below are not
+  complete.
+- The template catalog is deferred and not currently required.
 
 ### Outcome
 
-Workflows can be reused through a template catalog, run outside the GUI, and
-edited for long sessions without unbounded memory growth. Subflow library
-commands have explicit, consistent protection rules.
+Workflows can run outside the GUI with validation, machine-readable output,
+reports, resume, subflow-library resolution, and secret redaction. Scale,
+templates, and undo behavior are handled by their own plans.
 
 ### Work
 
-- Bound undo:
+- **Moved to `PERFORMANCE_OPTIMIZATION_PLAN.md`:** bounded undo/redo work
+  (P1-9) is not part of Phase 8 here. The original scope was:
   - cap both entry count (for example 50) and per-entry serialized size;
   - drop the oldest entries first and mark their command-history rows as no
     longer undoable instead of leaving broken checkpoints;
@@ -793,7 +814,7 @@ commands have explicit, consistent protection rules.
   - add a stress test with a 1,000-action project and large variables;
   - keep command-based inverse operations out of this phase unless the snapshot
     cap proves insufficient.
-- Add a deliberate subflow library command surface:
+- **Implemented:** keep the subflow library command surface consistent:
   - build create/import/export/rename/delete commands on the existing direct
     helpers and `load_library`, rather than duplicating file operations;
   - define `subflow_protected` semantics before shipping commands (for example,
@@ -803,7 +824,8 @@ commands have explicit, consistent protection rules.
     failure reporting for destructive operations;
   - refresh the in-memory library after every command, as the Configure UI does
     today.
-- Add a template catalog using the current formats:
+- **Deferred, not currently required:** a template catalog using the current
+  formats. When it returns:
   - templates are normal `.webstudio` project files; use the existing bundle
     machinery to carry assets, subflows, selected inputs, protection flags, and
     browser profiles;
@@ -811,13 +833,13 @@ commands have explicit, consistent protection rules.
   - make template install handle name collisions, missing profiles, and missing
     subflow inputs explicitly;
   - support importing/exporting a project template and standalone subflows.
-- Add the headless CLI:
+- **Remaining work — add the headless CLI:**
 
 ```text
 python -m webstudio.cli run project.webstudio \
   --input env=prod \
   --input tenant=acme \
-  --subflow-library ~/.config/webstudio/subflows \
+  --subflow-library ~/.local/share/webstudio/subflows \
   --report report.json \
   --resume
 ```
@@ -832,55 +854,64 @@ python -m webstudio.cli run project.webstudio \
   - secret values from the existing environment-backed store;
   - redact secrets and credential-like values from stdout/stderr, reports, and
     structured events;
-  - no GTK or `webstudio.ui` imports.
+  - keep CLI parsing, help, dry-run, and validation free of GTK and
+    `webstudio.ui` imports; only the actual browser run may load
+    `HeadlessWindow`.
 - Resolve subflows from the application library by default, with an explicit
   `--subflow-library` override for CI and scheduled jobs. Dry-run must report
   every missing subflow before execution starts.
 - Handle browser and asset lifecycles explicitly:
-  - load project assets through the archive/VFS path and clean run-scoped
-    directories on exit;
-  - honor the project’s browser/profile/default-selector settings;
-  - external browsers may run headless, but the built-in WebKit browser is
-    GUI-bound and must fail with a clear message rather than trying to start GTK;
-  - stage managed `.wsp` profile copies per run and remove temporary copies
-    afterwards.
-- Add a `HeadlessWindow` implementing the runtime window protocol
+  - load project assets through the `FileValue`/blob store once the file
+    overhaul lands; until then use the archive/VFS path;
+  - clean run-scoped directories on exit;
+  - honor the built-in profile and default-selector settings;
+  - use `HeadlessWindow` and offscreen mode; there is no external browser
+    fallback;
+  - stage profile data per run and remove temporary copies afterwards.
+- **Implemented:** `HeadlessWindow` implements the runtime window protocol
   (`check_pause_and_stop`, `ui_queue`, `active_driver`, `active_process`) plus
   the driver and process shutdown hooks used by the GUI runner.
-- Handle `SIGINT`/`SIGTERM` as a normal stop request: signal the interpreter,
-  terminate child process groups, quit the driver, and finish the run journal
-  before exiting.
+- **Implemented:** `SIGINT`/`SIGTERM` are handled as a normal stop request:
+  signal the interpreter, terminate child process groups, quit the driver, and
+  finish the run journal before exiting.
 - Add scheduler documentation for cron/systemd/Kubernetes; no built-in
   scheduler.
-- Add performance benchmarks:
-  - 1,000-action project load/edit/save with assets;
-  - large variable snapshots and bounded undo trimming;
-  - journal/report event throughput;
-  - CLI startup time and peak memory.
-- Update AI tools and prompts after the command and protection rules exist:
-  - expose template discovery and library commands only through the same
-    permission and redaction checks as other tools;
+- Add CLI benchmarks:
+  - CLI startup time and peak memory;
+  - headless run overhead on a small fixture.
+- Project-scale benchmarks, large variable snapshots, bounded undo trimming, and
+  journal/report throughput are tracked in `PERFORMANCE_OPTIMIZATION_PLAN.md`.
+- Keep AI tools and prompts aligned with the CLI and library:
+  - expose library commands only through the same permission and redaction
+    checks as other tools;
+  - template discovery is deferred with the template catalog;
   - keep the existing preference for expressions, subflows, and first-class
     actions; use Python only as a last resort.
 
-### Acceptance
+### Acceptance (remaining)
 
-- CLI runs a project headlessly with an external browser and returns the
-  documented exit codes.
-- A project configured for the built-in browser fails validation with a clear
-  headless-mode error.
+- CLI runs a project headlessly with the built-in browser through
+  `HeadlessWindow` and returns the documented exit codes.
+- CLI parsing, help, dry-run, and validation work without GTK; only the actual
+  browser run loads `HeadlessWindow`.
 - Dry-run catches invalid actions, missing variables, bad expressions, unknown
   project inputs, and missing subflows.
 - Resume works from the CLI without bypassing the project-hash check.
-- Undo memory is bounded and command history reports trimmed checkpoints.
-- Project templates and standalone subflows round-trip with assets, profiles,
-  selected inputs, and protection flags.
-- `subflow_protected` behavior is documented and enforced consistently.
-- Benchmarks are documented and within agreed budgets.
+- CLI output, reports, and structured events redact secrets and
+  credential-like values.
+- CLI startup time and peak memory are documented.
+- Bounded undo and scale are out of scope here; they are tracked in
+  `PERFORMANCE_OPTIMIZATION_PLAN.md`.
+- Templates are deferred and not part of this acceptance.
 
 ---
 
-## 14. Phase 9 — Migration, documentation, release
+## 14. Phase 9 — Migration, documentation, release (blocked)
+
+**Status:** blocked until `PERFORMANCE_OPTIMIZATION_PLAN.md`,
+`FILE_VARIABLE_OVERHAUL_PLAN.md`, and the remaining Phase 8 headless CLI work
+are finished. It should consolidate migration and documentation for all of
+them.
 
 ### Current baseline
 
@@ -927,13 +958,13 @@ path to the current format, and the new capabilities are discoverable.
   - secrets, redaction boundaries, environment-backed CLI stores, and keyring
     limitations;
   - Python isolated mode versus Trusted Mode, including network policy status;
-  - browser capability matrix covering built-in WebKit, external browsers,
-    shadow roots, uploads/downloads, frames, and Phase 5 limits;
-  - project archives, assets, bundles, and template installation;
+  - browser capability matrix covering built-in WebKit, shadow roots,
+    uploads/downloads, frames, and Phase 5 limits;
+  - project archives, assets, and bundles; template installation is deferred;
   - CLI, scheduler, migration, and rollback examples.
 - Update the ADRs:
   - revise ADR 0003 for selected subflow inputs and the protection flag;
-  - revise ADR 0007 for current bundle/template behavior;
+  - revise ADR 0007 for current bundle behavior; templates are deferred;
   - add an ADR for the subflow library command surface and protection rules if
     Phase 8 defines new command semantics.
 - Update in-app help/tooltips and AI prompts so the UI matches the documented
@@ -947,7 +978,7 @@ path to the current format, and the new capabilities are discoverable.
   - GTK smoke tests;
   - Meson/Flatpak build;
   - CLI smoke tests for dry-run, inputs, reports, exit codes, and resume;
-  - bundle/template round-trips with assets, subflows, profiles, and metadata.
+  - bundle round-trips with assets, subflows, profiles, and metadata.
 - Produce release notes and a rollback plan:
   - document that schema upgrades are one-way and newer files require a newer
     app;

@@ -16,7 +16,8 @@ SPEC = ActionSpec(
                   help="Real path rooted at the home directory, such as "
                        "/Documents/document.txt, or a @variable holding one. "
                        "/ is the home folder. Text is copied as-is; other "
-                       "data is base64 encoded."),
+                       "data is base64 encoded. In the Flatpak sandbox, use "
+                       "Desktop, Documents, or Downloads."),
             save_to("Save file content into variable name",
                      accepts=(str,), default="file_content"),
         ),
@@ -26,7 +27,9 @@ SPEC = ActionSpec(
               "home: / means home and /Documents/x is ~/Documents/x. Text is "
               "saved as-is and binary data as base64 text. Missing paths "
               "raise FileNotFoundError and folders raise IsADirectoryError. "
-              "It does not import a copy into the run.",
+              "It does not import a copy into the run. In the Flatpak sandbox, "
+              "the home folder is private; Desktop, Documents, and Downloads "
+              "are available.",
     )
 
 import os

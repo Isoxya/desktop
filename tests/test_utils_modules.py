@@ -54,6 +54,15 @@ class FilesTest(unittest.TestCase):
         self.assertEqual(Path(first).read_text(encoding="utf-8"), "hello")
         self.assertEqual(Path(second).read_text(encoding="utf-8"), "hello")
 
+    def test_atomic_copy_accepts_a_read_only_source(self):
+        first = os.path.join(self.directory.name, "one.txt")
+        second = os.path.join(self.directory.name, "two.txt")
+        atomic_write_text(first, "hello")
+        os.chmod(first, 0o444)
+        atomic_copy_file(first, second)
+        self.assertEqual(Path(second).read_text(encoding="utf-8"), "hello")
+        self.assertEqual(os.stat(second).st_mode & 0o777, 0o444)
+
 
 if __name__ == "__main__":
     unittest.main()

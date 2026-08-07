@@ -3,6 +3,8 @@
 
 import os
 
+from webstudio.app.paths import app_config_dir
+
 DEFAULT_VARIABLES = {
     "status": "active",
     "count": 10,
@@ -61,8 +63,8 @@ DEFAULT_SELECTORS = (
     "XPath", "CSS Selector", "ID", "Class Name", "Name", "Tag Name",
 )
 
-# Application-wide settings live next to the projects.  They hold execution
-# and interface preferences, not browser choices: editing *Configure* only
-# touches the open project, while *Preferences* edits shared behavior.
-APP_SETTINGS_PATH = os.path.expanduser(
-    "~/.config/webstudio/app_settings.json")
+# Application-wide settings live in the XDG config directory, while projects
+# live in the data directory.  They hold execution and interface preferences,
+# not browser choices: editing *Configure* only touches the open project,
+# while *Preferences* edits shared behavior.
+APP_SETTINGS_PATH = os.path.join(app_config_dir(), "app_settings.json")

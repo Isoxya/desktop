@@ -17,8 +17,8 @@ from webstudio.ai.agent.tools.commands import (
 )
 from webstudio.ai.agent.tools.interaction import _prepare_ask_user
 from webstudio.ai.agent.tools.project import (
-    _get_action, _get_subflow, _get_variable, _project_overview,
-    _read_project_path,
+    _get_action, _get_subflow, _get_subflow_documentation, _get_variable,
+    _list_subflows, _project_overview, _read_project_path,
 )
 from webstudio.ai.agent.tools.common import _trim_overview_result
 
@@ -62,6 +62,19 @@ def prepare_tool(window, name, arguments, browser_anchor=None):
             raise ToolError("The subflow id or name is required.")
         return {"tool": name, "kind": "read",
                 "summary": f"Subflow {reference}", "arguments": arguments}
+    if name == "list_subflows":
+        return {"tool": name, "kind": "read",
+                "summary": "Installed subflows", "arguments": arguments}
+    if name == "get_subflow_documentation":
+        reference = str(arguments.get("id") or arguments.get("name")
+                        or arguments.get("subflow") or "").strip()
+        if not reference:
+            raise ToolError("The subflow id or name is required.")
+        return {
+            "tool": name, "kind": "read",
+            "summary": f"Subflow documentation {reference}",
+            "arguments": arguments,
+        }
     if name == "get_variable":
         path = str(arguments.get("path") or arguments.get("name") or "").strip()
         if not path:
@@ -143,6 +156,10 @@ def _execute_tool_impl(window, prepared):
             result = _get_action(window, arguments)
         elif name == "get_subflow":
             result = _get_subflow(window, arguments)
+        elif name == "list_subflows":
+            result = _list_subflows(window)
+        elif name == "get_subflow_documentation":
+            result = _get_subflow_documentation(window, arguments)
         elif name == "get_variable":
             result = _get_variable(window, arguments)
         elif name == "read_project_file":

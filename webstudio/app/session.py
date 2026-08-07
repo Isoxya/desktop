@@ -107,6 +107,61 @@ class WindowCommandTarget:
     def is_running(self):
         return bool(getattr(self._window, "is_running", False))
 
+    @property
+    def has_unsaved_changes(self):
+        return bool(getattr(self._window, "has_unsaved_changes", False))
+
+    @property
+    def editor_context(self):
+        return str(getattr(self._window, "editor_context", "project"))
+
+    @property
+    def main_project_path(self):
+        return getattr(self._window, "_main_project_path", None)
+
+    @property
+    def subflow_inputs(self):
+        return getattr(self._window, "subflow_inputs", None)
+
+    @subflow_inputs.setter
+    def subflow_inputs(self, value):
+        self._window.subflow_inputs = value
+
+    @property
+    def subflow_protected(self):
+        return getattr(self._window, "subflow_protected", None)
+
+    @subflow_protected.setter
+    def subflow_protected(self, value):
+        self._window.subflow_protected = value
+
+    @property
+    def subflow_description(self):
+        return getattr(self._window, "subflow_description", "")
+
+    @subflow_description.setter
+    def subflow_description(self, value):
+        self._window.subflow_description = str(value or "")
+
+    @property
+    def subflow_input_descriptions(self):
+        return getattr(self._window, "subflow_input_descriptions", {})
+
+    @subflow_input_descriptions.setter
+    def subflow_input_descriptions(self, value):
+        self._window.subflow_input_descriptions = dict(value or {})
+
+    def switch_to_subflow(self, reference):
+        return self._window.switch_to_subflow(reference)
+
+    def switch_back_to_project(self):
+        return self._window.switch_back_to_project()
+
+    def refresh_subflows(self):
+        refresh = getattr(self._window, "_refresh_subflow_library", None)
+        if callable(refresh):
+            refresh()
+
     def project_name(self):
         getter = getattr(self._window, "project_name", None)
         return str(getter() or "") if callable(getter) else ""

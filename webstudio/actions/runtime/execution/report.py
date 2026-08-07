@@ -17,14 +17,14 @@ import threading
 import time
 import uuid
 
+from webstudio.app.paths import app_state_dir
 from webstudio.secrets.redaction import (
     REDACTED, is_secret_name, redact_value as _central_redact_value,
 )
-from webstudio.settings.defaults import APP_SETTINGS_PATH
 from webstudio.utils.files import atomic_write_text
 
 REPORT_VERSION = 1
-REPORTS_DIR = os.path.join(os.path.dirname(APP_SETTINGS_PATH), "reports")
+REPORTS_DIR = os.path.join(app_state_dir(), "reports")
 MAX_REPORTS = 20
 def redact_value(value, key=None):
     """Recursively replace secret values and credential-looking names."""

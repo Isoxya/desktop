@@ -16,7 +16,10 @@ from webstudio.actions.runtime.execution.errors import ActionError
 from webstudio.actions.runtime.interpreter import execute_actions
 from webstudio.actions.tree import ensure_action_ids
 from webstudio.app.events import VariablesUpdated
-from webstudio.ai.agent.tools.project import _get_subflow, _project_overview
+from webstudio.ai.agent.tools.project import (
+    _get_subflow, _get_subflow_documentation, _list_subflows,
+    _project_overview,
+)
 from webstudio.ai.agent.tools.registry import execute_tool, prepare_tool
 from webstudio.project import load_app_state, save_app_state
 from webstudio.project.archive import read_archive
@@ -60,7 +63,8 @@ class FakeWindow:
 
 
 def _record(name="Add", variables=None, body=None, subflow_inputs=None,
-            subflow_protected=False):
+            subflow_protected=False, subflow_description="",
+            subflow_input_descriptions=None):
     body = body or []
     ensure_action_ids(body)
     return {
@@ -70,6 +74,8 @@ def _record(name="Add", variables=None, body=None, subflow_inputs=None,
         "webdriver_config": {}, "project_locked": False, "chat": [],
         "subflow_inputs": subflow_inputs,
         "subflow_protected": subflow_protected,
+        "subflow_description": subflow_description,
+        "subflow_input_descriptions": dict(subflow_input_descriptions or {}),
         "missing": False,
     }
 
@@ -112,6 +118,8 @@ class SchemaTest(unittest.TestCase):
         self.assertEqual(data["schema_version"], SCHEMA_VERSION)
         self.assertIsNone(data["subflow_inputs"])
         self.assertIsNone(data["subflow_protected"])
+        self.assertIsNone(data["subflow_description"])
+        self.assertIsNone(data["subflow_input_descriptions"])
 
     def test_version_four_keeps_protection_unset(self):
         data = migrate_project_data({
@@ -334,6 +342,30 @@ class SubflowLibraryTest(unittest.TestCase):
         loaded = load_library()[0]
         self.assertFalse(loaded["subflow_protected"])
 
+    def test_description_and_input_descriptions_round_trip(self):
+        path = create_subflow(
+            "Documented", variables={"a": 1, "b": 2},
+            subflow_description="Adds two numbers.",
+            subflow_input_descriptions={"a": "First number.",
+                                        "gone": "Dropped."})
+        loaded = load_library()[0]
+        self.assertEqual(loaded["subflow_description"],
+                         "Adds two numbers.")
+        self.assertEqual(loaded["subflow_input_descriptions"],
+                         {"a": "First number."})
+        rows = input_rows(loaded)
+        self.assertEqual(rows[0]["description"], "First number.")
+        self.assertEqual(rows[1]["description"], "")
+
+        self.assertTrue(save_app_state(
+            path, [], {"a": 1, "b": 2}, DEFAULT_WEBDRIVER_CONFIG,
+            subflow_description="Changed.",
+            subflow_input_descriptions={"b": "Second number."}))
+        loaded = load_library()[0]
+        self.assertEqual(loaded["subflow_description"], "Changed.")
+        self.assertEqual(loaded["subflow_input_descriptions"],
+                         {"b": "Second number."})
+
     def test_input_selection_round_trips_and_ignores_removed_variables(self):
         path = create_subflow(
             "Picked", variables={"a": 1, "b": 2, "internal": 3},
@@ -437,6 +469,53 @@ class AISubflowToolTest(unittest.TestCase):
         result = execute_tool(self.window, prepared)
         self.assertFalse(result["ok"])
         self.assertIn("no subflow", result["content"])
+
+    def test_list_subflows_returns_descriptions_and_protection(self):
+        self.window.subflows = [
+            _record(
+                name="Add", body=_add_body(),
+                subflow_description="Adds two numbers.",
+                subflow_input_descriptions={"a": "First number."},
+            ),
+            _record(name="Secret", subflow_protected=True),
+        ]
+        prepared = prepare_tool(self.window, "list_subflows", {})
+        payload = json.loads(execute_tool(self.window, prepared)["content"])
+        self.assertEqual([item["name"] for item in payload["subflows"]],
+                         ["Add", "Secret"])
+        self.assertEqual(payload["subflows"][0]["description"],
+                         "Adds two numbers.")
+        self.assertEqual(payload["subflows"][0]["inputs"][0]["description"],
+                         "First number.")
+        self.assertTrue(payload["subflows"][1]["protected"])
+
+    def test_documentation_carries_inputs_outputs_and_switch_command(self):
+        self.window.subflows = [_record(
+            body=_add_body(), subflow_description="Adds two numbers.",
+            subflow_input_descriptions={"a": "First number."})]
+        prepared = prepare_tool(
+            self.window, "get_subflow_documentation", {"id": "Add"})
+        payload = json.loads(execute_tool(self.window, prepared)["content"])
+        self.assertEqual(payload["description"], "Adds two numbers.")
+        self.assertEqual([item["name"] for item in payload["inputs"]],
+                         ["a", "b"])
+        self.assertEqual(payload["inputs"][0]["description"],
+                         "First number.")
+        self.assertEqual(payload["outputs"], ["sum"])
+        self.assertEqual(payload["switch_command"], "subflows\\switch_to\\Add")
+        self.assertTrue(payload["editable"])
+        self.assertIn("subflows\\switch_back", payload["notes"])
+
+    def test_protected_subflow_documentation_is_not_editable(self):
+        self.window.subflows = [_record(
+            body=_add_body(), subflow_protected=True)]
+        prepared = prepare_tool(
+            self.window, "get_subflow_documentation", {"id": "Add"})
+        payload = json.loads(execute_tool(self.window, prepared)["content"])
+        self.assertFalse(payload["editable"])
+        self.assertIsNone(payload["switch_command"])
+        self.assertIn("protected", payload["notes"].lower())
+        self.assertIn("user can still open", payload["notes"].lower())
 
 
 class BundleTest(unittest.TestCase):

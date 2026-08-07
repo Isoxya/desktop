@@ -68,16 +68,21 @@ def _normalized_project(source, destination):
 
     (actions, variables, config, locked, chat, ai_run, ai_mode,
      inputs, outputs, subflow_inputs,
-     subflow_protected) = load_app_state(
+     subflow_protected, subflow_description,
+     subflow_input_descriptions) = load_app_state(
         source, DEFAULT_VARIABLES, DEFAULT_PROJECT_CONFIG,
         include_run=True, include_mode=True, include_project=True,
-        include_subflow_inputs=True, include_subflow_protected=True)
+        include_subflow_inputs=True, include_subflow_protected=True,
+        include_subflow_description=True,
+        include_subflow_input_descriptions=True)
     if not save_app_state(
             destination, actions, variables, config, locked=locked, chat=chat,
             ai_run=ai_run, ai_mode=ai_mode,
             project_inputs=inputs, project_outputs=outputs,
             subflow_inputs=subflow_inputs,
-            subflow_protected=subflow_protected):
+            subflow_protected=subflow_protected,
+            subflow_description=subflow_description,
+            subflow_input_descriptions=subflow_input_descriptions):
         raise ValueError("The legacy project could not be converted.")
     return destination
 
@@ -406,10 +411,13 @@ def _rewrite_project(path, renames, profile_renames=None):
 
     (actions, variables, config, locked, chat, ai_run, ai_mode,
      inputs, outputs, subflow_inputs,
-     subflow_protected) = load_app_state(
+     subflow_protected, subflow_description,
+     subflow_input_descriptions) = load_app_state(
         path, DEFAULT_VARIABLES, DEFAULT_PROJECT_CONFIG,
         include_run=True, include_mode=True, include_project=True,
-        include_subflow_inputs=True, include_subflow_protected=True)
+        include_subflow_inputs=True, include_subflow_protected=True,
+        include_subflow_description=True,
+        include_subflow_input_descriptions=True)
     changed = _rewrite_calls(actions, renames or {})
     folded_profiles = {str(key).lower(): value
                        for key, value in (profile_renames or {}).items()}
@@ -426,7 +434,9 @@ def _rewrite_project(path, renames, profile_renames=None):
         ai_run=ai_run, ai_mode=ai_mode,
         project_inputs=inputs, project_outputs=outputs,
         subflow_inputs=subflow_inputs,
-        subflow_protected=subflow_protected)
+        subflow_protected=subflow_protected,
+        subflow_description=subflow_description,
+        subflow_input_descriptions=subflow_input_descriptions)
 
 
 def install_bundle_extras(path, subflow_directory=None, project_path=None,
@@ -541,10 +551,13 @@ def set_project_profile(path, profile_name, token=None):
 
     (actions, variables, config, locked, chat, ai_run, ai_mode,
      inputs, outputs, subflow_inputs,
-     subflow_protected) = load_app_state(
+     subflow_protected, subflow_description,
+     subflow_input_descriptions) = load_app_state(
         path, DEFAULT_VARIABLES, DEFAULT_PROJECT_CONFIG,
         include_run=True, include_mode=True, include_project=True,
-        include_subflow_inputs=True, include_subflow_protected=True)
+        include_subflow_inputs=True, include_subflow_protected=True,
+        include_subflow_description=True,
+        include_subflow_input_descriptions=True)
     if config.get("builtin_profile") == name:
         return False
     config["builtin_profile"] = name
@@ -553,7 +566,9 @@ def set_project_profile(path, profile_name, token=None):
             ai_run=ai_run, ai_mode=ai_mode,
             project_inputs=inputs, project_outputs=outputs,
             subflow_inputs=subflow_inputs,
-            subflow_protected=subflow_protected):
+            subflow_protected=subflow_protected,
+            subflow_description=subflow_description,
+            subflow_input_descriptions=subflow_input_descriptions):
         raise ValueError("The project's profile selection could not be saved.")
     return True
 
