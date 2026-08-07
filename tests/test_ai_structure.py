@@ -359,13 +359,21 @@ class AIProviderTest(unittest.TestCase):
     def test_literal_attachments_become_prompt_sections(self):
         images, sections = prepare_attachments(["A literal note"])
         self.assertEqual(images, [])
-        self.assertEqual(sections, [("A literal note", "A literal note")])
+        self.assertEqual(sections, [("attachment", "A literal note")])
 
-    def test_attachment_paths_are_read(self):
+    def test_path_strings_are_literal_not_read(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "note.txt"
             path.write_text("hello", encoding="utf-8")
             images, sections = prepare_attachments([str(path)])
+        self.assertEqual(images, [])
+        self.assertEqual(sections, [("attachment", str(path))])
+
+    def test_file_values_are_read_lazily(self):
+        from webstudio.variables import FileValue
+
+        images, sections = prepare_attachments([
+            FileValue.from_text("note.txt", "hello")])
         self.assertEqual(images, [])
         self.assertEqual(sections, [("note.txt", "hello")])
 

@@ -1,7 +1,8 @@
 # WebStudio File Variable Overhaul Plan
 
-**Status:** design complete; implementation not started  
-**Date:** 2026-11-06  
+**Status:** implementation complete; host tests and Ruff are green. Flatpak
+build validation remains pending because `flatpak-builder` is unavailable.
+**Date:** 2026-11-06 (implemented 2026-11-07)
 **Scope:** variable model, references, project archive, runtime file handling,
 actions, subflows, editor UI, AI, CLI, reports/journals, migrations, tests, and
 documentation.  
@@ -34,30 +35,29 @@ boundaries such as `Load_from_Disk` and `Save_to_Disk`.
    lists/scalars as JSON where appropriate. Nested dictionaries remain
    directories.
 
-## 3. Current state
+## 3. Implementation state
 
-Today the application treats `file` and `folder` as string-backed variable
-types. File and folder actions operate on paths in a virtual filesystem, and
-project archives store file/folder tokens under `assets/` before restoring them
-to a project asset cache.
+The overhaul is implemented on top of commit `861920c`:
 
-Relevant current code:
-
-- `webstudio/variables/types.py` — file/folder type registry entries.
-- `webstudio/variables/tree.py` — folder-path special handling in `walk_path`.
-- `webstudio/variables/references.py` — bracket/dot path parsing.
-- `webstudio/project/archive.py` — `assets/` archive layout and restore logic.
-- `webstudio/project/asset_copy.py` — project asset cache/internalization.
-- `webstudio/actions/runtime/vfs.py` — virtual filesystem.
-- `webstudio/actions/variables_data/virtual_files.py` — file/folder actions.
-- `webstudio/actions/variables_data/disk_bridge.py` — disk load/save boundary.
-- `webstudio/actions/runtime/values.py` — path resolution and assignment.
-- `webstudio/project/persistence/project_file.py` — project serialization.
-- `webstudio/project/subflows.py` — `file`/`folder` input types.
-- `webstudio/ui/editor/variables.py` — folder path listing and previews.
-- `webstudio/ui/panels/variables.py` — hardcoded type-menu indices.
-- `webstudio/ai/attachments.py` — path-based attachment handling.
-- `tests/snapshots/action_schema.json` — generated action help snapshot.
+- `FileValue` and lazy blob sources live in
+  `webstudio/variables/file_value.py`.
+- Project archives use flat `files/<sha256>` members; old `assets/` members
+  and tokens are converted from member names without reading bytes.
+- `Copy_Variable`, `Move_Variable`, and an extended `Delete_Variable` handle
+  files, dictionaries, and list items.
+- The public file actions are `Write_Text_File`, `Write_Binary_File`,
+  `Append_Text_File`, `File_Info`, `Load_from_Disk`, `Save_to_Disk`,
+  `Save_as_JSON`, and `Save_as_CSV`.
+- Browser producers, API downloads, AI attachments, journals, reports, the
+  editor, the command engine, and subflows use `FileValue`/dictionary values.
+- SQLite actions stage a file value in a private temporary file and save the
+  updated database back as a file value.
+- Old path-based file actions remain registered with `legacy=True`, are absent
+  from the public catalog and snapshot, and use the private run scratch plus a
+  write-back pass for migrated values.
+- The project schema is version 7.
+- `webstudio/project/asset_copy.py`, the project asset cache, and the old
+  `assets/` archive writer have been removed.
 
 ## 4. Target value model
 
@@ -239,7 +239,8 @@ where the existing XDG migration rules require it.
 - `Move_Variable` — copy plus delete.
 - `Delete_Variable` — extend the existing action; naturally handles files and
   dictionary/list entries.
-- `Write_File` / `Append_File` — create or update `FileValue` variables.
+- `Write_Text_File`, `Write_Binary_File`, and `Append_Text_File` — create or
+  update `FileValue` variables.
 - `Save_as_JSON` / `Save_as_CSV` — produce `FileValue` variables.
 - `File_Info` — name, size, and MIME type for a `FileValue` variable.
 
@@ -252,6 +253,10 @@ where the existing XDG migration rules require it.
 - `List_Folder`
 - `Get_Folder_Item_by_Index`
 - `Path_Operation`
+
+These names remain registered only as `legacy=True` compatibility actions, so
+old projects still run them but the catalog, AI action list, and generated help
+never offer them.
 
 Replacements:
 
@@ -275,7 +280,9 @@ Replacements:
 - `Upload_File`, `Take_Screenshot`, `Wait_for_Download`, `Save_Download`,
   `Save_Element_to_Disk`, and `API_Call` downloads produce `FileValue` values.
 - Internal temp files are created only where the browser or SQLite API requires
-  a real path; they are staged and deleted automatically.
+  a real path. Browser producers use the run scratch and delete the staged path
+  immediately; SQLite uses a `tempfile` directory and removes it after the call.
+  No temporary path becomes a variable value.
 - `Prompt_AI` and `Extract_Fields_with_AI` attachments accept `FileValue`,
   dictionaries, lists, and literal text. No direct path reads.
 - Shell working directories remain real paths; they are not variable values.
@@ -306,23 +313,25 @@ explicitly supplies a name.
 
 ## 10. Hidden legacy VFS shim
 
-Keep old file/VFS behavior isolated and hidden:
+The old file/VFS behavior is isolated behind the private run scratch:
 
-- Move the current VFS implementation behind a private `legacy_vfs.py`.
-- Keep old file action modules registered with `legacy=True`; they are not shown
-  in the catalog, AI action list, or new help.
-- New actions never import the legacy shim.
-- Old projects with legacy file actions are version-gated into compatibility
-  mode.
-- When a legacy action receives a migrated `FileValue` or folder dictionary, the
-  shim materializes it into a private run tree.
-- Mutating legacy actions write back to the originating variable when the
-  setting names one.
-- If an old action cannot be mapped safely, loading reports it as needing manual
-  migration instead of silently changing behavior.
+- Old file action modules remain registered with `legacy=True`; they are not
+  shown in the catalog, AI action list, generated help, or snapshot.
+- New public actions never expose a VFS path. The few actions whose browser or
+  SQLite API needs a real temporary path use the private run scratch and remove
+  the staged path when they finish.
+- When a legacy action receives a migrated `FileValue` or folder dictionary,
+  the shim materializes it into a private run tree.
+- After each successful legacy action, the shim compares the materialized
+  files with their source values. Changed or deleted file values are written
+  back into the originating variable; files newly created inside a materialized
+  folder dictionary are added as `FileValue`s.
+- Legacy actions whose settings still name a real path keep their historical
+  run-scratch behavior. They are compatibility-only and are never offered to
+  new workflows.
 
-The shim is a compatibility boundary, not part of the new model. It must not
-create user-visible paths in variables, actions, or project UI.
+The shim is a compatibility boundary, not part of the new model. It never
+creates user-visible paths in variables, actions, or project UI.
 
 ## 11. UI, AI, CLI, and reports
 
@@ -331,7 +340,7 @@ create user-visible paths in variables, actions, or project UI.
 - Remove the `folder` type from variable menus and type chips.
 - Replace numeric type-menu indices with type names.
 - Show dictionaries as expandable folders.
-- Show `FileValue` rows with name, size, and preview/open actions.
+- Show `FileValue` rows with name, size, and image/text preview metadata.
 - Add child variables/items through a type-aware menu.
 - Remove folder-path special cases from previews and editing.
 
@@ -382,40 +391,20 @@ Add or rewrite coverage for:
 
 ## 14. Implementation phases
 
-1. **Value model and references**
-   - Add `FileValue`, `BlobRef`, and blob sources.
-   - Remove `folder` type; update `walk_path` and references.
-   - Add serialization descriptors.
-
-2. **Archive and migration**
-   - Write/read flat `files/<sha256>` archives.
-   - Migrate old `assets/`, file/folder variables, and subflow inputs.
-   - Keep migration-only path-backed blobs private.
-
-3. **Actions and runtime**
-   - Add `Copy_Variable` and `Move_Variable`.
-   - Extend `Delete_Variable`.
-   - Rewrite file-producing actions and the disk boundary.
-   - Replace public VFS with the isolated legacy shim.
-
-4. **UI, AI, CLI, reports**
-   - Update type menus, previews, command palette, AI tools/attachments, and
-   journal/report serialization.
-
-5. **Tests and docs**
-   - Replace VFS tests with blob/migration/action tests.
-   - Update snapshots, help text, and user documentation.
-
-6. **Verification**
-   - Run Ruff, compileall, full pytest on host, and Flatpak-runtime tests.
-   - Verify first-launch migration, project open/save, portal dialogs, and
-     secret-service access when `flatpak-builder` is available.
+1. **Value model and references** — complete.
+2. **Archive and migration** — complete.
+3. **Actions and runtime** — complete.
+4. **UI, AI, CLI, reports** — complete.
+5. **Tests and docs** — complete.
+6. **Verification** — host Ruff, compileall, and the unittest suite are green.
+   Flatpak build and packaged-UI verification remain blocked until
+   `flatpak-builder` and a working Flatpak GTK runtime are available.
 
 ## 15. Risks and mitigations
 
 | Risk | Mitigation |
 | --- | --- |
-| Old projects rely on file mutation through VFS paths | Version-gate legacy mode; materialize and write back where possible; report unmapped actions. |
+| Old projects rely on file mutation through VFS paths | Keep old actions hidden; materialize migrated values and write back changes; report unsafe mappings. |
 | Lazy blobs outlive a closed or moved source project | Keep blob IDs immutable; use the flat cache; fail explicitly when the source is unavailable. |
 | Large files still load fully for APIs that require bytes | Stream where possible; document unavoidable cases; avoid caching whole files. |
 | Scalar export policy collides with existing file names | Detect collisions before writing; use key-as-name and suffix rules. |
@@ -434,17 +423,15 @@ Add or rewrite coverage for:
 - Archives contain only `project.json` and flat `files/<sha256>` members.
 - `Load_from_Disk`/`Save_to_Disk` round-trip files and folder dictionaries.
 - Old projects migrate or report precise, actionable errors.
-- Legacy VFS code is hidden and never used by new actions.
+- Legacy path-based file actions are hidden from the catalog and snapshot. The
+  private run scratch is used only where a real temporary path is unavoidable.
 - UI, AI, CLI, reports, and journals contain no user-facing file paths or raw
   file bytes.
 - Existing XDG/Flatpak behavior and tests remain green.
 
-## 17. Open policy detail
+## 17. Resolved policy detail
 
-The only remaining small policy choice is scalar export naming:
-
-- Current proposal: use the key as the filename and append `.txt`/`.json` only
-  when the key has no suffix.
-- Alternative: always append `.txt`/`.json` for generated scalar files.
-
-The implementation should lock this before writing `Save_to_Disk` tests.
+Scalar export naming uses the dictionary key as the filename and appends
+`.txt` or `.json` only when the key has no suffix. Collision detection covers
+both files already on disk and generated names in the same export, before any
+file bytes are written.

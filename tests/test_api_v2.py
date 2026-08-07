@@ -93,8 +93,8 @@ class ApiV2Test(unittest.TestCase):
                         "path": destination,
                     },
                 ], variables, None)
-            self.assertTrue(
-                variables["download_path"].startswith("vfs:///"))
+            self.assertEqual(
+                variables["download_path"].read_bytes(), b"payload")
             self.assertEqual(
                 Path(os.path.join(home, "download.bin")).read_bytes(),
                 b"payload")

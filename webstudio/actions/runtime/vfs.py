@@ -12,6 +12,7 @@ error messages speak in virtual paths.  It is removed when the next run starts
 """
 
 import hashlib
+import json
 import os
 import posixpath
 import re
@@ -27,6 +28,7 @@ VFS_PREFIX = "vfs:///"
 VFS_ROOT = os.path.join(app_runtime_dir(), "run_tmp")
 _STALE_AFTER = 24 * 60 * 60
 _UNSAFE_RUN_ID = re.compile(r"[^A-Za-z0-9_-]+")
+_DELETED = object()
 
 _VFS_BY_RUN = {}
 _VFS_LOCK = threading.RLock()
@@ -152,10 +154,201 @@ class VirtualFileSystem:
         self.run_id = safe
         self.root = os.path.join(VFS_ROOT, safe)
         os.makedirs(self.root, exist_ok=True)
+        self._materialized = []
 
     # -- path mapping ------------------------------------------------------ #
+    def begin_legacy_action(self):
+        """Forget materialisations from a previous legacy action."""
+        self._materialized = []
+
+    def _register_materialized(self, value, virtual):
+        for known, path in self._materialized:
+            if known is value and path == virtual:
+                return
+        self._materialized.append((value, virtual))
+
+    def _read_materialized(self, value):
+        """Read a file value from the run copy a legacy action changed."""
+        from webstudio.variables import FileValue
+        entries = [(known, path) for known, path in self._materialized
+                   if known is value]
+        if not entries:
+            return value
+        found = False
+        for _known, virtual in entries:
+            local = self._local_text(virtual)
+            if not os.path.isfile(local):
+                continue
+            found = True
+            try:
+                with open(local, "rb") as handle:
+                    data = handle.read()
+                original = value.read_bytes()
+            except (OSError, ValueError):
+                original = None
+            if data != original:
+                return FileValue.from_bytes(value.name, data)
+        if not found:
+            return _DELETED
+        return value
+
+    def _add_new_files(self, folder, virtual):
+        """Add files a legacy action created inside a materialised folder."""
+        from webstudio.variables import FileValue
+        root = self._local_text(virtual)
+        if not os.path.isdir(root):
+            return
+        for current, _directories, files in os.walk(root):
+            relative = os.path.relpath(current, root).replace(os.sep, "/")
+            parts = [part for part in relative.split("/") if part]
+            node = folder
+            for part in parts:
+                child = node.get(part)
+                if child is None:
+                    child = {}
+                    node[part] = child
+                if not isinstance(child, dict):
+                    node = None
+                    break
+                node = child
+            if node is None:
+                continue
+            for name in sorted(files):
+                if name in node:
+                    continue
+                path = os.path.join(current, name)
+                try:
+                    with open(path, "rb") as handle:
+                        data = handle.read()
+                except OSError:
+                    continue
+                node[name] = FileValue.from_bytes(name, data)
+
+    def _sync_value(self, value):
+        from webstudio.variables import FileValue
+        if isinstance(value, FileValue):
+            return self._read_materialized(value)
+        if isinstance(value, dict):
+            for key, item in list(value.items()):
+                updated = self._sync_value(item)
+                if updated is _DELETED:
+                    del value[key]
+                elif updated is not item:
+                    value[key] = updated
+            for known, virtual in self._materialized:
+                if known is value:
+                    self._add_new_files(value, virtual)
+            return value
+        if isinstance(value, list):
+            for index in range(len(value) - 1, -1, -1):
+                item = value[index]
+                updated = self._sync_value(item)
+                if updated is _DELETED:
+                    del value[index]
+                elif updated is not item:
+                    value[index] = updated
+            return value
+        return value
+
+    def sync_legacy(self, runtime_vars):
+        """Write run-copy changes back to the migrated variable values."""
+        for key, value in list(runtime_vars.items()):
+            updated = self._sync_value(value)
+            if updated is _DELETED:
+                del runtime_vars[key]
+            elif updated is not value:
+                runtime_vars[key] = updated
+
+    # -- path mapping ------------------------------------------------------ #
+    def _tree_descriptor(self, value):
+        """A stable descriptor for materialising a migrated value tree."""
+        from webstudio.variables import FileValue
+        if isinstance(value, FileValue):
+            return {"file": value.name, "blob": value.blob_id,
+                    "size": value.size}
+        if isinstance(value, dict):
+            return {str(key): self._tree_descriptor(item)
+                    for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))}
+        if isinstance(value, (list, tuple)):
+            return [self._tree_descriptor(item) for item in value]
+        return value
+
+    def _materialize(self, value):
+        """Give a migrated file or dictionary a private run path.
+
+        Legacy actions predate file values.  The compatibility shim writes
+        them into the run scratch tree under a content-stable name so those
+        actions can keep using their path-based implementation without
+        exposing the path to variables or the UI.
+        """
+        from webstudio.variables import FileValue
+        if isinstance(value, FileValue):
+            virtual = virtual_join(
+                "__values__", value.blob_id or "file", value.name)
+            path = self._local_text(virtual)
+            if not os.path.exists(path):
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "wb") as handle:
+                    with value.open() as source:
+                        shutil.copyfileobj(source, handle)
+            self._register_materialized(value, virtual)
+            return virtual
+        if isinstance(value, dict):
+            digest = hashlib.sha256(json.dumps(
+                self._tree_descriptor(value), sort_keys=True,
+                default=str).encode("utf-8")).hexdigest()
+            virtual = virtual_join("__values__", digest)
+            self._register_materialized(value, virtual)
+            self._materialize_dict(value, virtual)
+            return virtual
+        return value
+
+    def _materialize_dict(self, value, virtual):
+        from webstudio.variables import FileValue
+        root = self._local_text(virtual)
+        os.makedirs(root, exist_ok=True)
+        for key, item in value.items():
+            safe = str(key).replace("/", "_").replace("\\", "_")
+            if not safe or safe in (".", ".."):
+                continue
+            child = virtual_join(virtual, safe)
+            if isinstance(item, dict):
+                self._register_materialized(item, child)
+                self._materialize_dict(item, child)
+                continue
+            if isinstance(item, (list, tuple)):
+                data = json.dumps(item, ensure_ascii=False,
+                                  default=str).encode("utf-8")
+                name = child + ("" if os.path.splitext(child)[1] else ".json")
+            elif isinstance(item, FileValue):
+                source = self._local_text(self._materialize(item))
+                target = self._local_text(child)
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                shutil.copyfile(source, target)
+                self._register_materialized(item, child)
+                continue
+            else:
+                data = (str(item) if isinstance(item, str)
+                        else json.dumps(item, ensure_ascii=False,
+                                        default=str)).encode("utf-8")
+                suffix = ".txt" if isinstance(item, str) else ".json"
+                name = child + ("" if os.path.splitext(child)[1] else suffix)
+            os.makedirs(os.path.dirname(self._local_text(name)), exist_ok=True)
+            with open(self._local_text(name), "wb") as handle:
+                handle.write(data)
+
+    def _local_text(self, value):
+        parts = virtual_parts(value)
+        path = os.path.join(self.root, *parts) if parts else self.root
+        root = os.path.abspath(self.root)
+        absolute = os.path.abspath(path)
+        if absolute != root and not absolute.startswith(root + os.sep):
+            raise ValueError("A virtual path cannot leave the run folder.")
+        return absolute
+
     def local(self, value):
         """The sandbox path behind a virtual path."""
+        value = self._materialize(value)
         parts = virtual_parts(value)
         path = os.path.join(self.root, *parts) if parts else self.root
         # Defence in depth: a normalised virtual path cannot escape.
@@ -167,6 +360,7 @@ class VirtualFileSystem:
 
     def source(self, value):
         """The real path to read from a virtual or read-only real value."""
+        value = self._materialize(value)
         if is_virtual(value):
             return self.local(value)
         return os.path.abspath(os.path.expanduser(str(value or "")))
@@ -182,6 +376,7 @@ class VirtualFileSystem:
         there before the caller modifies it.  A real project asset therefore
         stays read-only while append/delete/rename operate on a run copy.
         """
+        value = self._materialize(value)
         if is_virtual(value):
             return virtual_path(value)
         text = str(value or "").strip()
@@ -206,6 +401,7 @@ class VirtualFileSystem:
 
     def runtime_read_path(self, value):
         """A read source, preferring a run copy of a modified real asset."""
+        value = self._materialize(value)
         if is_virtual(value):
             return virtual_path(value)
         text = str(value or "").strip()
@@ -223,6 +419,7 @@ class VirtualFileSystem:
         A plain name that does not exist on disk is treated as a run path,
         so ``List_Folder`` understands ``reports`` inside the sandbox.
         """
+        value = self._materialize(value)
         if is_virtual(value):
             return virtual_path(value)
         text = str(value or "")
@@ -350,6 +547,7 @@ class VirtualFileSystem:
         paths.  A virtual folder returns virtual paths.
         """
         from webstudio.utils.text import natural_sort_key
+        folder = self._materialize(folder)
         virtual = is_virtual(folder)
         base = virtual_path(folder) if virtual else os.path.abspath(
             os.path.expanduser(str(folder or "")))

@@ -15,6 +15,7 @@ import os
 from webstudio import variables as variable_module
 from webstudio.app.paths import app_data_dir
 from webstudio.project.errors import StateLoadError
+from webstudio.variables import FileValue, file_from_path
 from webstudio.project.naming import is_safe_project_name, strip_project_extension
 from webstudio.utils.files import atomic_copy_file
 
@@ -23,24 +24,24 @@ PROJECT_EXTENSION = ".webstudio"
 
 PARAM_TYPES = (
     "text", "integer", "number", "boolean", "list", "dictionary",
-    "file", "folder", "any",
+    "file", "any",
 )
 PARAM_TYPE_LABELS = {
     "text": "Text", "integer": "Whole number", "number": "Decimal number",
     "boolean": "True or false", "list": "List", "dictionary": "Dictionary",
-    "file": "File", "folder": "Folder", "any": "Any value",
+    "file": "File", "any": "Any value",
 }
 
 _PARAM_TYPE_ALIASES = {
     "string": "text", "str": "text", "int": "integer", "float": "number",
     "decimal": "number", "bool": "boolean", "dict": "dictionary",
-    "object": "dictionary", "array": "list",
+    "object": "dictionary", "array": "list", "folder": "dictionary",
 }
 
 _VARIABLE_TYPES = {
     "text": "string", "integer": "integer", "number": "float",
     "boolean": "boolean", "list": "list", "dictionary": "dictionary",
-    "file": "string", "folder": "string",
+    "file": "file",
 }
 
 
@@ -485,6 +486,10 @@ def literal_argument_problems(subflow, arguments):
         if text.startswith("@"):
             continue
         old = local[name]
+        if isinstance(old, FileValue):
+            if not os.path.isfile(os.path.abspath(os.path.expanduser(text))):
+                problems.append(f'"{name}": "{text}" is not a readable file.')
+            continue
         if not isinstance(old, (dict, list, bool, int, float)):
             continue
         try:
@@ -505,6 +510,8 @@ def apply_subflow_inputs(subflow, arguments, resolver):
         text = str(raw).strip()
         if text.startswith("@"):
             local[name] = copy.deepcopy(resolver(text))
+        elif isinstance(old, FileValue):
+            local[name] = file_from_path(text)
         elif isinstance(old, (dict, list)):
             local[name] = variable_module.parse_like(text, old)
         elif isinstance(old, bool):
@@ -650,11 +657,14 @@ def coerce_param_value(param, value):
     if type_name == "any":
         return copy.deepcopy(value)
     base = _VARIABLE_TYPES.get(type_name, "string")
-    if type_name in ("file", "folder"):
-        if not isinstance(value, str):
-            raise variable_module.VariableError(
-                f'"{param.get("name")}" needs a path.')
-        return value
+    if type_name == "file":
+        if isinstance(value, FileValue):
+            return value
+        if isinstance(value, str) and os.path.isfile(
+                os.path.abspath(os.path.expanduser(value))):
+            return file_from_path(value)
+        raise variable_module.VariableError(
+            f'"{param.get("name")}" needs a file value.')
     if base == "boolean" and isinstance(value, bool):
         return value
     if base == "integer" and isinstance(value, int) and not isinstance(value, bool):

@@ -145,8 +145,7 @@ class ChatArchiveTest(unittest.TestCase):
         loaded = load_app_state(
             dropped, DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG)
         restored = loaded[1]["folder"]
-        self.assertEqual(
-            Path(restored, "item.txt").read_text(encoding="utf-8"), "asset")
+        self.assertEqual(restored["item.txt"].text(), "asset")
         self.assertEqual(loaded[4], [])
 
     def test_import_normalizes_legacy_chat_and_can_still_drop_it(self):

@@ -7,7 +7,7 @@ refused instead of being silently downgraded.
 
 from webstudio.project.errors import StateLoadError
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 def _version(value):
@@ -76,6 +76,13 @@ def migrate_project_data(data):
         data.setdefault("subflow_input_descriptions", None)
         data["schema_version"] = 6
         version = 6
+
+    # Version 7 replaces string file/folder paths with lazy FileValue handles
+    # and dictionaries.  Existing path values are converted by the archive
+    # writer when they still point to a real file or folder.
+    if version < 7:
+        data["schema_version"] = 7
+        version = 7
 
     data["schema_version"] = SCHEMA_VERSION
     return data

@@ -85,4 +85,4 @@ def run(ctx):
     ctx.runtime_vars[destination] = paths[index]
     ctx.notify()
 
-ACTION = action(SPEC, run=run)
+ACTION = action(SPEC, run=run, legacy=True)

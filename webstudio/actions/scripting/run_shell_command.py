@@ -30,7 +30,7 @@ SPEC = ActionSpec(
                        "shell, enabling pipes, redirection, globbing, and "
                        "shell expansion. Enable only for commands that need "
                        "shell syntax."),
-            Param("cwd", "Working Directory", ParamType.PATH,
+            Param("cwd", "Working Directory", ParamType.DISK_PATH,
                   required=False, default="", placeholder="~/projects/my-app",
                   help="Working directory for the process. Empty uses the "
                        "app's working directory; '~' is expanded and a "

@@ -7,72 +7,58 @@ from webstudio.actions.spec import (
     ActionSpec, LOCATOR, Param, ParamType,
 )
 from webstudio.actions.registry import action
+from webstudio.variables import FileValue
+
 
 SPEC = ActionSpec(
         "Upload_File", "Browser - Page Interactions",
-        "Set the file of an <input type=file> element from a variable that "
-        "holds a run or project asset path.",
+        "Set the file of an <input type=file> element from a file value.",
         (*LOCATOR,
-         Param("file", "Variable with File Path", ParamType.VARIABLE,
-               accepts=(str,), ref_prefix="@",
-               help="A variable that holds a file path, written as @name. "
-                    "Use a vfs:/// run path from Load_from_Disk or a write "
-                    "action, or a project asset path. The variable must "
-                    "contain a path, not file contents.")),
-        catalog_summary="Upload a file to a file input",
+         Param("file", "File Variable", ParamType.VARIABLE,
+               accepts=(FileValue,), ref_prefix="@",
+               help="A variable that holds a file value, written as @name. "
+                    "Use Load_from_Disk to bring a file into the project, or "
+                    "a browser action that produces a file value. The "
+                    "variable must hold the file itself, not a path.")),
+        catalog_summary="Upload a file value to a file input",
         notes="Waits up to the project wait timeout for the file input to be "
               "present. The input can be hidden; WebKit's file-chooser request "
-              "is answered for you, so no picker dialog opens. Files must "
-              "come from the run's virtual filesystem or the current "
-              "project's assets. Use Load_from_Disk first to bring another "
-              "file into the run. One file is set at a time; inputs that "
-              "require several files are not supported. No result is stored.",
+              "is answered for you, so no picker dialog opens. One file is "
+              "set at a time; inputs that require several files are not "
+              "supported. The file bytes are staged in the run's private "
+              "scratch area only for the duration of the browser call and are "
+              "cleaned up with the run. No result is stored.",
     )
 
 from webstudio.actions.runtime.browser import upload_file, wait_for
 from webstudio.actions.runtime.browser import EC
 from webstudio.actions.runtime.values import resolve_path
-from webstudio.actions.runtime.vfs import is_virtual
+from webstudio.actions.runtime.vfs import virtual_join
 
-def _under(path, root):
-    try:
-        return os.path.commonpath([path, root]) == root
-    except (TypeError, ValueError):
-        return False
 
-def _approved_source(ctx, value):
-    """Resolve an upload path inside the run or project asset cache."""
-    raw = str(resolve_path(value, ctx.runtime_vars, ctx.pw) or "").strip()
-    if not raw:
-        raise ValueError("Upload File needs a file path variable.")
-    vfs = ctx.vfs
-    if is_virtual(raw):
-        path = vfs.local(raw)
-    elif os.path.isabs(os.path.expanduser(raw)):
-        path = os.path.realpath(os.path.expanduser(raw))
-    else:
-        path = vfs.local(raw)
-    run_root = os.path.realpath(vfs.root)
-    if not _under(path, run_root):
-        project_root = None
-        project_path = getattr(ctx.pw, "state_file_path", None)
-        if project_path:
-            try:
-                from webstudio.project.archive import asset_root
-                project_root = os.path.realpath(asset_root(project_path))
-            except Exception:
-                project_root = None
-        if not project_root or not _under(path, project_root):
-            raise ValueError(
-                "Upload File can only read files from the run or the current "
-                "project's assets. Use Load_from_Disk to bring this file into "
-                "the run first.")
+def _stage_file(ctx, value):
+    """Write one file value into the run scratch tree for WebKit."""
+    data = value.read_bytes()
+    virtual = virtual_join(
+        "__uploads__", value.blob_id or "file", value.name)
+    ctx.vfs.write_bytes(virtual, data)
+    path = ctx.vfs.local(virtual)
     if not os.path.isfile(path):
-        raise FileNotFoundError("Upload file '%s' does not exist" % raw)
+        raise FileNotFoundError(f"Could not stage '{value.name}' for upload.")
     return path
 
+
+def _source(ctx, value):
+    value = resolve_path(value, ctx.runtime_vars, ctx.pw)
+    if isinstance(value, FileValue):
+        return _stage_file(ctx, value)
+    raise TypeError(
+        "Upload File needs a variable holding a file value. Use "
+        "Load_from_Disk to import the file first.")
+
+
 def run(ctx):
-    source = _approved_source(ctx, ctx.action.get("file", ""))
+    source = _source(ctx, ctx.action.get("file", ""))
     element = wait_for(ctx, EC.presence_of_element_located)
     upload_file(ctx.driver, element, source)
 

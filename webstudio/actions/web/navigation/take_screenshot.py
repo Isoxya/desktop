@@ -1,6 +1,9 @@
 # -*- coding: utf-8 -*-
 """The Take_Screenshot action: its catalog entry and settings."""
 
+import os
+import time
+
 from webstudio.actions.constants import LOCATOR_STRATEGIES
 from webstudio.actions.registry import action
 from webstudio.actions.runtime.browser import get_locator, require_driver
@@ -9,6 +12,7 @@ from webstudio.actions.runtime.vfs import virtual_join
 from webstudio.actions.spec import (
     ActionSpec, Param, ParamType, save_to,
 )
+from webstudio.variables import FileValue
 
 REGIONS = ("Visible Viewport", "Full Page", "Element")
 
@@ -16,8 +20,7 @@ REGIONS = ("Visible Viewport", "Full Page", "Element")
 SPEC = ActionSpec(
         "Take_Screenshot", "Browser - Extraction & Waits",
         "Capture the visible page area, the full scrollable page, or one "
-        "element as a PNG in the run. Stores the run path in a variable so "
-        "later file actions can use it.",
+        "element as a PNG file value.",
         (
             Param("region", "Capture Area", ParamType.SELECT,
                   options=REGIONS, default="Visible Viewport",
@@ -36,41 +39,33 @@ SPEC = ActionSpec(
                   placeholder="//div[@id='chart'] or .price",
                   help="Used only when Capture Area is Element. The element "
                        "to capture after scrolling it into view."),
-            Param("path", "Destination File Path", ParamType.PATH,
+            Param("path", "File Name", ParamType.TEXT,
                   required=False, default="screenshot.png",
-                  placeholder="screenshot.png or @folder",
-                  help="A run file or folder path. An existing folder gets a "
-                       "timestamped screenshot_YYYYMMDD_HHMMSS.png name. A "
-                       "literal path or an @variable is accepted. The file "
-                       "stays in the run until Save_to_Disk copies it out."),
-            save_to("Save Path into Variable Name", default="screenshot_path"),
+                  placeholder="screenshot.png",
+                  help="Name stored on the new file value. Defaults to "
+                       "screenshot.png. A path is reduced to its final name "
+                       "because file values carry no folder path."),
+            save_to("Save file into variable name", default="screenshot"),
         ),
-        catalog_summary="Capture a screenshot of the page or an element",
+        catalog_summary="Capture a screenshot as a file value",
         notes="Visible Viewport is the default and captures only what is on "
               "screen. Full Page captures the whole scrollable document. "
               "Element scrolls the target into view and captures its visible "
               "portion; an element larger than the viewport is cropped. The "
-              "file is written inside the run's virtual filesystem, so call "
-              "Save_to_Disk to copy it to the user's home folder. When Path "
-              "names an existing folder, the file is timestamped. The "
-              "variable defaults to screenshot_path and receives the run "
-              "path, not a real disk path.",
+              "PNG bytes are stored as a FileValue in Save File Variable, "
+              "default screenshot. No real path is written; use Save_to_Disk "
+              "to copy the image to the computer.",
     )
-
-import os
-import time
 
 
 def run(ctx):
     driver = require_driver(ctx.driver, ctx.name)
-    path = ctx.vfs.runtime_path(resolve_path(
+    name = os.path.basename(str(resolve_path(
         ctx.action.get("path") or "screenshot.png",
-        ctx.runtime_vars, ctx.pw))
-    local = ctx.vfs.local(path)
-    if os.path.isdir(local):
-        path = virtual_join(
-            path, time.strftime("screenshot_%Y%m%d_%H%M%S.png"))
-        local = ctx.vfs.local(path)
+        ctx.runtime_vars, ctx.pw)).replace("\\", "/")) or "screenshot.png"
+    virtual = virtual_join(
+        "__screenshots__", time.strftime("%Y%m%d_%H%M%S_") + name)
+    local = ctx.vfs.local(virtual)
     os.makedirs(os.path.dirname(local), exist_ok=True)
 
     region = str(ctx.action.get("region") or "Visible Viewport").strip()
@@ -101,10 +96,16 @@ def run(ctx):
             # still get the visible viewport default.
             saved = driver.save_screenshot(local)
     if not saved:
-        raise RuntimeError(f"Could not save screenshot to {path}")
-    destination = ctx.dest("save_to", "screenshot_path")
+        raise RuntimeError(f"Could not capture screenshot {name}")
+    with open(local, "rb") as handle:
+        data = handle.read()
+    try:
+        ctx.vfs.delete(virtual)
+    except OSError:
+        pass
+    destination = ctx.dest("save_to", "screenshot")
     if destination:
-        ctx.runtime_vars[destination] = path
+        ctx.runtime_vars[destination] = FileValue.from_bytes(name, data)
         ctx.notify()
 
 

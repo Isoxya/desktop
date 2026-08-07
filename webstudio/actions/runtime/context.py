@@ -51,6 +51,9 @@ class FlowState:
         # Reports are shared by nested lists, so child actions keep their
         # timings, retries, and errors instead of only recording the parent.
         self.run_report = run_report
+        # Old SQLite actions used a bare run database name.  Keep those
+        # databases in run-scoped state, never in the project's variables.
+        self.legacy_databases = {}
 
     def child_path(self, index):
         """The dotted path of one action below this list."""

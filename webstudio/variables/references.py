@@ -150,7 +150,7 @@ def format_path(parts):
         elif not text:
             text = str(part)
         elif str(part).isidentifier():
-            text += f".{part}"
+            text += f"[{part}]"
         else:
             text += f"[{str(part)!r}]"
     return text

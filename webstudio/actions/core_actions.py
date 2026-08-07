@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """Blocks and the core data primitives that share interpreter state."""
 
-import os
 import re
 
 from webstudio.actions.spec import (
@@ -20,14 +19,13 @@ from webstudio.actions.runtime.values import (
     set_variable_target, split_set_assignment,
 )
 from webstudio.settings.execution import execution_config
-from webstudio.utils.paths import folder_entries
 from webstudio.variables import reference_parts, type_label
 from webstudio.variables.references import split_var_path
 from webstudio.variables.tree import walk_path
 
 FOR_EACH_MODES = (
     "Auto", "List items", "Dictionary values", "Dictionary keys",
-    "Folder entries", "Number range",
+    "Number range",
 )
 _RANGE_RE = re.compile(r"^\s*(-?\d+)\s*\.\.\s*(-?\d+)\s*$")
 _LEGACY_MATH_RE = re.compile(r"\s[+\-*]\s")
@@ -49,13 +47,11 @@ SPECS = (
                      "Indexes and keys may be @variables, as in @list[@i] or "
                      "@dict[@key]. Read an item into another variable with "
                      "copy = @list[0], copy = @dict[\"key\"], or "
-                     "copy = @folder[0]. Negative list indexes count from the "
-                     "end, and nested paths such as "
+                     "copy = @folder[2026][\"invoice.pdf\"]. Negative list "
+                     "indexes count from the end, and nested paths such as "
                      "@data[\"users\"][0][\"name\"] work. Values may be "
-                     "text, numbers, true/false, quoted strings, or "
-                     "@variables. Folder variables are read-only; copy an "
-                     "entry by index in natural name order instead of "
-                     "assigning to it.",
+                     "text, numbers, true/false, quoted strings, file values, "
+                     "or @variables.",
             ),
         ),
         catalog_summary="Assign a variable, list item, or dictionary key",
@@ -64,10 +60,10 @@ SPECS = (
               "a boolean or number, quoted text stays text, and a name that "
               "matches an existing variable or starts with @ is copied. List "
               "indexes are zero-based; a negative index counts from the end. "
-              "Folder variables are read-only, so read an entry with "
-              "name = @folder[0] instead. Inside a subflow, an item of a "
-              "caller-owned container cannot be changed; copy the container "
-              "into a local variable first.",
+              "A dictionary holding file values is the folder model, so read "
+              "one with name = @folder[2026][\"invoice.pdf\"]. Inside a "
+              "subflow, an item of a caller-owned container cannot be "
+              "changed; copy the container into a local variable first.",
     ),
     ActionSpec(
         "Delete_Variable", "Variables & Data",
@@ -79,9 +75,9 @@ SPECS = (
                   help="Variable path to remove, such as @items, @items[0], "
                        "or @data[\"key\"]. The base variable must already "
                        "exist; a missing variable, index, or key raises an "
-                       "error. An index or key may be an @variable. This "
-                       "action removes workflow data only, not files or "
-                       "folders."),
+                       "error. An index or key may be an @variable. File "
+                       "values and dictionary entries are ordinary workflow "
+                       "data, so this action removes them too."),
         ),
         catalog_summary="Delete a variable or one list/dictionary item",
         notes="The setting is a variable path, not an expression: @items "
@@ -91,6 +87,56 @@ SPECS = (
               "action fails when the base variable or path does not exist. "
               "Inside a subflow, a variable owned by the caller cannot be "
               "deleted.",
+    ),
+    ActionSpec(
+        "Copy_Variable", "Variables & Data",
+        "Copy a variable or container item to another variable path. "
+        "Containers are deep-copied and file values are shared as immutable "
+        "handles.",
+        (
+            Param("source", "Source Variable", ParamType.VARIABLE,
+                  ref_prefix="@", placeholder="@folder[2026][\"invoice.pdf\"]",
+                  help="Variable path to copy, such as @items, @items[0], "
+                       "@data[\"key\"], or a file value. The source must "
+                       "exist. Indexes and keys may be @variables."),
+            Param("destination", "Destination Variable", ParamType.VARIABLE,
+                  ref_prefix="@", placeholder="@backup", required=True,
+                  help="Variable path to write. A plain name creates or "
+                       "replaces a variable; @list[0] updates an item and "
+                       "@dict[\"key\"] adds or updates a key. The destination's "
+                       "container must already exist when the path is "
+                       "indexed."),
+        ),
+        catalog_summary="Copy a variable, item, or file value",
+        notes="Copies a variable value or an item addressed by a variable "
+              "path. Lists and dictionaries are deep-copied, while FileValue "
+              "handles are immutable and therefore safely shared. Use Move "
+              "Variable to copy and remove the source in one step.",
+    ),
+    ActionSpec(
+        "Move_Variable", "Variables & Data",
+        "Move a variable or container item to another variable path. The "
+        "destination is checked before the source is removed.",
+        (
+            Param("source", "Source Variable", ParamType.VARIABLE,
+                  ref_prefix="@", placeholder="@draft",
+                  help="Variable path to move, such as @items, @items[0], "
+                       "@data[\"key\"], or a file value. The source must "
+                       "exist. Indexes and keys may be @variables."),
+            Param("destination", "Destination Variable", ParamType.VARIABLE,
+                  ref_prefix="@", placeholder="@published", required=True,
+                  help="Variable path to write. A plain name creates or "
+                       "replaces a variable; @list[0] updates an item and "
+                       "@dict[\"key\"] adds or updates a key. The destination's "
+                       "container must already exist when the path is "
+                       "indexed."),
+        ),
+        catalog_summary="Move a variable, item, or file value",
+        notes="Reads the source value, checks Destination, writes the value, "
+              "then removes the source. Lists and dictionaries are deep-copied "
+              "and FileValue handles are shared. A missing or invalid "
+              "destination leaves the source unchanged. Moving a container "
+              "inside itself is refused.",
     ),
     ActionSpec(
         "Math_Operation", "Variables & Data",
@@ -286,34 +332,32 @@ SPECS = (
     ),
     ActionSpec(
         "For_Each", "Logic & Control Flow",
-        "Run its child actions once for each item of a list, dictionary, "
-        "folder, or inclusive number range, exposing the current item and "
-        "position as variables.",
+        "Run its child actions once for each item of a list, dictionary, or "
+        "inclusive number range, exposing the current item and position as "
+        "variables.",
         (
             Param("source", "Source", ParamType.TEXT,
-                  placeholder="@items  |  1..10  |  /home/me/invoices",
+                  placeholder="@items  |  1..10  |  @invoices[2026]",
                   help="The collection to iterate: an @variable holding a "
-                       "list, dictionary, or folder path, a literal folder "
-                       "path, or a start..end range such as 1..10. In Auto, "
-                       "text matching start..end is a range, including text "
-                       "held in an @variable, and an existing folder path is "
-                       "read as folder entries. Number range mode accepts "
-                       "only the literal start..end form, not an @variable."),
+                       "list or dictionary, or a start..end range such as "
+                       "1..10. In Auto, text matching start..end is a range, "
+                       "including text held in an @variable. Number range "
+                       "mode accepts only the literal start..end form, not an "
+                       "@variable."),
             Param("mode", "Source Type", ParamType.SELECT,
                   options=FOR_EACH_MODES, default="Auto",
-                  help="Auto detects lists, dictionaries, folders, and "
-                       "ranges. List items gives each list value; Dictionary "
-                       "values gives each value with its key; Dictionary "
-                       "keys gives each key; Folder entries gives each child "
-                       "path; Number range iterates inclusive start..end, "
+                  help="Auto detects lists, dictionaries, and ranges. List "
+                       "items gives each list value; Dictionary values gives "
+                       "each value with its key; Dictionary keys gives each "
+                       "key; Number range iterates inclusive start..end, "
                        "counting downward when start is greater than end."),
             Param("item_var", "Item Variable", ParamType.VARIABLE,
                   default="item", ref_prefix="@", placeholder="item",
                   help="Variable that receives each value, dictionary value, "
-                       "folder path, or range number; in Dictionary keys "
-                       "mode it receives the key. The name is stored "
-                       "without @. An existing variable with this name is "
-                       "replaced on every iteration."),
+                       "or range number; in Dictionary keys mode it receives "
+                       "the key. The name is stored without @. An existing "
+                       "variable with this name is replaced on every "
+                       "iteration."),
             Param("index_var", "Index Variable (optional)",
                   ParamType.VARIABLE, required=False, default="",
                   ref_prefix="@", placeholder="index",
@@ -325,23 +369,22 @@ SPECS = (
                   ParamType.VARIABLE, required=False, default="",
                   ref_prefix="@", placeholder="key",
                   help="Optional variable that receives the current "
-                       "dictionary key. For lists, folders, and ranges it "
-                       "receives the same zero-based index as Index "
-                       "Variable. Leave empty to skip it."),
+                       "dictionary key. For lists and ranges it receives the "
+                       "same zero-based index as Index Variable. Leave empty "
+                       "to skip it."),
         ),
         kind="block", block_role="loop",
         catalog_summary="Repeat child actions for each item in a collection",
         notes="Auto mode treats a list or tuple as list items, a dictionary "
-              "as dictionary values, a start..end text as an inclusive "
-              "number range, and an existing folder path as folder entries. "
-              "Set Source Type explicitly to iterate dictionary keys or to "
-              "force a mode. Item, index, and key variables are overwritten "
-              "on each iteration, and item receives a detached copy so "
-              "changing it does not change the source. Folder entries are "
-              "full child paths in natural name order and include files and "
-              "folders. Break stops this loop only, Continue moves to the "
-              "next item, and Return or Stop unwinds immediately; the loop "
-              "iteration limit still applies.",
+              "as dictionary values, and a start..end text as an inclusive "
+              "number range. Set Source Type explicitly to iterate dictionary "
+              "keys or to force a mode. Item, index, and key variables are "
+              "overwritten on each iteration, and item receives a detached "
+              "copy so changing it does not change the source. Dictionaries "
+              "are the folder model; iterate one to visit its file values and "
+              "nested dictionaries. Break stops this loop only, Continue "
+              "moves to the next item, and Return or Stop unwinds "
+              "immediately; the loop iteration limit still applies.",
     ),
     ActionSpec(
         "Break", "Logic & Control Flow",
@@ -420,8 +463,33 @@ def _set_variable(ctx):
     ctx.notify()
 
 
-def _delete_variable(ctx):
-    parts = reference_parts(ctx.action.get("variable", ""))
+def _read_variable_reference(ctx, reference):
+    """Read a variable path without turning a missing path into text."""
+    text = str(reference or "").strip().lstrip("@")
+    # A legacy variable name may itself contain a dot or brackets, so an
+    # exact top-level name wins over reading it as a path.
+    if text in ctx.runtime_vars:
+        return ctx.runtime_vars[text]
+    parts = reference_parts(text)
+    base = str(parts[0]) if parts else ""
+    keys = list(parts[1:]) if parts else []
+    if not base:
+        raise ValueError("A variable path is required.")
+    if base not in ctx.runtime_vars:
+        raise KeyError(f"Variable '@{base}' does not exist")
+    if not keys:
+        return ctx.runtime_vars[base]
+    resolved_keys = resolve_reference_keys(keys, ctx.runtime_vars, ctx.pw)
+    container = ctx.runtime_vars[base]
+    for path_key in resolved_keys[:-1]:
+        container = walk_path(
+            container, [coerce_container_key(container, path_key)])
+    key = coerce_container_key(container, resolved_keys[-1])
+    return container[key]
+
+
+def _delete_variable_reference(ctx, reference):
+    parts = reference_parts(reference)
     base = str(parts[0]) if parts else ""
     keys = list(parts[1:]) if parts else []
     if not base:
@@ -430,14 +498,129 @@ def _delete_variable(ctx):
         raise KeyError(f"Variable '@{base}' does not exist")
     if not keys:
         del ctx.runtime_vars[base]
+        return
+    resolved_keys = resolve_reference_keys(keys, ctx.runtime_vars, ctx.pw)
+    container = ctx.runtime_vars[base]
+    for path_key in resolved_keys[:-1]:
+        container = walk_path(
+            container, [coerce_container_key(container, path_key)])
+    key = coerce_container_key(container, resolved_keys[-1])
+    del container[key]
+
+
+def _delete_variable(ctx):
+    _delete_variable_reference(ctx, ctx.action.get("variable", ""))
+    ctx.notify()
+
+
+def _copy_variable(ctx):
+    source = ctx.action.get("source", "")
+    value = detach(_read_variable_reference(ctx, source))
+    set_variable_target(
+        ctx.action.get("destination", ""), value, ctx.runtime_vars, ctx.pw,
+        action_name="Copy Variable")
+    ctx.notify()
+
+
+def _variable_location(runtime_vars, reference, parent_window,
+                       require_exists=True):
+    """Resolve a variable path to ``(container, key)``.
+
+    The root variable table is a normal container whose keys are variable
+    names.  Keeping the location instead of only the value lets Move adjust a
+    list index when the source is removed from the same list.
+    """
+    target = str(reference or "").strip().lstrip("@")
+    if target in runtime_vars:
+        return runtime_vars, target
+    parts = reference_parts(target)
+    base = str(parts[0]) if parts else ""
+    keys = list(parts[1:]) if parts else []
+    if not base:
+        raise ValueError("A variable path is required.")
+    if not keys:
+        if require_exists and base not in runtime_vars:
+            raise KeyError(f"Variable '@{base}' does not exist")
+        return runtime_vars, base
+    if base not in runtime_vars:
+        raise KeyError(f"Variable '@{base}' does not exist")
+    resolved = resolve_reference_keys(keys, runtime_vars, parent_window)
+    container = runtime_vars[base]
+    for path_key in resolved[:-1]:
+        container = walk_path(
+            container, [coerce_container_key(container, path_key)])
+    key = coerce_container_key(container, resolved[-1])
+    if isinstance(container, list):
+        if not isinstance(key, int):
+            raise TypeError(f"List index must be a whole number, not {key!r}.")
+        if not -len(container) <= key < len(container):
+            # A positive destination past the end appends, but a negative
+            # destination cannot be guessed and must fail before mutation.
+            if require_exists or key < 0:
+                raise IndexError(
+                    f"Index {key} out of range "
+                    f"(list has {len(container)} items)")
+            return container, key
+        if key < 0:
+            key += len(container)
+    elif not isinstance(container, dict):
+        raise TypeError(
+            f"Cannot assign into a {type(container).__name__} "
+            f"at '@{target}'.")
+    return container, key
+
+
+def _contains_identity(value, target):
+    """Whether ``value`` is ``target`` or contains it as a container."""
+    if value is target:
+        return True
+    if isinstance(value, dict):
+        return any(_contains_identity(item, target)
+                   for item in value.values())
+    if isinstance(value, list):
+        return any(_contains_identity(item, target) for item in value)
+    return False
+
+
+def _move_variable(ctx):
+    source = str(ctx.action.get("source", "") or "").strip().lstrip("@")
+    destination = str(
+        ctx.action.get("destination", "") or "").strip().lstrip("@")
+    if source == destination:
+        return
+    source_value = _read_variable_reference(ctx, source)
+    value = detach(source_value)
+    source_container, source_key = _variable_location(
+        ctx.runtime_vars, source, ctx.pw)
+    destination_container, destination_key = _variable_location(
+        ctx.runtime_vars, destination, ctx.pw, require_exists=False)
+    if (source_container is destination_container
+            and source_key == destination_key):
+        return
+
+    if source_container is destination_container:
+        if isinstance(source_container, list):
+            del source_container[source_key]
+            if destination_key >= len(source_container):
+                source_container.append(value)
+            else:
+                source_container[destination_key] = value
+        else:
+            del source_container[source_key]
+            source_container[destination_key] = value
     else:
-        resolved_keys = resolve_reference_keys(keys, ctx.runtime_vars, ctx.pw)
-        container = ctx.runtime_vars[base]
-        for path_key in resolved_keys[:-1]:
-            container = walk_path(
-                container, [coerce_container_key(container, path_key)])
-        key = coerce_container_key(container, resolved_keys[-1])
-        del container[key]
+        # Moving a container inside itself would delete the destination when
+        # the source is removed.  The destination is checked before any
+        # mutation, so the source stays intact on error.
+        if _contains_identity(source_value, destination_container):
+            raise ValueError(
+                "A variable cannot be moved inside itself.")
+        # Write the destination first so an invalid index or a missing
+        # destination container leaves the source untouched.
+        set_variable_target(
+            destination, value, ctx.runtime_vars, ctx.pw,
+            action_name="Move Variable")
+        del source_container[source_key]
     ctx.notify()
 
 
@@ -551,12 +734,6 @@ def _for_each_items(ctx, source, mode):
     if mode in ("number range", "range"):
         return [(index, value) for index, value
                 in enumerate(_range_values(raw))]
-    if mode in ("folder entries", "folder"):
-        folder = ctx.resolve_path(raw)
-        if not os.path.isdir(folder):
-            raise NotADirectoryError(f"'{folder}' is not a folder")
-        return [(index, path) for index, path
-                in enumerate(folder_entries(folder))]
 
     value = ctx.resolve_typed(raw)
     if mode in ("", "auto"):
@@ -567,13 +744,10 @@ def _for_each_items(ctx, source, mode):
         elif isinstance(value, str) and _RANGE_RE.match(value):
             return [(index, item) for index, item
                     in enumerate(_range_values(value))]
-        elif isinstance(value, str) and os.path.isdir(value):
-            return [(index, path) for index, path
-                    in enumerate(folder_entries(value))]
         else:
             raise TypeError(
-                f"'{raw}' is not a list, dictionary, folder, or number "
-                "range. Choose a Source Type or use @variable.")
+                f"'{raw}' is not a list, dictionary, or number range. "
+                "Choose a Source Type or use @variable.")
 
     if mode == "list items":
         if not isinstance(value, (list, tuple)):
@@ -698,6 +872,8 @@ _RUNNERS = {
     "Comment": _comment,
     "Set_Variable": _set_variable,
     "Delete_Variable": _delete_variable,
+    "Copy_Variable": _copy_variable,
+    "Move_Variable": _move_variable,
     "Math_Operation": _math_operation,
     "If_Condition": _if_condition,
     "Else_If": _else_if,

@@ -83,7 +83,6 @@ class HeadlessImportTest(unittest.TestCase):
         "webstudio.variables.tree",
         "webstudio.variables.types",
         "webstudio.project",
-        "webstudio.project.asset_copy",
         "webstudio.project.chat_archive",
         "webstudio.project.persistence",
         "webstudio.app.application_state",

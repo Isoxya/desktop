@@ -34,7 +34,8 @@ class ParamType(str, Enum):
     JSON = "json"                  # a JSON document typed by hand
     FIELD_LIST = "field_list"      # one "name: description" per line
     FILE_LIST = "file_list"        # a list of variable names holding files
-    PATH = "path"                  # a file or folder path
+    PATH = "path"                  # legacy file or folder path
+    DISK_PATH = "disk_path"        # a real path at an explicit disk boundary
     COORDINATES = "coordinates"    # "x, y" or "width, height"
 
 
@@ -104,7 +105,8 @@ class Param:
         return self.type in (
             ParamType.TEXT, ParamType.MULTILINE, ParamType.INTEGER,
             ParamType.NUMBER, ParamType.EXPRESSION, ParamType.CONDITION,
-            ParamType.PATH, ParamType.KEY, ParamType.COORDINATES,
+            ParamType.PATH, ParamType.DISK_PATH, ParamType.KEY,
+            ParamType.COORDINATES,
         )
 
 

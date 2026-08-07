@@ -234,7 +234,7 @@ class BrowserUiStructureTest(unittest.TestCase):
         self.assertIn("built-in", close_tab.notes.lower())
 
         upload = ACTION_SCHEMA["Upload_File"].notes
-        self.assertIn("run's virtual filesystem", upload)
+        self.assertIn("private scratch area", upload)
         self.assertIn("several files are not supported", upload)
         download = ACTION_SCHEMA["Wait_for_Download"].notes
         self.assertIn("blob", download)

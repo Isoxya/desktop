@@ -234,8 +234,11 @@ def _trim_tree_result(result, limit=_JSON_LIMIT):
     return best
 
 def _value_kind(value):
+    from webstudio.variables import FileValue
     if is_secret(value):
         return "secret"
+    if isinstance(value, FileValue):
+        return "file"
     if isinstance(value, dict):
         return "dictionary"
     if isinstance(value, list):
@@ -247,18 +250,12 @@ def _value_kind(value):
     if isinstance(value, float):
         return "float"
     if isinstance(value, str):
-        if os.path.isdir(value):
-            return "folder"
-        if os.path.isfile(value):
-            return "file"
+        return "string"
     return "string"
 
 def _child_count(value):
     if isinstance(value, (dict, list)):
         return len(value)
-    if isinstance(value, str) and os.path.isdir(value):
-        # Counting a folder means listing it; get_variable does that on demand.
-        return None
     return 0
 
 def _project_name(window):

@@ -1,18 +1,17 @@
 # WebStudio automation hardening plan
 
 Status: in progress  
-Progress: Phases 0, 1, 2, 3A, 3B, 3C, 5, 6, and 7 are complete. Phase 4
-(virtual file runtime, disk bridges, JSON/CSV/string/list/dictionary/date
-actions, HTTP v2, and SQLite) is implemented, but its file model is being
-revised by `FILE_VARIABLE_OVERHAUL_PLAN.md`. Phase 5 (browser hardening) was
-completed through `BROWSER_HARDENING_PLAN.md` phases B0–B8. The remaining
-Phase 8 scope is the headless CLI; bounded undo and scale work are tracked in
+Progress: Phases 0, 1, 2, 3A, 3B, 3C, 4, 5, 6, and 7 are complete. Phase 4
+now uses lazy `FileValue` variables and dictionary folders, as specified by the
+completed `FILE_VARIABLE_OVERHAUL_PLAN.md`; disk paths exist only at
+`Load_from_Disk` and `Save_to_Disk`. Phase 5 (browser hardening) was completed
+through `BROWSER_HARDENING_PLAN.md` phases B0–B8. The remaining Phase 8 scope
+is the headless CLI; bounded undo and scale work are tracked in
 `PERFORMANCE_OPTIMIZATION_PLAN.md`, and the template catalog is deferred and
-not currently required. Phases 8 and 9 are blocked until the other plans are
-finished: Phase 8 waits for the performance and file-variable overhaul plans;
-Phase 9 waits for those plans and Phase 8. The subflow design was revised after Phase 2: subflows are now
+not currently required. Phase 8 remains blocked on the performance plan, and
+Phase 9 waits for that plan and Phase 8. The subflow design was revised after Phase 2: subflows are now
 normal project files imported into an app-level library, and new project files
-are zip archives that also carry file/folder variable assets. The older
+are zip archives that also carry flat `files/<sha256>` file values. The older
 embedded-subflow and `.wssubflow` plan text below is retained as history.
 Goal: remove the architectural roadblocks that stop WebStudio from handling
 large, long-running, multi-site automations, without turning the visual editor
@@ -428,53 +427,56 @@ JSON, CSV, string cleanup, list processing, or ordinary REST calls.
 
 ### Virtual filesystem model
 
-Runtime file operations never touch the user's disk or the project's loaded
-files. They read and write `vfs:///` paths in a scratch directory owned by the
-current run (`$XDG_RUNTIME_DIR/webstudio/run_tmp/<run-id>`, or the cache fallback). The scratch tree is
-removed when the next run starts, at the end of one-off calls, or after it
-becomes stale (24 hours), so a crash cannot leave a permanent working tree.
+Runtime file operations use ordinary `FileValue` variables. Files can be
+copied with `Copy_Variable`, moved with `Move_Variable`, and deleted with
+`Delete_Variable`; folders are dictionaries containing files, nested
+dictionaries, lists, and scalar values. Workflows never see a synthetic file
+tree or a user-visible path.
 
-Only two bridge actions may resolve a real path:
+Only two actions cross the real disk boundary:
 
-- `Save_to_Disk` copies a run file or folder to the user's computer. Paths are
-  rooted at the home directory (`/` means the home folder). Missing folders are
-  created. Existing files are never edited, overwritten or deleted; the action
-  can error, rename, or skip when the target exists.
-- `Load_from_Disk` explicitly imports a real file or folder into the run, or
-  reads its text/base64 content into a variable.
+- `Load_from_Disk` imports a real file as a `FileValue`, a real folder as a
+  dictionary tree, or text/base64 content into a variable.
+- `Save_to_Disk` writes a `FileValue` or folder dictionary under the user's
+  home directory. Missing folders are created. Existing files are never
+  edited, overwritten, or deleted; the action can error, rename, or skip when
+  the target exists. Scalar leaves become `.txt`/`.json` files using the
+  dictionary key as the name.
 
-Project assets (`$XDG_CACHE_HOME/webstudio/project_assets/...`) are read-only inputs.
-Runtime actions may copy from them but never edit or delete them; a write,
-append, move or delete aimed at a real asset operates on a run copy. The legacy
-`Open_File` name is a hidden compatibility action that reads a home file.
-`Save_Variable` is retained as a hidden legacy action; new workflows use
-`Save_as_JSON` / `Save_as_CSV`. Both write only inside the run.
+Project archives store file bytes as flat `files/<sha256>` members and keep
+descriptors in `project.json`. Opening a project reads the index, not every
+file. Saving reuses unchanged members without reading them. Old `assets/`
+members and tokens are converted from member names.
 
-Browser artifacts are redirected into the run: screenshots,
-`Save_Element_to_Disk` downloads, and API downloads save virtual paths and are
-copied out with `Save_to_Disk`.
+Browser screenshots, downloads, element downloads, uploads, and API downloads
+produce `FileValue`s. The browser or SQLite layer may stage a real temporary
+path inside the private run scratch; it is removed immediately and never
+becomes a variable value. SQLite actions stage the database in a temporary
+directory and save the updated bytes back as a file value.
+
+Legacy path-based file actions remain registered with `legacy=True`, are hidden
+from the catalog and snapshot, and use the private run scratch for old
+projects. They are not offered to new workflows.
 
 ### New actions (implemented)
 
-- `Parse_JSON` (text, variable, or run/imported file; optional path)
-- `Parse_CSV` (text, variable, or file; delimiter, header, encoding)
+- `Parse_JSON` (text, variable, or file value; optional path)
+- `Parse_CSV` (text, variable, or file value; delimiter, header, encoding)
 - `String_Operation` (trim, lower, upper, replace, split, join, substring,
   pad, URL/base64 encode/decode)
 - `List_Operation` (length, append, insert, remove, sort, reverse, slice,
   unique, contains, index, sum)
 - `Dictionary_Operation` (get, keys, values, merge, has key, length)
 - `Date_Time` (now, format, parse, add, subtract, difference)
-- `Save_as_JSON` / `Save_as_CSV`
-- `Write_Text_File`, `Write_Binary_File`, `Append_Text_File`
-- `Copy_File`, `Move_File`, `Delete_File`, `Create_Folder`
-- `List_Folder` (pattern, recursive, optional count), `File_Info`
-- `Path_Operation` (join, basename, dirname, extension, stem)
+- `Save_as_JSON` / `Save_as_CSV` (produce `FileValue`s)
+- `Write_Text_File`, `Write_Binary_File`, `Append_Text_File`, `File_Info`
+- `Copy_Variable`, `Move_Variable`, `Delete_Variable`
 - `Load_from_Disk`, `Save_to_Disk`
-- `SQLite_Query` and `SQLite_Execute` on a database in the run
+- `SQLite_Query` and `SQLite_Execute` on a database file value
 - `API_Call` v2
 
-`Folder_Count` is folded into `List_Folder` (its optional `count_to` variable).
-`Parse_XML`, archive handling, and hash/UUID helpers are deferred.
+`Folder_Count` is folded into dictionary iteration. `Parse_XML`, archive
+handling, and hash/UUID helpers are deferred.
 
 ### `API_Call` v2
 
@@ -482,7 +484,7 @@ The existing name and fields remain. New optional advanced fields:
 
 - `timeout`
 - `response_format` (auto, text, JSON, base64)
-- `download_to` (raw response into the run)
+- `download_to` (raw response saved as a `FileValue`)
 - `auth_type`, `token`, `username`, `password` (none/bearer/basic)
 - `follow_redirects`
 - `files` (`field=@file_variable` multipart lines)
@@ -496,15 +498,20 @@ workflow-level: `List_Operation`/`For_Each` plus URL expressions are enough.
 
 ### Work completed
 
-- `actions/runtime/vfs.py` owns the run sandbox, virtual path rules, home-rooted
-  bridges, atomic writes, artifact redirection, and stale cleanup.
-- Every writable file action uses the virtual filesystem; only the bridge
-  actions (and the hidden `Open_File` compatibility action) resolve real paths.
-- Legacy action names keep loading; the catalog exposes the new names.
-- SQLite databases live in the run and are exported with `Save_to_Disk`.
-- Tests cover path confinement, copy-in isolation, create-only export, JSON/CSV
-  parsing, string/list/dictionary/date operations, SQLite, and existing action
-  compatibility.
+- `actions/runtime/vfs.py` remains the private run scratch for old actions and
+  for the few browser/SQLite calls that need a real temporary path.
+- Files are ordinary lazy `FileValue` variables; folders are dictionaries.
+  Only `Load_from_Disk` and `Save_to_Disk` cross the real disk boundary.
+- Project archives store flat `files/<sha256>` members and reuse unchanged
+  members without reading them.
+- Legacy path-based action names keep loading but are hidden with
+  `legacy=True`; the catalog exposes the new names.
+- SQLite actions stage a database file value in a temporary directory and save
+  the updated bytes back as a file value.
+- Tests cover lazy blobs, archive round trips, copy/move/delete, path
+  confinement, create-only export, scalar export policy, JSON/CSV parsing,
+  string/list/dictionary/date operations, SQLite, browser file values, AI
+  attachments, journals, and existing action compatibility.
 
 ### Acceptance
 
@@ -810,7 +817,7 @@ templates, and undo behavior are handled by their own plans.
   - drop the oldest entries first and mark their command-history rows as no
     longer undoable instead of leaving broken checkpoints;
   - measure snapshots with the project serializer, but never include archive
-    asset bytes or subflow library files; file/folder variables stay paths;
+    file blob bytes or subflow library files; file variables stay descriptors;
   - add a stress test with a 1,000-action project and large variables;
   - keep command-based inverse operations out of this phase unless the snapshot
     cap proves insufficient.

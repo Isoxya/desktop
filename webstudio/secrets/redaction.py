@@ -79,6 +79,9 @@ def redact_text(text):
 
 def redact_value(value, key=None):
     """A recursively redacted copy of a JSON-like value."""
+    from webstudio.variables.file_value import FileValue
+    if isinstance(value, FileValue):
+        return value.to_descriptor()
     if isinstance(value, (SecretRef, SecretStr)) or is_secret(value):
         return REDACTED
     if key is not None and is_secret_name(key):

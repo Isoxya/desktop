@@ -113,10 +113,13 @@ def tool_specs(mode="build"):
                 "name": "get_variable",
                 "description": (
                     "Read one variable's type, value, and child paths. Use "
-                    "the path spelling returned by project_overview. Folder "
-                    "variables list their entries (up to 100) with each "
-                    "entry's name, full path, and variable path; use "
-                    "folder[0] or a nested path to read a subfolder."
+                    "the bracket path spelling returned by project_overview. "
+                    "Dictionaries are the folder model and list their "
+                    "entries (up to 100) with each entry's name, type, value, "
+                    "and variable path; use folder[2026][file] to read a "
+                    "nested file or dictionary. File values are returned as "
+                    "name, size, and blob metadata, never as a filesystem "
+                    "path or raw bytes."
                 ),
                 "parameters": {
                     "type": "object",
@@ -138,14 +141,14 @@ def tool_specs(mode="build"):
             "function": {
                 "name": "read_project_file",
                 "description": (
-                    "Read a file or list a folder that is held in the "
-                    "project's variables. Pass a variable path from "
+                    "Read a file value or list a dictionary that is held in "
+                    "the project's variables. Pass a variable path from "
                     "project_overview or get_variable, such as 'notes_file' "
-                    "or 'documents[0]'. Folder results include entry paths "
-                    "that can be passed back to this tool. Large files and "
-                    "folders are returned in part with truncated set. Only "
-                    "paths reached through project variables are allowed; "
-                    "raw filesystem paths are refused."
+                    "or 'documents[2026]'. Dictionary results include entry "
+                    "paths that can be passed back to this tool. Large files "
+                    "and dictionaries are returned in part with truncated "
+                    "set. Only project variables are allowed; raw filesystem "
+                    "paths are refused."
                 ),
                 "parameters": {
                     "type": "object",
@@ -153,8 +156,9 @@ def tool_specs(mode="build"):
                         "path": {
                             "type": "string",
                             "description": (
-                                "The variable path for a file or folder, "
-                                "for example notes_file or documents[0]."
+                                "The variable path for a file value or "
+                                "dictionary, for example notes_file or "
+                                "documents[2026][invoice]."
                             ),
                         },
                     },
