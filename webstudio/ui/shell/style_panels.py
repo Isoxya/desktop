@@ -407,6 +407,39 @@ WINDOW_CSS_PANELS = """
                 100% { background-color: transparent; }
             }
 
+            /* Nested action rows use one fixed class per depth.  Building a
+               CSS provider per row made large workflows pay a style compile
+               cost on every rebuild. */
+            .action-depth-1 {
+                border-left: 4px solid alpha(@accent_color, 0.50);
+                background-color: alpha(@accent_color, 0.08);
+                border-radius: 6px;
+            }
+            .action-depth-2 {
+                border-left: 5px solid alpha(@accent_color, 0.60);
+                background-color: alpha(@accent_color, 0.12);
+                border-radius: 6px;
+            }
+            .action-depth-3 {
+                border-left: 6px solid alpha(@accent_color, 0.70);
+                background-color: alpha(@accent_color, 0.16);
+                border-radius: 6px;
+            }
+            .action-depth-4 {
+                border-left: 7px solid alpha(@accent_color, 0.80);
+                background-color: alpha(@accent_color, 0.20);
+                border-radius: 6px;
+            }
+            .action-depth-5 {
+                border-left: 7px solid alpha(@accent_color, 0.90);
+                background-color: alpha(@accent_color, 0.24);
+                border-radius: 6px;
+            }
+            .action-depth-6, .action-depth-7 {
+                border-left: 7px solid @accent_color;
+                background-color: alpha(@accent_color, 0.25);
+                border-radius: 6px;
+            }
             .action-row, .var-row {
                 transition: background-color 160ms ease, box-shadow 160ms ease,
                             opacity 160ms ease, border-color 160ms ease;

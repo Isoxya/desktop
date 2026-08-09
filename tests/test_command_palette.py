@@ -86,6 +86,15 @@ class CompletionTest(unittest.TestCase):
         self.assertIsNotNone(switch_back)
         self.assertEqual(switch_back["id"], "subflows/switch_back")
 
+    def test_suggestion_rows_are_bounded_but_report_the_total(self):
+        entries = [(f"item {index}", "", f"item {index}")
+                   for index in range(250)]
+        visible, total = self.palette._limited_entries(entries)
+        self.assertEqual(len(visible), 100)
+        self.assertEqual(total, 250)
+        self.assertEqual(visible[0][0], "item 0")
+        self.assertEqual(visible[-1][0], "item 99")
+
     def test_the_run_row_appears_only_for_a_complete_command(self):
         self.assertIsNone(self.palette._command_that_can_run(
             "actions\\add\\Open_URL"))

@@ -148,7 +148,7 @@ class AIResumeMixin:
                             should_stop),
                     lambda call: self._ai_run_tool(call, run_id, cancel),
                     lambda message, text: GLib.idle_add(
-                        self._ai_show_agent_text, message, text, run_id),
+                        self._ai_queue_agent_text, message, text, run_id),
                     should_stop=cancel.is_set,
                     max_steps=config.get("max_rounds"),
                     round_delay=config.get("round_delay", 0),
@@ -162,6 +162,36 @@ class AIResumeMixin:
             start_daemon_thread(work)
         except Exception as exc:
             self._ai_finish_agent(None, str(exc), run_id)
+        return False
+
+    def _ai_queue_agent_text(self, message, text, run_id=None):
+        """Coalesce streamed chunks into one render per idle turn."""
+        lock = getattr(self, "_ai_pending_lock", None)
+        if lock is None:
+            lock = threading.RLock()
+            self._ai_pending_lock = lock
+        with lock:
+            pending = getattr(self, "_ai_pending_streams", None)
+            if pending is None:
+                pending = {}
+                self._ai_pending_streams = pending
+            schedule = not pending
+            pending[(id(message), run_id)] = (
+                message, str(text or ""), run_id)
+        if schedule:
+            GLib.idle_add(self._ai_flush_pending_streams)
+        return False
+
+    def _ai_flush_pending_streams(self):
+        """Render the newest text for every stream that changed."""
+        lock = getattr(self, "_ai_pending_lock", None)
+        if lock is None:
+            return False
+        with lock:
+            pending = getattr(self, "_ai_pending_streams", None) or {}
+            self._ai_pending_streams = {}
+        for message, text, run_id in list(pending.values()):
+            self._ai_show_agent_text(message, text, run_id)
         return False
 
     def _ai_show_agent_text(self, message, text, run_id=None):
@@ -209,6 +239,7 @@ class AIResumeMixin:
         usable immediately, so finish the turn here and invalidate the worker's
         run id; any later callback from it is ignored.
         """
+        self._ai_flush_pending_streams()
         run_id = getattr(self, "_ai_run_id", None)
         cancel = getattr(self, "ai_cancel", None)
         if cancel is not None:
@@ -229,6 +260,7 @@ class AIResumeMixin:
 
     def _ai_finish_agent(self, result, error, run_id=None, clear_cancel=True):
         """Put the chat back in the hands of the user."""
+        self._ai_flush_pending_streams()
         if (run_id is not None
                 and run_id != getattr(self, "_ai_run_id", None)):
             return False

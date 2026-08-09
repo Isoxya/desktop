@@ -90,8 +90,36 @@ class ActionPanelMixin:
         # left untouched (this is a display-only override).
         self.running_ancestors = self._compute_running_ancestors() if self.is_running else set()
         self.current_running_widget = None
+        self.action_row_widgets = {}
+        self.action_row_labels = {}
 
         populate_action_level(self, self.actions, self.list_box, level=0)
+
+    def _highlight_action_row(self, action):
+        """Move the running highlight without rebuilding the whole list.
+
+        Returns False when the action has no built, visible row.  The caller
+        then rebuilds once so collapsed ancestors can open and build it.
+        """
+        rows = getattr(self, "action_row_widgets", None) or {}
+        entry = rows.get(id(action))
+        if entry is None:
+            return False
+        wrapper, row_box, title_lbl, base_title = entry
+        if not wrapper.get_mapped():
+            return False
+
+        previous = getattr(self, "current_running_widget", None)
+        if previous is not None and previous is not wrapper:
+            previous.remove_css_class("running-action")
+            old = (getattr(self, "action_row_labels", None) or {}).get(
+                id(previous))
+            if old is not None:
+                old[0].set_label(old[1])
+        row_box.add_css_class("running-action")
+        title_lbl.set_label("⚡ [RUNNING] " + base_title)
+        self.current_running_widget = wrapper
+        return True
 
     def _compute_running_ancestors(self):
         ancestors = set()
@@ -195,6 +223,11 @@ class ActionPanelMixin:
         holder = holder or {}
         revealer = holder.get("revealer")
         if revealer is not None:
+            if not collapsed and not holder.get("built", True):
+                populate_action_level(
+                    self, action_obj.get("children") or [],
+                    holder["children_container"], holder["level"])
+                holder["built"] = True
             revealer.set_transition_duration(220)
             revealer.set_reveal_child(not collapsed)
 

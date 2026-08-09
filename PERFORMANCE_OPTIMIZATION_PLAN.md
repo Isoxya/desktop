@@ -1,7 +1,9 @@
 # WebStudio Performance Audit and Optimization Plan
 
-**Status:** audit complete; no performance code changes made  
-**Date:** 2026-11-06  
+**Status:** Phase 1 implemented; Phases 2–4 pending. Host tests, Ruff, and
+`compileall` are green. Desktop profiling and the GTK interaction checks below
+still need a working desktop session.
+**Date:** 2026-11-06 (Phase 1 implemented 2026-11-07)
 **Scope:** the entire Python codebase under `webstudio/`, plus the project manager,
 startup path, persistence, runtime, editor UI, command engine/palette, subflows,
 AI, browser integration, settings, and headless run paths.  
@@ -160,6 +162,26 @@ Effort is a rough implementation estimate, not a schedule commitment:
 | P3-3 | Misc. startup/list scans and one-off serialization | P3 | S | 4 | Small wins while touching adjacent code |
 
 ---
+
+### Phase 1 implementation status
+
+- **P0-1:** `process_ui_queue()` moves the running highlight in place when the
+  action row is already built and visible. It falls back to one rebuild when
+  the row is inside a collapsed or not-yet-built block, then keeps using the
+  row map.
+- **P0-2:** collapsed action subtrees build their rows only on first expand.
+  Per-row CSS providers were replaced with fixed `action-depth-*` classes.
+- **P0-3:** the command palette builds at most 100 suggestion rows and shows
+  the full match count in its note.
+- **P0-4:** `RunReport` keeps a path-to-latest-entry index and updates its
+  completed, skipped, and retry counters incrementally instead of rescanning
+  every recorded action.
+- **P0-5:** streamed AI chunks are coalesced per idle turn; pending text is
+  flushed before a run finishes or is cancelled.
+
+The host suite reports **583 passed, 33 skipped** after these changes. GTK
+interaction checks and desktop profiling remain manual because the host GTK
+runtime is unavailable in this environment.
 
 ## 5. Detailed findings and fixes
 
@@ -390,104 +412,57 @@ the main loop, causing visible streaming stutter.
 
 ---
 
-### P1-1. Variable sidebar performs filesystem and image work on every rebuild
+### P1-1. Variable sidebar rebuilds every row and repeats preview work
 
-**Evidence**
+**Current state after the file variable overhaul**
 
-- `webstudio/ui/panels/variables.py:46-53` removes every row and rebuilds the
-  whole tree on each `rebuild_var_list()`.
-- `webstudio/ui/editor/variables.py:175-452`:
-  - checks `os.path.exists` and `os.path.isdir` for every string value;
-  - calls `os.listdir()` at line 213 to sort folder entries, then discards the
-    entries when collapsed;
-  - calls `os.listdir()` again at line 282 just to count items;
-  - loads image thumbnails with `GdkPixbuf.Pixbuf.new_from_file_at_scale()` at
-    lines 309–311 for every visible image on every rebuild;
-  - opens text files to read a 50-character preview at lines 326–329;
-  - calls `Gio.File.query_info()` for generic file icons at lines 340–343;
-  - serializes `current_segments` to JSON per row at line 246.
-- Thumbnails are enabled by default (`DEFAULT_UI_PREFERENCES`).
-- `webstudio/ui/panels/variables.py:371-373` rebuilds on every search keystroke
-  without debounce.
+The old folder-path scans (`os.path.exists`, `os.path.isdir`, and
+`os.listdir`) are gone: folders are ordinary dictionaries and files are lazy
+`FileValue`s. The remaining work is in the UI rebuild itself:
+
+- `webstudio/ui/panels/variables.py` removes every row and rebuilds the whole
+  tree on each `rebuild_var_list()`;
+- image thumbnails and short text previews still open `FileValue` blobs while
+  the row is built;
+- `current_segments` is serialized to JSON for every row;
+- search still rebuilds the list on every keystroke without debounce.
 
 **Why it matters**
 
-A project with many file/folder variables can perform hundreds of stat/list/
-decode operations per rebuild. Since `VariablesUpdated` events trigger rebuilds
-during runs and variable edits trigger rebuilds in the editor, the same work can
-be repeated many times per second. Folder rows that are collapsed still pay for
-listing and sorting.
+A project with many file values can decode the same thumbnails and text
+previews repeatedly. `VariablesUpdated` events trigger rebuilds during runs, so
+the same work can happen many times per second.
 
 **Fix**
 
-- List a folder once per rebuild and reuse the result for both display and item
-  count. Skip listing entirely when the folder is collapsed; cache the count.
-- Add a short-lived, invalidatable cache keyed by path, mtime, and size for
-  file classification, folder entries, previews, and icons.
-- Load thumbnails asynchronously and cache scaled pixbufs (bounded LRU).
-  Consider a placeholder while loading.
-- Do not read text previews on the UI thread for large rebuilds; defer to idle or
-  a worker, and cache by path/mtime.
+- Add a short-lived, invalidatable cache keyed by blob id and size for previews,
+  thumbnails, and icons; use a bounded LRU for scaled pixbufs.
+- Load thumbnails and text previews asynchronously or on idle, with a
+  placeholder while loading.
 - Debounce search by 150–250 ms and filter an in-memory index instead of
-  traversing and rebuilding the entire tree on every keystroke.
+  rebuilding the entire tree on every keystroke.
 - Only rebuild the variable subtree that changed where possible; at minimum,
   avoid rebuilding when the visible variable state is unchanged.
 - Use a model-backed list or lazy container rows for very large variable trees.
 
 **Validation**
 
-- Test with 1,000 file variables and nested folders; count filesystem calls per
+- Test with 1,000 file values and nested dictionaries; count blob reads per
   rebuild before and after.
 - Verify search results, collapse/expand, drag/drop, rename, delete, and
   editing still work.
-- Verify thumbnail preference off/on and inaccessible files behave gracefully.
+- Verify thumbnail preference off/on and missing blobs behave gracefully.
 
 ---
 
-### P1-2. Project open always deletes and re-extracts assets
+### P1-2. Project open always deletes and re-extracts assets — resolved
 
-**Evidence**
-
-- `webstudio/project/archive.py:255-300` `restore_assets()` immediately does
-  `shutil.rmtree(root)` and recreates it, then extracts all asset members.
-- The archive manifest already stores member size and `mtime_ns`.
-- `webstudio/project/persistence/project_file.py:290-291` calls
-  `read_archive()`, which calls `restore_assets()` for every open.
-- `_write_archive()` already uses `ZIP_STORED` for assets and has a metadata
-  comparison path for incremental saves, but the load side has no equivalent.
-- For each folder token, extraction scans the full member name list, so many
-  folders can multiply scanning work.
-
-**Why it matters**
-
-The 5,000-file benchmark showed roughly 0.54–0.69 s per open on tmpfs. On a real
-disk, especially a cold cache or spinning disk, this can be much slower. It also
-causes unnecessary disk wear and destroys file metadata that could be reused.
-
-**Fix**
-
-- Make extraction incremental:
-  - compare the manifest index with the current extracted tree (member, size,
-    mtime);
-  - extract only missing or changed members;
-  - delete only members no longer referenced by the project;
-  - preserve timestamps and permissions.
-- Build a member index once and use it for folder-prefix lookups instead of
-  scanning `names` for every folder token.
-- Add a `load_app_state(..., extract_assets=False)` or “metadata only” mode for
-  the project manager and CLI paths that do not need assets until execution.
-- For headless runs, extract into the run scratch directory instead of the
-  project asset directory, or reuse the existing extraction when safe.
-- Consider lazy materialization: store asset tokens in variables and resolve
-  them when an action actually opens a file.
-
-**Validation**
-
-- Open the same unchanged project repeatedly; confirm the second open performs no
-  file rewrites.
-- Modify one asset, reopen, and confirm only that asset is rewritten.
-- Remove an asset reference and confirm stale files are pruned.
-- Verify missing files, permissions, symlinks, and interrupted extraction.
+This finding is obsolete. The file variable overhaul replaced extracted
+`assets/` with flat `files/<sha256>` archive members and lazy
+`FileValue`/`ProjectBlobStore` handles. Opening a project reads the index and
+never rewrites an asset tree; unchanged members are reused on save without
+reading their bytes. The related round-trip and lazy-open tests live in
+`tests/test_project_roundtrip.py`.
 
 ---
 
@@ -1235,7 +1210,7 @@ Goal: make every later change measurable and avoid guessing.
 **Exit criteria:** repeatable numbers and a profile baseline; no behavior
 changes.
 
-### Phase 1 — Stop the worst UI and runtime stalls (3–5 days)
+### Phase 1 — Stop the worst UI and runtime stalls (implemented)
 
 1. Replace run-event full rebuilds with row-map highlight updates (P0-1).
 2. Make collapsed action subtrees lazy and remove per-level CSS providers
@@ -1249,16 +1224,17 @@ rows; linear report recording; smooth synthetic AI stream.
 
 ### Phase 2 — Remove repeated I/O from open/save (3–5 days)
 
-1. Incremental asset extraction and metadata-only load modes (P1-2).
-2. Metadata-only subflow library with lazy full load (P1-3).
-3. Save coordinator: debounce, background serialization, forced flush semantics
+1. Metadata-only subflow library with lazy full load (P1-3).
+2. Save coordinator: debounce, background serialization, forced flush semantics
    (P1-4).
-4. Async/coalesced AI checkpoints (P1-5).
-5. Batch transactions for AI and recorder commands (P1-10).
-6. Cache/debounce variable sidebar filesystem and thumbnail work (P1-1).
+3. Async/coalesced AI checkpoints (P1-5).
+4. Batch transactions for AI and recorder commands (P1-10).
+5. Cache/debounce variable sidebar preview and thumbnail work (P1-1).
 
-**Exit criteria:** second open of an unchanged project avoids asset rewrites;
+**Exit criteria:** opening a project does not load every subflow archive;
 normal edits do not block the UI on save; multi-command AI turns save once.
+Asset extraction is no longer part of this phase because flat lazy archives
+replaced it.
 
 ### Phase 3 — Make runtime bookkeeping linear (2–4 days)
 
@@ -1299,7 +1275,7 @@ ruff check webstudio tests
 python3 -m compileall -q webstudio tests
 ```
 
-The current suite has 53 test files and last reported 540 passed, 33 skipped.
+The current suite has 55 test files and last reported 583 passed, 33 skipped.
 Keep all existing tests passing after each phase.
 
 ### New focused tests

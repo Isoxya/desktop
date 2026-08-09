@@ -314,7 +314,7 @@ class AIModelMixin:
             return self._ai_run_tool(call, run_id, cancel)
 
         def queue_text(message, text):
-            GLib.idle_add(self._ai_show_agent_text, message, text, run_id)
+            GLib.idle_add(self._ai_queue_agent_text, message, text, run_id)
 
         def prepare_calls(calls):
             self._ai_call_main(
