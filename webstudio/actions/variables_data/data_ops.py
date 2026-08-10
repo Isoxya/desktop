@@ -6,17 +6,16 @@ import csv
 import datetime as dt
 import io
 import json
-import os
 import urllib.parse
 
 from webstudio.actions.registry import action
 from webstudio.actions.runtime.values import (
     auto_cast, resolve_typed, resolve_val,
 )
-from webstudio.actions.runtime.vfs import is_virtual, virtual_path
 from webstudio.actions.spec import (
     ActionSpec, Param, ParamType, save_to,
 )
+from webstudio.variables import FileValue
 from webstudio.variables.references import path_parts
 
 STRING_OPERATIONS = (
@@ -36,14 +35,14 @@ DATE_UNITS = ("seconds", "minutes", "hours", "days", "weeks")
 
 PARSE_JSON_SPEC = ActionSpec(
     "Parse_JSON", "Variables & Data",
-    "Parse JSON text, a @variable, or a run file into a value. The optional "
+    "Parse JSON text, a @variable, or a file value into a value. The optional "
     "path selects one nested value using dot or bracket notation.",
     (
         Param("source", "JSON Source", ParamType.MULTILINE,
-              placeholder="@response  |  {\"name\": \"Ada\"}  |  data.json",
-              help="JSON text, a @variable holding a value, a run file path "
-                   "such as data.json, or an absolute real file path. A file "
-                   "path is read as UTF-8 text before parsing."),
+              placeholder="@response  |  {\"name\": \"Ada\"}  |  @data_file",
+              help="JSON text or a @variable holding text, a parsed value, "
+                   "or a file value. A file value is read as UTF-8 text "
+                   "before parsing."),
         Param("path", "Value Path (Optional)", ParamType.TEXT,
               required=False, default="", placeholder="users[0].name",
               help="Optional dot or bracket path to one value inside the "
@@ -54,22 +53,21 @@ PARSE_JSON_SPEC = ActionSpec(
     ),
     catalog_summary="Parse JSON text or a file into a variable",
     notes="Saves the parsed value to the output variable, default json_data. "
-          "Source may be JSON text, a @variable already holding a value, or "
-          "a run file path; an absolute real file is read but not copied. An "
-          "empty path keeps the whole value, while a missing path raises an "
-          "error. Dot and bracket parts such as users[0].name are supported.",
+          "Source may be JSON text, a @variable already holding a value, or a "
+          "file value produced by Load_from_Disk. An empty path keeps the "
+          "whole value, while a missing path raises an error. Dot and bracket "
+          "parts such as users[0].name are supported.",
 )
 
 PARSE_CSV_SPEC = ActionSpec(
     "Parse_CSV", "Variables & Data",
-    "Parse CSV text or a run file into a list of rows, optionally using the "
+    "Parse CSV text or a file value into a list of rows, optionally using the "
     "first row as column names.",
     (
         Param("source", "CSV Source", ParamType.MULTILINE,
-              placeholder="@csv_text  |  report.csv",
-              help="CSV text, a @variable holding text, a run file path such "
-                   "as report.csv, or an absolute real file path. File input "
-                   "is read with the chosen encoding."),
+              placeholder="@csv_text  |  @report_file",
+              help="CSV text or a @variable holding text or a file value. "
+                   "File input is read with the chosen encoding."),
         Param("delimiter", "Delimiter", ParamType.TEXT,
               required=False, default=",", placeholder=",",
               help="One character separating fields, such as , or ;. The "
@@ -317,17 +315,8 @@ def _typed(ctx, key, default=""):
 def _source(ctx, key, encoding="utf-8"):
     value = resolve_val(
         ctx.action.get(key, ""), ctx.runtime_vars, ctx.pw)
-    if isinstance(value, str):
-        stripped = value.strip()
-        if is_virtual(stripped):
-            return ctx.vfs.read_text(stripped, encoding=encoding)
-        candidate = virtual_path(stripped)
-        if ctx.vfs.exists(candidate):
-            return ctx.vfs.read_text(candidate, encoding=encoding)
-        expanded = os.path.expanduser(stripped)
-        if os.path.isabs(expanded) and os.path.isfile(expanded):
-            candidate = ctx.vfs.runtime_read_path(stripped)
-            return ctx.vfs.read_text(candidate, encoding=encoding)
+    if isinstance(value, FileValue):
+        return value.read_bytes().decode(encoding)
     return value
 
 
@@ -359,7 +348,7 @@ def _parse_json(ctx):
 def _parse_csv(ctx):
     value = _source(ctx, "source", _text(ctx, "encoding", "utf-8"))
     if not isinstance(value, str):
-        raise TypeError("Parse CSV needs text or a file path.")
+        raise TypeError("Parse CSV needs text or a file value.")
     delimiter = _text(ctx, "delimiter", ",")
     delimiter = (delimiter.replace("\\t", "\t")
                  .replace("\\n", "\n").replace("\\r", "\r")) or ","

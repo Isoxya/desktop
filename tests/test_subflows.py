@@ -156,20 +156,24 @@ class SubflowRuntimeTest(unittest.TestCase):
     def run_actions(self, window, actions, variables):
         return execute_actions(window, actions, variables, None)
 
-    def test_a_subflow_and_its_caller_share_the_run_filesystem(self):
+    def test_a_subflow_can_return_a_file_value(self):
         body = []
         write = new_action("Write_Text_File")
         write["path"] = "from_subflow.txt"
         write["content"] = "hello"
         body.append(write)
+        returning = new_action("Return")
+        returning["variables"] = "file"
+        body.append(returning)
         window = FakeWindow([_record(name="Write", variables={}, body=body)])
         variables = {}
         info = new_action("File_Info")
-        info["path"] = "from_subflow.txt"
+        info["variable"] = "@result[file]"
         info["save_to"] = "info"
         self.run_actions(window, [
-            _call(name="Write", arguments="", save_to=""), info,
+            _call(name="Write", arguments="", save_to="result"), info,
         ], variables)
+        self.assertEqual(variables["result"]["file"].text(), "hello")
         self.assertEqual(variables["info"]["size"], 5)
 
     def test_returned_dictionary_is_stored_in_the_output_variable(self):
@@ -565,19 +569,19 @@ class BundleTest(unittest.TestCase):
                     name: (original.getinfo(name).file_size,
                            original.getinfo(name).CRC)
                     for name in original.namelist()
-                    if name.startswith("assets/")
+                    if name.startswith("files/")
                 }
                 exported_assets = {
                     name: (exported.getinfo(name).file_size,
                            exported.getinfo(name).CRC)
                     for name in exported.namelist()
-                    if name.startswith("assets/")
+                    if name.startswith("files/")
                 }
                 self.assertEqual(exported_assets, original_assets)
                 self.assertEqual(exported.namelist().count("project.json"), 1)
                 self.assertEqual(exported.namelist().count("manifest.json"), 2)
                 for info in exported.infolist():
-                    if info.filename.startswith("assets/"):
+                    if info.filename.startswith("files/"):
                         self.assertEqual(info.compress_type,
                                          zipfile.ZIP_STORED)
 
@@ -608,16 +612,14 @@ class BundleTest(unittest.TestCase):
                                      for name in names))
                 self.assertEqual(names.count("project.json"), 1)
                 assets = [info for info in archive.infolist()
-                          if info.filename.startswith("assets/")]
+                          if info.filename.startswith("files/")]
                 self.assertEqual(len(assets), 1)
                 self.assertEqual(assets[0].compress_type, zipfile.ZIP_STORED)
                 self.assertIsNone(archive.testzip())
 
             data, _manifest = read_archive(second)
             restored = data["variables"]["folder"]
-            self.assertEqual(
-                Path(restored, "item.txt").read_text(encoding="utf-8"),
-                "asset")
+            self.assertEqual(restored["item.txt"].text(), "asset")
 
     def test_import_renames_a_collision_and_rewrites_the_calls(self):
         with tempfile.TemporaryDirectory() as directory:

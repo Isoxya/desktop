@@ -16,6 +16,7 @@ from webstudio.actions.runtime.execution.errors import ActionError
 from webstudio.actions.runtime.process import run_interruptibly
 from webstudio.actions.runtime.values import resolve_path, resolve_val
 from webstudio.actions.spec import ActionSpec, Param, ParamType, save_to
+from webstudio.variables import FileValue
 
 AUTH_TYPES = ("None", "Bearer Token", "Basic Auth")
 RESPONSE_FORMATS = ("Auto", "Text", "JSON", "Base64")
@@ -69,13 +70,14 @@ SPEC = ActionSpec(
                        "otherwise; Base64 returns the raw bytes encoded as a "
                        "Base64 string. Ignored when Download To is set, "
                        "because the raw bytes are written to the file."),
-            Param("download_to", "Download To", ParamType.PATH,
-                  required=False, default="", placeholder="downloads/report.pdf",
-                  help="Run file path that receives the raw response bytes; "
-                       "the path is saved into the response variable instead "
-                       "of the body. Empty saves the decoded body. Use a "
-                       "binary-safe path for images or archives, then "
-                       "Save_to_Disk to export it."),
+            Param("download_to", "Download File Name", ParamType.TEXT,
+                  required=False, default="", placeholder="report.pdf",
+                  help="File name for a file value holding the raw response "
+                       "bytes. The file value is saved into the response "
+                       "variable instead of the body. Empty saves the decoded "
+                       "body. A path is reduced to its final name because file "
+                       "values carry no folder path. Use Save_to_Disk to "
+                       "export it."),
             Param("auth_type", "Authentication", ParamType.SELECT,
                   options=AUTH_TYPES, default="None", advanced=True,
                   help="None sends no generated Authorization header. Bearer "
@@ -112,10 +114,9 @@ SPEC = ActionSpec(
                   required=False, default="",
                   placeholder="upload=@file_variable",
                   help="One 'field=@variable' or 'field: @variable' per line. "
-                       "The variable must hold a file path in the run or home "
-                       "filesystem; files are read as bytes and sent as "
-                       "multipart/form-data with a generated boundary. When "
-                       "set, this replaces Request Body."),
+                       "The variable must hold a file value; files are read as "
+                       "bytes and sent as multipart/form-data with a generated "
+                       "boundary. When set, this replaces Request Body."),
             Param("idempotency_key", "Idempotency Key", ParamType.TEXT,
                   required=False,
                   placeholder="Leave empty to use run_id + action id",
@@ -226,15 +227,11 @@ def _multipart(ctx, raw, headers):
             raise ValueError(
                 f"Multipart line '{line}' needs a field and a variable.")
         resolved = resolve_val(value, ctx.runtime_vars, ctx.pw, strict=True)
-        if not isinstance(resolved, str):
+        if not isinstance(resolved, FileValue):
             raise TypeError(
-                f"Multipart field '{field}' is not a file path.")
-        path = ctx.vfs.source(ctx.vfs.runtime_read_path(resolved))
-        if not os.path.isfile(path):
-            raise FileNotFoundError(
-                f"Multipart field '{field}' is not a file: {resolved}")
-        with open(path, "rb") as handle:
-            entries.append((field, os.path.basename(path), handle.read()))
+                f"Multipart field '{field}' is not a file value. Use "
+                "Load_from_Disk first.")
+        entries.append((field, resolved.name, resolved.read_bytes()))
     if not entries:
         return None
 
@@ -426,9 +423,10 @@ def run(ctx):
     download_to = resolve_path(
         action.get("download_to", ""), ctx.runtime_vars, ctx.pw)
     if str(download_to or "").strip():
-        path = ctx.vfs.runtime_path(download_to)
-        ctx.vfs.write_bytes(path, response["data"])
-        ctx.runtime_vars[destination] = path
+        name = os.path.basename(
+            str(download_to).replace("\\", "/")) or "download"
+        ctx.runtime_vars[destination] = FileValue.from_bytes(
+            name, response["data"])
         body_value = ""
     else:
         body_value = _decode(

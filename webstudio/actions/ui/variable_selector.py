@@ -1,22 +1,16 @@
 # -*- coding: utf-8 -*-
 """Popup for choosing a variable reference."""
 
-import json
-import os
-
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Gtk, Adw, GLib
+from gi.repository import Gtk, Adw
 
 from webstudio import variables as variable_module
 from webstudio.actions.ui.rows import _plain_row, _short
 from webstudio.actions.ui.variable_dialog import AddOrEditVariableDialog
-from webstudio.command_engine.builders import (
-    variable_add_command, variable_edit_command,
-)
 
 
 def _accepts_value(value, allowed_types):
@@ -192,50 +186,48 @@ class VariableSelectorPopup(Adw.Window):
         if main_win is not None and main_win.refuse_edit():
             return
 
-        if t_idx in [5, 6]:
+        type_name = variable_module.type_from_menu(t_idx)
+        if type_name == "file":
             dialog = Gtk.FileDialog.new()
-            dialog.set_title("Select File" if t_idx == 5 else "Select Folder")
+            dialog.set_title("Select File")
 
             def on_dialog_finished(dlg, res):
                 try:
-                    file_or_dir = dlg.open_finish(res) if t_idx == 5 else dlg.select_folder_finish(res)
-                    if file_or_dir:
-                        path = file_or_dir.get_path()
-                        base_name = os.path.basename(path)
-                        var_name = "".join(c if c.isalnum() else "_" for c in base_name).lower()
-                        if not var_name or var_name[0].isdigit():
-                            var_name = f"var_{var_name}"
-
+                    file = dlg.open_finish(res)
+                    if file:
+                        path = file.get_path()
+                        value = variable_module.file_from_path(path)
+                        var_name = variable_module.name_from_path(
+                            path, "file")
                         if main_win:
                             var_name = main_win._unique_var_name(var_name)
-                            if not main_win.run_variable_command(
-                                    variable_add_command(
-                                        var_name,
-                                        variable_module.type_from_menu(t_idx),
-                                        path, path=var_name)):
+                            if not main_win.run_variable_insert(
+                                    var_name, "file", value):
                                 return
-
-                        self._created(var_name, path)
+                        self._created(var_name, value)
                 except Exception as e:
                     print(f"Selection cancelled or failed: {e}")
 
-            if t_idx == 5:
-                dialog.open(self, None, on_dialog_finished)
-            else:
-                dialog.select_folder(self, None, on_dialog_finished)
+            dialog.open(self, None, on_dialog_finished)
             return
 
         def on_saved(old_name, new_name, val):
             if main_win:
-                type_name = variable_module.type_from_menu(t_idx)
                 if old_name and old_name in main_win.variables:
-                    line = variable_edit_command(
-                        old_name, val,
-                        new_name if new_name != old_name else None)
-                else:
-                    line = variable_add_command(
-                        new_name, type_name, val, path=new_name)
-                if not main_win.run_variable_command(line):
+                    from webstudio.command_engine.handlers.variables import (
+                        replace_variable_value,
+                    )
+                    from webstudio.app.session import command_target
+                    try:
+                        replace_variable_value(
+                            command_target(main_win), old_name, val,
+                            new_name if new_name != old_name else None)
+                    except Exception as exc:
+                        main_win.toast_overlay.add_toast(
+                            Adw.Toast.new(str(exc)))
+                        return
+                elif not main_win.run_variable_insert(
+                        new_name, type_name, val):
                     return
 
             if not _accepts_value(val, self.allowed_types):

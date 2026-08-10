@@ -36,6 +36,15 @@ class VariableTypeLabelTest(unittest.TestCase):
         self.assertEqual(v.BY_NAME["integer"].label, "Whole number")
         self.assertEqual(v.BY_NAME["float"].label, "Decimal number")
 
+    def test_menu_positions_match_named_types(self):
+        file_value = v.FileValue.from_text("notes.txt", "hello")
+        self.assertEqual(v.type_from_menu(v.menu_index_for_value(file_value)),
+                         "file")
+        self.assertEqual(v.type_from_menu(v.menu_index_for_value({})),
+                         "dictionary")
+        self.assertEqual(v.type_from_menu(v.menu_index_for_value(True)),
+                         "boolean")
+
     def test_type_labels_read_from_values_and_classes(self):
         self.assertEqual(v.type_label(1), "Whole number")
         self.assertEqual(v.type_label(1.5), "Decimal number")
@@ -85,7 +94,7 @@ class PathTest(unittest.TestCase):
 
     def test_format_path_round_trips(self):
         parts = ["data", "users", 0, "first name"]
-        self.assertEqual(v.format_path(parts), "data.users[0]['first name']")
+        self.assertEqual(v.format_path(parts), "data[users][0]['first name']")
         self.assertEqual(v.path_parts(v.format_path(parts)), parts)
 
     def test_creation_target(self):
@@ -166,7 +175,7 @@ class VariableListTest(unittest.TestCase):
         self.assertFalse(v.holds_value(value, {"other": True}))
         self.assertEqual(
             [path for path, _ in v.walk(value)],
-            ["data", "data.child", "data.child.deep", "items", "items[0]"])
+            ["data", "data[child]", "data[child][deep]", "items", "items[0]"])
 
 
 if __name__ == "__main__":

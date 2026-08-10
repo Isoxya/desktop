@@ -7,7 +7,6 @@ split: the command language, its checks and its handlers are headless.
 
 import copy
 import os
-import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,13 +14,14 @@ from unittest import mock
 
 from webstudio.actions.tree import ensure_action_ids
 from webstudio.command_engine.builders import (
-    variable_add_command, variable_edit_command,
+    variable_add_command,
 )
 from webstudio.command_engine.engine import carry_out, is_complete
 from webstudio.command_engine.language import CommandError, parse_command
-from webstudio.project.archive import asset_root
 from webstudio.settings.defaults import DEFAULT_WEBDRIVER_CONFIG
 from webstudio.settings.execution import strip_execution_settings
+from webstudio.variables import FileValue, file_from_path
+from webstudio.command_engine.handlers.variables import replace_variable_value
 
 
 class FakeTarget:
@@ -141,8 +141,6 @@ class CommandEngineTest(unittest.TestCase):
         self._directory = tempfile.TemporaryDirectory()
         self.addCleanup(self._directory.cleanup)
         self.target = FakeTarget(self._directory.name)
-        self.addCleanup(
-            shutil.rmtree, asset_root(self.target.state_file_path), True)
 
     def run_line(self, line, context=None):
         return carry_out(self.target, line, context=context)
@@ -216,35 +214,22 @@ class CommandEngineTest(unittest.TestCase):
         self.run_line(r"variables\delete\cfg.contact")
         self.assertEqual(self.target.variables["cfg"], {})
 
-    def test_file_and_folder_variables_are_copied_when_added(self):
+    def test_file_variables_are_project_owned_when_added(self):
         directory = Path(self._directory.name)
         source_file = directory / "notes.txt"
         source_file.write_text("hello", encoding="utf-8")
-        source_folder = directory / "data"
-        source_folder.mkdir()
-        (source_folder / "item.txt").write_text("item", encoding="utf-8")
 
         self.run_line(variable_add_command(
             "notes", "file", str(source_file)))
-        self.run_line(variable_add_command(
-            "data", "folder", str(source_folder)))
 
-        root = Path(asset_root(self.target.state_file_path))
-        file_copy = Path(self.target.variables["notes"])
-        folder_copy = Path(self.target.variables["data"])
-        self.assertTrue(file_copy.is_relative_to(root))
-        self.assertTrue(folder_copy.is_relative_to(root))
-        self.assertNotEqual(file_copy, source_file)
-        self.assertNotEqual(folder_copy, source_folder)
-
-        # The project owns its copy, so moving or deleting the pick is safe.
+        notes = self.target.variables["notes"]
+        self.assertIsInstance(notes, FileValue)
+        self.assertNotEqual(notes.name, "")
+        # The project owns its copy, so deleting the chosen file is safe.
         source_file.unlink()
-        shutil.rmtree(source_folder)
-        self.assertEqual(file_copy.read_text(encoding="utf-8"), "hello")
-        self.assertEqual(
-            (folder_copy / "item.txt").read_text(encoding="utf-8"), "item")
+        self.assertEqual(notes.text(), "hello")
 
-    def test_editing_a_file_variable_copies_the_replacement(self):
+    def test_file_variable_is_replaced_with_a_picker_value(self):
         directory = Path(self._directory.name)
         first = directory / "first.txt"
         first.write_text("one", encoding="utf-8")
@@ -252,14 +237,12 @@ class CommandEngineTest(unittest.TestCase):
         second.write_text("two", encoding="utf-8")
 
         self.run_line(variable_add_command("notes", "file", str(first)))
-        self.run_line(variable_edit_command("notes", str(second)))
+        replace_variable_value(
+            self.target, "notes", file_from_path(second))
 
-        copy = Path(self.target.variables["notes"])
-        self.assertTrue(copy.is_relative_to(
-            Path(asset_root(self.target.state_file_path))))
-        self.assertNotEqual(copy, first)
-        self.assertNotEqual(copy, second)
-        self.assertEqual(copy.read_text(encoding="utf-8"), "two")
+        value = self.target.variables["notes"]
+        self.assertIsInstance(value, FileValue)
+        self.assertEqual(value.text(), "two")
 
     def test_variable_lists_keep_their_items_in_order(self):
         self.run_line(r"variables\add\path=items\type=list")

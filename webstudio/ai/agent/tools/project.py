@@ -3,7 +3,6 @@
 
 import base64
 import json
-import os
 
 from webstudio.actions.tree import walk_actions
 from webstudio.command_engine.language import CommandError
@@ -251,7 +250,7 @@ def _walk_value(variables, value, parts):
     for key in parts:
         if isinstance(key, variable_module.VariableRef):
             key = _resolve_variable_value(variables, key.expression)
-        if isinstance(key, str) and isinstance(value, (list, str)):
+        if isinstance(key, str) and isinstance(value, list):
             try:
                 key = int(key.strip())
             except ValueError:
@@ -272,45 +271,43 @@ def _walk_reference_value(variables, parts):
     return _walk_path_from_variables(variables, parts)
 
 def _resolve_variable_value(variables, path):
-    """Read a normal variable path, or a folder item such as ``folder[0]``."""
-    try:
-        return find_variable(variables, path)[2]
-    except VariablePathError as original:
-        parts = variable_module.reference_parts(path)
-        base = str(parts[0]) if parts else ""
-        if not base or len(parts) < 2 or base not in variables:
-            raise
-        try:
-            return _walk_reference_value(variables, parts)
-        except OSError as exc:
-            raise ToolError(f"Could not read '{path}': {exc}") from exc
-        except (KeyError, IndexError, TypeError) as exc:
-            raise original from exc
+    """Read a normal variable path such as ``documents[2026][file]``."""
+    return find_variable(variables, path)[2]
 
-def _folder_entry_path(variables, path, index):
-    """The variable path of one folder entry, usable by this module.
+def _child_path(path, key):
+    """A canonical bracket path for one dictionary/list child."""
+    parts = variable_module.reference_parts(path)
+    return variable_module.format_path(list(parts) + [key])
 
-    A legacy top-level name can contain dots or brackets, so quote it when
-    it cannot be written as a plain identifier.
-    """
-    reference = str(path or "").strip().lstrip("@")
-    if isinstance(variables, dict) and reference in variables:
-        base = reference if reference.isidentifier() else f"[{reference!r}]"
-    else:
-        base = reference
-    return f"{base}[{index}]"
+def _json_value(value):
+    """A tool-safe value: file handles become metadata, never bytes."""
+    if isinstance(value, variable_module.FileValue):
+        return {
+            "name": value.name,
+            "size": value.size,
+            "blob_id": value.blob_id,
+            "type": "file",
+        }
+    if isinstance(value, dict):
+        return {str(key): _json_value(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_json_value(item) for item in value]
+    return value
 
 def _folder_entries(value, path, limit=_FOLDER_ENTRY_LIMIT, variables=None):
-    """The first entries of a folder variable, in natural name order."""
-    names = sorted(os.listdir(value), key=natural_sort_key)
+    """The first entries of a dictionary, in natural key order."""
+    if not isinstance(value, dict):
+        raise ToolError(f"'{path}' is not a dictionary.")
+    names = sorted((str(key) for key in value), key=natural_sort_key)
+    by_name = {str(key): key for key in value}
     entries = []
-    for index, name in enumerate(names[:limit]):
-        child = os.path.join(value, name)
+    for name in names[:limit]:
+        child = value[by_name[name]]
         entries.append({
-            "path": _folder_entry_path(variables, path, index),
+            "path": _child_path(path, by_name[name]),
             "name": name,
-            "value": child,
-            "type": "folder" if os.path.isdir(child) else "file",
+            "type": _value_kind(child),
+            "value": _json_value(child),
         })
     return entries, len(names)
 
@@ -334,58 +331,28 @@ def _get_variable(window, arguments):
     result = {
         "path": path,
         "type": _value_kind(value),
-        "value": value,
+        "value": _json_value(value),
     }
-    if isinstance(value, (dict, list)):
-        children = []
-        for child_path, _child in variable_module.walk(value, path):
-            children.append(child_path)
-            if len(children) >= 500:
-                break
-        result["children"] = children
-    elif isinstance(value, str) and os.path.isdir(value):
-        try:
-            entries, total = _folder_entries(
-                value, path, variables=variables)
-        except OSError as exc:
-            raise ToolError(
-                f"Could not read folder '{value}': {exc}") from exc
+    if isinstance(value, dict):
+        entries, total = _folder_entries(value, path, variables=variables)
         result["children"] = [entry["path"] for entry in entries]
         result["entries"] = entries
         result["total_children"] = total
         result["truncated"] = total > len(entries)
+    elif isinstance(value, list):
+        result["children"] = [
+            _child_path(path, index) for index in range(min(len(value), 500))
+        ]
     return result
 
-def _folder_entry_root(variables, path):
-    """The first folder a variable path walks into, or None.
-
-    ``documents[0]`` and ``documents[0][1]`` are folder entries, not
-    arbitrary paths.  Keeping the first folder as the root lets the read
-    tool reject a symlinked subfolder that points outside that folder.
-    """
-    reference = str(path or "").strip().lstrip("@")
-    parts = variable_module.reference_parts(reference)
-    if len(parts) < 2:
-        return None
-    root = None
-    for end in range(1, len(parts)):
-        try:
-            value = _walk_reference_value(variables, parts[:end])
-        except (KeyError, IndexError, TypeError, OSError,
-                VariablePathError, CommandError, ToolError):
-            return None
-        if root is None and isinstance(value, str) and os.path.isdir(value):
-            root = value
-    return root
-
 def _read_file_result(value, path):
-    """Read a variable's file, keeping the result small and JSON-safe."""
+    """Read a file value, keeping the result small and JSON-safe."""
     try:
-        size = os.path.getsize(value)
-        with open(value, "rb") as handle:
+        size = value.size
+        with value.open() as handle:
             data = handle.read(_FILE_TEXT_LIMIT + 1)
     except OSError as exc:
-        raise ToolError(f"Could not read file '{value}': {exc}") from exc
+        raise ToolError(f"Could not read file '{value.name}': {exc}") from exc
 
     truncated = len(data) > _FILE_TEXT_LIMIT
     data = data[:_FILE_TEXT_LIMIT]
@@ -395,8 +362,7 @@ def _read_file_result(value, path):
         return _trim_file_result({
             "path": path,
             "type": "file",
-            "name": os.path.basename(value),
-            "file": value,
+            "name": value.name,
             "size": size,
             "encoding": "base64",
             "content": base64.b64encode(binary).decode("ascii"),
@@ -407,8 +373,7 @@ def _read_file_result(value, path):
     return _trim_file_result({
         "path": path,
         "type": "file",
-        "name": os.path.basename(value),
-        "file": value,
+        "name": value.name,
         "size": size,
         "encoding": "utf-8",
         "content": text,
@@ -457,74 +422,29 @@ def _trim_file_result(result, limit=_JSON_LIMIT):
     return best
 
 def _read_project_path(window, arguments):
-    """Read a file or folder only through a project variable path."""
+    """Read a file value or dictionary through a project variable path."""
     path = str(arguments.get("path") or "").strip()
     if not path:
         raise ToolError("The variable path is required.")
     variables = getattr(window, "variables", {}) or {}
-    # A direct variable value is already something the user put in the
-    # project.  A folder walk must stay inside the first folder it enters,
-    # so a symlinked subfolder cannot escape that folder.
-    direct_lookup = True
     try:
-        value = find_variable(variables, path)[2]
-    except VariablePathError:
-        direct_lookup = False
-        try:
-            value = _resolve_variable_value(variables, path)
-        except (VariablePathError, CommandError) as exc:
-            # get_variable can name a folder by a short name, so accept the
-            # entry paths it returns even when the base is not top level.
-            parts = variable_module.reference_parts(path)
-            base = str(parts[0]) if parts else ""
-            if len(parts) < 2 or not base:
-                raise ToolError(str(exc)) from exc
-            try:
-                base_value = find_variable(variables, base)[2]
-                value = _walk_value(variables, base_value, parts[1:])
-            except (VariablePathError, CommandError):
-                raise ToolError(str(exc)) from exc
-            except OSError as walk_exc:
-                raise ToolError(
-                    f"Could not read '{path}': {walk_exc}") from walk_exc
-            except (KeyError, IndexError, TypeError):
-                raise ToolError(str(exc)) from exc
-    if not isinstance(value, str) or not value.strip():
-        raise ToolError(f"'{path}' is not a file or folder path.")
-
-    root = None if direct_lookup else _folder_entry_root(variables, path)
-    if root is not None:
-        real_root = os.path.realpath(root)
-        real_value = os.path.realpath(value)
-        try:
-            inside = os.path.commonpath([real_root, real_value]) == real_root
-        except ValueError:
-            inside = False
-        if not inside:
-            raise ToolError(
-                f"'{path}' points outside the folder variable, so it "
-                "cannot be read or listed.")
-
-    if os.path.isdir(value):
-        try:
-            entries, total = _folder_entries(
-                value, path, variables=variables)
-        except OSError as exc:
-            raise ToolError(
-                f"Could not read folder '{value}': {exc}") from exc
+        value = _resolve_variable_value(variables, path)
+    except (VariablePathError, CommandError) as exc:
+        raise ToolError(str(exc)) from exc
+    if isinstance(value, variable_module.FileValue):
+        return _read_file_result(value, path)
+    if isinstance(value, dict):
+        entries, total = _folder_entries(value, path, variables=variables)
         return _trim_folder_result({
             "path": path,
-            "type": "folder",
-            "folder": value,
+            "type": "dictionary",
             "entries": entries,
             "returned_children": len(entries),
             "total_children": total,
             "truncated": total > len(entries),
             "hint": "Pass an entry's path back to read_project_file.",
         })
-    if os.path.isfile(value):
-        return _read_file_result(value, path)
-    raise ToolError(f"'{path}' is not an existing file or folder.")
+    raise ToolError(f"'{path}' is not a file value or dictionary.")
 
 def _trim_folder_result(result, limit=_JSON_LIMIT):
     """Drop folder entries until the result fits the tool-result limit."""

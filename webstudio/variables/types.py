@@ -3,12 +3,13 @@
 
 import ast
 import json
+import os
 from dataclasses import dataclass
 from typing import Any, Callable
 
 from webstudio.secrets.values import SecretRef, SecretStr
 from webstudio.variables.errors import VariableError
-from webstudio.variables.file_value import FileValue
+from webstudio.variables.file_value import FileValue, file_from_path
 
 def _parse_text(text):
     return str(text or "")
@@ -82,6 +83,19 @@ def _parse_secret(text):
     return SecretRef(key)
 
 
+def _parse_file(text):
+    """A file value is supplied by a picker, action, or disk boundary."""
+    if isinstance(text, FileValue):
+        return text
+    text = str(text or "").strip()
+    if not text:
+        raise VariableError("Choose a file for this variable.")
+    try:
+        return file_from_path(text, os.path.basename(text))
+    except (OSError, ValueError) as exc:
+        raise VariableError(f'"{text}" is not a readable file.') from exc
+
+
 # --------------------------------------------------------------------------- #
 # The types
 # --------------------------------------------------------------------------- #
@@ -113,26 +127,24 @@ VARIABLE_TYPES = (
     VariableType("dictionary", "Dictionary", (dict,), {}, (), False,
                  _parse_dictionary),
     VariableType("list", "List", (list,), [], (), False, _parse_list),
-    # Appended at the end so every existing menu position stays stable.
     VariableType("secret", "Secret", (SecretRef, SecretStr), None, (), True,
                  _parse_secret),
 )
 
+FILE_TYPE = VariableType("file", "File", (FileValue,), None, (), True,
+                         _parse_file)
 BY_NAME = {kind.name: kind for kind in VARIABLE_TYPES}
+BY_NAME[FILE_TYPE.name] = FILE_TYPE
 TYPE_NAMES = tuple(kind.name for kind in VARIABLE_TYPES)
 
-# The variables editor also offers files and folders.  They are stored as
-# strings, but the choice says how the path was picked, so the command
-# language must accept those words as well.
-FILE_TYPE_NAMES = ("file", "folder")
+# Files are values, not a path-backed string kind.  Folders are ordinary
+# dictionaries and no longer have a type of their own.
+FILE_TYPE_NAMES = ("file",)
 COMMAND_TYPE_NAMES = TYPE_NAMES + FILE_TYPE_NAMES
-# The variables editor offers these in one menu.  New kinds go at the end so
-# the older file/folder positions stay where callers already expect them.
 FILE_TYPE_MENU = ("string", "integer", "boolean", "list", "dictionary",
-                  "file", "folder", "float", "secret")
+                  "file", "float", "secret")
 TYPE_MENU_LABELS = ("String", "Whole number", "Boolean", "List",
-                    "Dictionary", "File", "Folder", "Decimal number",
-                    "Secret")
+                    "Dictionary", "File", "Decimal number", "Secret")
 
 
 def type_names(provided=None):
@@ -141,9 +153,8 @@ def type_names(provided=None):
 
 
 def base_type(type_name):
-    """The stored kind behind a type word (``file`` is stored as text)."""
-    name = str(type_name or "").strip().lower()
-    return "string" if name in FILE_TYPE_NAMES else name
+    """The stored kind behind a type word."""
+    return str(type_name or "").strip().lower()
 
 
 def type_from_menu(index):
@@ -155,6 +166,34 @@ def type_from_menu(index):
     if 0 <= position < len(FILE_TYPE_MENU):
         return FILE_TYPE_MENU[position]
     return "string"
+
+
+def menu_index(type_name):
+    """The variables editor's menu position for a type word."""
+    name = base_type(type_name)
+    try:
+        return FILE_TYPE_MENU.index(name)
+    except ValueError:
+        return 0
+
+
+def menu_index_for_value(value):
+    """The menu position matching an existing value."""
+    if isinstance(value, FileValue):
+        return menu_index("file")
+    if isinstance(value, (SecretRef, SecretStr)):
+        return menu_index("secret")
+    if isinstance(value, bool):
+        return menu_index("boolean")
+    if isinstance(value, int):
+        return menu_index("integer")
+    if isinstance(value, float):
+        return menu_index("float")
+    if isinstance(value, dict):
+        return menu_index("dictionary")
+    if isinstance(value, list):
+        return menu_index("list")
+    return menu_index("string")
 
 
 def value_choices_for(type_name):

@@ -6,7 +6,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Gtk, Adw, GdkPixbuf, Gio, GObject, Gdk
+from gi.repository import Gtk, Adw, GdkPixbuf, Gio, GLib, GObject, Gdk
 
 from webstudio.command_engine.builders import (
     variable_add_command, variable_move_command, variable_parent_command,
@@ -17,10 +17,6 @@ from webstudio.ui.editor.actions import create_chip
 from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui.animation import enable_revealer_animation
 from webstudio.ui.dnd import attach_drag_handle, attach_row_drop_target
-from webstudio.utils.text import natural_sort_key
-
-# A folder variable can hold thousands of files; only the first N are listed in the sidebar.
-MAX_FOLDER_ENTRIES = 100
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"}
 VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".flv", ".m4v"}
@@ -36,20 +32,10 @@ def style_nested_frame(frame, level):
     frame.set_margin_bottom(6)
 
 
-def add_type_chip(row, val, is_folder):
+def add_type_chip(row, val):
     """Attach a value-type chip matching the action-list chip language."""
-    if is_folder:
-        text, kind = "Folder", "variable"
-    elif variable_module.is_secret(val):
-        text, kind = "Secret", "variable"
-    elif isinstance(val, bool):
-        text, kind = "Boolean", "bool"
-    elif isinstance(val, int):
-        text, kind = "Whole number", "number"
-    elif isinstance(val, float):
-        text, kind = "Decimal number", "number"
-    elif isinstance(val, str) and os.path.isfile(val):
-        ext = os.path.splitext(val.lower())[1]
+    if isinstance(val, variable_module.FileValue):
+        ext = os.path.splitext(val.name.lower())[1]
         if ext in IMAGE_EXTS:
             text = "Image"
         elif ext in VIDEO_EXTS:
@@ -59,6 +45,14 @@ def add_type_chip(row, val, is_folder):
         else:
             text = "File"
         kind = "string"
+    elif variable_module.is_secret(val):
+        text, kind = "Secret", "variable"
+    elif isinstance(val, bool):
+        text, kind = "Boolean", "bool"
+    elif isinstance(val, int):
+        text, kind = "Whole number", "number"
+    elif isinstance(val, float):
+        text, kind = "Decimal number", "number"
     else:
         text, kind = "Text", "string"
 
@@ -138,7 +132,7 @@ def _drop_path(item):
 
 
 def handle_external_drop(window, files):
-    """Add dropped files and folders as file/folder variables."""
+    """Add dropped files as FileValues and folders as dictionaries."""
     if getattr(window, "is_running", False) or window.refuse_edit():
         return False
 
@@ -155,8 +149,7 @@ def handle_external_drop(window, files):
             continue
 
         is_folder = os.path.isdir(path)
-        var_name = variable_module.name_from_path(
-            path, "folder" if is_folder else "file")
+        var_name = variable_module.name_from_path(path, "files")
 
         base_var = var_name
         counter = 1
@@ -165,10 +158,14 @@ def handle_external_drop(window, files):
             counter += 1
         reserved.add(var_name)
 
-        added = window.run_variable_command(
-            variable_add_command(
-                var_name, "folder" if is_folder else "file",
-                path, path=var_name)) or added
+        if is_folder:
+            value = variable_module.folder_from_path(path)
+            type_name = "dictionary"
+        else:
+            value = variable_module.file_from_path(path)
+            type_name = "file"
+        added = window.run_variable_insert(
+            var_name, type_name, value) or added
     return added
 
 
@@ -192,36 +189,24 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path
 
     for idx, (key, val) in enumerate(items):
         current_segments = path_segments + [key]
-        full_path_str = ".".join(str(s) for s in current_segments)
+        full_path_str = variable_module.format_path(current_segments)
 
         is_secret_val = variable_module.is_secret(val)
-        is_folder = (not is_secret_val and isinstance(val, str)
-                     and os.path.exists(val) and os.path.isdir(val))
+        is_file = isinstance(val, variable_module.FileValue)
 
-        # Folders start collapsed (listing them is the expensive part); so do top-level
-        # containers the first time a project is shown.
+        # Containers start collapsed the first time a project is shown.
         if not hasattr(window, "seen_var_paths"):
             window.seen_var_paths = set()
         if full_path_str not in window.seen_var_paths:
             window.seen_var_paths.add(full_path_str)
-            if is_folder or (level == 0 and not hasattr(window, "_initialized_collapsed")):
+            if (isinstance(val, (dict, list))
+                    and level == 0
+                    and not hasattr(window, "_initialized_collapsed")):
                 window.collapsed_vars.add(full_path_str)
-        
-        display_val = val
-        if is_folder:
-            try:
-                entries = sorted(os.listdir(val), key=natural_sort_key)
-                display_val = {}
-                if full_path_str in window.collapsed_vars:
-                    entries = []  # not shown, so don't build anything for it
-                for entry in entries[:MAX_FOLDER_ENTRIES]:
-                    display_val[entry] = os.path.join(val, entry)
-                if len(entries) > MAX_FOLDER_ENTRIES:
-                    display_val[f"... {len(entries) - MAX_FOLDER_ENTRIES} more items not shown"] = ""
-            except Exception:
-                display_val = {}
 
-        shown_val = variable_module.secret_display(val)
+        display_val = val
+        shown_val = (variable_module.describe(val) if is_file
+                     else variable_module.secret_display(val))
         if filter_txt and filter_txt not in str(key).lower() and filter_txt not in shown_val.lower():
             if not isinstance(display_val, (dict, list)):
                 continue
@@ -238,7 +223,7 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path
         # coloured chips used all over the actions list.  Containers already name
         # their type in the subtitle, so they skip the chip.
         if not isinstance(val, (dict, list)):
-            add_type_chip(row, val, is_folder)
+            add_type_chip(row, val)
 
         # The drag handle and the drop zones are shared with the actions list.
         # Run mode is read-only, so the reorder handle is not built there.
@@ -276,80 +261,47 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path
             row.set_activatable(True)
             row.connect("activated", lambda r, k=key, v=val, c=var_dict, s=path_segments: window.open_edit_variable_dialog(k, v, c, s))
 
-        elif is_folder:
-            is_collapsed = full_path_str in window.collapsed_vars
-            try:
-                item_count = len(os.listdir(val))
-            except Exception:
-                item_count = 0
-            
-            subtitle_text = f"{item_count} items"
-            if show_thumbnails:
-                preview_widget = Gtk.Image.new_from_icon_name("folder-symbolic")
-                preview_widget.set_pixel_size(24)
-
-            row.set_activatable(True)
-            row.connect("activated", lambda r, k=key, v=val, c=var_dict, s=path_segments: window.open_edit_variable_dialog(k, v, c, s))
-
-            collapse_btn = Gtk.Button(icon_name="pan-down-symbolic" if not is_collapsed else "pan-end-symbolic")
-            collapse_btn.add_css_class("flat")
-            collapse_btn.set_valign(Gtk.Align.CENTER)
-            collapse_btn.set_tooltip_text("Collapse/Expand section")
-            collapse_btn.connect("clicked", lambda b, p=full_path_str: window.toggle_var_collapse(p))
-            row.add_suffix(collapse_btn)
-
-        elif isinstance(val, str) and os.path.exists(val) and os.path.isfile(val):
-            _, ext = os.path.splitext(val.lower())
-            filename = os.path.basename(val)
+        elif is_file:
+            _, ext = os.path.splitext(val.name.lower())
+            filename = val.name
+            subtitle_text = f"{filename} · {val.size} bytes"
 
             if ext in image_exts:
-                subtitle_text = filename
                 if show_thumbnails:
                     try:
-                        pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(
-                            val, 36, 36, True)
+                        data = val.read_bytes()
+                        stream = Gio.MemoryInputStream.new_from_bytes(
+                            GLib.Bytes.new(data))
+                        pixbuf = GdkPixbuf.Pixbuf.new_from_stream_at_scale(
+                            stream, 36, 36, True, None)
                         preview_widget = Gtk.Image.new_from_pixbuf(pixbuf)
                         preview_widget.add_css_class("image-thumbnail")
                     except Exception:
                         preview_widget = Gtk.Image.new_from_icon_name(
                             "image-x-generic-symbolic")
                         preview_widget.set_pixel_size(24)
-
             elif ext in video_exts:
-                subtitle_text = filename
                 if show_thumbnails:
                     preview_widget = Gtk.Image.new_from_icon_name(
                         "video-x-generic-symbolic")
                     preview_widget.set_pixel_size(24)
-
             elif ext in text_exts:
                 try:
-                    with open(val, "r", encoding="utf-8", errors="ignore") as f:
-                        sample = f.read(50).replace("\n", " ").strip()
-                    subtitle_text = f"{filename} — {sample}..." if sample else filename
+                    with val.open() as handle:
+                        sample = handle.read(50).decode(
+                            "utf-8", "ignore").replace("\n", " ").strip()
+                    if sample:
+                        subtitle_text = f"{filename} — {sample}..."
                 except Exception:
-                    subtitle_text = filename
+                    pass
                 if show_thumbnails:
                     preview_widget = Gtk.Image.new_from_icon_name(
                         "text-x-generic-symbolic")
                     preview_widget.set_pixel_size(24)
-            else:
-                subtitle_text = filename
-                if show_thumbnails:
-                    try:
-                        gfile = Gio.File.new_for_path(val)
-                        file_info = gfile.query_info(
-                            "standard::icon", Gio.FileQueryInfoFlags.NONE, None)
-                        gicon = file_info.get_icon() if file_info else None
-                        if gicon:
-                            preview_widget = Gtk.Image.new_from_gicon(gicon)
-                        else:
-                            preview_widget = Gtk.Image.new_from_icon_name(
-                                "text-x-generic-symbolic")
-                    except Exception:
-                        preview_widget = Gtk.Image.new_from_icon_name(
-                            "text-x-generic-symbolic")
-                    preview_widget.set_pixel_size(24)
+            elif show_thumbnails:
+                preview_widget = Gtk.Image.new_from_icon_name(
+                    "text-x-generic-symbolic")
+                preview_widget.set_pixel_size(24)
 
             row.set_activatable(True)
             row.connect("activated", lambda r, k=key, v=val, c=var_dict, s=path_segments: window.open_edit_variable_dialog(k, v, c, s))
@@ -444,27 +396,20 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path
         describe_icon_controls(row)
         list_box.append(row)
 
-        target_container = display_val if is_folder else val
+        target_container = display_val
         expanded = full_path_str not in window.collapsed_vars
         if isinstance(target_container, (dict, list)) and expanded:
             children_frame = Gtk.ListBox()
             style_nested_frame(children_frame, level + 1)
             populate_var_level(window, target_container, children_frame, level=level + 1, path_prefix="", path_segments=current_segments)
 
-            if is_folder:
-                # Folders are listed lazily, so reaching this point already meant a
-                # rebuild; a revealer would not add anything here.
-                list_box.append(children_frame)
-            else:
-                # Dictionary / list children are already built, so collapse and
-                # expand can animate through a revealer instead of a rebuild.
-                revealer = Gtk.Revealer()
-                revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
-                revealer.set_child(children_frame)
-                enable_revealer_animation(revealer)
-                revealer.set_reveal_child(True)
-                reveal_holder["revealer"] = revealer
-                list_box.append(revealer)
+            revealer = Gtk.Revealer()
+            revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+            revealer.set_child(children_frame)
+            enable_revealer_animation(revealer)
+            revealer.set_reveal_child(True)
+            reveal_holder["revealer"] = revealer
+            list_box.append(revealer)
 
     if level == 0:
         window._initialized_collapsed = True

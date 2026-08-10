@@ -36,9 +36,10 @@ class PathsTest(unittest.TestCase):
     def test_folder_entry_indexes_that_order(self):
         self.assertTrue(folder_entry(self.root, 1).endswith("2.txt"))
 
-    def test_walk_path_follows_folders_and_values(self):
-        self.assertTrue(walk_path(self.root, [2]).endswith("10.txt"))
+    def test_walk_path_follows_dictionaries_and_lists(self):
         self.assertEqual(walk_path({"a": [{"b": 1}]}, ["a", 0, "b"]), 1)
+        with self.assertRaises(TypeError):
+            walk_path(self.root, [2])
 
 
 class FilesTest(unittest.TestCase):

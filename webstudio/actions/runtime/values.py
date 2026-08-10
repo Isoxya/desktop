@@ -2,7 +2,6 @@
 """Resolving @references and reading/writing typed variable values."""
 
 import copy
-import os
 import re
 
 from webstudio.variables import VariableRef, reference_parts
@@ -85,8 +84,8 @@ def resolve_reference_keys(keys, runtime_vars, parent_window):
             for key in keys]
 
 def coerce_container_key(container, key):
-    """Use a numeric string from a variable as a list, text or folder index."""
-    if isinstance(key, str) and isinstance(container, (list, str)):
+    """Use a numeric string from a variable as a list index."""
+    if isinstance(key, str) and isinstance(container, list):
         text = key.strip()
         if _INT_RE.match(text):
             return int(text)
@@ -220,12 +219,6 @@ def set_variable_target(target, value, runtime_vars, parent_window,
     elif isinstance(container, dict):
         container[key] = value
     else:
-        if (isinstance(container, str)
-                and isinstance(key, int)
-                and os.path.isdir(container)):
-            raise TypeError(
-                "Folders are read-only; copy an entry with "
-                "a read like 'copy = @folder[0]' instead.")
         raise TypeError(
             f"Cannot assign into a "
             f"{type(container).__name__} at '@{target}'.")

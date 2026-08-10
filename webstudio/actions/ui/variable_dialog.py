@@ -29,6 +29,7 @@ class AddOrEditVariableDialog(Adw.Window):
         self.old_name = var_name
         self.on_saved = on_saved
         self.var_type_idx = var_type_idx
+        self.type_name = variable_module.type_from_menu(var_type_idx)
         self.is_container_item = is_container_item
         # Callable that reports whether a name would overwrite a sibling.
         self.name_exists = name_exists
@@ -70,7 +71,7 @@ class AddOrEditVariableDialog(Adw.Window):
         self.name_entry.set_tooltip_text('Spaces are stored as "_".')
         content_box.append(self.name_entry)
 
-        if var_type_idx == 0:  # String
+        if self.type_name == "string":
             lbl_val = Gtk.Label(label="String Value:")
             lbl_val.set_halign(Gtk.Align.START)
             content_box.append(lbl_val)
@@ -79,7 +80,7 @@ class AddOrEditVariableDialog(Adw.Window):
             self.val_entry.set_text(str(var_val) if var_val is not None else "")
             content_box.append(self.val_entry)
 
-        elif var_type_idx == 1:  # Whole number
+        elif self.type_name == "integer":
             lbl_val = Gtk.Label(label="Whole number value:")
             lbl_val.set_halign(Gtk.Align.START)
             content_box.append(lbl_val)
@@ -88,7 +89,7 @@ class AddOrEditVariableDialog(Adw.Window):
             self.val_entry.set_text(str(var_val) if var_val is not None else "")
             content_box.append(self.val_entry)
 
-        elif var_type_idx == 7:  # Decimal number
+        elif self.type_name == "float":
             lbl_val = Gtk.Label(label="Decimal number value:")
             lbl_val.set_halign(Gtk.Align.START)
             content_box.append(lbl_val)
@@ -97,7 +98,7 @@ class AddOrEditVariableDialog(Adw.Window):
             self.val_entry.set_text(str(var_val) if var_val is not None else "")
             content_box.append(self.val_entry)
 
-        elif var_type_idx == 2:  # Boolean
+        elif self.type_name == "boolean":
             lbl_val = Gtk.Label(label="Boolean Value:")
             lbl_val.set_halign(Gtk.Align.START)
             content_box.append(lbl_val)
@@ -110,7 +111,7 @@ class AddOrEditVariableDialog(Adw.Window):
                 self.bool_dropdown.set_selected(0)
             content_box.append(self.bool_dropdown)
 
-        elif var_type_idx == 3:  # List
+        elif self.type_name == "list":
             lbl_val = Gtk.Label(label="List Items:")
             lbl_val.set_halign(Gtk.Align.START)
             content_box.append(lbl_val)
@@ -133,7 +134,7 @@ class AddOrEditVariableDialog(Adw.Window):
             if not self.list_row_entries:
                 self.add_list_row("", placeholder=True)
 
-        elif var_type_idx == 4:  # Dictionary
+        elif self.type_name == "dictionary":
             lbl_val = Gtk.Label(label="Dictionary Key-Value Pairs:")
             lbl_val.set_halign(Gtk.Align.START)
             content_box.append(lbl_val)
@@ -154,7 +155,7 @@ class AddOrEditVariableDialog(Adw.Window):
             if not self.dict_row_entries:
                 self.add_dict_row("", "", placeholder=True)
 
-        elif var_type_idx == 8:  # Secret
+        elif self.type_name == "secret":
             lbl_val = Gtk.Label(label="Secret Name:")
             lbl_val.set_halign(Gtk.Align.START)
             content_box.append(lbl_val)
@@ -188,14 +189,19 @@ class AddOrEditVariableDialog(Adw.Window):
             secret_hint.add_css_class("dim-label")
             content_box.append(secret_hint)
 
-        elif var_type_idx in [5, 6]:  # File or Folder
-            lbl_val = Gtk.Label(label="File Path:" if var_type_idx == 5 else "Folder Path:")
+        elif self.type_name == "file":
+            lbl_val = Gtk.Label(label="File Value:")
             lbl_val.set_halign(Gtk.Align.START)
             content_box.append(lbl_val)
 
             val_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             self.val_entry = Gtk.Entry()
-            self.val_entry.set_text(str(var_val) if var_val else "")
+            self.selected_file = (
+                var_val
+                if isinstance(var_val, variable_module.FileValue) else None)
+            self.val_entry.set_text(
+                variable_module.describe(self.selected_file)
+                if self.selected_file is not None else "")
             self.val_entry.set_hexpand(True)
             self.val_entry.set_editable(False)
             val_box.append(self.val_entry)
@@ -214,28 +220,19 @@ class AddOrEditVariableDialog(Adw.Window):
 
     def on_browse_clicked(self, button):
         dialog = Gtk.FileDialog.new()
-        if self.var_type_idx == 5:
-            dialog.set_title("Select File")
-            dialog.open(self, None, lambda s, res: self.on_file_selected(dialog, res))
-        else:
-            dialog.set_title("Select Folder")
-            dialog.select_folder(self, None, lambda s, res: self.on_folder_selected(dialog, res))
+        dialog.set_title("Select File")
+        dialog.open(self, None, lambda s, res: self.on_file_selected(dialog, res))
 
     def on_file_selected(self, dialog, result):
         try:
             file = dialog.open_finish(result)
             if file:
-                self.val_entry.set_text(file.get_path())
+                self.selected_file = variable_module.file_from_path(
+                    file.get_path())
+                self.val_entry.set_text(
+                    variable_module.describe(self.selected_file))
         except Exception as e:
             print(f"File select failed: {e}")
-
-    def on_folder_selected(self, dialog, result):
-        try:
-            folder = dialog.select_folder_finish(result)
-            if folder:
-                self.val_entry.set_text(folder.get_path())
-        except Exception as e:
-            print(f"Folder select failed: {e}")
 
     def add_list_row(self, item_str, original=_NEW_ROW, placeholder=False):
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -328,15 +325,15 @@ class AddOrEditVariableDialog(Adw.Window):
             return
 
         try:
-            if self.var_type_idx == 0:  # String
+            if self.type_name == "string":
                 parsed_val = str(self.val_entry.get_text())
-            elif self.var_type_idx == 1:  # Whole number
+            elif self.type_name == "integer":
                 parsed_val = int(self.val_entry.get_text().strip())
-            elif self.var_type_idx == 7:  # Decimal number
+            elif self.type_name == "float":
                 parsed_val = float(self.val_entry.get_text().strip())
-            elif self.var_type_idx == 2:  # Boolean
+            elif self.type_name == "boolean":
                 parsed_val = (self.bool_dropdown.get_selected() == 0)
-            elif self.var_type_idx == 3:  # List
+            elif self.type_name == "list":
                 parsed_val = []
                 for entry in self.list_row_entries:
                     txt = entry.get_text()
@@ -347,7 +344,7 @@ class AddOrEditVariableDialog(Adw.Window):
                     # An empty row that already existed is an empty string;
                     # a blank placeholder is only the "add" affordance.
                     parsed_val.append(_row_value(txt, original))
-            elif self.var_type_idx == 4:  # Dictionary
+            elif self.type_name == "dictionary":
                 parsed_val = {}
                 for k_ent, v_ent in self.dict_row_entries:
                     key = k_ent.get_text().strip()
@@ -365,7 +362,7 @@ class AddOrEditVariableDialog(Adw.Window):
                         raise variable_module.VariableError(
                             f'Dictionary key "{key}" is used more than once.')
                     parsed_val[key] = _row_value(txt, original)
-            elif self.var_type_idx == 8:  # Secret
+            elif self.type_name == "secret":
                 key = self.val_entry.get_text().strip()
                 if not key:
                     raise variable_module.VariableError(
@@ -374,8 +371,11 @@ class AddOrEditVariableDialog(Adw.Window):
                 if typed_value:
                     set_secret(key, typed_value)
                 parsed_val = SecretRef(key)
-            elif self.var_type_idx in [5, 6]:  # File or Folder
-                parsed_val = str(self.val_entry.get_text())
+            elif self.type_name == "file":
+                parsed_val = self.selected_file
+                if parsed_val is None:
+                    raise variable_module.VariableError(
+                        "Choose a file for this variable.")
             else:
                 parsed_val = ""
 

@@ -89,18 +89,34 @@ class VariablePanelMixin:
             self.toast_overlay.add_toast(Adw.Toast.new(message))
         return True
 
+    def run_variable_insert(self, name, type_name, value, parent_ref=None):
+        """Insert a value built by a picker or drop target."""
+        from webstudio.command_engine.handlers.variables import (
+            add_variable_value,
+        )
+        try:
+            message = add_variable_value(
+                command_target(self), name, type_name, value, parent_ref)
+        except (CommandError, variable_module.VariableError) as exc:
+            self.toast_overlay.add_toast(Adw.Toast.new(str(exc)))
+            return False
+        if message:
+            self.toast_overlay.add_toast(Adw.Toast.new(message))
+        return True
+
     def on_add_variable_clicked(self, button):
         if self.is_running or self.refuse_edit():
             return
         t_idx = self.var_type_dropdown.get_selected()
-        
-        if t_idx in [5, 6]:
+        type_name = variable_module.type_from_menu(t_idx)
+
+        if type_name == "file":
             dialog = Gtk.FileDialog.new()
-            dialog.set_title("Select File" if t_idx == 5 else "Select Folder")
+            dialog.set_title("Select File")
 
             def on_dialog_finished(dlg, res):
                 try:
-                    file_or_dir = dlg.open_finish(res) if t_idx == 5 else dlg.select_folder_finish(res)
+                    file_or_dir = dlg.open_finish(res)
                     if file_or_dir:
                         path = file_or_dir.get_path()
                         base_name = os.path.basename(path)
@@ -112,16 +128,11 @@ class VariablePanelMixin:
                         var_name = self._unique_var_name(var_name)
                         self.run_variable_command(
                             variable_add_command(
-                                var_name,
-                                variable_module.type_from_menu(t_idx),
-                                path, path=var_name))
+                                var_name, "file", path, path=var_name))
                 except Exception as e:
                     print(f"Selection cancelled or failed: {e}")
 
-            if t_idx == 5:
-                dialog.open(self, None, on_dialog_finished)
-            else:
-                dialog.select_folder(self, None, on_dialog_finished)
+            dialog.open(self, None, on_dialog_finished)
             return
 
         def on_var_saved(old_name, new_name, new_val):
@@ -148,13 +159,14 @@ class VariablePanelMixin:
         parent_ref = variable_module.format_path(segments)
 
         def on_type_chosen(t_idx):
-            if t_idx in [5, 6]:
+            type_name = variable_module.type_from_menu(t_idx)
+            if type_name == "file":
                 dialog = Gtk.FileDialog.new()
-                dialog.set_title("Select File" if t_idx == 5 else "Select Folder")
+                dialog.set_title("Select File")
 
                 def on_dialog_finished(dlg, res):
                     try:
-                        file_or_dir = dlg.open_finish(res) if t_idx == 5 else dlg.select_folder_finish(res)
+                        file_or_dir = dlg.open_finish(res)
                         if file_or_dir:
                             path = file_or_dir.get_path()
                             key_name = "item"
@@ -171,16 +183,11 @@ class VariablePanelMixin:
                                 target_ref = f"{parent_ref}[]"
                             self.run_variable_command(
                                 variable_add_command(
-                                    key_name,
-                                    variable_module.type_from_menu(t_idx),
-                                    path, path=target_ref))
+                                    key_name, "file", path, path=target_ref))
                     except Exception as e:
-                        print(f"Child file/folder selection failed: {e}")
+                        print(f"Child file selection failed: {e}")
 
-                if t_idx == 5:
-                    dialog.open(self, None, on_dialog_finished)
-                else:
-                    dialog.select_folder(self, None, on_dialog_finished)
+                dialog.open(self, None, on_dialog_finished)
                 return
 
             def on_child_saved(_old_key, new_key, val):
@@ -193,14 +200,10 @@ class VariablePanelMixin:
                         list(segments) + [key_name])
                 self.run_variable_command(
                     variable_add_command(
-                        key_name, variable_module.type_from_menu(t_idx),
-                        val, path=target_ref))
+                        key_name, type_name, val, path=target_ref))
 
-            default_val = ([] if t_idx == 3 else
-                           ({} if t_idx == 4 else
-                            ("" if t_idx == 0 else
-                             (0 if t_idx == 1 else
-                              (0.0 if t_idx == 7 else False)))))
+            kind = variable_module.BY_NAME.get(type_name)
+            default_val = kind.empty if kind is not None else ""
             dialog = AddOrEditVariableDialog(
                 parent=self,
                 var_type_idx=t_idx,
@@ -226,31 +229,26 @@ class VariablePanelMixin:
             if segments is None:
                 segments = []
         target_segments = segments + [key]
-        t_idx = 0
-        if variable_module.is_secret(val):
-            t_idx = 8
-        elif isinstance(val, bool):
-            t_idx = 2
-        elif isinstance(val, int) and not isinstance(val, bool):
-            t_idx = 1
-        elif isinstance(val, float):
-            t_idx = 7
-        elif isinstance(val, list):
-            t_idx = 3
-        elif isinstance(val, dict):
-            t_idx = 4
-        elif isinstance(val, str) and (os.path.isfile(val) or (os.path.exists(val) and not os.path.isdir(val))):
-            t_idx = 5
-        elif isinstance(val, str) and os.path.isdir(val):
-            t_idx = 6
-        else:
-            t_idx = 0
+        t_idx = variable_module.menu_index_for_value(val)
 
         def on_var_saved(old_k, new_k, new_val):
             reference = variable_module.format_path(target_segments)
             rename = None
             if isinstance(target_container, dict) and str(new_k) != str(old_k):
                 rename = new_k
+            if isinstance(new_val, variable_module.FileValue):
+                from webstudio.command_engine.handlers.variables import (
+                    replace_variable_value,
+                )
+                try:
+                    message = replace_variable_value(
+                        command_target(self), reference, new_val, rename)
+                except (CommandError, variable_module.VariableError) as exc:
+                    self.toast_overlay.add_toast(Adw.Toast.new(str(exc)))
+                    return
+                if message:
+                    self.toast_overlay.add_toast(Adw.Toast.new(message))
+                return
             self.run_variable_command(
                 variable_edit_command(reference, new_val, rename))
 

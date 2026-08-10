@@ -52,16 +52,13 @@ GROUP_ORDER = (
 # together so the chooser and the flat action list share one order.
 ORDER = (
     # Variables & Data
-    "Set_Variable", "Delete_Variable",
+    "Set_Variable", "Delete_Variable", "Copy_Variable", "Move_Variable",
     "Parse_JSON", "Parse_CSV", "String_Operation", "List_Operation",
     "Dictionary_Operation", "Date_Time", "RegEx_Match_Extract",
     "Math_Operation",
     # Files & Folders
-    "Get_Folder_Item_by_Index", "Save_as_JSON", "Save_as_CSV",
-    "Load_from_Disk", "Save_to_Disk",
-    "Write_Text_File", "Write_Binary_File", "Append_Text_File",
-    "Copy_File", "Move_File", "Delete_File", "Create_Folder",
-    "List_Folder", "File_Info", "Path_Operation",
+    "Save_as_JSON", "Save_as_CSV", "Load_from_Disk", "Save_to_Disk",
+    "Write_Text_File", "Write_Binary_File", "Append_Text_File", "File_Info",
     # Web & Databases
     "API_Call", "SQLite_Query", "SQLite_Execute",
     # Scripting
@@ -114,6 +111,7 @@ _MODULES = (
     "webstudio.actions.variables_data.open_file",
     "webstudio.actions.variables_data.disk_bridge",
     "webstudio.actions.variables_data.virtual_files",
+    "webstudio.actions.variables_data.file_values",
     "webstudio.actions.variables_data.data_ops",
     "webstudio.actions.variables_data.legacy_get_list_item",
     "webstudio.actions.variables_data.legacy_update_list_item",

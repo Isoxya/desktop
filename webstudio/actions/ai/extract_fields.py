@@ -98,6 +98,7 @@ import tempfile
 from webstudio.actions.runtime.browser import require_driver
 from webstudio.actions.runtime.process import run_interruptibly
 from webstudio.actions.runtime.values import resolve_val
+from webstudio.variables import FileValue
 
 SOURCE_PAGE = "page"
 SOURCE_HTML = "html"
@@ -164,7 +165,7 @@ def run(ctx):
             driver = require_driver(ctx.driver, "Extract_Fields_with_AI")
             shot = _capture_screenshot(driver)
             temp_folder = os.path.dirname(shot)
-            attachments.append(shot)
+            attachments.append(FileValue.from_path("page.png", shot))
             content = "The attached screenshot shows the page."
         elif source == SOURCE_HTML:
             driver = require_driver(ctx.driver, "Extract_Fields_with_AI")

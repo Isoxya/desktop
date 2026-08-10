@@ -61,7 +61,7 @@ class CompletionTest(unittest.TestCase):
     def test_variable_and_setting_sources_read_the_live_project(self):
         names = [entry[0] for entry in variables.variable_choice_entries(
             self.palette, "")]
-        self.assertEqual(names, ["cfg", "cfg.email", "count"])
+        self.assertEqual(names, ["cfg", "cfg[email]", "count"])
 
         values = [entry[0] for entry in project_settings.project_setting_value_entries(
             self.palette, {}, "default_selector", "", False)]

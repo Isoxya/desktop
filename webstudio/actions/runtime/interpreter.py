@@ -273,8 +273,17 @@ def _dispatch(pw, action, runtime_vars, flow, index, total,
         # project variables or leaking them into a subflow's Return value.
         ctx_vars = RunMetaScope(runtime_vars, flow.run_id, attempt)
         ctx = ActionContext(pw, action, ctx_vars, flow, index, total)
+        legacy = bool(getattr(definition, "legacy", False))
         try:
-            return definition.run(ctx)
+            if legacy:
+                ctx.vfs.begin_legacy_action()
+            result = definition.run(ctx)
+            if legacy:
+                try:
+                    ctx.vfs.sync_legacy(runtime_vars)
+                except Exception as exc:
+                    print(f"Could not write legacy file changes back: {exc}")
+            return result
         except ActionError as exc:
             if flow.should_stop(pw):
                 return FlowResult(ControlFlow.STOP)

@@ -10,7 +10,8 @@ from types import SimpleNamespace
 
 from webstudio.actions.registry import ACTION_SCHEMA
 from webstudio.actions.runtime.vfs import cleanup_run, for_run
-from webstudio.actions.web.interactions.upload_file import _approved_source
+from webstudio.actions.web.interactions.upload_file import _source
+from webstudio.variables import BlobRef, FileValue
 
 
 class FakeUploadContext:
@@ -63,42 +64,38 @@ class UploadSourceTest(unittest.TestCase):
     def tearDown(self):
         cleanup_run(self.run_id)
 
-    def test_vfs_variable_is_resolved_to_a_real_path(self):
-        self.vfs.write_text("vfs:///upload.txt", "hello")
-        resolved = _approved_source(self.ctx, "@file")
+    def test_file_value_is_staged_for_webkit(self):
+        self.ctx.runtime_vars["file"] = FileValue.from_text(
+            "upload.txt", "hello")
+        resolved = _source(self.ctx, "@file")
         self.assertEqual(Path(resolved).read_text(encoding="utf-8"), "hello")
-        self.assertEqual(os.path.dirname(resolved), self.vfs.root)
+        self.assertTrue(Path(resolved).is_relative_to(self.vfs.root))
 
-    def test_plain_relative_name_is_treated_as_a_run_path(self):
-        self.vfs.write_text("vfs:///nested/upload.txt", "nested")
-        self.ctx.runtime_vars["file"] = "nested/upload.txt"
-        resolved = _approved_source(self.ctx, "@file")
-        self.assertEqual(Path(resolved).read_text(encoding="utf-8"), "nested")
+    def test_plain_string_is_not_accepted_as_a_path(self):
+        self.ctx.runtime_vars["file"] = "vfs:///upload.txt"
+        with self.assertRaises(TypeError) as caught:
+            _source(self.ctx, "@file")
+        self.assertIn("file value", str(caught.exception))
 
-    def test_absolute_run_path_is_accepted(self):
-        self.vfs.write_text("vfs:///upload.txt", "hello")
-        real = self.vfs.local("vfs:///upload.txt")
-        self.ctx.runtime_vars["file"] = real
-        self.assertEqual(_approved_source(self.ctx, "@file"), real)
-
-    def test_paths_outside_the_run_and_project_are_rejected(self):
+    def test_absolute_path_is_not_accepted_as_a_path(self):
         with tempfile.TemporaryDirectory() as tmp:
             outside = Path(tmp) / "secret.txt"
             outside.write_text("secret", encoding="utf-8")
-            self.ctx.runtime_vars["file"] = str(outside)
-            with self.assertRaises(ValueError) as caught:
-                _approved_source(self.ctx, "@file")
-        self.assertIn("run or the current project's assets", str(caught.exception))
+            with self.assertRaises(TypeError):
+                _source(self.ctx, str(outside))
 
-    def test_missing_vfs_file_fails_before_the_browser_runs(self):
+    def test_missing_blob_fails_before_the_browser_runs(self):
+        self.ctx.runtime_vars["file"] = FileValue(
+            "gone.txt", BlobRef("a" * 64, None), 0)
         with self.assertRaises(FileNotFoundError):
-            _approved_source(self.ctx, "@file")
+            _source(self.ctx, "@file")
 
     def test_empty_variable_is_rejected(self):
         self.ctx.runtime_vars["file"] = ""
-        with self.assertRaises(ValueError) as caught:
-            _approved_source(self.ctx, "@file")
-        self.assertIn("needs a file path", str(caught.exception))
+        with self.assertRaises(TypeError) as caught:
+            _source(self.ctx, "@file")
+        self.assertIn("file value", str(caught.exception))
+
 
 
 if __name__ == "__main__":

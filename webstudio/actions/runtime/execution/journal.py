@@ -23,6 +23,10 @@ from webstudio.secrets import (
     decode_secret_values, encode_secret_values, redact_value,
 )
 from webstudio.utils.files import atomic_write_text
+from webstudio.variables import (
+    BlobResolver, ProjectBlobStore, app_blob_cache, decode_file_values,
+    encode_file_values,
+)
 
 JOURNAL_VERSION = 1
 JOURNAL_DIR = os.path.join(app_state_dir(), "journals")
@@ -420,9 +424,10 @@ class RunJournal:
             # A journal has to be resumable, so it stores secret
             # references instead of values.  No backend value ever reaches
             # the journal file.
+            safe = encode_file_values(encode_secret_values(self.data))
             text = json.dumps(
-                encode_secret_values(self.data), indent=2, sort_keys=True,
-                ensure_ascii=False, default=str)
+                safe, indent=2, sort_keys=True, ensure_ascii=False,
+                default=str)
             atomic_write_text(self.path, text)
             return True
         except Exception as exc:
@@ -455,7 +460,11 @@ def _journal_from_data(path, data):
         data.get("action_count", 0),
         path=path,
     )
-    journal.data = decode_secret_values(data)
+    data = decode_secret_values(data)
+    sources = [app_blob_cache()]
+    if project_path:
+        sources.append(ProjectBlobStore(project_path))
+    journal.data = decode_file_values(data, BlobResolver(*sources))
     return journal
 
 

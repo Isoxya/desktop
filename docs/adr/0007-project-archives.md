@@ -1,6 +1,6 @@
 # ADR 0007: Zip project archives and portable exports
 
-Status: accepted
+Status: superseded by ADR 0008
 
 ## Context
 

@@ -1,20 +1,20 @@
 # -*- coding: utf-8 -*-
-"""Turning paths, folders and literals into prompt attachments."""
+"""Turning file values, dictionaries and literals into prompt attachments."""
 
 import base64
 import mimetypes
-import os
 
-from webstudio.utils.text import natural_sort_key
 from webstudio.ai.config import IMAGE_EXTS, MAX_FOLDER_FILES, MAX_TEXT_CHARS
+from webstudio.variables import FileValue
 
 
-def _read_text(path):
+def _read_text(value):
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as handle:
-            return handle.read(MAX_TEXT_CHARS)
+        data = value.read_bytes()
     except OSError:
         return ""
+    return data.decode("utf-8", errors="replace")[:MAX_TEXT_CHARS]
+
 
 def _flatten(values):
     for value in values or []:
@@ -23,28 +23,13 @@ def _flatten(values):
         else:
             yield value
 
-def _folder_files(folder):
-    try:
-        names = sorted(os.listdir(folder), key=natural_sort_key)
-    except OSError:
-        return []
-    files = []
-    for name in names[:MAX_FOLDER_FILES]:
-        child = os.path.join(folder, name)
-        if os.path.isfile(child):
-            files.append(child)
-    return files
 
-def _image_mime(path):
+def _image_mime(name, data):
     """The MIME type of an image, from its name and then its contents."""
-    guessed = mimetypes.guess_type(path)[0]
+    guessed = mimetypes.guess_type(name)[0]
     if guessed and guessed.startswith("image/"):
         return guessed
-    try:
-        with open(path, "rb") as handle:
-            head = handle.read(16)
-    except OSError:
-        return "image/png"
+    head = data[:16]
     if head.startswith(b"\x89PNG\r\n\x1a\n"):
         return "image/png"
     if head.startswith(b"\xff\xd8\xff"):
@@ -57,42 +42,58 @@ def _image_mime(path):
         return "image/bmp"
     return "image/png"
 
-def _add_attachment(path, images, sections):
-    """Attach one file: an image goes to the model as an image, the rest as text."""
-    ext = os.path.splitext(path.lower())[1]
-    name = os.path.basename(path)
-    if ext in IMAGE_EXTS:
+
+def _add_attachment(value, images, sections):
+    """Attach one file value: an image as an image, everything else as text."""
+    name = value.name or "attachment"
+    extension = "." + name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    if extension in IMAGE_EXTS:
         try:
-            with open(path, "rb") as handle:
-                data = base64.b64encode(handle.read()).decode("ascii")
+            data = value.read_bytes()
         except OSError:
             return
-        images.append((_image_mime(path), data))
+        images.append((_image_mime(name, data),
+                       base64.b64encode(data).decode("ascii")))
         return
-    sections.append((name, _read_text(path)))
+    sections.append((name, _read_text(value)))
+
+
+def _walk(value, images, sections, state):
+    if value is None:
+        return
+    if isinstance(value, FileValue):
+        if state["files"] >= MAX_FOLDER_FILES:
+            return
+        state["files"] += 1
+        _add_attachment(value, images, sections)
+        return
+    if isinstance(value, dict):
+        for child in value.values():
+            _walk(child, images, sections, state)
+        return
+    if isinstance(value, (list, tuple)):
+        for child in value:
+            _walk(child, images, sections, state)
+        return
+    text = str(value)
+    if text:
+        sections.append(("attachment", text[:MAX_TEXT_CHARS]))
+
 
 def prepare_attachments(values):
-    """Split the attached values into images and readable text sections.
+    """Split attached values into images and readable text sections.
 
     Returns ``(images, sections)``: the images are ``(mime_type, base64)``
-    pairs for a vision capable model, the sections are ``(name, text)`` pairs
-    that are appended to the prompt.  A value that is not a path on disk is
-    attached as literal text, so a variable holding a note works too.
+    pairs for a vision capable model, and the sections are ``(name, text)``
+    pairs appended to the prompt.  File values are read lazily; dictionaries
+    and lists are walked.  A scalar value is attached as literal text, never
+    as a filesystem path.
     """
     images = []
     sections = []
+    state = {"files": 0}
     for value in _flatten(values):
-        if value is None:
-            continue
-        text = str(value)
-        if not text:
-            continue
-        if os.path.isdir(text):
-            for child in _folder_files(text):
-                _add_attachment(child, images, sections)
-            continue
-        if os.path.isfile(text):
-            _add_attachment(text, images, sections)
-            continue
-        sections.append((os.path.basename(text) or "attachment", text))
+        _walk(value, images, sections, state)
+        if state["files"] >= MAX_FOLDER_FILES:
+            break
     return images, sections

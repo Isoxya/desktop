@@ -170,6 +170,30 @@ class BlobCache:
                     pass
         return blob_id
 
+    def put_path(self, path):
+        """Copy a real file into the cache without loading it into memory."""
+        digest = hashlib.sha256()
+        os.makedirs(self.directory, exist_ok=True)
+        fd, temporary = tempfile.mkstemp(
+            prefix=".blob-", suffix=".tmp", dir=self.directory)
+        try:
+            with open(path, "rb") as source, os.fdopen(fd, "wb") as target:
+                for chunk in iter(lambda: source.read(CHUNK_SIZE), b""):
+                    digest.update(chunk)
+                    target.write(chunk)
+                target.flush()
+                os.fsync(target.fileno())
+            blob_id = digest.hexdigest()
+            os.replace(temporary, self.path_for(blob_id))
+            temporary = None
+            return blob_id
+        finally:
+            if temporary is not None:
+                try:
+                    os.remove(temporary)
+                except OSError:
+                    pass
+
     def open(self, blob_id):
         try:
             return open(self.path_for(blob_id), "rb")
@@ -250,6 +274,50 @@ class ProjectBlobStore:
         try:
             with zipfile.ZipFile(self.path) as archive:
                 return self.member_name(blob_id) in archive.namelist()
+        except (OSError, zipfile.BadZipFile):
+            return False
+
+    def is_loaded(self, blob_id):
+        return False
+
+
+class ArchiveMemberBlobSource:
+    """Read arbitrary archive members through a blob-id mapping.
+
+    This is used only while converting archives written before the flat
+    ``files/<sha256>`` layout existed.
+    """
+
+    def __init__(self, path, members=None):
+        self.path = os.path.abspath(os.path.expanduser(str(path)))
+        self.members = dict(members or {})
+
+    def add(self, blob_id, member):
+        self.members[blob_id] = member
+        return blob_id
+
+    def open(self, blob_id):
+        member = self.members.get(blob_id)
+        if member is None:
+            raise BlobMissingError(blob_id)
+        try:
+            archive = zipfile.ZipFile(self.path)
+            handle = archive.open(member)
+        except (OSError, KeyError, zipfile.BadZipFile) as exc:
+            raise BlobMissingError(blob_id) from exc
+        return _ZipStream(archive, handle)
+
+    def read(self, blob_id):
+        with self.open(blob_id) as handle:
+            return handle.read()
+
+    def exists(self, blob_id):
+        member = self.members.get(blob_id)
+        if member is None:
+            return False
+        try:
+            with zipfile.ZipFile(self.path) as archive:
+                return member in archive.namelist()
         except (OSError, zipfile.BadZipFile):
             return False
 
@@ -420,6 +488,51 @@ class FileValue:
         return self
 
 
+def app_blob_cache():
+    """The evictable application cache used for files loaded from disk."""
+    from webstudio.app.paths import app_cache_dir
+    return BlobCache(os.path.join(app_cache_dir(), "blobs"))
+
+
+def file_from_path(path, name=None, cache=None):
+    """Copy one real file into the blob cache and return a FileValue."""
+    path = os.path.abspath(os.path.expanduser(str(path)))
+    cache = cache or app_blob_cache()
+    blob_id = cache.put_path(path)
+    return FileValue(name or os.path.basename(path), BlobRef(blob_id, cache),
+                     _file_size(path))
+
+
+def folder_from_path(path, cache=None):
+    """Copy a real folder into a dictionary tree of FileValues."""
+    path = os.path.abspath(os.path.expanduser(str(path)))
+    if not os.path.isdir(path):
+        raise BlobMissingError(path)
+    cache = cache or app_blob_cache()
+    result = {}
+    for root, directories, files in os.walk(path):
+        directories.sort()
+        for dirname in directories:
+            full = os.path.join(root, dirname)
+            relative = os.path.relpath(full, path).replace(os.sep, "/")
+            parts = [part for part in relative.split("/") if part]
+            node = result
+            for part in parts:
+                node = node.setdefault(part, {})
+        for filename in sorted(files):
+            full = os.path.join(root, filename)
+            relative = os.path.relpath(full, path).replace(os.sep, "/")
+            parts = [part for part in relative.split("/") if part]
+            if not parts:
+                continue
+            value = file_from_path(full, parts[-1], cache)
+            node = result
+            for part in parts[:-1]:
+                node = node.setdefault(part, {})
+            node[parts[-1]] = value
+    return result
+
+
 def is_file_descriptor(value):
     if not isinstance(value, dict) or FILE_DESCRIPTOR_KEY not in value:
         return False
@@ -453,9 +566,10 @@ def decode_file_values(value, source=None):
 
 
 __all__ = [
-    "BLOB_MEMBER_ROOT", "FILE_DESCRIPTOR_KEY", "BlobCache", "BlobError",
-    "BlobIntegrityError", "BlobMissingError", "BlobRef", "BlobResolver",
-    "BlobSource", "FileValue", "MemoryBlob", "PathBlobSource",
-    "ProjectBlobStore", "RunBlobStore", "decode_file_values",
+    "BLOB_MEMBER_ROOT", "FILE_DESCRIPTOR_KEY", "ArchiveMemberBlobSource",
+    "BlobCache", "BlobError", "BlobIntegrityError", "BlobMissingError",
+    "BlobRef", "BlobResolver", "BlobSource", "FileValue", "MemoryBlob",
+    "PathBlobSource", "ProjectBlobStore", "RunBlobStore", "app_blob_cache",
+    "file_from_path", "folder_from_path", "decode_file_values",
     "encode_file_values", "is_file_descriptor",
 ]

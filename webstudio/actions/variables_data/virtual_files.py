@@ -13,6 +13,7 @@ from webstudio.actions.runtime.vfs import (
 from webstudio.actions.spec import (
     ActionSpec, Param, ParamType, save_to,
 )
+from webstudio.variables import FileValue
 
 PATH_OPERATIONS = ("Join", "Basename", "Dirname", "Extension", "Stem")
 
@@ -277,6 +278,8 @@ PATH_SPEC = ActionSpec(
 def _path(ctx, key, default=""):
     raw = resolve_path(
         ctx.action.get(key, default), ctx.runtime_vars, ctx.pw)
+    if isinstance(raw, (FileValue, dict)):
+        return raw
     if not str(raw or "").strip():
         raise ValueError("A path is required.")
     return str(raw)
@@ -404,13 +407,16 @@ def _path_operation(ctx):
     ctx.notify()
 
 
-WRITE_TEXT_ACTION = action(WRITE_TEXT_SPEC, run=_write_text)
-WRITE_BINARY_ACTION = action(WRITE_BINARY_SPEC, run=_write_binary)
-APPEND_TEXT_ACTION = action(APPEND_TEXT_SPEC, run=_append_text)
-COPY_ACTION = action(COPY_SPEC, run=_copy)
-MOVE_ACTION = action(MOVE_SPEC, run=_move)
-DELETE_ACTION = action(DELETE_SPEC, run=_delete)
-FOLDER_ACTION = action(FOLDER_SPEC, run=_mkdir)
-LIST_FOLDER_ACTION = action(LIST_FOLDER_SPEC, run=_list_folder)
-INFO_ACTION = action(INFO_SPEC, run=_info)
-PATH_ACTION = action(PATH_SPEC, run=_path_operation)
+# These actions belong to the hidden legacy VFS compatibility layer.  New
+# workflows use Copy_Variable, Move_Variable, Delete_Variable, and the actions
+# in file_values.py instead.
+WRITE_TEXT_ACTION = action(WRITE_TEXT_SPEC, run=_write_text, legacy=True)
+WRITE_BINARY_ACTION = action(WRITE_BINARY_SPEC, run=_write_binary, legacy=True)
+APPEND_TEXT_ACTION = action(APPEND_TEXT_SPEC, run=_append_text, legacy=True)
+COPY_ACTION = action(COPY_SPEC, run=_copy, legacy=True)
+MOVE_ACTION = action(MOVE_SPEC, run=_move, legacy=True)
+DELETE_ACTION = action(DELETE_SPEC, run=_delete, legacy=True)
+FOLDER_ACTION = action(FOLDER_SPEC, run=_mkdir, legacy=True)
+LIST_FOLDER_ACTION = action(LIST_FOLDER_SPEC, run=_list_folder, legacy=True)
+INFO_ACTION = action(INFO_SPEC, run=_info, legacy=True)
+PATH_ACTION = action(PATH_SPEC, run=_path_operation, legacy=True)
