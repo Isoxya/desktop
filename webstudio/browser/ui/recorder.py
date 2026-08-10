@@ -9,10 +9,12 @@ from webstudio.browser.locator_probe import (
     LocatorProbeError, describe_probe, probe_locator,
 )
 from webstudio.browser.ui import frame_scripts
+from webstudio.app.session import command_target
 from webstudio.browser.ui.recorder_actions import (
     format_frame_path, parse_eyedropper_payload, parse_recorded_event,
     wrap_action_with_frame,
 )
+from webstudio.command_engine.batch import command_batch
 from webstudio.command_engine.builders import action_command
 
 
@@ -137,18 +139,26 @@ class BrowserRecorderMixin:
         if not callable(runner):
             return False
 
-        for action in filtered:
-            try:
-                line = action_command(action, is_new=True)
-            except Exception as exc:  # Keep going even if one action fails.
-                print(f"Could not build command for recorded action: {exc}")
-                continue
-            runner(line, context={"from_recorder": True})
+        supports_batch = (
+            callable(getattr(self, "begin_command_batch", None))
+            and callable(getattr(self, "end_command_batch", None)))
+        target = command_target(self)
+        with command_batch(target):
+            for action in filtered:
+                try:
+                    line = action_command(action, is_new=True)
+                except Exception as exc:  # Keep going even if one fails.
+                    print(
+                        "Could not build command for recorded action: "
+                        f"{exc}")
+                    continue
+                runner(line, context={"from_recorder": True})
 
         self.log_browser_message(message)
-        self.rebuild_list_box()
-        self.main_stack.set_visible_child_name("list")
-        self.save_app_state()
+        if not supports_batch:
+            self.rebuild_list_box()
+            self.main_stack.set_visible_child_name("list")
+            self.save_app_state()
         return True
 
     def _append_recorded_action(self, action_obj, message):

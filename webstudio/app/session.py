@@ -175,6 +175,16 @@ class WindowCommandTarget:
     def command_changed(self, variables=False):
         return self._window.command_changed(variables=variables)
 
+    def begin_command_batch(self):
+        begin = getattr(self._window, "begin_command_batch", None)
+        if callable(begin):
+            begin()
+
+    def end_command_batch(self):
+        end = getattr(self._window, "end_command_batch", None)
+        if callable(end):
+            end()
+
     def save_app_state(self):
         return self._window.save_app_state()
 

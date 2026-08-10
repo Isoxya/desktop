@@ -1,9 +1,10 @@
 # WebStudio Performance Audit and Optimization Plan
 
-**Status:** Phase 1 implemented; Phases 2–4 pending. Host tests, Ruff, and
-`compileall` are green. Desktop profiling and the GTK interaction checks below
-still need a working desktop session.
-**Date:** 2026-11-06 (Phase 1 implemented 2026-11-07)
+**Status:** Phase 1 implemented; P1-1 and P1-10 from Phase 2 are implemented;
+the remaining Phase 2–4 items are pending. Host tests, Ruff, and `compileall`
+are green. Desktop profiling and the GTK interaction checks below still need a
+working desktop session.
+**Date:** 2026-11-06 (Phase 1 implemented 2026-11-07; Phase 2 started)
 **Scope:** the entire Python codebase under `webstudio/`, plus the project manager,
 startup path, persistence, runtime, editor UI, command engine/palette, subflows,
 AI, browser integration, settings, and headless run paths.  
@@ -182,6 +183,19 @@ Effort is a rough implementation estimate, not a schedule commitment:
 The host suite reports **583 passed, 33 skipped** after these changes. GTK
 interaction checks and desktop profiling remain manual because the host GTK
 runtime is unavailable in this environment.
+
+### Phase 2 implementation status
+
+- **P1-1:** variable-row image thumbnails and text previews are cached by
+  content id in a bounded LRU, and the search box debounces its rebuild by
+  180 ms. Blob reads no longer repeat for every unrelated variable update.
+- **P1-10:** `command_batch()` defers `command_changed()` for the AI command
+  batch and the browser recorder. Each batch now performs one list rebuild and
+  one save while keeping the existing per-command undo granularity and partial
+  application behavior.
+
+The host suite reports **588 passed, 33 skipped** after the Phase 2 work so
+far.
 
 ## 5. Detailed findings and fixes
 
@@ -412,7 +426,7 @@ the main loop, causing visible streaming stutter.
 
 ---
 
-### P1-1. Variable sidebar rebuilds every row and repeats preview work
+### P1-1. Variable sidebar rebuilds every row and repeats preview work — implemented
 
 **Current state after the file variable overhaul**
 
@@ -788,7 +802,7 @@ actions and variables. Each edit also pays a full deep copy before it happens.
 
 ---
 
-### P1-10. AI and recorder command batches rebuild and save per command
+### P1-10. AI and recorder command batches rebuild and save per command — implemented
 
 **Evidence**
 
@@ -1228,13 +1242,15 @@ rows; linear report recording; smooth synthetic AI stream.
 2. Save coordinator: debounce, background serialization, forced flush semantics
    (P1-4).
 3. Async/coalesced AI checkpoints (P1-5).
-4. Batch transactions for AI and recorder commands (P1-10).
-5. Cache/debounce variable sidebar preview and thumbnail work (P1-1).
+4. ~~Batch transactions for AI and recorder commands (P1-10).~~ Done: batches
+   rebuild and save once.
+5. ~~Cache/debounce variable sidebar preview and thumbnail work (P1-1).~~ Done:
+   content-id preview cache and a 180 ms search debounce.
 
 **Exit criteria:** opening a project does not load every subflow archive;
-normal edits do not block the UI on save; multi-command AI turns save once.
-Asset extraction is no longer part of this phase because flat lazy archives
-replaced it.
+normal edits do not block the UI on save. Multi-command AI turns and recorded
+event batches already produce one rebuild and one save. Asset extraction is no
+longer part of this phase because flat lazy archives replaced it.
 
 ### Phase 3 — Make runtime bookkeeping linear (2–4 days)
 
@@ -1275,7 +1291,7 @@ ruff check webstudio tests
 python3 -m compileall -q webstudio tests
 ```
 
-The current suite has 55 test files and last reported 583 passed, 33 skipped.
+The current suite has 56 test files and last reported 588 passed, 33 skipped.
 Keep all existing tests passing after each phase.
 
 ### New focused tests

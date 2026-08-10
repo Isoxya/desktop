@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import os
 import json
+from collections import OrderedDict
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -21,6 +22,43 @@ from webstudio.ui.dnd import attach_drag_handle, attach_row_drop_target
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"}
 VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".flv", ".m4v"}
 TEXT_EXTS = {".txt", ".md", ".json", ".py", ".html", ".css", ".js", ".csv", ".xml", ".ini", ".cfg", ".log"}
+
+# Preview work is keyed by the content id, so a rebuild after an unrelated
+# variable change does not read the same blob again.  Keep the cache small:
+# scaled thumbnails are the only sizeable entries.
+_PREVIEW_CACHE = OrderedDict()
+_PREVIEW_CACHE_LIMIT = 256
+
+
+def _cached_preview(key, loader):
+    """Return a cached preview, loading it once and evicting the oldest."""
+    if key in _PREVIEW_CACHE:
+        value = _PREVIEW_CACHE.pop(key)
+        _PREVIEW_CACHE[key] = value
+        return value
+    try:
+        value = loader()
+    except Exception:
+        value = None
+    _PREVIEW_CACHE[key] = value
+    if len(_PREVIEW_CACHE) > _PREVIEW_CACHE_LIMIT:
+        _PREVIEW_CACHE.popitem(last=False)
+    return value
+
+
+def _load_thumbnail(value):
+    """Decode a file value into the 36 px preview used by the sidebar."""
+    data = value.read_bytes()
+    stream = Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(data))
+    return GdkPixbuf.Pixbuf.new_from_stream_at_scale(
+        stream, 36, 36, True, None)
+
+
+def _load_text_preview(value):
+    """Read the short first-line preview shown under a text file name."""
+    with value.open() as handle:
+        return handle.read(50).decode(
+            "utf-8", "ignore").replace("\n", " ").strip()
 
 
 def style_nested_frame(frame, level):
@@ -268,15 +306,13 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path
 
             if ext in image_exts:
                 if show_thumbnails:
-                    try:
-                        data = val.read_bytes()
-                        stream = Gio.MemoryInputStream.new_from_bytes(
-                            GLib.Bytes.new(data))
-                        pixbuf = GdkPixbuf.Pixbuf.new_from_stream_at_scale(
-                            stream, 36, 36, True, None)
+                    pixbuf = _cached_preview(
+                        ("thumb", val.blob.blob_id),
+                        lambda value=val: _load_thumbnail(value))
+                    if pixbuf is not None:
                         preview_widget = Gtk.Image.new_from_pixbuf(pixbuf)
                         preview_widget.add_css_class("image-thumbnail")
-                    except Exception:
+                    else:
                         preview_widget = Gtk.Image.new_from_icon_name(
                             "image-x-generic-symbolic")
                         preview_widget.set_pixel_size(24)
@@ -286,14 +322,11 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path
                         "video-x-generic-symbolic")
                     preview_widget.set_pixel_size(24)
             elif ext in text_exts:
-                try:
-                    with val.open() as handle:
-                        sample = handle.read(50).decode(
-                            "utf-8", "ignore").replace("\n", " ").strip()
-                    if sample:
-                        subtitle_text = f"{filename} — {sample}..."
-                except Exception:
-                    pass
+                sample = _cached_preview(
+                    ("text", val.blob.blob_id),
+                    lambda value=val: _load_text_preview(value))
+                if sample:
+                    subtitle_text = f"{filename} — {sample}..."
                 if show_thumbnails:
                     preview_widget = Gtk.Image.new_from_icon_name(
                         "text-x-generic-symbolic")
