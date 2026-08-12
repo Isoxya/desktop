@@ -1,9 +1,9 @@
 # WebStudio Performance Audit and Optimization Plan
 
-**Status:** Phase 1 implemented; P1-1 and P1-10 from Phase 2 are implemented;
-the remaining Phase 2–4 items are pending. Host tests, Ruff, and `compileall`
-are green. Desktop profiling and the GTK interaction checks below still need a
-working desktop session.
+**Status:** Phase 1 implemented; P1-1, P1-3, and P1-10 from Phase 2 and P2-1
+and P2-3 from Phase 3 are implemented. The remaining Phase 2–4 items are
+pending. Host tests, Ruff, and `compileall` are green. Desktop profiling and
+the GTK interaction checks below still need a working desktop session.
 **Date:** 2026-11-06 (Phase 1 implemented 2026-11-07; Phase 2 started)
 **Scope:** the entire Python codebase under `webstudio/`, plus the project manager,
 startup path, persistence, runtime, editor UI, command engine/palette, subflows,
@@ -189,13 +189,24 @@ runtime is unavailable in this environment.
 - **P1-1:** variable-row image thumbnails and text previews are cached by
   content id in a bounded LRU, and the search box debounces its rebuild by
   180 ms. Blob reads no longer repeat for every unrelated variable update.
+- **P1-3:** `load_library()` now reads project JSON metadata without loading
+  conversations or decoding every value. Records keep the raw action tree for
+  list views and nested-call discovery, and `ensure_subflow_loaded()` performs
+  the full decode only when a dialog, documentation request, or `Call_Subflow`
+  execution needs it.
 - **P1-10:** `command_batch()` defers `command_changed()` for the AI command
   batch and the browser recorder. Each batch now performs one list rebuild and
   one save while keeping the existing per-command undo granularity and partial
   application behavior.
 
-The host suite reports **588 passed, 33 skipped** after the Phase 2 work so
-far.
+### Phase 3 implementation status
+
+- **P2-1:** the project manager passes its checked actions, variables, config,
+  and chat into `_enter_run_mode()`, so starting a run reads the archive once.
+- **P2-3:** `tool_specs()` caches its static definitions per mode; callers treat
+  the returned list as read-only.
+
+The host suite reports **590 passed, 33 skipped** after this work.
 
 ## 5. Detailed findings and fixes
 
@@ -480,7 +491,7 @@ reading their bytes. The related round-trip and lazy-open tests live in
 
 ---
 
-### P1-3. Subflow library fully loads every subflow on project open
+### P1-3. Subflow library fully loads every subflow on project open — implemented
 
 **Evidence**
 
@@ -891,7 +902,7 @@ small, but the widget construction and layout are not.
 
 ---
 
-### P2-1. Project manager run mode loads the project twice
+### P2-1. Project manager run mode loads the project twice — implemented
 
 **Evidence**
 
@@ -962,7 +973,7 @@ result returned to the model and increases the chance of UI/agent stalls.
 
 ---
 
-### P2-3. `tool_specs()` rebuilds large static literals on every model call
+### P2-3. `tool_specs()` rebuilds large static literals on every model call — implemented
 
 **Evidence**
 
@@ -1238,7 +1249,8 @@ rows; linear report recording; smooth synthetic AI stream.
 
 ### Phase 2 — Remove repeated I/O from open/save (3–5 days)
 
-1. Metadata-only subflow library with lazy full load (P1-3).
+1. ~~Metadata-only subflow library with lazy full load (P1-3).~~ Done:
+   `load_library()` reads metadata and `ensure_subflow_loaded()` loads on use.
 2. Save coordinator: debounce, background serialization, forced flush semantics
    (P1-4).
 3. Async/coalesced AI checkpoints (P1-5).
@@ -1247,7 +1259,7 @@ rows; linear report recording; smooth synthetic AI stream.
 5. ~~Cache/debounce variable sidebar preview and thumbnail work (P1-1).~~ Done:
    content-id preview cache and a 180 ms search debounce.
 
-**Exit criteria:** opening a project does not load every subflow archive;
+**Exit criteria:** opening a project does not fully decode every subflow;
 normal edits do not block the UI on save. Multi-command AI turns and recorded
 event batches already produce one rebuild and one save. Asset extraction is no
 longer part of this phase because flat lazy archives replaced it.
@@ -1259,8 +1271,8 @@ longer part of this phase because flat lazy archives replaced it.
 3. Incremental journal/timeline updates and bounded durable writes (P1-8).
 4. Bounded undo/redo with structural or serialized snapshots (P1-9).
 5. Bound and incrementally update the command-history console (P1-11).
-6. Remove the double project load in manager run mode (P2-1).
-7. Optimize tool-result trimming and cache tool specs (P2-2, P2-3).
+6. ~~Remove the double project load in manager run mode (P2-1).~~ Done.
+7. Optimize tool-result trimming (P2-2); ~~cache tool specs (P2-3)~~ Done.
 
 **Exit criteria:** 5,000-action run overhead is near-linear; memory stays bounded
 over long edit sessions; journal writes do not grow quadratically; the command
@@ -1291,7 +1303,7 @@ ruff check webstudio tests
 python3 -m compileall -q webstudio tests
 ```
 
-The current suite has 56 test files and last reported 588 passed, 33 skipped.
+The current suite has 56 test files and last reported 590 passed, 33 skipped.
 Keep all existing tests passing after each phase.
 
 ### New focused tests

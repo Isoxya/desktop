@@ -141,7 +141,9 @@ def _get_action(window, arguments):
 
 def _get_subflow(window, arguments):
     """Read one subflow project's exposed inputs and action tree."""
-    from webstudio.project.subflows import find_subflow, input_rows
+    from webstudio.project.subflows import (
+        ensure_subflow_loaded, find_subflow, input_rows,
+    )
 
     reference = str(arguments.get("id") or arguments.get("name")
                     or arguments.get("subflow") or "").strip()
@@ -151,6 +153,7 @@ def _get_subflow(window, arguments):
         getattr(window, "subflows", None) or [], reference)
     if subflow is None:
         raise ToolError(f'There is no subflow called "{reference}".')
+    subflow = ensure_subflow_loaded(subflow)
     actions = []
     for action, parent, depth in walk_actions(subflow.get("actions") or []):
         actions.append({

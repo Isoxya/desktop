@@ -196,8 +196,13 @@ class ProjectRunHostMixin:
 
     # -- run lifecycle ---------------------------------------------------- #
 
-    def _enter_run_mode(self, project_name):
-        """Run the project headlessly and show the live run journal."""
+    def _enter_run_mode(self, project_name, loaded_state=None):
+        """Run the project headlessly and show the live run journal.
+
+        The project manager may already have loaded the project to check that
+        it has actions; pass that state so opening the run does not read the
+        archive a second time.
+        """
         if getattr(self, "_run_active", False):
             return False
         main = self.parent_window
@@ -205,13 +210,16 @@ class ProjectRunHostMixin:
             self._toast("The editor is still starting. Try again in a moment.")
             return False
 
-        try:
-            actions, project_vars, config, _locked, _chat = load_app_state(
-                self._current_project_path,
-                DEFAULT_VARIABLES, DEFAULT_PROJECT_CONFIG)
-        except Exception as exc:
-            self._toast(f"Could not read the project: {exc}")
-            return False
+        if loaded_state is None:
+            try:
+                actions, project_vars, config, _locked, _chat = load_app_state(
+                    self._current_project_path,
+                    DEFAULT_VARIABLES, DEFAULT_PROJECT_CONFIG)
+            except Exception as exc:
+                self._toast(f"Could not read the project: {exc}")
+                return False
+        else:
+            actions, project_vars, config, _chat = loaded_state
         if not actions:
             self._toast(f"'{project_name}' has no actions to run.")
             return False

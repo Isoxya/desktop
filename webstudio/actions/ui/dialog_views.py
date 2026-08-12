@@ -584,13 +584,16 @@ class SubflowArgumentsView(_View):
         self._emit()
 
     def _current_subflow(self):
-        from webstudio.project.subflows import find_subflow
+        from webstudio.project.subflows import (
+            ensure_subflow_loaded, find_subflow,
+        )
 
         if self.subflow_view is None:
             return None
-        return find_subflow(
+        subflow = find_subflow(
             getattr(self.dialog.parent_window, "subflows", None) or [],
             self.subflow_view.get())
+        return ensure_subflow_loaded(subflow)
 
     def _build_from(self, text):
         from webstudio.project.subflows import input_rows

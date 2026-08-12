@@ -7,8 +7,8 @@ from webstudio.actions.runtime.scope import RuntimeScope
 from webstudio.actions.spec import ActionSpec, Param, ParamType
 from webstudio.secrets import resolve_secret_refs
 from webstudio.project.subflows import (
-    apply_subflow_inputs, call_argument_problems, find_subflow,
-    parse_argument_lines,
+    apply_subflow_inputs, call_argument_problems, ensure_subflow_loaded,
+    find_subflow, parse_argument_lines,
 )
 
 MAX_SUBFLOW_DEPTH = 32
@@ -38,6 +38,7 @@ def _call_subflow(ctx):
         raise ValueError(
             f'The subflow "{reference}" is missing from the subflow library. '
             "Import its project file again or choose another subflow.")
+    subflow = ensure_subflow_loaded(subflow)
     name = str(subflow.get("name") or subflow.get("id") or reference)
 
     if len(_CALL_STACK) >= MAX_SUBFLOW_DEPTH:

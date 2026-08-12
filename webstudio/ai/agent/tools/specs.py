@@ -7,8 +7,20 @@ from webstudio.ai.agent.tools.common import (
 )
 
 
+_TOOL_SPEC_CACHE = {}
+
+
 def tool_specs(mode="build"):
-    """The tool definitions sent to the provider for the given AI mode."""
+    """The tool definitions sent to the provider for the given AI mode.
+
+    The definitions are static, so a long agent run reuses the same objects
+    instead of rebuilding hundreds of dictionaries for every model call.
+    Callers must treat the returned list as read-only.
+    """
+    key = "agent" if str(mode or "").strip().lower() == "agent" else "build"
+    cached = _TOOL_SPEC_CACHE.get(key)
+    if cached is not None:
+        return cached
     specs = [
         {
             "type": "function",
@@ -568,9 +580,12 @@ def tool_specs(mode="build"):
             },
         },
     ]
-    if str(mode or "").strip().lower() == "agent":
-        return [
+    if key == "agent":
+        result = [
             spec for spec in specs
             if spec["function"]["name"] in _AGENT_MODE_TOOL_NAMES
         ]
-    return specs
+    else:
+        result = specs
+    _TOOL_SPEC_CACHE[key] = result
+    return result

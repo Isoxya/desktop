@@ -16,6 +16,7 @@ from webstudio import variables as variable_module
 from webstudio.app.paths import app_data_dir
 from webstudio.project.errors import StateLoadError
 from webstudio.variables import FileValue, file_from_path
+from webstudio.variables.file_value import FILE_DESCRIPTOR_KEY
 from webstudio.project.naming import is_safe_project_name, strip_project_extension
 from webstudio.utils.files import atomic_copy_file
 
@@ -85,7 +86,8 @@ def subflow_path(name, directory=None):
 
 def _record(path, actions, variables, webdriver_config, locked, chat,
             subflow_inputs=None, subflow_protected=False,
-            subflow_description=None, subflow_input_descriptions=None):
+            subflow_description=None, subflow_input_descriptions=None,
+            loaded=True):
     name = subflow_name(path)
     return {
         "id": name,
@@ -102,6 +104,7 @@ def _record(path, actions, variables, webdriver_config, locked, chat,
         "subflow_input_descriptions": dict(
             subflow_input_descriptions or {}),
         "missing": False,
+        "loaded": bool(loaded),
     }
 
 
@@ -120,15 +123,73 @@ def load_subflow(path):
                    subflow_input_descriptions)
 
 
+def load_subflow_metadata(path):
+    """Read a subflow's list metadata without loading its conversation.
+
+    The record still carries the raw action tree and variable names so lists,
+    output names, and nested-call discovery keep working.  Values that need
+    secret decoding, archive migration, or default rendering are loaded by
+    :func:`ensure_subflow_loaded` only when a caller actually needs them.
+    """
+    from webstudio.project.archive import is_archive, read_project_json
+    from webstudio.project.schema import migrate_project_data
+
+    if is_archive(path):
+        data = read_project_json(path)
+    else:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    if not isinstance(data, dict):
+        raise StateLoadError("The subflow file does not contain an object.")
+    data = migrate_project_data(data)
+
+    actions = data.get("actions")
+    if not isinstance(actions, list):
+        actions = []
+    variables = data.get("variables")
+    if not isinstance(variables, dict):
+        variables = {}
+    subflow_inputs = normalize_subflow_inputs(
+        data.get("subflow_inputs"), variables)
+    subflow_protected = normalize_subflow_protected(
+        data.get("subflow_protected"))
+    subflow_description = normalize_subflow_description(
+        data.get("subflow_description"))
+    subflow_input_descriptions = normalize_subflow_input_descriptions(
+        data.get("subflow_input_descriptions"), variables)
+    return _record(
+        path, actions, variables, {}, bool(data.get("locked")), [],
+        subflow_inputs, subflow_protected, subflow_description,
+        subflow_input_descriptions, loaded=False)
+
+
+def ensure_subflow_loaded(subflow):
+    """Replace a metadata record with its fully decoded project state."""
+    if not isinstance(subflow, dict) or subflow.get("loaded", True):
+        return subflow
+    path = str(subflow.get("path") or "")
+    if not path:
+        return subflow
+    loaded = load_subflow(path)
+    subflow.clear()
+    subflow.update(loaded)
+    subflow["loaded"] = True
+    return subflow
+
+
 def load_library(directory=None):
     """Every readable subflow project in the application library."""
     result = []
     for path in sorted(glob.glob(
             os.path.join(library_dir(directory), "*" + PROJECT_EXTENSION))):
         try:
-            result.append(load_subflow(path))
+            result.append(load_subflow_metadata(path))
         except Exception as exc:
-            print(f"Could not read subflow {path}: {exc}")
+            # Older or unusual files may need the full reader's normalizers.
+            try:
+                result.append(load_subflow(path))
+            except Exception:
+                print(f"Could not read subflow {path}: {exc}")
     return result
 
 
@@ -376,6 +437,8 @@ def input_rows(subflow):
             type_name = "integer"
         elif isinstance(value, float):
             type_name = "number"
+        elif isinstance(value, dict) and FILE_DESCRIPTOR_KEY in value:
+            type_name = "file"
         elif isinstance(value, dict):
             type_name = "dictionary"
         elif isinstance(value, list):
@@ -411,6 +474,7 @@ def subflow_documentation(subflow):
     """Everything a caller or an AI agent needs to use one subflow."""
     if not isinstance(subflow, dict):
         return None
+    subflow = ensure_subflow_loaded(subflow)
     inputs = input_rows(subflow)
     return {
         "id": str(subflow.get("id") or ""),
@@ -468,6 +532,7 @@ def call_argument_problems(subflow, arguments):
     """What is wrong with a set of input values before running."""
     if not isinstance(subflow, dict):
         return ["The subflow does not exist."]
+    subflow = ensure_subflow_loaded(subflow)
     known = set(input_names(subflow))
     problems = [f'The subflow has no variable called "{name}".'
                 for name in arguments if name not in known]
@@ -477,6 +542,7 @@ def call_argument_problems(subflow, arguments):
 
 def literal_argument_problems(subflow, arguments):
     """Literal values that cannot be read as the project variable's type."""
+    subflow = ensure_subflow_loaded(subflow)
     local = (subflow or {}).get("variables") or {}
     problems = []
     for name, raw in (arguments or {}).items():
@@ -501,6 +567,7 @@ def literal_argument_problems(subflow, arguments):
 
 def apply_subflow_inputs(subflow, arguments, resolver):
     """The local variable dictionary a call starts with."""
+    subflow = ensure_subflow_loaded(subflow)
     local = copy.deepcopy((subflow or {}).get("variables") or {})
     problems = call_argument_problems(subflow, arguments)
     if problems:
