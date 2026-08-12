@@ -164,12 +164,17 @@ class CommandPaletteMixin(CommandRowsMixin, CommandCompletionsMixin):
         if runnable is not None:
             self.command_list.append(self._build_run_row(written))
 
+        visible, total = self._limited_entries(entries)
         shown = 0
-        for label, detail, insert in entries:
+        for label, detail, insert in visible:
             self.command_list.append(self._build_entry_row(label, detail, insert))
             shown += 1
 
-        if runnable is None and not shown:
+        if total > shown:
+            self.command_note.set_visible(True)
+            self.command_note.set_text(
+                f"Showing {shown} of {total} matches. Type to narrow.")
+        elif runnable is None and not shown:
             self.command_note.set_visible(True)
             if written:
                 self.command_note.set_text(f"Nothing matches \"{written}\".")

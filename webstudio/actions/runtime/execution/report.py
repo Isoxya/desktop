@@ -155,6 +155,7 @@ def _report_from_data(path, data):
         path=path,
     )
     report.data = data
+    report._reset_action_index_locked()
     return report
 
 
@@ -197,6 +198,10 @@ class RunReport:
             (path or report_path_for(self.project_path, self.run_id))
             if self.durable else None)
         self._lock = threading.RLock()
+        # Loop iterations reuse a path, so the newest record for a path wins.
+        # Keeping that lookup in a map makes report recording linear instead
+        # of rescanning every recorded action.
+        self._action_index = {}
         self.data = {
             "version": REPORT_VERSION,
             "run_id": self.run_id,
@@ -270,6 +275,7 @@ class RunReport:
                 "failure": None,
                 "artifacts": {},
             })
+            self._action_index = {}
             return self._write_locked()
 
     def import_completed(self, completed):
@@ -300,6 +306,7 @@ class RunReport:
                     "from_journal": True,
                 })
                 self.data.setdefault("actions", []).append(record)
+            self._reset_action_index_locked()
             self._recount_locked()
 
     def action_started(self, index, action, attempt=1, path=None):
@@ -319,10 +326,10 @@ class RunReport:
             if entry is None:
                 entry = _new_action_entry(
                     index, action, attempt=attempt, path=key)
-                self.data.setdefault("actions", []).append(entry)
+                self._append_action_locked(entry)
             else:
                 if entry.get("status") == "failed":
-                    entry.setdefault("retries", []).append({
+                    self._add_retry_locked(entry, {
                         "attempt": int(entry.get("attempt", 1) or 1),
                         "duration": float(entry.get("duration", 0.0) or 0.0),
                         "error": entry.get("error"),
@@ -335,7 +342,6 @@ class RunReport:
                     "duration": 0.0,
                     "error": None,
                 })
-            self._recount_locked()
             return entry
 
     def record_retry(self, index, attempt, error=None, delay=0.0, path=None):
@@ -345,12 +351,11 @@ class RunReport:
             entry = self._find_action_locked(key)
             if entry is None:
                 return None
-            entry.setdefault("retries", []).append({
+            self._add_retry_locked(entry, {
                 "attempt": int(attempt or 1),
                 "delay": float(delay or 0.0),
                 "error": error_data(error),
             })
-            self._recount_locked()
             return entry
 
     def action_finished(self, index, status="success", error=None,
@@ -362,7 +367,7 @@ class RunReport:
             if entry is None:
                 entry = _new_action_entry(index, {}, attempt=attempt or 1,
                                           path=key)
-                self.data.setdefault("actions", []).append(entry)
+                self._append_action_locked(entry)
             finished = time.time()
             started = entry.get("started_at")
             try:
@@ -370,14 +375,13 @@ class RunReport:
             except (TypeError, ValueError):
                 started = finished
             entry.update({
-                "status": str(status or "success"),
                 "finished_at": finished,
                 "duration": max(0.0, finished - started),
                 "error": error_data(error),
             })
+            self._change_status_locked(entry, status)
             if attempt is not None:
                 entry["attempt"] = int(attempt or 1)
-            self._recount_locked()
             return entry
 
     def action_failed(self, index, error, attempt=None, path=None):
@@ -390,11 +394,10 @@ class RunReport:
             entry = self._find_action_locked(key)
             if entry is None:
                 entry = _new_action_entry(index, action, path=key)
-                self.data.setdefault("actions", []).append(entry)
-            entry["status"] = "skipped"
+                self._append_action_locked(entry)
+            self._change_status_locked(entry, "skipped")
             entry["error"] = error_data(error) if error is not None else (
                 entry.get("error"))
-            self._recount_locked()
             return entry
 
     def record_pause(self, paused=True):
@@ -477,10 +480,50 @@ class RunReport:
     def _find_action_locked(self, key):
         # Loop iterations append a new record for the same path; finish the
         # newest one rather than the first iteration.
+        entry = self._action_index.get(str(key))
+        if entry is not None:
+            return entry
+        # Data loaded from an older report may not have an index yet.
         for entry in reversed(self.data.get("actions", [])):
             if str(entry.get("path")) == str(key):
+                self._action_index[str(key)] = entry
                 return entry
         return None
+
+    def _append_action_locked(self, entry):
+        self.data.setdefault("actions", []).append(entry)
+        self._action_index[str(entry.get("path"))] = entry
+
+    def _reset_action_index_locked(self):
+        self._action_index = {
+            str(entry.get("path")): entry
+            for entry in self.data.get("actions", [])
+        }
+
+    def _change_status_locked(self, entry, status):
+        """Change a status while keeping the report counters current."""
+        old = str(entry.get("status") or "")
+        new = str(status or "success")
+        if old == new:
+            return
+        completed = int(self.data.get("completed_count", 0) or 0)
+        skipped = int(self.data.get("skipped_count", 0) or 0)
+        if old in ("success", "skipped"):
+            completed = max(0, completed - 1)
+        if old == "skipped":
+            skipped = max(0, skipped - 1)
+        if new in ("success", "skipped"):
+            completed += 1
+        if new == "skipped":
+            skipped += 1
+        self.data["completed_count"] = completed
+        self.data["skipped_count"] = skipped
+        entry["status"] = new
+
+    def _add_retry_locked(self, entry, retry):
+        entry.setdefault("retries", []).append(retry)
+        self.data["retry_count"] = int(
+            self.data.get("retry_count", 0) or 0) + 1
 
     def _recount_locked(self):
         actions = self.data.get("actions", [])

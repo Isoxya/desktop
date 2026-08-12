@@ -88,6 +88,7 @@ class WindowRunnerMixin:
         rebuild_list = False
         rebuild_vars = False
         rebuild_journal = False
+        highlight_action = None
         while True:
             try:
                 event = self.ui_queue.get_nowait()
@@ -99,7 +100,7 @@ class WindowRunnerMixin:
                     name = (event.action or {}).get("name")
                     if getattr(self, "is_running", False) and name:
                         self.status_label.set_text(f"Running: {name}")
-                    rebuild_list = True
+                    highlight_action = event.action
                     rebuild_journal = True
                 elif isinstance(event, StatusUpdate):
                     first_line = event.text.splitlines()[0] if event.text else ""
@@ -158,14 +159,24 @@ class WindowRunnerMixin:
                     # put VariablesUpdated and RunFinished in the same batch;
                     # clearing rebuild_vars here would hide the last change.
                     rebuild_list = False
+                    highlight_action = None
             except Exception:
                 # An exception escaping this callback would silently cancel the GLib timer.
                 traceback.print_exc()
+        if highlight_action is not None and not rebuild_list:
+            # A normal ActionStarted/Highlight only moves one CSS class and
+            # title.  Rebuild only when the row is hidden or has not been
+            # built yet, for example inside a collapsed block.
+            highlight = getattr(self, "_highlight_action_row", None)
+            rebuild_list = (
+                highlight is None or not highlight(highlight_action))
         if rebuild_list:
             self.rebuild_list_box()
             if self.is_running:
                 # Let the fresh rows get allocated before animating to them.
                 GLib.timeout_add(60, self.scroll_to_running_action)
+        elif highlight_action is not None and self.is_running:
+            GLib.timeout_add(60, self.scroll_to_running_action)
         if rebuild_vars:
             self.rebuild_var_list()
             if self.is_running:

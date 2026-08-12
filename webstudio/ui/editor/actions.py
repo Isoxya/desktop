@@ -72,19 +72,10 @@ def populate_action_level(window_self, action_list, container, level):
             item_wrapper.set_margin_bottom(4)
             item_wrapper.set_margin_end(8)
 
-            alpha_bg = min(0.04 + (level * 0.04), 0.25)
-            alpha_border = min(0.4 + (level * 0.1), 1.0)
-            
-            css_string = f"""
-            * {{
-                border-left: {min(3 + level, 7)}px solid alpha(@accent_color, {alpha_border});
-                background-color: alpha(@accent_color, {alpha_bg});
-                border-radius: 6px;
-            }}
-            """
-            provider = Gtk.CssProvider()
-            provider.load_from_data(css_string.encode('utf-8'))
-            item_wrapper.get_style_context().add_provider(provider, Gtk.STYLE_PROVIDER_PRIORITY_FALLBACK)
+            # Fixed depth classes avoid building and loading a CSS provider for
+            # every nested row on every rebuild.
+            item_wrapper.add_css_class(
+                f"action-depth-{min(level, 7)}")
 
         main_row_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
 
@@ -159,6 +150,7 @@ def populate_action_level(window_self, action_list, container, level):
                 str(action_obj.get("note") or "").splitlines()).strip()
             title_text = group_text or (
                 "Comment" if name == "Comment" else "Action Group")
+        base_title = title_text
         if action_obj is window_self.current_running_action:
             title_text = "⚡ [RUNNING] " + title_text
 
@@ -169,6 +161,13 @@ def populate_action_level(window_self, action_list, container, level):
             title_lbl.set_max_width_chars(60)
             title_lbl.set_tooltip_text(str(action_obj.get("note") or ""))
         title_lbl.add_css_class("heading")
+        rows = getattr(window_self, "action_row_widgets", None)
+        if rows is not None:
+            rows[id(action_obj)] = (
+                item_wrapper, row_box, title_lbl, base_title)
+            labels = getattr(window_self, "action_row_labels", None)
+            if labels is not None:
+                labels[id(item_wrapper)] = (title_lbl, base_title)
         title_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         title_row.set_halign(Gtk.Align.START)
         action_id = str(action_obj.get("id") or "")
@@ -503,7 +502,8 @@ def populate_action_level(window_self, action_list, container, level):
         # rebuilding (and therefore re-animating) the whole list.
         if action_obj.get("children") is not None:
             children_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            populate_action_level(window_self, action_obj["children"], children_container, level + 1)
+            reveal_holder["children_container"] = children_container
+            reveal_holder["level"] = level + 1
 
             revealer = Gtk.Revealer()
             revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
@@ -512,6 +512,17 @@ def populate_action_level(window_self, action_list, container, level):
             collapsed = action_obj.get("collapsed", False)
             if window_self.is_running and id(action_obj) in getattr(window_self, "running_ancestors", ()):
                 collapsed = False
+
+            # A collapsed block only builds its rows the first time it opens.
+            # Large workflows can keep thousands of hidden actions without
+            # creating thousands of widgets during an ordinary rebuild.
+            if not collapsed:
+                populate_action_level(
+                    window_self, action_obj["children"], children_container,
+                    level + 1)
+                reveal_holder["built"] = True
+            else:
+                reveal_holder["built"] = False
 
             enable_revealer_animation(revealer)
             revealer.set_reveal_child(not collapsed)

@@ -15,6 +15,11 @@ from webstudio.command_palette.sources import (
     actions, project_settings, subflows, variables,
 )
 
+# A large project can have thousands of actions and variables.  The palette
+# still reports the full match count, but only builds a bounded number of rows
+# so typing stays responsive.
+MAX_VISIBLE_ENTRIES = 100
+
 
 class CommandCompletionsMixin:
     """The completion engine of the command palette."""
@@ -60,6 +65,12 @@ class CommandCompletionsMixin:
                     continue
             visible.append((label, detail, insert))
         return visible
+
+    @staticmethod
+    def _limited_entries(entries, limit=MAX_VISIBLE_ENTRIES):
+        """A bounded row list plus the total match count."""
+        entries = list(entries)
+        return entries[:max(0, int(limit))], len(entries)
 
     # -- what can be written next -------------------------------------------- #
     def _command_entries(self, path, written_text="", looking=""):
