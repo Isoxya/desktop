@@ -58,12 +58,48 @@ class WindowSessionMixin:
         dialog.add_response("ok", "OK")
         dialog.present()
 
+    SAVE_DEBOUNCE_MS = 350
+
+    def _cancel_pending_save(self):
+        source = getattr(self, "_save_source", None)
+        if source is not None:
+            GLib.source_remove(source)
+            self._save_source = None
+
+    def request_save(self, reason="edit", force=False):
+        """Ask for a project save, coalescing ordinary edit bursts.
+
+        Explicit saves, close, run start, project switches, and destructive
+        operations call :meth:`save_app_state` directly and therefore flush
+        immediately.  This method is for the save at the end of a normal
+        command, where a short delay avoids rewriting the archive for every
+        keystroke or AI command.
+        """
+        if force:
+            self._cancel_pending_save()
+            return self.save_app_state()
+        if not getattr(self, "state_file_path", None):
+            return self.save_app_state()
+        self.has_unsaved_changes = True
+        self._cancel_pending_save()
+        self._save_source = GLib.timeout_add(
+            self.SAVE_DEBOUNCE_MS, self._run_pending_save, reason)
+        return True
+
+    def _run_pending_save(self, reason="edit"):
+        self._save_source = None
+        if getattr(self, "_shutting_down", False):
+            return GLib.SOURCE_REMOVE
+        self.save_app_state()
+        return GLib.SOURCE_REMOVE
+
     def save_app_state(self):
         """Persist the project. Returns ``True`` when the file was written.
 
         ``has_unsaved_changes`` is only cleared after a successful write, so a
         disk error can never make the close prompt skip the save.
         """
+        self._cancel_pending_save()
         path = getattr(self, "state_file_path", None)
         if not path:
             self.has_unsaved_changes = True
@@ -469,6 +505,8 @@ class WindowSessionMixin:
                        subflow_description=None,
                        subflow_input_descriptions=None):
         """Switch the whole editor over to a project that has already loaded."""
+        # A pending debounced save belongs to the project being left.
+        self._cancel_pending_save()
         # A worker from the old project must be stopped while the old project
         # is still the active file, so its cancelled run is written there and
         # not into the project we are about to open.

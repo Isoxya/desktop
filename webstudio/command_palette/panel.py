@@ -257,7 +257,11 @@ class CommandPaletteMixin(CommandRowsMixin, CommandCompletionsMixin):
         if variables:
             self.rebuild_var_list(animate=True)
             self.runtime_variables = copy.deepcopy(self.variables)
-        self.save_app_state()
+        request_save = getattr(self, "request_save", None)
+        if callable(request_save):
+            request_save("command")
+        else:
+            self.save_app_state()
 
     def command_said(self, message):
         """Tell the user what has been done."""
