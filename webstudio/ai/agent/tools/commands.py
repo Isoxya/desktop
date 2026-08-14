@@ -5,6 +5,7 @@ from webstudio.app.session import command_target
 from webstudio.actions.tree import (
     ActionTreeError, action_path, action_placement_target, split_action_placement,
 )
+from webstudio.command_engine.batch import command_batch
 from webstudio.command_engine.builders import (
     action_with_settings, setting_keys,
 )
@@ -474,6 +475,12 @@ def _prepare_run_command(window, arguments):
 
 def _execute_command_batch(window, items):
     """Run a batch in order, checking each command against the current state."""
+    target = command_target(window)
+    with command_batch(target):
+        return _run_command_batch(window, target, items)
+
+
+def _run_command_batch(window, target, items):
     results = []
     total = len(items)
     for index, item in enumerate(items, 1):
@@ -485,7 +492,7 @@ def _execute_command_batch(window, items):
         try:
             parsed, tail = parse_command(line)
             _check_command_ready(window, command_id, pieces, parsed, tail)
-            message = carry_out(command_target(window), line)
+            message = carry_out(target, line)
         except Exception as exc:
             failure = str(exc).strip() or exc.__class__.__name__
             results.append(f"{index}. {line}\nFailed: {failure}")

@@ -44,6 +44,10 @@ class VariablePanelMixin:
         self.var_stack.set_visible_child_name("empty")
 
     def rebuild_var_list(self, animate=False):
+        pending = getattr(self, "_var_search_source", None)
+        if pending is not None:
+            GLib.source_remove(pending)
+            self._var_search_source = None
         while child := self.var_list_box.get_first_child():
             self.var_list_box.remove(child)
 
@@ -368,7 +372,18 @@ class VariablePanelMixin:
 
     def on_var_search_changed(self, entry):
         self.var_filter_text = entry.get_text()
+        # Rebuilding the whole tree on every keystroke repeats blob preview
+        # work and row construction while the user is still typing.
+        pending = getattr(self, "_var_search_source", None)
+        if pending is not None:
+            GLib.source_remove(pending)
+        self._var_search_source = GLib.timeout_add(
+            180, self._apply_var_search)
+
+    def _apply_var_search(self):
+        self._var_search_source = None
         self.rebuild_var_list()
+        return GLib.SOURCE_REMOVE
 
     def setup_variables_sidebar(self):
         self.var_sidebar_toolbar = Adw.ToolbarView()

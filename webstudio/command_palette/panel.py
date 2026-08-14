@@ -219,6 +219,35 @@ class CommandPaletteMixin(CommandRowsMixin, CommandCompletionsMixin):
     # -- what a command shows ------------------------------------------------ #
     def command_changed(self, variables=False):
         """Show what has changed on the screen and write it down."""
+        if getattr(self, "_command_batch_depth", 0):
+            self._command_batch_changed = True
+            if variables:
+                self._command_batch_variables = True
+            return
+        self._apply_command_changed(variables)
+
+    def begin_command_batch(self):
+        """Defer command-changed work until the matching end call."""
+        depth = getattr(self, "_command_batch_depth", 0)
+        if depth == 0:
+            self._command_batch_changed = False
+            self._command_batch_variables = False
+        self._command_batch_depth = depth + 1
+
+    def end_command_batch(self):
+        """Apply one rebuild and save for everything in the batch."""
+        depth = getattr(self, "_command_batch_depth", 0)
+        if depth <= 0:
+            return
+        depth -= 1
+        self._command_batch_depth = depth
+        if depth == 0 and getattr(self, "_command_batch_changed", False):
+            variables = bool(getattr(self, "_command_batch_variables", False))
+            self._command_batch_changed = False
+            self._command_batch_variables = False
+            self._apply_command_changed(variables)
+
+    def _apply_command_changed(self, variables=False):
         self.rebuild_list_box()
         # The workflow is what the command was about.  When the last action
         # is gone, show its empty page instead of leaving a blank list.
