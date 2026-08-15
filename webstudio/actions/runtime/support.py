@@ -6,6 +6,11 @@ import time
 
 from webstudio.app.events import VariableChanged, VariablesUpdated
 
+# The worker can update a variable many times inside one loop.  Queue at most
+# one full snapshot per short interval; the run finish always sends the final
+# state, so skipping intermediate copies cannot leave the UI stale.
+NOTIFY_INTERVAL = 0.05
+
 
 def snapshot_vars(runtime_vars):
     """Copy of the variables that is safe to hand to the UI thread.
@@ -31,7 +36,14 @@ def snapshot_vars(runtime_vars):
     except Exception:
         return dict(runtime_vars)
 
-def notify_vars(parent_window, runtime_vars):
+def notify_vars(parent_window, runtime_vars, force=False):
+    now = time.monotonic()
+    last = getattr(parent_window, "_last_notify_time", 0.0)
+    if not force and now - last < NOTIFY_INTERVAL:
+        parent_window._vars_notify_pending = True
+        return
+    parent_window._last_notify_time = now
+    parent_window._vars_notify_pending = False
     snapshot = snapshot_vars(runtime_vars)
     parent_window.ui_queue.put(VariablesUpdated(snapshot))
     previous = getattr(parent_window, "_last_notified_vars", None)
@@ -46,6 +58,13 @@ def notify_vars(parent_window, runtime_vars):
                 parent_window.ui_queue.put(
                     VariableChanged(name, value, None))
     parent_window._last_notified_vars = snapshot
+
+
+def flush_vars_notification(parent_window, runtime_vars):
+    """Send a deferred snapshot when a run or subflow finishes."""
+    if getattr(parent_window, "_vars_notify_pending", False):
+        notify_vars(parent_window, runtime_vars, force=True)
+
 
 def interruptible_sleep(parent_window, seconds):
     end = time.monotonic() + seconds
