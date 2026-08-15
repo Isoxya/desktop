@@ -404,7 +404,9 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
             self._toast(f"'{name}' has no actions to run.")
             return
         self._current_project_path = filepath
-        self._enter_run_mode(project_library.project_name(filepath))
+        self._enter_run_mode(
+            project_library.project_name(filepath),
+            loaded_state=(actions, project_vars, config, _chat))
 
     def on_open_file_clicked(self, button):
         dialog = Gtk.FileDialog.new()

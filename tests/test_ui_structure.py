@@ -125,7 +125,8 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("self._build_bottom_stack()", manager)
         self.assertIn("self.manager_body.append(self._build_bottom_stack())",
                       manager)
-        self.assertIn("self._enter_run_mode(project_library.project_name(filepath))", manager)
+        self.assertIn(
+            "loaded_state=(actions, project_vars, config, _chat)", manager)
 
         play_source = manager[
             manager.index("    def on_play_project"):

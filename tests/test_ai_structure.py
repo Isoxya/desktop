@@ -493,6 +493,11 @@ class AgentLoopTest(unittest.TestCase):
         self.assertNotIn("get_subflow", names)
         self.assertNotIn("list_subflows", names)
 
+    def test_tool_specs_are_reused_per_mode(self):
+        self.assertIs(tool_specs("agent"), tool_specs("agent"))
+        self.assertIs(tool_specs("build"), tool_specs("build"))
+        self.assertIsNot(tool_specs("agent"), tool_specs("build"))
+
 
 if __name__ == "__main__":
     unittest.main()

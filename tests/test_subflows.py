@@ -30,10 +30,10 @@ from webstudio.project.bundle import (
 from webstudio.project.schema import SCHEMA_VERSION, migrate_project_data
 from webstudio.project.subflow_usage import used_subflows
 from webstudio.project.subflows import (
-    apply_input_defaults, create_subflow, find_subflow, import_subflow_file,
-    input_names, input_rows, load_library, missing_subflow_references,
-    normalize_param, normalize_project_inputs, params_document,
-    parse_output_names, parse_params_document,
+    apply_input_defaults, create_subflow, ensure_subflow_loaded, find_subflow,
+    import_subflow_file, input_names, input_rows, load_library,
+    missing_subflow_references, normalize_param, normalize_project_inputs,
+    params_document, parse_output_names, parse_params_document,
 )
 from webstudio.settings.defaults import (
     DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
@@ -323,6 +323,20 @@ class SubflowLibraryTest(unittest.TestCase):
         self.assertEqual([item["name"] for item in loaded], ["Add"])
         self.assertEqual(input_names(loaded[0]), ["a", "b"])
         self.assertEqual(loaded[0]["actions"][0]["name"], "Math_Operation")
+
+    def test_library_loads_metadata_then_full_state_on_demand(self):
+        create_subflow(
+            "Lazy", actions=_add_body(), variables={"a": 1, "b": 2},
+            chat=[{"role": "assistant", "content": "saved conversation"}])
+        loaded = load_library()[0]
+        self.assertFalse(loaded["loaded"])
+        self.assertEqual(loaded["chat"], [])
+        self.assertEqual(loaded["actions"][0]["name"], "Math_Operation")
+
+        ensure_subflow_loaded(loaded)
+        self.assertTrue(loaded["loaded"])
+        self.assertEqual(
+            loaded["chat"][0]["content"], "saved conversation")
 
     def test_legacy_subflow_without_selection_exposes_every_variable(self):
         path = create_subflow("Legacy", variables={"a": 1, "b": 2})
