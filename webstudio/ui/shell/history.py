@@ -6,6 +6,7 @@ import copy
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
 from webstudio.actions.tree import walk_actions
+from webstudio.app.command_history import trim_command_history
 from webstudio.app.timestamps import command_timestamp
 from webstudio.app.shortcuts import edit_command_for_key
 from webstudio.app.session import command_target
@@ -151,8 +152,36 @@ class WindowHistoryMixin:
                     state["command_history_id"] = sequence
 
         entries.append(entry)
+        self._trim_command_history()
         self._update_command_status(entry)
-        self._refresh_command_history_console()
+        self._append_command_history_row(entry)
+
+    def _trim_command_history(self):
+        """Drop the oldest entries when the console reaches its cap."""
+        entries = getattr(self, "command_history", None)
+        if not entries:
+            return 0
+        overflow = trim_command_history(entries)
+        if overflow <= 0:
+            return 0
+        list_box = getattr(self, "command_history_list", None)
+        if list_box is not None:
+            for _ in range(overflow):
+                child = list_box.get_first_child()
+                if child is None:
+                    break
+                list_box.remove(child)
+        return overflow
+
+    def _append_command_history_row(self, entry):
+        """Add one row without rebuilding the whole console."""
+        list_box = getattr(self, "command_history_list", None)
+        if list_box is None:
+            return
+        list_box.append(CommandHistoryRow(entry))
+        self._set_command_history_status(
+            list(getattr(self, "command_history", None) or []))
+        self._scroll_command_history_to_bottom()
 
     def _command_history_index(self, entry_id):
         if entry_id is None:

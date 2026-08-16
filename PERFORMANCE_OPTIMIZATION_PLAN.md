@@ -1,11 +1,11 @@
 # WebStudio Performance Audit and Optimization Plan
 
-**Status:** Phase 1 implemented; P1-1, P1-3, P1-7, and P1-10 from Phase 2 and
-P2-1 and P2-3 from Phase 3 are implemented. P1-4 and P1-5 have their debounce
-portion implemented; background serialization remains pending. The remaining
-Phase 2–4 items are pending. Host tests, Ruff, and `compileall` are green.
-Desktop profiling and the GTK interaction checks below still need a working
-desktop session.
+**Status:** Phase 1 implemented; P1-1, P1-3, P1-7, P1-10, and P1-11 from
+Phase 2 and P2-1 and P2-3 from Phase 3 are implemented. P1-4 and P1-5 have
+their debounce portion implemented; background serialization remains pending.
+The remaining Phase 2–4 items are pending. Host tests, Ruff, and `compileall`
+are green. Desktop profiling and the GTK interaction checks below still need a
+working desktop session.
 **Date:** 2026-11-06 (Phase 1 implemented 2026-11-07; Phase 2 started)
 **Scope:** the entire Python codebase under `webstudio/`, plus the project manager,
 startup path, persistence, runtime, editor UI, command engine/palette, subflows,
@@ -218,8 +218,11 @@ runtime is unavailable in this environment.
   defers a pending snapshot to a forced flush when the action loop or subflow
   finishes. Change comparison now runs only for snapshots that are actually
   queued, not for every skipped update.
+- **P1-11:** the command console retains at most 1,000 entries. A successful
+  command appends one row and removes the oldest rows when over the cap;
+  full rebuilds remain for project switches and undo/redo.
 
-The host suite reports **592 passed, 33 skipped** after this work.
+The host suite reports **596 passed, 33 skipped** after this work.
 
 ## 5. Detailed findings and fixes
 
@@ -871,7 +874,7 @@ is a major contributor to pauses during AI work and recording.
 
 ---
 
-### P1-11. Command-history console grows and re-renders every command
+### P1-11. Command-history console grows and re-renders every command — implemented
 
 **Evidence**
 
@@ -1285,7 +1288,8 @@ longer part of this phase because flat lazy archives replaced it.
    coalesced to one per 50 ms with a forced flush at loop end.
 3. Incremental journal/timeline updates and bounded durable writes (P1-8).
 4. Bounded undo/redo with structural or serialized snapshots (P1-9).
-5. Bound and incrementally update the command-history console (P1-11).
+5. ~~Bound and incrementally update the command-history console (P1-11).~~ Done:
+   1,000-entry cap and append/trim rows without a full rebuild.
 6. ~~Remove the double project load in manager run mode (P2-1).~~ Done.
 7. Optimize tool-result trimming (P2-2); ~~cache tool specs (P2-3)~~ Done.
 
@@ -1318,7 +1322,7 @@ ruff check webstudio tests
 python3 -m compileall -q webstudio tests
 ```
 
-The current suite has 57 test files and last reported 592 passed, 33 skipped.
+The current suite has 58 test files and last reported 596 passed, 33 skipped.
 Keep all existing tests passing after each phase.
 
 ### New focused tests
