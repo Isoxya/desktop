@@ -98,7 +98,13 @@ class AIRunMixin:
             return
         self._ai_last_checkpoint = now
         try:
-            self.save_ai_chat()
+            request_save = getattr(self, "request_save", None)
+            if not force and callable(request_save):
+                # Streaming checkpoints share the ordinary save debounce; a
+                # forced checkpoint still writes before a run transition.
+                request_save("ai checkpoint")
+            else:
+                self.save_ai_chat()
         except Exception as exc:
             print(f"Could not save the AI checkpoint: {exc}")
 

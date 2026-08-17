@@ -1,9 +1,11 @@
 # WebStudio Performance Audit and Optimization Plan
 
 **Status:** Phase 1 implemented; P1-1, P1-3, and P1-10 from Phase 2 and P2-1
-and P2-3 from Phase 3 are implemented. The remaining Phase 2–4 items are
-pending. Host tests, Ruff, and `compileall` are green. Desktop profiling and
-the GTK interaction checks below still need a working desktop session.
+and P2-3 from Phase 3 are implemented. P1-4 and P1-5 have their debounce
+portion implemented; background serialization remains pending. The remaining
+Phase 2–4 items are pending. Host tests, Ruff, and `compileall` are green.
+Desktop profiling and the GTK interaction checks below still need a working
+desktop session.
 **Date:** 2026-11-06 (Phase 1 implemented 2026-11-07; Phase 2 started)
 **Scope:** the entire Python codebase under `webstudio/`, plus the project manager,
 startup path, persistence, runtime, editor UI, command engine/palette, subflows,
@@ -194,6 +196,13 @@ runtime is unavailable in this environment.
   list views and nested-call discovery, and `ensure_subflow_loaded()` performs
   the full decode only when a dialog, documentation request, or `Call_Subflow`
   execution needs it.
+- **P1-4 (partial):** `request_save()` debounces ordinary command saves by
+  350 ms and `save_app_state()` cancels the pending write before an explicit
+  save, close, run start, or project switch. Serialization and archive writing
+  still run on the UI thread; background serialization remains to do.
+- **P1-5 (partial):** streamed AI checkpoints share the same save debounce.
+  Forced checkpoints at start, finish, approval, and close remain synchronous
+  so crash-sensitive transitions still write immediately.
 - **P1-10:** `command_batch()` defers `command_changed()` for the AI command
   batch and the browser recorder. Each batch now performs one list rebuild and
   one save while keeping the existing per-command undo granularity and partial
@@ -1251,9 +1260,10 @@ rows; linear report recording; smooth synthetic AI stream.
 
 1. ~~Metadata-only subflow library with lazy full load (P1-3).~~ Done:
    `load_library()` reads metadata and `ensure_subflow_loaded()` loads on use.
-2. Save coordinator: debounce, background serialization, forced flush semantics
-   (P1-4).
-3. Async/coalesced AI checkpoints (P1-5).
+2. Save coordinator: debounce and forced flush are done; background
+   serialization remains (P1-4).
+3. Async/coalesced AI checkpoints: debounce is done; forced checkpoints still
+   run synchronously (P1-5).
 4. ~~Batch transactions for AI and recorder commands (P1-10).~~ Done: batches
    rebuild and save once.
 5. ~~Cache/debounce variable sidebar preview and thumbnail work (P1-1).~~ Done:
