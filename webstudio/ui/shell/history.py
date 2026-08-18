@@ -6,7 +6,9 @@ import copy
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
 from webstudio.actions.tree import walk_actions
-from webstudio.app.command_history import trim_command_history
+from webstudio.app.command_history import (
+    trim_command_history, trim_undo_stack,
+)
 from webstudio.app.timestamps import command_timestamp
 from webstudio.app.shortcuts import edit_command_for_key
 from webstudio.app.session import command_target
@@ -151,6 +153,8 @@ class WindowHistoryMixin:
                 if isinstance(state, dict):
                     state["command_history_id"] = sequence
 
+        # Trim only after the newest state is tied to this history row.
+        trim_undo_stack(undo_stack)
         entries.append(entry)
         self._trim_command_history()
         self._update_command_status(entry)
@@ -417,6 +421,7 @@ class WindowHistoryMixin:
         history_index = next_state.get("command_history_index")
         current_state["command_history_id"] = history_id
         self.undo_stack.append(current_state)
+        trim_undo_stack(self.undo_stack)
 
         self.actions = next_state["actions"]
         _restore_collapsed(self.actions, collapsed)

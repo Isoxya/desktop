@@ -5,6 +5,7 @@ from gi.repository import Gtk, Adw, GLib, Gdk, GObject
 
 from webstudio.actions.ui.action_dialogs import AddActionDialog, EditActionDialog
 from webstudio.actions.tree import ensure_action_ids, holds
+from webstudio.app.command_history import trim_undo_stack
 from webstudio.app.session import command_target
 from webstudio.command_engine.engine import carry_out
 from webstudio.command_engine.language import (
@@ -61,6 +62,7 @@ class ActionPanelMixin:
         if self.is_running or self.refuse_edit():
             return
         self.push_undo_state()
+        trim_undo_stack(self.undo_stack)
         try:
             target_list.remove(action_obj)
         except ValueError:
