@@ -116,7 +116,8 @@ def _execute_actions_impl(parent_window, actions_list, runtime_vars, driver=None
 
             if track_recovery:
                 flow.top_index = index
-                flow.pre_snapshot = _recovery_snapshot(runtime_vars)
+                if flow.pre_snapshot is None:
+                    flow.pre_snapshot = _recovery_snapshot(runtime_vars)
             else:
                 flow.top_index = index
 
@@ -169,9 +170,13 @@ def _execute_actions_impl(parent_window, actions_list, runtime_vars, driver=None
                     duration=duration))
                 if result is not None:
                     return flow.driver, result
+                snapshot = (_recovery_snapshot(runtime_vars)
+                            if track_recovery or journal is not None else None)
                 _record_journal_action(
                     pw, journal, group_index, action, runtime_vars, flow,
-                    next_index=index)
+                    next_index=index, snapshot=snapshot)
+                if track_recovery:
+                    flow.pre_snapshot = snapshot
                 continue
 
             _announce_action(pw, action, index, path=path)
@@ -199,8 +204,13 @@ def _execute_actions_impl(parent_window, actions_list, runtime_vars, driver=None
                 duration=duration))
             if result is not None:
                 return flow.driver, result
+            snapshot = (_recovery_snapshot(runtime_vars)
+                        if track_recovery or journal is not None else None)
             _record_journal_action(
-                pw, journal, index, action, runtime_vars, flow)
+                pw, journal, index, action, runtime_vars, flow,
+                snapshot=snapshot)
+            if track_recovery:
+                flow.pre_snapshot = snapshot
             index += 1
     except ActionError as exc:
         if track_recovery:
@@ -245,13 +255,15 @@ def _recovery_snapshot(runtime_vars):
 
 
 def _record_journal_action(pw, journal, index, action, runtime_vars, flow,
-                           next_index=None):
+                           next_index=None, snapshot=None):
     """Record one completed top-level action; a journal must never stop a run."""
     if journal is None:
         return
     try:
+        if snapshot is None:
+            snapshot = _recovery_snapshot(runtime_vars)
         journal.record_action(
-            index, action, _recovery_snapshot(runtime_vars),
+            index, action, snapshot,
             attempt=getattr(flow, "attempt", 1), next_index=next_index)
     except Exception as exc:
         print(f"Could not write the run journal: {exc}")
