@@ -1,7 +1,7 @@
 # WebStudio Performance Audit and Optimization Plan
 
-**Status:** Phase 1 implemented; P1-1, P1-3, and P1-10 from Phase 2 and P2-1
-and P2-3 from Phase 3 are implemented. P1-4 and P1-5 have their debounce
+**Status:** Phase 1 implemented; P1-1, P1-3, P1-7, and P1-10 from Phase 2 and
+P2-1 and P2-3 from Phase 3 are implemented. P1-4 and P1-5 have their debounce
 portion implemented; background serialization remains pending. The remaining
 Phase 2–4 items are pending. Host tests, Ruff, and `compileall` are green.
 Desktop profiling and the GTK interaction checks below still need a working
@@ -214,8 +214,12 @@ runtime is unavailable in this environment.
   and chat into `_enter_run_mode()`, so starting a run reads the archive once.
 - **P2-3:** `tool_specs()` caches its static definitions per mode; callers treat
   the returned list as read-only.
+- **P1-7:** `notify_vars()` queues at most one full snapshot per 50 ms and
+  defers a pending snapshot to a forced flush when the action loop or subflow
+  finishes. Change comparison now runs only for snapshots that are actually
+  queued, not for every skipped update.
 
-The host suite reports **590 passed, 33 skipped** after this work.
+The host suite reports **592 passed, 33 skipped** after this work.
 
 ## 5. Detailed findings and fixes
 
@@ -697,7 +701,7 @@ is several seconds of pure copying, repeated for journal and report paths.
 
 ---
 
-### P1-7. `notify_vars()` copies and compares full variable state often
+### P1-7. `notify_vars()` copies and compares full variable state often — implemented
 
 **Evidence**
 
@@ -1277,7 +1281,8 @@ longer part of this phase because flat lazy archives replaced it.
 ### Phase 3 — Make runtime bookkeeping linear (2–4 days)
 
 1. Single snapshot per action and only when recovery needs it (P1-6).
-2. Dirty-key/batched variable notifications (P1-7).
+2. ~~Dirty-key/batched variable notifications (P1-7).~~ Done: snapshots are
+   coalesced to one per 50 ms with a forced flush at loop end.
 3. Incremental journal/timeline updates and bounded durable writes (P1-8).
 4. Bounded undo/redo with structural or serialized snapshots (P1-9).
 5. Bound and incrementally update the command-history console (P1-11).
@@ -1313,7 +1318,7 @@ ruff check webstudio tests
 python3 -m compileall -q webstudio tests
 ```
 
-The current suite has 56 test files and last reported 590 passed, 33 skipped.
+The current suite has 57 test files and last reported 592 passed, 33 skipped.
 Keep all existing tests passing after each phase.
 
 ### New focused tests

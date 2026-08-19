@@ -12,7 +12,7 @@ from webstudio.actions.runtime.execution.errors import (
     ActionError, as_action_error,
 )
 from webstudio.actions.runtime.support import (
-    interruptible_sleep, snapshot_vars,
+    flush_vars_notification, interruptible_sleep, snapshot_vars,
 )
 from webstudio.actions.runtime.scope import RunMetaScope
 from webstudio.app.events import ActionFailed, ActionFinished, ActionStarted
@@ -222,6 +222,8 @@ def _execute_actions_impl(parent_window, actions_list, runtime_vars, driver=None
                 attempt=getattr(exc, "attempt", getattr(flow, "attempt", 1)),
                 path=flow.child_path(flow.top_index), duration=duration))
         raise
+    finally:
+        flush_vars_notification(pw, runtime_vars)
 
     return flow.driver, None
 
