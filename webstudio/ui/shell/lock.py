@@ -6,6 +6,7 @@ import os
 
 from gi.repository import Gtk, Adw, GLib
 
+from webstudio.app.command_history import trim_undo_stack
 from webstudio.command_engine.builders import settings_command
 from webstudio.project import backup_state_file
 from webstudio.project.subflows import load_library
@@ -170,6 +171,7 @@ class WindowLockMixin:
             return
 
         self.push_undo_state()
+        trim_undo_stack(self.undo_stack)
         self.actions = []
         self.variables = copy.deepcopy(self.default_variables)
         self.subflows = load_library()

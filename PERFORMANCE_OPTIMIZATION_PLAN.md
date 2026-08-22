@@ -1,11 +1,11 @@
 # WebStudio Performance Audit and Optimization Plan
 
 **Status:** Phase 1 implemented; P1-1, P1-3, P1-7, P1-10, and P1-11 from
-Phase 2 and P2-1 and P2-3 from Phase 3 are implemented. P1-4 and P1-5 have
-their debounce portion implemented; background serialization remains pending.
-The remaining Phase 2–4 items are pending. Host tests, Ruff, and `compileall`
-are green. Desktop profiling and the GTK interaction checks below still need a
-working desktop session.
+Phase 2 and P2-1 and P2-3 from Phase 3 are implemented. P1-4, P1-5, and P1-9
+are partially implemented; background serialization and the undo memory cap
+remain pending. The remaining Phase 2–4 items are pending. Host tests, Ruff,
+and `compileall` are green. Desktop profiling and the GTK interaction checks
+below still need a working desktop session.
 **Date:** 2026-11-06 (Phase 1 implemented 2026-11-07; Phase 2 started)
 **Scope:** the entire Python codebase under `webstudio/`, plus the project manager,
 startup path, persistence, runtime, editor UI, command engine/palette, subflows,
@@ -221,8 +221,12 @@ runtime is unavailable in this environment.
 - **P1-11:** the command console retains at most 1,000 entries. A successful
   command appends one row and removes the oldest rows when over the cap;
   full rebuilds remain for project switches and undo/redo.
+- **P1-9 (partial):** undo retains at most 50 states, trimmed only after the
+  newest state is tied to its command-history row. Redo is naturally bounded by
+  the undo cap, and direct UI pushes trim immediately. A memory-size cap and
+  compressed/delta snapshots remain to do.
 
-The host suite reports **596 passed, 33 skipped** after this work.
+The host suite reports **598 passed, 33 skipped** after this work.
 
 ## 5. Detailed findings and fixes
 
@@ -787,7 +791,7 @@ O(n log n) work per refresh and grows the row count without bound.
 
 ---
 
-### P1-9. Undo/redo stacks are unbounded and store full copies
+### P1-9. Undo/redo stacks are unbounded and store full copies — partially implemented
 
 **Evidence**
 
@@ -1287,7 +1291,8 @@ longer part of this phase because flat lazy archives replaced it.
 2. ~~Dirty-key/batched variable notifications (P1-7).~~ Done: snapshots are
    coalesced to one per 50 ms with a forced flush at loop end.
 3. Incremental journal/timeline updates and bounded durable writes (P1-8).
-4. Bounded undo/redo with structural or serialized snapshots (P1-9).
+4. ~~Bounded undo/redo with structural or serialized snapshots (P1-9).~~
+   Partially done: 50-state cap; memory cap and delta snapshots remain.
 5. ~~Bound and incrementally update the command-history console (P1-11).~~ Done:
    1,000-entry cap and append/trim rows without a full rebuild.
 6. ~~Remove the double project load in manager run mode (P2-1).~~ Done.
@@ -1322,7 +1327,7 @@ ruff check webstudio tests
 python3 -m compileall -q webstudio tests
 ```
 
-The current suite has 58 test files and last reported 596 passed, 33 skipped.
+The current suite has 58 test files and last reported 598 passed, 33 skipped.
 Keep all existing tests passing after each phase.
 
 ### New focused tests
