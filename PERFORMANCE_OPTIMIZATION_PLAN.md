@@ -2,11 +2,11 @@
 
 **Status:** Phase 1 implemented; P1-1, P1-3, P1-6, P1-7, P1-10, and P1-11
 from Phase 2 and P2-1 and P2-3 from Phase 3 are implemented. P1-4, P1-5,
-P1-8, and P1-9 are partially implemented; background serialization, the
-incremental journal view, and the undo memory cap remain pending. The
-remaining Phase 2–4 items are pending. Host tests, Ruff, and `compileall` are
-green. Desktop profiling and the GTK interaction checks below still need a
-working desktop session.
+P1-8, P1-9, and P2-6 are partially implemented; background serialization, the
+incremental journal view, the undo memory cap, and per-burst recorder undo
+remain pending. The remaining Phase 2–4 items are pending. Host tests, Ruff,
+and `compileall` are green. Desktop profiling and the GTK interaction checks
+below still need a working desktop session.
 **Date:** 2026-11-06 (Phase 1 implemented 2026-11-07; Phase 2 started)
 **Scope:** the entire Python codebase under `webstudio/`, plus the project manager,
 startup path, persistence, runtime, editor UI, command engine/palette, subflows,
@@ -234,6 +234,13 @@ runtime is unavailable in this environment.
   250 ms or 20 actions, while the first action, failures, retries, skips,
   variable updates, and finish always flush. The live view still copies the
   completed list on each refresh and has no row cap.
+
+### Phase 4 implementation status
+
+- **P2-6 (partial):** recorder events are queued and applied in one idle batch,
+  so a burst produces one rebuild and one debounced save. Locator probes are
+  cached for two seconds per strategy/selector. Each event still keeps its own
+  undo state rather than sharing one snapshot per burst.
 
 The host suite reports **601 passed, 33 skipped** after this work.
 
@@ -1111,7 +1118,7 @@ thousands of rows.
 
 ---
 
-### P2-6. Browser recorder probes and saves per recorded event
+### P2-6. Browser recorder probes and saves per recorded event — partially implemented
 
 **Evidence**
 
@@ -1317,7 +1324,8 @@ console stays bounded.
 
 1. Defer/chunk editor construction and avoid full hidden-window work (P2-4).
 2. Target accessibility setup to new rows and visible windows (P2-5).
-3. Batch recorder events and debounce locator probes (P2-6).
+3. ~~Batch recorder events and debounce locator probes (P2-6).~~ Partially
+   done: one idle batch and a two-second probe cache; per-burst undo remains.
 4. Coalesce settings writes and review profile archive work (P3-1, P3-2).
 5. Apply the small safe fixes from P3-3.
 
