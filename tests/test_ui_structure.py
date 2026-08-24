@@ -58,6 +58,8 @@ class WindowStructureTest(unittest.TestCase):
         self.assertNotIn("Loading project", build)
         self.assertNotIn("defer_initial_project_load", app)
         self.assertNotIn("last_project", recent)
+        self.assertIn("_a11y_pass_scheduled", app)
+        self.assertIn("_a11y_pass_done", app)
         self.assertFalse(
             (REPO_ROOT / "webstudio" / "ui" / "shell" / "loading.py").exists())
 
