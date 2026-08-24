@@ -7,10 +7,12 @@ import os
 import queue
 import tempfile
 import unittest
+from unittest import mock
 
 from webstudio.actions.registry import (
     _REGISTERED, action, new_action, validate_action,
 )
+from webstudio.actions.runtime import interpreter as interpreter_module
 from webstudio.actions.runtime.browser import DEFAULT_TIMEOUT, get_timeout
 from webstudio.actions.runtime.errors import ControlFlow
 from webstudio.actions.runtime.execution.errors import ActionError
@@ -433,6 +435,22 @@ class InterpreterTest(unittest.TestCase):
                 track_recovery=True)
         self.assertEqual(raised.exception.top_index, 1)
         self.assertEqual(raised.exception.pre_snapshot, {"step": "one"})
+
+    def test_recovery_reuses_each_post_action_snapshot(self):
+        actions = [
+            make("Set_Variable", assignment="n = 1"),
+            make("Set_Variable", assignment="n = 2"),
+            make("Set_Variable", assignment="n = 3"),
+        ]
+        with mock.patch(
+                "webstudio.actions.runtime.interpreter._recovery_snapshot",
+                wraps=interpreter_module._recovery_snapshot) as snapshot:
+            execute_actions(
+                self.window, actions, self.variables, None,
+                track_recovery=True)
+        # One snapshot before the first action and one after each action,
+        # rather than taking the same state again at the next loop head.
+        self.assertEqual(snapshot.call_count, len(actions) + 1)
 
     def test_skipping_a_plain_action_advances_without_running_it(self):
         actions = [

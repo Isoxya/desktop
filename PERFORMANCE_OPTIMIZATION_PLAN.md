@@ -1,11 +1,11 @@
 # WebStudio Performance Audit and Optimization Plan
 
-**Status:** Phase 1 implemented; P1-1, P1-3, P1-7, P1-10, and P1-11 from
-Phase 2 and P2-1 and P2-3 from Phase 3 are implemented. P1-4, P1-5, and P1-9
-are partially implemented; background serialization and the undo memory cap
-remain pending. The remaining Phase 2–4 items are pending. Host tests, Ruff,
-and `compileall` are green. Desktop profiling and the GTK interaction checks
-below still need a working desktop session.
+**Status:** Phase 1 implemented; P1-1, P1-3, P1-6, P1-7, P1-10, and P1-11
+from Phase 2 and P2-1 and P2-3 from Phase 3 are implemented. P1-4, P1-5, and
+P1-9 are partially implemented; background serialization and the undo memory
+cap remain pending. The remaining Phase 2–4 items are pending. Host tests,
+Ruff, and `compileall` are green. Desktop profiling and the GTK interaction
+checks below still need a working desktop session.
 **Date:** 2026-11-06 (Phase 1 implemented 2026-11-07; Phase 2 started)
 **Scope:** the entire Python codebase under `webstudio/`, plus the project manager,
 startup path, persistence, runtime, editor UI, command engine/palette, subflows,
@@ -225,8 +225,12 @@ runtime is unavailable in this environment.
   newest state is tied to its command-history row. Redo is naturally bounded by
   the undo cap, and direct UI pushes trim immediately. A memory-size cap and
   compressed/delta snapshots remain to do.
+- **P1-6:** the action loop reuses the post-action snapshot as the next
+  action's pre-action recovery state. A run now takes one snapshot before the
+  first action and one after each action instead of two per action; the journal
+  receives that same post-action snapshot.
 
-The host suite reports **598 passed, 33 skipped** after this work.
+The host suite reports **599 passed, 33 skipped** after this work.
 
 ## 5. Detailed findings and fixes
 
@@ -663,7 +667,7 @@ the AI is streaming. It also writes assets and project data that did not change.
 
 ---
 
-### P1-6. Runtime takes duplicate full variable snapshots per action
+### P1-6. Runtime takes duplicate full variable snapshots per action — implemented
 
 **Evidence**
 
@@ -1287,7 +1291,8 @@ longer part of this phase because flat lazy archives replaced it.
 
 ### Phase 3 — Make runtime bookkeeping linear (2–4 days)
 
-1. Single snapshot per action and only when recovery needs it (P1-6).
+1. ~~Single snapshot per action and only when recovery needs it (P1-6).~~ Done:
+   the post-action snapshot is reused as the next action's pre-action state.
 2. ~~Dirty-key/batched variable notifications (P1-7).~~ Done: snapshots are
    coalesced to one per 50 ms with a forced flush at loop end.
 3. Incremental journal/timeline updates and bounded durable writes (P1-8).
@@ -1327,7 +1332,7 @@ ruff check webstudio tests
 python3 -m compileall -q webstudio tests
 ```
 
-The current suite has 58 test files and last reported 598 passed, 33 skipped.
+The current suite has 58 test files and last reported 599 passed, 33 skipped.
 Keep all existing tests passing after each phase.
 
 ### New focused tests
