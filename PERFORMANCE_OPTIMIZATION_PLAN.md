@@ -1,11 +1,12 @@
 # WebStudio Performance Audit and Optimization Plan
 
 **Status:** Phase 1 implemented; P1-1, P1-3, P1-6, P1-7, P1-10, and P1-11
-from Phase 2 and P2-1 and P2-3 from Phase 3 are implemented. P1-4, P1-5, and
-P1-9 are partially implemented; background serialization and the undo memory
-cap remain pending. The remaining Phase 2–4 items are pending. Host tests,
-Ruff, and `compileall` are green. Desktop profiling and the GTK interaction
-checks below still need a working desktop session.
+from Phase 2 and P2-1 and P2-3 from Phase 3 are implemented. P1-4, P1-5,
+P1-8, and P1-9 are partially implemented; background serialization, the
+incremental journal view, and the undo memory cap remain pending. The
+remaining Phase 2–4 items are pending. Host tests, Ruff, and `compileall` are
+green. Desktop profiling and the GTK interaction checks below still need a
+working desktop session.
 **Date:** 2026-11-06 (Phase 1 implemented 2026-11-07; Phase 2 started)
 **Scope:** the entire Python codebase under `webstudio/`, plus the project manager,
 startup path, persistence, runtime, editor UI, command engine/palette, subflows,
@@ -229,8 +230,12 @@ runtime is unavailable in this environment.
   action's pre-action recovery state. A run now takes one snapshot before the
   first action and one after each action instead of two per action; the journal
   receives that same post-action snapshot.
+- **P1-8 (partial):** durable journals coalesce routine action writes for
+  250 ms or 20 actions, while the first action, failures, retries, skips,
+  variable updates, and finish always flush. The live view still copies the
+  completed list on each refresh and has no row cap.
 
-The host suite reports **599 passed, 33 skipped** after this work.
+The host suite reports **601 passed, 33 skipped** after this work.
 
 ## 5. Detailed findings and fixes
 
@@ -753,7 +758,7 @@ the size of the entire variable tree, not the one changed value.
 
 ---
 
-### P1-8. Journal writes and timeline refresh scale quadratically
+### P1-8. Journal writes and timeline refresh scale quadratically — partially implemented
 
 **Evidence**
 
@@ -1295,7 +1300,8 @@ longer part of this phase because flat lazy archives replaced it.
    the post-action snapshot is reused as the next action's pre-action state.
 2. ~~Dirty-key/batched variable notifications (P1-7).~~ Done: snapshots are
    coalesced to one per 50 ms with a forced flush at loop end.
-3. Incremental journal/timeline updates and bounded durable writes (P1-8).
+3. ~~Incremental journal/timeline updates and bounded durable writes (P1-8).~~
+   Partially done: durable writes are coalesced; incremental view/cap remain.
 4. ~~Bounded undo/redo with structural or serialized snapshots (P1-9).~~
    Partially done: 50-state cap; memory cap and delta snapshots remain.
 5. ~~Bound and incrementally update the command-history console (P1-11).~~ Done:
@@ -1332,7 +1338,7 @@ ruff check webstudio tests
 python3 -m compileall -q webstudio tests
 ```
 
-The current suite has 58 test files and last reported 599 passed, 33 skipped.
+The current suite has 59 test files and last reported 601 passed, 33 skipped.
 Keep all existing tests passing after each phase.
 
 ### New focused tests

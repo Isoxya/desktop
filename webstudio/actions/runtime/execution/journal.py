@@ -31,6 +31,13 @@ from webstudio.variables import (
 JOURNAL_VERSION = 1
 JOURNAL_DIR = os.path.join(app_state_dir(), "journals")
 
+# A growing journal must not fsync after every action.  The first action and
+# every twentieth action force a write; otherwise writes are coalesced for a
+# short interval.  Failures, retries, skips, variable updates, and finish
+# always flush so recovery never misses a transition.
+JOURNAL_WRITE_INTERVAL = 0.25
+JOURNAL_WRITE_EVERY = 20
+
 # Only settings that change what a run does belong in the project hash.
 # Retired settings and the journal opt-in must not invalidate a saved run.
 _EXECUTION_CONFIG_KEYS = (
@@ -165,6 +172,7 @@ class RunJournal:
             (path or journal_path_for(self.project_path))
             if self.durable else None)
         self._lock = threading.RLock()
+        self._last_write_time = 0.0
         self.data = {
             "version": JOURNAL_VERSION,
             "run_id": str(run_id or ""),
@@ -353,7 +361,9 @@ class RunJournal:
             for key in ("failed_index", "failed_action", "error",
                         "pre_snapshot"):
                 self.data.pop(key, None)
-            return self._write_locked()
+            force = (len(completed) <= 1
+                     or len(completed) % JOURNAL_WRITE_EVERY == 0)
+            return self._write_locked(force=force)
 
     def record_failure(self, index, action, error, pre_snapshot, variables,
                        attempt=1):
@@ -415,11 +425,20 @@ class RunJournal:
 
     # ---- file helpers ----------------------------------------------------
 
-    def _write_locked(self):
+    def flush(self):
+        """Force the current journal state to disk."""
+        with self._lock:
+            return self._write_locked(force=True)
+
+    def _write_locked(self, force=True):
         if not self.durable:
             return True
         if not self.path:
             return False
+        if not force:
+            now = time.monotonic()
+            if now - self._last_write_time < JOURNAL_WRITE_INTERVAL:
+                return True
         try:
             # A journal has to be resumable, so it stores secret
             # references instead of values.  No backend value ever reaches
@@ -429,6 +448,7 @@ class RunJournal:
                 safe, indent=2, sort_keys=True, ensure_ascii=False,
                 default=str)
             atomic_write_text(self.path, text)
+            self._last_write_time = time.monotonic()
             return True
         except Exception as exc:
             print(f"Could not write the run journal: {exc}")
