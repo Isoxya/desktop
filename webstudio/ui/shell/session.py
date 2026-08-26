@@ -3,6 +3,7 @@
 
 import os
 import copy
+import threading
 
 from gi.repository import Gtk, Adw, GLib
 
@@ -75,6 +76,7 @@ class WindowSessionMixin:
         command, where a short delay avoids rewriting the archive for every
         keystroke or AI command.
         """
+        self._save_generation = getattr(self, "_save_generation", 0) + 1
         if force:
             self._cancel_pending_save()
             return self.save_app_state()
@@ -90,7 +92,118 @@ class WindowSessionMixin:
         self._save_source = None
         if getattr(self, "_shutting_down", False):
             return GLib.SOURCE_REMOVE
-        self.save_app_state()
+        self._start_background_save()
+        return GLib.SOURCE_REMOVE
+
+    def _save_lock(self):
+        lock = getattr(self, "_project_save_lock", None)
+        if lock is None:
+            lock = self._project_save_lock = threading.Lock()
+        return lock
+
+    def _project_save_snapshot(self):
+        """Copy the project state so a worker can write it without races."""
+        return {
+            "state_file_path": self.state_file_path,
+            "actions": copy.deepcopy(self.actions),
+            "variables": copy.deepcopy(self.variables),
+            "webdriver_config": copy.deepcopy(self.webdriver_config),
+            "locked": self.edits_locked(),
+            "chat": copy.deepcopy(self.ai_chat),
+            "ai_run": copy.deepcopy(getattr(self, "ai_run", None)),
+            "ai_mode": getattr(self, "ai_mode", "build"),
+            "project_inputs": copy.deepcopy(
+                getattr(self, "project_inputs", [])),
+            "project_outputs": copy.deepcopy(
+                getattr(self, "project_outputs", [])),
+            "subflow_inputs": copy.deepcopy(
+                getattr(self, "subflow_inputs", None)),
+            "subflow_protected": copy.deepcopy(
+                getattr(self, "subflow_protected", None)),
+            "subflow_description": (
+                getattr(self, "subflow_description", "") or None),
+            "subflow_input_descriptions": copy.deepcopy(
+                getattr(self, "subflow_input_descriptions", {}) or None),
+        }
+
+    def _write_save_snapshot(self, snapshot, generation=None):
+        # Archive replacement is not safe to run concurrently with another
+        # save for the same project, so all writers share one lock.  A worker
+        # whose snapshot has been superseded must not overwrite a newer save
+        # that already committed.
+        with self._save_lock():
+            if (generation is not None
+                    and generation < getattr(self, "_save_generation", 0)):
+                return None
+            return write_state_file(**snapshot)
+
+    def _start_background_save(self):
+        """Serialize and write the current snapshot on a worker thread."""
+        path = getattr(self, "state_file_path", None)
+        if not path:
+            return self.save_app_state()
+        if getattr(self, "_save_in_flight", False):
+            self._save_pending_after_worker = True
+            return True
+        generation = getattr(self, "_save_generation", 0)
+        try:
+            snapshot = self._project_save_snapshot()
+        except Exception as exc:
+            print(f"Could not prepare the project save: {exc}")
+            return self.save_app_state()
+        self._save_in_flight = True
+        worker = threading.Thread(
+            target=self._background_save_worker,
+            args=(snapshot, generation),
+            name="webstudio-project-save",
+            daemon=True,
+        )
+        worker.start()
+        return True
+
+    def _background_save_worker(self, snapshot, generation):
+        try:
+            written = self._write_save_snapshot(snapshot, generation)
+        except Exception as exc:
+            print(f"Could not save the project: {exc}")
+            written = False
+        GLib.idle_add(
+            self._finish_background_save,
+            snapshot.get("state_file_path"), generation, written)
+
+    def _finish_background_save(self, path, generation, written):
+        """Apply a worker save result on the UI thread."""
+        self._save_in_flight = False
+        current_path = getattr(self, "state_file_path", None)
+        current_generation = getattr(self, "_save_generation", 0)
+        superseded = written is None
+        if written is True:
+            if path == current_path and generation == current_generation:
+                self.has_unsaved_changes = False
+                self._save_error_path = None
+            if path == current_path:
+                self._save_synced_generation = max(
+                    getattr(self, "_save_synced_generation", -1), generation)
+        elif written is False:
+            self.has_unsaved_changes = True
+            if path == current_path and self._save_error_path != path:
+                self._save_error_path = path
+                self._show_error_dialog(
+                    "Could Not Save Project",
+                    f"WebStudio could not write to:\n{path}\n\n"
+                    "Your changes are still in memory. Check that the folder "
+                    "exists and is writable, then try again (Ctrl+S).",
+                )
+        pending = getattr(self, "_save_pending_after_worker", False)
+        self._save_pending_after_worker = False
+        synced = getattr(self, "_save_synced_generation", -1)
+        if pending or (not superseded and written is not False
+                       and path == current_path
+                       and generation != current_generation
+                       and synced < current_generation):
+            # Edits arrived while the worker was writing.  Keep the normal
+            # debounce so a burst still produces one final archive write.
+            self.request_save("edit")
         return GLib.SOURCE_REMOVE
 
     def save_app_state(self):
@@ -109,23 +222,19 @@ class WindowSessionMixin:
             )
             return False
 
-        if write_state_file(path, self.actions, self.variables, self.webdriver_config,
-                            locked=self.edits_locked(), chat=self.ai_chat,
-                            ai_run=getattr(self, "ai_run", None),
-                            ai_mode=getattr(self, "ai_mode", "build"),
-                            project_inputs=getattr(self, "project_inputs", []),
-                            project_outputs=getattr(self, "project_outputs", []),
-                            subflow_inputs=getattr(
-                                self, "subflow_inputs", None),
-                            subflow_protected=getattr(
-                                self, "subflow_protected", None),
-                            subflow_description=(getattr(
-                                self, "subflow_description", "") or None),
-                            subflow_input_descriptions=(getattr(
-                                self, "subflow_input_descriptions", {})
-                                or None)):
-            self.has_unsaved_changes = False
-            self._save_error_path = None
+        self._save_generation = getattr(self, "_save_generation", 0) + 1
+        generation = self._save_generation
+        try:
+            snapshot = self._project_save_snapshot()
+            written = self._write_save_snapshot(snapshot, generation)
+        except Exception as exc:
+            print(f"Could not save the project: {exc}")
+            written = False
+        if written is True:
+            if generation == getattr(self, "_save_generation", 0):
+                self.has_unsaved_changes = False
+                self._save_error_path = None
+            self._save_synced_generation = generation
             return True
 
         self.has_unsaved_changes = True
@@ -507,6 +616,10 @@ class WindowSessionMixin:
         """Switch the whole editor over to a project that has already loaded."""
         # A pending debounced save belongs to the project being left.
         self._cancel_pending_save()
+        # Invalidate any in-flight save result from the old project.
+        self._save_generation = getattr(self, "_save_generation", 0) + 1
+        self._save_pending_after_worker = False
+        self._save_synced_generation = -1
         # A worker from the old project must be stopped while the old project
         # is still the active file, so its cancelled run is written there and
         # not into the project we are about to open.
