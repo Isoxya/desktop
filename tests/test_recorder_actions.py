@@ -176,6 +176,9 @@ class RecorderActionsTest(unittest.TestCase):
         self.assertIn('getattr(self, "is_recording", False)', source)
         self.assertIn("is_flush", source)
         self.assertIn("frame_path", source)
+        self.assertIn("_queue_recorded_action", source)
+        self.assertIn("_flush_recorded_events", source)
+        self.assertIn("_locator_probe_cache", source)
 
     def test_recorder_handles_new_event_types(self):
         recorder_path = REPO_ROOT / "webstudio" / "browser" / "ui" / "recorder.py"

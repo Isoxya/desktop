@@ -2,6 +2,7 @@
 """Recording page events into actions, and the eyedropper selectors."""
 
 import json
+import time
 
 from gi.repository import Adw, GLib, Gdk
 
@@ -37,22 +38,37 @@ def _locator_match_description(self, strategy, selector):
     """Probe a locator against the live page and return a short description.
 
     Returns something like ``"1 match · Visible"`` or ``"⚠ 0 matches"``, or
-    ``None`` when the page cannot be probed.  Never raises.
+    ``None`` when the page cannot be probed.  Never raises.  Results are kept
+    briefly so typing into one field does not probe it for every keystroke.
     """
+    key = (str(strategy or ""), str(selector or ""))
+    now = time.monotonic()
+    cache = getattr(self, "_locator_probe_cache", None)
+    if cache is None:
+        cache = self._locator_probe_cache = {}
+    cached = cache.get(key)
+    if cached is not None and now - cached[0] < 2.0:
+        return cached[1]
     try:
         result = probe_locator(self, strategy, selector)
         title, detail = describe_probe(result)
         # detail is like "First match: <button> Buy now · Visible." or
         # "No elements on the current page match this selector. ..."
         if title == "No matches":
-            return "⚠ 0 matches"
-        parts = detail.split(" · ")
-        visibility = parts[-1].rstrip(".") if parts else ""
-        return f"{title} · {visibility}".strip(" ·")
+            description = "⚠ 0 matches"
+        else:
+            parts = detail.split(" · ")
+            visibility = parts[-1].rstrip(".") if parts else ""
+            description = f"{title} · {visibility}".strip(" ·")
     except LocatorProbeError:
-        return None
+        description = None
     except Exception:
-        return None
+        description = None
+    cache[key] = (now, description)
+    if len(cache) > 128:
+        oldest = min(cache, key=lambda item: cache[item][0])
+        cache.pop(oldest, None)
+    return description
 
 
 class BrowserRecorderMixin:
@@ -68,6 +84,7 @@ class BrowserRecorderMixin:
             toast = Adw.Toast.new("Browser recording started")
             self.toast_overlay.add_toast(toast)
         else:
+            self._flush_recorded_events()
             button.remove_css_class("destructive-action")
             button.set_label("Record Actions")
             self.log_browser_message("Browser recording stopped")
@@ -163,6 +180,34 @@ class BrowserRecorderMixin:
 
     def _append_recorded_action(self, action_obj, message):
         return self._append_recorded_actions([action_obj], message)
+
+    def _queue_recorded_action(self, action_obj, message):
+        """Collect rapid browser events and apply them in one idle batch."""
+        pending = getattr(self, "_pending_recorded_events", None)
+        if pending is None:
+            pending = self._pending_recorded_events = []
+        pending.append((action_obj, message))
+        if getattr(self, "_record_flush_source", None) is None:
+            self._record_flush_source = GLib.idle_add(
+                self._flush_recorded_events)
+
+    def _flush_recorded_events(self):
+        """Apply every queued recorder event as one command batch."""
+        self._record_flush_source = None
+        if getattr(self, "_shutting_down", False):
+            return GLib.SOURCE_REMOVE
+        pending = getattr(self, "_pending_recorded_events", None)
+        if not pending:
+            return GLib.SOURCE_REMOVE
+        self._pending_recorded_events = []
+        actions = [action for action, _message in pending]
+        messages = [message for _action, message in pending if message]
+        try:
+            self._append_recorded_actions(
+                actions, "\n".join(messages) or "Recorded browser actions")
+        except Exception as exc:
+            print(f"Could not apply recorded actions: {exc}")
+        return GLib.SOURCE_REMOVE
 
     def on_recorded_event_received(self, content_manager, result):
         try:
@@ -331,8 +376,10 @@ class BrowserRecorderMixin:
                 match_desc = _locator_match_description(self, by_method, selector)
                 if match_desc:
                     message = f"{message} ({match_desc})"
-                self._append_recorded_actions(
+                self._queue_recorded_action(
                     wrap_action_with_frame(action_obj, frame_path), message)
+                if is_flush:
+                    self._flush_recorded_events()
 
         except Exception as e:
             print(f"Error handling recorded event: {e}")
