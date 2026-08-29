@@ -1,12 +1,12 @@
 # WebStudio Performance Audit and Optimization Plan
 
 **Status:** Phase 1 implemented; P1-1, P1-3, P1-6, P1-7, P1-10, and P1-11
-from Phase 2 and P2-1 and P2-3 from Phase 3 are implemented. P1-4, P1-5,
-P1-8, P1-9, and P2-6 are partially implemented; background serialization, the
-incremental journal view, the undo memory cap, and per-burst recorder undo
-remain pending. The remaining Phase 2–4 items are pending. Host tests, Ruff,
-and `compileall` are green. Desktop profiling and the GTK interaction checks
-below still need a working desktop session.
+from Phase 2, P2-1 and P2-3 from Phase 3, and P2-5 from Phase 4 are
+implemented. P1-4, P1-5, P1-8, P1-9, and P2-6 are partially implemented;
+background serialization, the incremental journal view, the undo memory cap,
+and per-burst recorder undo remain pending. The remaining Phase 2–4 items are
+pending. Host tests, Ruff, and `compileall` are green. Desktop profiling and the
+GTK interaction checks below still need a working desktop session.
 **Date:** 2026-11-06 (Phase 1 implemented 2026-11-07; Phase 2 started)
 **Scope:** the entire Python codebase under `webstudio/`, plus the project manager,
 startup path, persistence, runtime, editor UI, command engine/palette, subflows,
@@ -241,6 +241,9 @@ runtime is unavailable in this environment.
   so a burst produces one rebuild and one debounced save. Locator probes are
   cached for two seconds per strategy/selector. Each event still keeps its own
   undo state rather than sharing one snapshot per burst.
+- **P2-5:** the full-window accessibility pass now runs once per window on an
+  idle callback after it is mapped. Rebuilt rows and settings pages continue to
+  run the targeted row/page pass.
 
 The host suite reports **601 passed, 33 skipped** after this work.
 
@@ -1081,7 +1084,7 @@ become unresponsive while the hidden editor is constructed. The comment says
 
 ---
 
-### P2-5. Accessibility pass walks entire windows and rebuilt rows
+### P2-5. Accessibility pass walks entire windows and rebuilt rows — implemented
 
 **Evidence**
 
@@ -1323,7 +1326,8 @@ console stays bounded.
 ### Phase 4 — Startup, accessibility, and polish (2–3 days)
 
 1. Defer/chunk editor construction and avoid full hidden-window work (P2-4).
-2. Target accessibility setup to new rows and visible windows (P2-5).
+2. ~~Target accessibility setup to new rows and visible windows (P2-5).~~ Done:
+   one idle full-window pass plus row/page-level passes.
 3. ~~Batch recorder events and debounce locator probes (P2-6).~~ Partially
    done: one idle batch and a two-second probe cache; per-burst undo remains.
 4. Coalesce settings writes and review profile archive work (P3-1, P3-2).

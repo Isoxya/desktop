@@ -22,7 +22,21 @@ class WebStudioApp(Adw.Application):
 
     @staticmethod
     def _on_window_mapped(window):
-        describe_icon_controls(window)
+        # The window map can happen again after temporary hides.  The full
+        # walk is a startup cost, so do it once, after the window is actually
+        # visible; rebuilt rows call the row-level pass themselves.
+        if getattr(window, "_a11y_pass_scheduled", False):
+            return
+        window._a11y_pass_scheduled = True
+
+        def run_pass():
+            window._a11y_pass_scheduled = False
+            if not getattr(window, "_a11y_pass_done", False):
+                window._a11y_pass_done = True
+                describe_icon_controls(window)
+            return GLib.SOURCE_REMOVE
+
+        GLib.idle_add(run_pass)
 
     def _on_window_destroyed(self, window):
         if getattr(self, "_main_window", None) is window:
