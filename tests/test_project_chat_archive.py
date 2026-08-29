@@ -7,6 +7,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 from webstudio.project import load_app_state, save_app_state
 from webstudio.project.bundle import export_bundle
@@ -70,6 +71,23 @@ class ChatArchiveTest(unittest.TestCase):
         self.assertEqual(names.count(CHAT_MEMBER), 2)
         self.assertEqual(stored, changed)
         self.assertEqual(self._chat(), changed)
+
+    def test_unchanged_chat_is_not_read_back_from_the_archive(self):
+        self.assertTrue(self._save())
+        with mock.patch.object(
+                zipfile.ZipFile, "read",
+                side_effect=AssertionError("chat member was read")):
+            self.assertTrue(self._save())
+
+    def test_manifest_records_the_chat_digest(self):
+        self.assertTrue(self._save())
+        with zipfile.ZipFile(self.path) as archive:
+            first = json.loads(archive.read("manifest.json"))
+        self.assertTrue(first["chat_sha256"])
+        self.assertTrue(self._save([{"role": "user", "content": "New"}]))
+        with zipfile.ZipFile(self.path) as archive:
+            second = json.loads(archive.read("manifest.json"))
+        self.assertNotEqual(first["chat_sha256"], second["chat_sha256"])
 
     def test_export_can_include_or_exclude_the_chat(self):
         self.assertTrue(self._save())

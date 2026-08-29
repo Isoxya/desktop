@@ -543,13 +543,32 @@ def is_file_descriptor(value):
 
 
 def encode_file_values(value):
-    """Replace every :class:`FileValue` with its JSON descriptor."""
+    """Replace every :class:`FileValue` with its JSON descriptor.
+
+    Containers that hold no file value are returned unchanged.  Serializing a
+    large action tree or chat transcript therefore does not copy it just to
+    discover that it contains no file handles.
+    """
     if isinstance(value, FileValue):
         return value.to_descriptor()
     if isinstance(value, dict):
-        return {key: encode_file_values(item) for key, item in value.items()}
+        encoded = None
+        for key, item in value.items():
+            replacement = encode_file_values(item)
+            if replacement is not item:
+                if encoded is None:
+                    encoded = dict(value)
+                encoded[key] = replacement
+        return value if encoded is None else encoded
     if isinstance(value, list):
-        return [encode_file_values(item) for item in value]
+        encoded = None
+        for index, item in enumerate(value):
+            replacement = encode_file_values(item)
+            if replacement is not item:
+                if encoded is None:
+                    encoded = list(value)
+                encoded[index] = replacement
+        return value if encoded is None else encoded
     return value
 
 

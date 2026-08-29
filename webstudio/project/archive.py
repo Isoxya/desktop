@@ -16,16 +16,18 @@ of the archive.  Existing file members are reused without being read or
 recompressed.
 """
 
-import copy
 import hashlib
 import json
 import os
 import tempfile
+import threading
 import time
 import warnings
 import zipfile
 
-from webstudio.project.chat_archive import read_chat_member, update_chat_member, write_chat_member
+from webstudio.project.chat_archive import (
+    CHAT_MEMBER, read_chat_member, update_chat_member, write_chat_member,
+)
 from webstudio.utils.files import clone_file
 from webstudio.variables.file_value import (
     BLOB_MEMBER_ROOT, ArchiveMemberBlobSource, BlobRef, FileValue, MemoryBlob,
@@ -126,6 +128,53 @@ def _existing_members(path):
     for info in infos:
         sizes[info.filename] = info.file_size
     return sizes, list(dict.fromkeys(names)), manifest
+
+
+# Reading a zip central directory is cheap for a small project and noticeable
+# for a project with thousands of file members.  Saves are frequent, so keep
+# the last index for a path until the file changes on disk.  The stat
+# signature also catches an external writer or a replaced archive.
+_ARCHIVE_INDEX_CACHE = {}
+_ARCHIVE_INDEX_LOCK = threading.Lock()
+_ARCHIVE_INDEX_LIMIT = 32
+
+
+def _stat_signature(path):
+    stat = os.stat(path)
+    return (stat.st_mtime_ns, stat.st_size, getattr(stat, "st_ino", 0))
+
+
+def _remember_archive_index(path, sizes, names, manifest):
+    """Store the member index for the archive we just wrote."""
+    key = os.path.abspath(path)
+    try:
+        signature = _stat_signature(key)
+    except OSError:
+        with _ARCHIVE_INDEX_LOCK:
+            _ARCHIVE_INDEX_CACHE.pop(key, None)
+        return
+    with _ARCHIVE_INDEX_LOCK:
+        _ARCHIVE_INDEX_CACHE[key] = (
+            signature, dict(sizes), list(names), manifest)
+        while len(_ARCHIVE_INDEX_CACHE) > _ARCHIVE_INDEX_LIMIT:
+            _ARCHIVE_INDEX_CACHE.pop(next(iter(_ARCHIVE_INDEX_CACHE)))
+
+
+def _cached_existing_members(path):
+    """Like :func:`_existing_members`, reusing an unchanged archive index."""
+    key = os.path.abspath(path)
+    try:
+        signature = _stat_signature(key)
+    except OSError:
+        return {}, [], None
+    with _ARCHIVE_INDEX_LOCK:
+        cached = _ARCHIVE_INDEX_CACHE.get(key)
+    if cached is not None and cached[0] == signature:
+        return dict(cached[1]), list(cached[2]), cached[3]
+    sizes, names, manifest = _existing_members(key)
+    if names or manifest is not None:
+        _remember_archive_index(key, sizes, names, manifest)
+    return sizes, names, manifest
 
 
 def _path_value(path, source, name=None):
@@ -281,7 +330,12 @@ def _prepare_project(data, existing_sizes):
     prepared["variables"] = _prepare_file_values(
         data.get("variables") or {}, existing_sizes, entries, sizes,
         path_source)
-    inputs = copy.deepcopy(data.get("inputs"))
+    raw_inputs = data.get("inputs")
+    inputs = (
+        [dict(item) if isinstance(item, dict) else item
+         for item in raw_inputs]
+        if isinstance(raw_inputs, list) else raw_inputs
+    )
     if isinstance(inputs, list):
         for item in inputs:
             if not isinstance(item, dict) or "default" not in item:
@@ -351,17 +405,18 @@ def _write_file_archive(path, data, entries, files, backup=True,
             with zipfile.ZipFile(handle, "w", zipfile.ZIP_DEFLATED) as archive:
                 data = dict(data)
                 chat = data.pop("chat", [])
-                manifest = _file_manifest(data, files, manifest_extra)
-                manifest["has_chat"] = bool(chat)
-                archive.writestr(
-                    MANIFEST_MEMBER,
-                    json.dumps(manifest, indent=2).encode("utf-8"),
-                    compress_type=zipfile.ZIP_DEFLATED)
                 archive.writestr(
                     PROJECT_MEMBER,
                     json.dumps(data, indent=4).encode("utf-8"),
                     compress_type=zipfile.ZIP_DEFLATED)
-                write_chat_member(archive, chat)
+                chat_digest = write_chat_member(archive, chat)
+                manifest = _file_manifest(data, files, manifest_extra)
+                manifest["has_chat"] = bool(chat)
+                manifest["chat_sha256"] = chat_digest
+                archive.writestr(
+                    MANIFEST_MEMBER,
+                    json.dumps(manifest, indent=2).encode("utf-8"),
+                    compress_type=zipfile.ZIP_DEFLATED)
                 for blob_id in sorted(entries):
                     archive.writestr(
                         f"{FILE_MEMBER_ROOT}/{blob_id}", entries[blob_id],
@@ -372,6 +427,14 @@ def _write_file_archive(path, data, entries, files, backup=True,
             _link_backup(path)
         os.replace(temporary, path)
         temporary = None
+        names = [PROJECT_MEMBER, CHAT_MEMBER, MANIFEST_MEMBER]
+        names += [
+            f"{FILE_MEMBER_ROOT}/{blob_id}" for blob_id in sorted(entries)]
+        sizes = {
+            f"{FILE_MEMBER_ROOT}/{item['blob']}": item["size"]
+            for item in files
+        }
+        _remember_archive_index(path, sizes, names, manifest)
     finally:
         if temporary is not None:
             try:
@@ -381,25 +444,27 @@ def _write_file_archive(path, data, entries, files, backup=True,
 
 
 def _update_file_archive(path, data, entries, files, existing_names,
+                         existing_sizes=None, existing_manifest=None,
                          backup=True, manifest_extra=None):
     directory = os.path.dirname(os.path.abspath(path)) or "."
     os.makedirs(directory, exist_ok=True)
     fd, temporary = tempfile.mkstemp(
         prefix=".webstudio-", suffix=".tmp", dir=directory)
     os.close(fd)
+    existing_name_set = set(existing_names)
+    written_files = []
     try:
         clone_file(path, temporary)
         with zipfile.ZipFile(temporary, "a", zipfile.ZIP_DEFLATED) as archive:
             data = dict(data)
             chat = data.pop("chat", [])
-            manifest = _file_manifest(data, files, manifest_extra)
-            manifest["has_chat"] = bool(chat)
             for blob_id in sorted(entries):
                 member = f"{FILE_MEMBER_ROOT}/{blob_id}"
-                if member in existing_names:
+                if member in existing_name_set:
                     continue
                 archive.writestr(
                     member, entries[blob_id], compress_type=zipfile.ZIP_STORED)
+                written_files.append(member)
             with warnings.catch_warnings():
                 warnings.filterwarnings(
                     "ignore", message="Duplicate name", category=UserWarning)
@@ -407,7 +472,15 @@ def _update_file_archive(path, data, entries, files, existing_names,
                     PROJECT_MEMBER,
                     json.dumps(data, indent=4).encode("utf-8"),
                     compress_type=zipfile.ZIP_DEFLATED)
-                update_chat_member(archive, chat)
+                known_chat_digest = (
+                    existing_manifest.get("chat_sha256")
+                    if (isinstance(existing_manifest, dict)
+                        and CHAT_MEMBER in existing_name_set) else None)
+                chat_written, chat_digest = update_chat_member(
+                    archive, chat, known_chat_digest)
+                manifest = _file_manifest(data, files, manifest_extra)
+                manifest["has_chat"] = bool(chat)
+                manifest["chat_sha256"] = chat_digest
                 archive.writestr(
                     MANIFEST_MEMBER,
                     json.dumps(manifest, indent=2).encode("utf-8"),
@@ -418,6 +491,19 @@ def _update_file_archive(path, data, entries, files, existing_names,
             _link_backup(path)
         os.replace(temporary, path)
         temporary = None
+        names = list(existing_names)
+        names.extend(written_files)
+        if chat_written and CHAT_MEMBER not in existing_name_set:
+            names.append(CHAT_MEMBER)
+        for member in (PROJECT_MEMBER, MANIFEST_MEMBER):
+            if member not in existing_name_set:
+                names.append(member)
+        sizes = dict(existing_sizes or {})
+        sizes.update({
+            f"{FILE_MEMBER_ROOT}/{item['blob']}": item["size"]
+            for item in files
+        })
+        _remember_archive_index(path, sizes, names, manifest)
     finally:
         if temporary is not None:
             try:
@@ -428,11 +514,11 @@ def _update_file_archive(path, data, entries, files, existing_names,
 
 def write_archive(path, data):
     """Write project data using flat ``files/<sha256>`` members."""
-    existing_sizes, existing_names, manifest = _existing_members(path)
+    existing_sizes, existing_names, manifest = _cached_existing_members(path)
     has_legacy_assets = any(
         name.startswith("assets/") for name in existing_names)
     prepared, entries, files = _prepare_project(
-        copy.deepcopy(data), {} if has_legacy_assets else existing_sizes)
+        data, {} if has_legacy_assets else existing_sizes)
 
     # A member with the same content id but a different size means the archive
     # is damaged.  Rebuild it by reading every current value.
@@ -442,15 +528,15 @@ def write_archive(path, data):
         for item in files
     )
     if bad_member:
-        prepared, entries, files = _prepare_project(
-            copy.deepcopy(data), {})
+        prepared, entries, files = _prepare_project(data, {})
 
     prepared = encode_file_values(prepared)
     if manifest is None or has_legacy_assets or bad_member:
         _write_file_archive(path, prepared, entries, files)
     else:
         _update_file_archive(
-            path, prepared, entries, files, set(existing_names))
+            path, prepared, entries, files, existing_names,
+            existing_sizes=existing_sizes, existing_manifest=manifest)
     return path
 
 
