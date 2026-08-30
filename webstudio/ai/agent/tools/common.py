@@ -106,6 +106,14 @@ def _as_bool(value):
         return value.strip().lower() in ("1", "true", "yes", "on")
     return bool(value)
 
+def _encoded_length(value):
+    """The JSON length of one value, or ``None`` when it cannot be encoded."""
+    try:
+        return len(json.dumps(value, ensure_ascii=False, default=str))
+    except Exception:
+        return None
+
+
 def _trim_overview_result(result, limit=_PROJECT_JSON_LIMIT):
     """Keep a large project overview valid JSON and inside the context.
 
@@ -113,6 +121,10 @@ def _trim_overview_result(result, limit=_PROJECT_JSON_LIMIT):
     before it needs a variable.  The totals and returned counts tell the
     model that the list is partial and that get_action/get_variable can fetch
     one entry exactly.
+
+    Each entry is encoded once.  The retained prefix is then chosen from those
+    lengths, so trimming a large overview does not serialize nearly the same
+    data once per binary-search step.
     """
     if not isinstance(result, dict):
         return result
@@ -120,14 +132,33 @@ def _trim_overview_result(result, limit=_PROJECT_JSON_LIMIT):
     variables = result.get("variables")
     actions = actions if isinstance(actions, list) else []
     variables = variables if isinstance(variables, list) else []
+    action_sizes = [_encoded_length(item) for item in actions]
+    variable_sizes = [_encoded_length(item) for item in variables]
+    if any(size is None for size in action_sizes + variable_sizes):
+        return result
+
+    base = dict(result)
+    base["actions"] = []
+    base["variables"] = []
     try:
-        encoded = json.dumps(result, ensure_ascii=False, default=str)
+        base_length = len(json.dumps(base, ensure_ascii=False, default=str))
     except Exception:
         return result
-    if len(encoded) <= limit:
-        return result
+
+    def prefix_size(action_count, variable_count):
+        size = base_length
+        if action_count:
+            size += sum(action_sizes[:action_count])
+            size += 2 * (action_count - 1)
+        if variable_count:
+            size += sum(variable_sizes[:variable_count])
+            size += 2 * (variable_count - 1)
+        return size
+
     total_actions = len(actions)
     total_variables = len(variables)
+    if prefix_size(total_actions, total_variables) <= limit:
+        return result
 
     def candidate(action_count, variable_count):
         value = dict(result)
@@ -143,24 +174,44 @@ def _trim_overview_result(result, limit=_PROJECT_JSON_LIMIT):
             "get_variable with a path to read one entry exactly.")
         return value
 
-    low, high = 0, total_actions + total_variables
-    best = (0, 0)
-    while low <= high:
-        middle = (low + high) // 2
-        action_count = min(total_actions, middle)
-        variable_count = min(total_variables, max(0, middle - total_actions))
-        try:
-            size = len(json.dumps(
-                candidate(action_count, variable_count),
-                ensure_ascii=False, default=str))
-        except Exception:
-            size = limit + 1
-        if size <= limit:
-            best = (action_count, variable_count)
-            low = middle + 1
-        else:
-            high = middle - 1
-    return candidate(*best)
+    template = candidate(0, 0)
+    try:
+        template_length = len(json.dumps(
+            template, ensure_ascii=False, default=str))
+    except Exception:
+        return result
+
+    # The template already contains the empty lists and every fixed field.
+    # Adding an entry contributes its own encoding, a separator when it is
+    # not the first entry in its list, and any extra digit in the count.
+    # Actions are filled first: the old search only offered variables once the
+    # whole action list fit, and the agent relies on that ordering.
+    size = template_length
+    action_count = 0
+    while action_count < total_actions:
+        extra = action_sizes[action_count]
+        if action_count:
+            extra += 2
+        extra += len(str(action_count + 1)) - len(str(action_count))
+        if size + extra > limit:
+            break
+        size += extra
+        action_count += 1
+    if action_count < total_actions:
+        return candidate(action_count, 0)
+
+    variable_count = 0
+    while variable_count < total_variables:
+        extra = variable_sizes[variable_count]
+        if variable_count:
+            extra += 2
+        extra += len(str(variable_count + 1)) - len(str(variable_count))
+        if size + extra > limit:
+            break
+        size += extra
+        variable_count += 1
+    return candidate(action_count, variable_count)
+
 
 def _trim_tree_result(result, limit=_JSON_LIMIT):
     """Keep a DOM tree valid JSON when it would otherwise be cut mid-string.
@@ -168,6 +219,10 @@ def _trim_tree_result(result, limit=_JSON_LIMIT):
     A 250-node tree is routinely larger than the general result limit.  The
     model can still use a partial tree, but a truncated JSON string is not
     useful, so drop whole nodes from the end and say how many were dropped.
+
+    Each node is encoded once.  The size of a prefix is tracked while the
+    prefix is assembled, instead of re-encoding the whole tree for every
+    binary-search step.
     """
     if not isinstance(result, dict):
         return result
@@ -196,6 +251,14 @@ def _trim_tree_result(result, limit=_JSON_LIMIT):
     if len(flat) <= 1:
         return result
 
+    node_sizes = []
+    for node, _depth in flat:
+        size = _encoded_length({
+            key: value for key, value in node.items() if key != "children"})
+        if size is None:
+            return result
+        node_sizes.append(size)
+
     def build(count):
         new_root = None
         stack = []
@@ -217,21 +280,45 @@ def _trim_tree_result(result, limit=_JSON_LIMIT):
         trimmed["truncated_nodes"] = len(flat) - count
         return trimmed
 
-    best = build(1)
-    low, high = 1, len(flat)
-    while low <= high:
-        middle = (low + high) // 2
-        candidate = build(middle)
-        try:
-            size = len(json.dumps(candidate, ensure_ascii=False, default=str))
-        except Exception:
-            size = limit + 1
-        if size <= limit:
-            best = candidate
-            low = middle + 1
+    template = dict(result)
+    template["nodes"] = None
+    template["truncated"] = True
+    template["returned_nodes"] = 0
+    template["truncated_nodes"] = 0
+    try:
+        template_length = len(json.dumps(
+            template, ensure_ascii=False, default=str)) - 4
+    except Exception:
+        return result
+
+    # Build the size of the serialized tree as nodes are added.  Adding a
+    # child grows its parent's encoding by the child's encoding plus the
+    # ``"children"`` wrapper on the first child; that growth propagates to
+    # every ancestor but is counted only once at the root.
+    total_size = node_sizes[0]
+    best_count = 1
+    stack = [(flat[0][1], False)]
+    for index in range(1, len(flat)):
+        _node, depth = flat[index]
+        while stack and stack[-1][0] >= depth:
+            stack.pop()
+        if stack:
+            parent_depth, has_children = stack[-1]
+            if has_children:
+                total_size += 2 + node_sizes[index]
+            else:
+                total_size += 16 + node_sizes[index]
+                stack[-1] = (parent_depth, True)
         else:
-            high = middle - 1
-    return best
+            total_size = node_sizes[index]
+        stack.append((depth, False))
+        count = index + 1
+        size = template_length + total_size
+        size += len(str(count)) - len(str(0))
+        size += len(str(len(flat) - count)) - len(str(0))
+        if size <= limit:
+            best_count = count
+    return build(best_count)
 
 def _value_kind(value):
     from webstudio.variables import FileValue
