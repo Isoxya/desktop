@@ -388,6 +388,16 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("strip_execution_settings(webdriver_config)",
                       persistence)
 
+    def test_debounced_project_saves_write_on_a_worker(self):
+        session = (REPO_ROOT / "webstudio" / "ui" / "shell" / "session.py"
+                   ).read_text(encoding="utf-8")
+        self.assertIn("def _start_background_save", session)
+        self.assertIn("def _background_save_worker", session)
+        self.assertIn("def _finish_background_save", session)
+        self.assertIn("threading.Thread", session)
+        self.assertIn("_save_generation", session)
+        self.assertIn("_save_synced_generation", session)
+
     def test_subflow_configure_hides_browser_settings_and_selects_inputs(self):
         build = (REPO_ROOT / "webstudio" / "ui" / "shell" / "build.py"
                  ).read_text(encoding="utf-8")

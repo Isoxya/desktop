@@ -3,10 +3,11 @@
 **Status:** Phase 1 implemented; P1-1, P1-3, P1-6, P1-7, P1-10, and P1-11
 from Phase 2, P2-1 and P2-3 from Phase 3, and P2-5 from Phase 4 are
 implemented. P1-4, P1-5, P1-8, P1-9, and P2-6 are partially implemented;
-background serialization, the incremental journal view, the undo memory cap,
-and per-burst recorder undo remain pending. The remaining Phase 2–4 items are
-pending. Host tests, Ruff, and `compileall` are green. Desktop profiling and the
-GTK interaction checks below still need a working desktop session.
+save asset-index caching/chat tracking, the incremental journal view, the undo
+memory cap, and per-burst recorder undo remain pending. The remaining Phase
+2–4 items are pending. Host tests, Ruff, and `compileall` are green. Desktop
+profiling and the GTK interaction checks below still need a working desktop
+session.
 **Date:** 2026-11-06 (Phase 1 implemented 2026-11-07; Phase 2 started)
 **Scope:** the entire Python codebase under `webstudio/`, plus the project manager,
 startup path, persistence, runtime, editor UI, command engine/palette, subflows,
@@ -198,9 +199,12 @@ runtime is unavailable in this environment.
   the full decode only when a dialog, documentation request, or `Call_Subflow`
   execution needs it.
 - **P1-4 (partial):** `request_save()` debounces ordinary command saves by
-  350 ms and `save_app_state()` cancels the pending write before an explicit
-  save, close, run start, or project switch. Serialization and archive writing
-  still run on the UI thread; background serialization remains to do.
+  350 ms. Debounced saves now copy a project snapshot on the UI thread and
+  serialize/write it on a worker; a generation counter prevents an older save
+  from clearing newer unsaved changes, and explicit saves, close, run start,
+  and project switches flush synchronously under the same write lock. Asset
+  index caching, chat-member change tracking, and removal of the remaining
+  redundant deep copies are still pending.
 - **P1-5 (partial):** streamed AI checkpoints share the same save debounce.
   Forced checkpoints at start, finish, approval, and close remain synchronous
   so crash-sensitive transitions still write immediately.
@@ -245,7 +249,7 @@ runtime is unavailable in this environment.
   idle callback after it is mapped. Rebuilt rows and settings pages continue to
   run the targeted row/page pass.
 
-The host suite reports **601 passed, 33 skipped** after this work.
+The host suite reports **602 passed, 33 skipped** after this work.
 
 ## 5. Detailed findings and fixes
 
@@ -578,7 +582,7 @@ settings page and project manager can also block while reloading the library.
 
 ---
 
-### P1-4. Save is synchronous, repeated, and re-serializes the whole project
+### P1-4. Save is synchronous, repeated, and re-serializes the whole project — partially implemented
 
 **Evidence**
 
@@ -1290,8 +1294,9 @@ rows; linear report recording; smooth synthetic AI stream.
 
 1. ~~Metadata-only subflow library with lazy full load (P1-3).~~ Done:
    `load_library()` reads metadata and `ensure_subflow_loaded()` loads on use.
-2. Save coordinator: debounce and forced flush are done; background
-   serialization remains (P1-4).
+2. ~~Save coordinator: debounce and forced flush are done; background
+   serialization remains (P1-4).~~ Partially done: debounced saves serialize
+   and write on a worker; asset-index caching and redundant copies remain.
 3. Async/coalesced AI checkpoints: debounce is done; forced checkpoints still
    run synchronously (P1-5).
 4. ~~Batch transactions for AI and recorder commands (P1-10).~~ Done: batches
@@ -1350,7 +1355,7 @@ ruff check webstudio tests
 python3 -m compileall -q webstudio tests
 ```
 
-The current suite has 59 test files and last reported 601 passed, 33 skipped.
+The current suite has 59 test files and last reported 602 passed, 33 skipped.
 Keep all existing tests passing after each phase.
 
 ### New focused tests
