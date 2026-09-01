@@ -13,6 +13,7 @@ The implementation lives in one module per concern:
 * :mod:`webstudio.variables.types` -- kinds, parsing and describing values
 * :mod:`webstudio.variables.references` -- ``@path`` parsing and formatting
 * :mod:`webstudio.variables.containers` -- lists with remembered item names
+* :mod:`webstudio.variables.paging` -- paging large containers for the UI
 * :mod:`webstudio.variables.tree` -- finding variables, adding into
   containers, and walking a value along a path
 """

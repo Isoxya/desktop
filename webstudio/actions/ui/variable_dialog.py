@@ -21,6 +21,15 @@ from webstudio.secrets import (
 from webstudio.command_engine.builders import (
     variable_add_command, variable_edit_command,
 )
+from webstudio.variables.paging import (
+    merge_dict_page, merge_list_page, page_slice,
+)
+
+
+# Building one widget row per item freezes the window for large containers.
+# Show the first page immediately and let the user load the rest on demand;
+# items that were never materialized are preserved unchanged on save.
+VARIABLE_DIALOG_PAGE_SIZE = 100
 
 
 class AddOrEditVariableDialog(Adw.Window):
@@ -119,19 +128,28 @@ class AddOrEditVariableDialog(Adw.Window):
             self.list_rows_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             content_box.append(self.list_rows_container)
 
+            self.list_row_entries = []
+            self._list_items = (
+                list(var_val) if isinstance(var_val, list)
+                else ([var_val] if var_val is not None else []))
+            self._list_next = 0
+            self.list_show_more_btn = Gtk.Button()
+            self.list_show_more_btn.add_css_class("flat")
+            self.list_show_more_btn.set_halign(Gtk.Align.START)
+            self.list_show_more_btn.connect(
+                "clicked", lambda b: self._show_list_page())
+            self.list_show_more_btn.set_visible(False)
+            content_box.append(self.list_show_more_btn)
+
             add_list_row_btn = Gtk.Button(icon_name="list-add-symbolic")
             add_list_row_btn.set_tooltip_text("Add Item")
             add_list_row_btn.set_halign(Gtk.Align.START)
             add_list_row_btn.connect("clicked", lambda b: self.add_list_row(""))
             content_box.append(add_list_row_btn)
 
-            self.list_row_entries = []
-            if isinstance(var_val, list):
-                for item in var_val:
-                    self.add_list_row(_row_text(item), original=item)
-            elif var_val is not None:
-                self.add_list_row(_row_text(var_val), original=var_val)
-            if not self.list_row_entries:
+            if self._list_items:
+                self._show_list_page()
+            else:
                 self.add_list_row("", placeholder=True)
 
         elif self.type_name == "dictionary":
@@ -142,17 +160,27 @@ class AddOrEditVariableDialog(Adw.Window):
             self.dict_rows_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             content_box.append(self.dict_rows_container)
 
+            self.dict_row_entries = []
+            self._dict_items = (
+                list(var_val.items()) if isinstance(var_val, dict) else [])
+            self._dict_next = 0
+            self.dict_show_more_btn = Gtk.Button()
+            self.dict_show_more_btn.add_css_class("flat")
+            self.dict_show_more_btn.set_halign(Gtk.Align.START)
+            self.dict_show_more_btn.connect(
+                "clicked", lambda b: self._show_dict_page())
+            self.dict_show_more_btn.set_visible(False)
+            content_box.append(self.dict_show_more_btn)
+
             add_dict_row_btn = Gtk.Button(icon_name="list-add-symbolic")
             add_dict_row_btn.set_tooltip_text("Add Key-Value Pair")
             add_dict_row_btn.set_halign(Gtk.Align.START)
             add_dict_row_btn.connect("clicked", lambda b: self.add_dict_row("", ""))
             content_box.append(add_dict_row_btn)
 
-            self.dict_row_entries = []
-            if isinstance(var_val, dict):
-                for k, v in var_val.items():
-                    self.add_dict_row(str(k), _row_text(v), original=v)
-            if not self.dict_row_entries:
+            if self._dict_items:
+                self._show_dict_page()
+            else:
                 self.add_dict_row("", "", placeholder=True)
 
         elif self.type_name == "secret":
@@ -233,6 +261,33 @@ class AddOrEditVariableDialog(Adw.Window):
                     variable_module.describe(self.selected_file))
         except Exception as e:
             print(f"File select failed: {e}")
+
+    @staticmethod
+    def _update_more_button(button, shown, total):
+        remaining = total - shown
+        if remaining <= 0:
+            button.set_visible(False)
+            return
+        button.set_label(
+            f"Show {min(remaining, VARIABLE_DIALOG_PAGE_SIZE)} more "
+            f"({remaining} remaining)")
+        button.set_visible(True)
+
+    def _show_list_page(self):
+        page, self._list_next = page_slice(
+            self._list_items, self._list_next, VARIABLE_DIALOG_PAGE_SIZE)
+        for item in page:
+            self.add_list_row(_row_text(item), original=item)
+        self._update_more_button(
+            self.list_show_more_btn, self._list_next, len(self._list_items))
+
+    def _show_dict_page(self):
+        page, self._dict_next = page_slice(
+            self._dict_items, self._dict_next, VARIABLE_DIALOG_PAGE_SIZE)
+        for key, value in page:
+            self.add_dict_row(str(key), _row_text(value), original=value)
+        self._update_more_button(
+            self.dict_show_more_btn, self._dict_next, len(self._dict_items))
 
     def add_list_row(self, item_str, original=_NEW_ROW, placeholder=False):
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -344,6 +399,10 @@ class AddOrEditVariableDialog(Adw.Window):
                     # An empty row that already existed is an empty string;
                     # a blank placeholder is only the "add" affordance.
                     parsed_val.append(_row_value(txt, original))
+                # Items beyond the loaded page were never shown or edited, so
+                # keep them exactly as they were.
+                parsed_val = merge_list_page(
+                    parsed_val, self._list_items[self._list_next:])
             elif self.type_name == "dictionary":
                 parsed_val = {}
                 for k_ent, v_ent in self.dict_row_entries:
@@ -362,6 +421,9 @@ class AddOrEditVariableDialog(Adw.Window):
                         raise variable_module.VariableError(
                             f'Dictionary key "{key}" is used more than once.')
                     parsed_val[key] = _row_value(txt, original)
+                # Keep unloaded pairs; an edited/new row wins on a collision.
+                parsed_val = merge_dict_page(
+                    parsed_val, self._dict_items[self._dict_next:])
             elif self.type_name == "secret":
                 key = self.val_entry.get_text().strip()
                 if not key:
