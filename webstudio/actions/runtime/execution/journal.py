@@ -37,6 +37,21 @@ JOURNAL_DIR = os.path.join(app_state_dir(), "journals")
 # always flush so recovery never misses a transition.
 JOURNAL_WRITE_INTERVAL = 0.25
 JOURNAL_WRITE_EVERY = 20
+# The journal keeps a bounded recent timeline.  Resume only needs next_index
+# and the variable snapshot, so old completed rows can be dropped without
+# changing recovery semantics.
+JOURNAL_MAX_COMPLETED = 1000
+
+
+def trim_completed_entries(entries, limit=JOURNAL_MAX_COMPLETED):
+    """Drop the oldest completed entries and return how many were removed."""
+    if not isinstance(entries, list):
+        return 0
+    overflow = len(entries) - max(0, int(limit))
+    if overflow <= 0:
+        return 0
+    del entries[:overflow]
+    return overflow
 
 # Only settings that change what a run does belong in the project hash.
 # Retired settings and the journal opt-in must not invalidate a saved run.
@@ -351,6 +366,7 @@ class RunJournal:
             entry = _action_data(index, action, attempt)
             completed = self.data.setdefault("completed", [])
             completed.append(entry)
+            trim_completed_entries(completed)
             self.data.update({
                 "status": "running",
                 "next_index": (int(index) + 1 if next_index is None
@@ -398,6 +414,7 @@ class RunJournal:
         with self._lock:
             completed = self.data.setdefault("completed", [])
             completed.append(_action_data(index, action, skipped=True))
+            trim_completed_entries(completed)
             self.data.update({
                 "status": "running",
                 "next_index": (int(index) + 1 if next_index is None

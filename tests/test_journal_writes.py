@@ -7,7 +7,9 @@ import unittest
 from unittest import mock
 
 from webstudio.actions.runtime.execution import journal as journal_module
-from webstudio.actions.runtime.execution.journal import RunJournal
+from webstudio.actions.runtime.execution.journal import (
+    JOURNAL_MAX_COMPLETED, RunJournal,
+)
 
 
 class JournalWriteTests(unittest.TestCase):
@@ -50,6 +52,17 @@ class JournalWriteTests(unittest.TestCase):
             self.assertEqual(write.call_count, 0)
             journal.finish("success")
             self.assertEqual(write.call_count, 1)
+
+    def test_completed_timeline_is_bounded(self):
+        journal = RunJournal(
+            "", "hash-1", "run-1", JOURNAL_MAX_COMPLETED + 2, durable=False)
+        for index in range(JOURNAL_MAX_COMPLETED + 2):
+            journal.record_action(index, {"name": f"Action {index}"}, {})
+        completed = journal.data["completed"]
+        self.assertEqual(len(completed), JOURNAL_MAX_COMPLETED)
+        self.assertEqual(completed[0]["index"], 2)
+        self.assertEqual(
+            completed[-1]["index"], JOURNAL_MAX_COMPLETED + 1)
 
 
 if __name__ == "__main__":

@@ -183,6 +183,13 @@ class WindowJournalViewMixin:
                 rows[index] = row
                 self.journal_timeline.append(row)
             row.update(entry)
+        # The journal keeps only its newest completed entries; drop rows for
+        # actions that have fallen out of that bounded timeline.
+        for index in list(rows):
+            row = rows[index]
+            if index not in desired and row.state != "running":
+                self.journal_timeline.remove(row)
+                rows.pop(index, None)
         # A run stopped mid-action leaves a running row with no journal entry.
         for index, row in rows.items():
             if index not in desired and row.state == "running":
