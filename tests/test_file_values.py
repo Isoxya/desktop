@@ -135,6 +135,21 @@ class DescriptorTest(unittest.TestCase):
         self.assertIsInstance(restored, FileValue)
         self.assertEqual(restored.text(), "hello")
 
+    def test_encoding_reuses_containers_without_file_values(self):
+        actions = [{"id": "a", "name": "Open_URL", "children": []}]
+        chat = [{"role": "user", "content": "hi"}]
+        self.assertIs(encode_file_values(actions), actions)
+        self.assertIs(encode_file_values(chat), chat)
+
+        mixed = {
+            "actions": actions,
+            "file": FileValue.from_text("a.txt", "a"),
+        }
+        encoded = encode_file_values(mixed)
+        self.assertIsNot(encoded, mixed)
+        self.assertIs(encoded["actions"], actions)
+        self.assertTrue(is_file_descriptor(encoded["file"]))
+
     def test_invalid_descriptor_is_rejected(self):
         with self.assertRaises(ValueError):
             FileValue.from_descriptor({"__webstudio_file__": {"size": 1}})

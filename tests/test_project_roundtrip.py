@@ -355,6 +355,58 @@ class ProjectRoundTripTest(unittest.TestCase):
         data, _manifest = read_archive(self.path)
         self.assertEqual(data["variables"]["file"].text(), "one")
 
+    def test_repeated_save_reuses_the_archive_index(self):
+        from webstudio.project import archive as project_archive
+
+        value = FileValue.from_text("item.txt", "item")
+        self.assertTrue(save_app_state(
+            self.path, [], {"file": value}, DEFAULT_WEBDRIVER_CONFIG))
+        with mock.patch.object(
+                project_archive, "_existing_members",
+                wraps=project_archive._existing_members) as reader:
+            self.assertTrue(save_app_state(
+                self.path, [], {"file": value}, DEFAULT_WEBDRIVER_CONFIG))
+        self.assertEqual(reader.call_count, 0)
+
+    def test_archive_index_is_discarded_when_the_file_changes(self):
+        from webstudio.project import archive as project_archive
+
+        value = FileValue.from_text("item.txt", "item")
+        self.assertTrue(save_app_state(
+            self.path, [], {"file": value}, DEFAULT_WEBDRIVER_CONFIG))
+        # Simulate another writer replacing the archive between saves.
+        with zipfile.ZipFile(self.path, "a") as archive:
+            archive.writestr("external.txt", "changed")
+        with mock.patch.object(
+                project_archive, "_existing_members",
+                wraps=project_archive._existing_members) as reader:
+            self.assertTrue(save_app_state(
+                self.path, [], {"file": value}, DEFAULT_WEBDRIVER_CONFIG))
+        self.assertEqual(reader.call_count, 1)
+
+    def test_save_does_not_mutate_the_caller_state(self):
+        actions = [{"id": "a", "name": "Open_URL",
+                    "url": "https://example.com"}]
+        variables = {
+            "nested": {"items": [1, 2]},
+            "file": FileValue.from_text("a.txt", "a"),
+        }
+        inputs = [{
+            "name": "source", "type": "dictionary", "required": False,
+            "default": {"child": FileValue.from_text("b.txt", "b")},
+            "description": "",
+        }]
+        original_actions = copy.deepcopy(actions)
+        original_variables = copy.deepcopy(variables)
+        original_inputs = copy.deepcopy(inputs)
+        self.assertTrue(save_app_state(
+            self.path, actions, variables, DEFAULT_WEBDRIVER_CONFIG,
+            project_inputs=inputs))
+        self.assertEqual(actions, original_actions)
+        self.assertEqual(variables, original_variables)
+        self.assertEqual(inputs, original_inputs)
+        self.assertIsInstance(inputs[0]["default"]["child"], FileValue)
+
     def test_legacy_plain_json_still_loads(self):
         Path(self.path).write_text(json.dumps({
             "schema_version": 2,

@@ -25,7 +25,6 @@ from webstudio.secrets import (
     contains_secret, decode_secret_values, encode_secret_values,
     redact_value,
 )
-from webstudio.variables.file_value import encode_file_values
 from webstudio.project.subflows import (
     normalize_project_inputs, normalize_project_outputs,
     normalize_subflow_description, normalize_subflow_input_descriptions,
@@ -175,15 +174,10 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
         state_data["variable_names"] = remembered_names
 
     try:
-        # Encode first: never truncate the project if this raises.  File
-        # values become small descriptors; their bytes are written by the
-        # archive layer from the blob sources.
-        json.dumps(encode_file_values(state_data))
-    except Exception as exc:
-        print(f"Error saving app state: project data is not JSON-serialisable: {exc}")
-        return False
-
-    try:
+        # Serialization and the archive write happen on the temporary file
+        # created by the archive layer, so an unencodable value can never
+        # truncate the existing project.  There is no need to encode the whole
+        # state a second time just to validate it first.
         write_archive(state_file_path, state_data)
         return True
     except Exception as exc:

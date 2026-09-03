@@ -7,6 +7,7 @@ keep the conversation in ``project.json`` are read normally and are moved to
 the separate member when they are next saved or normalized.
 """
 
+import hashlib
 import json
 import os
 import shutil
@@ -25,15 +26,26 @@ def _chat_bytes(chat):
 
 
 def write_chat_member(archive, chat):
-    """Write the conversation to an open archive."""
-    archive.writestr(
-        CHAT_MEMBER, _chat_bytes(chat),
-        compress_type=zipfile.ZIP_DEFLATED)
-
-
-def update_chat_member(archive, chat):
-    """Append the conversation only when it differs from the stored member."""
+    """Write the conversation to an open archive and return its digest."""
     data = _chat_bytes(chat)
+    archive.writestr(
+        CHAT_MEMBER, data,
+        compress_type=zipfile.ZIP_DEFLATED)
+    return hashlib.sha256(data).hexdigest()
+
+
+def update_chat_member(archive, chat, known_digest=None):
+    """Append the conversation only when it differs from the stored member.
+
+    ``known_digest`` is the hash recorded in the previous manifest.  When it
+    matches the new conversation the stored member cannot have changed, so the
+    full transcript does not need to be read back out of the archive.  Returns
+    ``(written, digest)``.
+    """
+    data = _chat_bytes(chat)
+    digest = hashlib.sha256(data).hexdigest()
+    if known_digest is not None and known_digest == digest:
+        return False, digest
     existing = None
     if CHAT_MEMBER in archive.namelist():
         try:
@@ -41,9 +53,11 @@ def update_chat_member(archive, chat):
         except (KeyError, OSError, zipfile.BadZipFile):
             existing = None
     if existing == data:
-        return False
-    write_chat_member(archive, chat)
-    return True
+        return False, digest
+    archive.writestr(
+        CHAT_MEMBER, data,
+        compress_type=zipfile.ZIP_DEFLATED)
+    return True, digest
 
 
 def read_chat_member(archive, fallback=None):
