@@ -4,9 +4,21 @@
 import unittest
 
 from webstudio.app.command_history import (
-    MAX_COMMAND_HISTORY, MAX_UNDO_STATES, trim_command_history,
+    MAX_COMMAND_HISTORY, MAX_UNDO_BYTES, MAX_UNDO_STATES, UNDO_SIZE_KEY,
+    batch_undo_needed, estimate_state_size, trim_command_history,
     trim_undo_stack,
 )
+
+
+class BatchUndoTests(unittest.TestCase):
+    def test_outside_a_batch_every_command_keeps_its_step(self):
+        self.assertTrue(batch_undo_needed(0, False))
+        self.assertTrue(batch_undo_needed(0, True))
+
+    def test_only_the_first_command_in_a_batch_pushes(self):
+        self.assertTrue(batch_undo_needed(1, False))
+        self.assertFalse(batch_undo_needed(1, True))
+        self.assertFalse(batch_undo_needed(2, True))
 
 
 class CommandHistoryTests(unittest.TestCase):
@@ -43,6 +55,49 @@ class CommandHistoryTests(unittest.TestCase):
         states = [{"id": 1}]
         self.assertEqual(trim_undo_stack(states), 0)
         self.assertEqual(states, [{"id": 1}])
+
+    def test_undo_memory_budget_drops_the_oldest_states(self):
+        states = [
+            {"id": index, UNDO_SIZE_KEY: 100}
+            for index in range(5)
+        ]
+        removed = trim_undo_stack(states, limit=50, max_bytes=250)
+        self.assertEqual(removed, 3)
+        self.assertEqual([state["id"] for state in states], [3, 4])
+
+    def test_undo_memory_budget_keeps_the_newest_state(self):
+        states = [{"id": 1, UNDO_SIZE_KEY: MAX_UNDO_BYTES + 1}]
+        removed = trim_undo_stack(states, max_bytes=MAX_UNDO_BYTES)
+        self.assertEqual(removed, 0)
+        self.assertEqual(states, [{"id": 1, UNDO_SIZE_KEY: MAX_UNDO_BYTES + 1}])
+
+    def test_undo_size_estimate_walks_nested_values(self):
+        small = estimate_state_size({"value": 1})
+        large = estimate_state_size({
+            "actions": [{"id": str(index), "children": []} for index in range(50)],
+            "variables": {"name": "x" * 1000},
+        })
+        self.assertGreater(large, small + 1000)
+
+    def test_undo_size_estimate_counts_shared_subtrees_once(self):
+        shared = [{"name": str(index)} for index in range(50)]
+        shared_state = {"a": shared, "b": shared}
+        copied_state = {"a": list(shared), "b": list(shared)}
+        self.assertLess(
+            estimate_state_size(shared_state),
+            estimate_state_size(copied_state))
+
+    def test_undo_size_estimate_walks_container_subclasses(self):
+        from webstudio.variables.containers import VariableList
+
+        value = VariableList([{"name": "x" * 1000}])
+        as_variable_list = estimate_state_size({"value": value})
+        as_plain_list = estimate_state_size({"value": list(value)})
+        # The subclass carries its own instance dict, so allow a small delta,
+        # but it must still walk the items instead of counting one scalar.
+        self.assertGreaterEqual(as_variable_list, as_plain_list)
+        self.assertLess(as_variable_list, as_plain_list + 100)
+        self.assertGreater(as_variable_list, 1000)
 
 
 if __name__ == "__main__":
