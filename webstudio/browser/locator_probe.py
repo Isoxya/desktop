@@ -139,7 +139,7 @@ def _await_javascript(parent, view, script, timeout=PROBE_TIMEOUT):
     return state.get("value")
 
 
-def _probe_with_view(parent, view, strategy, value):
+def _probe_with_view(parent, view, strategy, value, timeout=PROBE_TIMEOUT):
     from webstudio.browser.builtin.script import (
         _decode, _wrap, javascript_to_python,
     )
@@ -156,7 +156,7 @@ def _probe_with_view(parent, view, strategy, value):
         "visible: first ? wsVisible(first) : false}};"
     ) % (json.dumps(str(by)), json.dumps(str(selector)))
     try:
-        raw = _await_javascript(parent, view, _wrap(body))
+        raw = _await_javascript(parent, view, _wrap(body), timeout=timeout)
         data = _decode(javascript_to_python(raw))
     except LocatorProbeError:
         raise
@@ -169,11 +169,13 @@ def _probe_with_view(parent, view, strategy, value):
                    data.get("text", ""), data.get("visible", False))
 
 
-def probe_locator(parent, strategy, value):
+def probe_locator(parent, strategy, value, timeout=PROBE_TIMEOUT):
     """Return match details for ``value`` on the active page.
 
     The page is only read.  No tab is created, no URL is loaded, and no driver
-    is attached when one is not already present.
+    is attached when one is not already present.  ``timeout`` bounds the
+    built-in browser round-trip; the recorder uses a short one so a slow page
+    cannot hold the event handler.
     """
     text = str(value or "").strip()
     if not text:
@@ -188,7 +190,7 @@ def probe_locator(parent, strategy, value):
         raise LocatorProbeError(
             "No browser page is open. Open the Browser panel and load a page, "
             "then test the locator again.")
-    return _probe_with_view(parent, view, strategy, text)
+    return _probe_with_view(parent, view, strategy, text, timeout=timeout)
 
 
 def describe_probe(result):

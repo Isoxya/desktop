@@ -19,6 +19,15 @@ from webstudio.command_engine.batch import command_batch
 from webstudio.command_engine.builders import action_command
 
 
+# A short quiet period lets a click, the following typing, and a key press
+# land in one command batch and one undo step.  Longer than an idle callback,
+# but far below the time a user notices while recording.
+RECORD_BATCH_MS = 150
+# A probe is only a hint beside the recorded action.  Do not let a slow page
+# hold the recorder (and the main loop it pumps) for the full probe timeout.
+RECORDER_PROBE_TIMEOUT = 0.5
+
+
 def _script_result_text(result):
     """Read the string payload from a WebKit script message."""
     if hasattr(result, "to_string"):
@@ -50,7 +59,8 @@ def _locator_match_description(self, strategy, selector):
     if cached is not None and now - cached[0] < 2.0:
         return cached[1]
     try:
-        result = probe_locator(self, strategy, selector)
+        result = probe_locator(
+            self, strategy, selector, timeout=RECORDER_PROBE_TIMEOUT)
         title, detail = describe_probe(result)
         # detail is like "First match: <button> Buy now · Visible." or
         # "No elements on the current page match this selector. ..."
@@ -182,18 +192,25 @@ class BrowserRecorderMixin:
         return self._append_recorded_actions([action_obj], message)
 
     def _queue_recorded_action(self, action_obj, message):
-        """Collect rapid browser events and apply them in one idle batch."""
+        """Collect rapid browser events and apply them in one short batch."""
         pending = getattr(self, "_pending_recorded_events", None)
         if pending is None:
             pending = self._pending_recorded_events = []
         pending.append((action_obj, message))
         if getattr(self, "_record_flush_source", None) is None:
-            self._record_flush_source = GLib.idle_add(
-                self._flush_recorded_events)
+            # ``False`` tells the timeout not to remove its own source.
+            self._record_flush_source = GLib.timeout_add(
+                RECORD_BATCH_MS, self._flush_recorded_events, False)
 
-    def _flush_recorded_events(self):
+    def _flush_recorded_events(self, cancel_source=True):
         """Apply every queued recorder event as one command batch."""
+        source = getattr(self, "_record_flush_source", None)
         self._record_flush_source = None
+        if cancel_source and source is not None:
+            try:
+                GLib.source_remove(source)
+            except Exception:
+                pass
         if getattr(self, "_shutting_down", False):
             return GLib.SOURCE_REMOVE
         pending = getattr(self, "_pending_recorded_events", None)
