@@ -5,6 +5,7 @@ import threading
 import time
 
 from gi.repository import Gtk, GLib
+from webstudio.ai.checkpoint import checkpoint_due, checkpoint_mode
 from webstudio.secrets import redact_text, redact_value
 
 
@@ -82,27 +83,33 @@ class AIRunMixin:
             "retries": 0,
         }
 
-    def _ai_checkpoint(self, force=False):
+    def _ai_checkpoint(self, force=False, blocking=False):
         """Write the conversation and the unfinished run to the project.
 
         Streamed text is checkpointed at most once a second so a crash loses
         no more than the last moment of an answer, without rewriting the
-        project for every token.
+        project for every token.  Ordinary checkpoints share the edit save
+        debounce, and forced checkpoints snapshot on the main thread but do
+        the archive work on the save worker.  ``blocking`` is only for close,
+        where the window may be destroyed before a worker finishes.
         """
         run = getattr(self, "ai_run", None)
         if isinstance(run, dict):
             run["updated_at"] = self._ai_run_stamp()
         now = time.monotonic()
         last = getattr(self, "_ai_last_checkpoint", 0.0)
-        if not force and now - last < 1.0:
+        if not checkpoint_due(force, now, last):
             return
         self._ai_last_checkpoint = now
+        request_save = getattr(self, "request_save", None)
+        start_background = getattr(self, "_start_background_save", None)
+        mode = checkpoint_mode(
+            force, blocking, callable(request_save), callable(start_background))
         try:
-            request_save = getattr(self, "request_save", None)
-            if not force and callable(request_save):
-                # Streaming checkpoints share the ordinary save debounce; a
-                # forced checkpoint still writes before a run transition.
+            if mode == "debounced":
                 request_save("ai checkpoint")
+            elif mode == "background":
+                start_background()
             else:
                 self.save_ai_chat()
         except Exception as exc:

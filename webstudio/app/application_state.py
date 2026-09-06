@@ -56,11 +56,24 @@ class ApplicationState:
         _replace_mapping(self.ai_config, target)
         return save_ai_settings(self.ai_config)
 
-    def save_ui_preferences(self, preferences=None):
-        """Replace the interface preferences and persist them."""
+    def set_ui_preferences(self, preferences=None):
+        """Replace the live interface preferences without writing them.
+
+        The window applies the change immediately and coalesces the file
+        write, so a burst of switch toggles costs one atomic write.
+        """
         target = self.ui_preferences if preferences is None else preferences
         _replace_mapping(self.ui_preferences, target)
+        return self.ui_preferences
+
+    def persist_ui_preferences(self):
+        """Write the current live interface preferences."""
         return persist_ui_preferences(self.ui_preferences)
+
+    def save_ui_preferences(self, preferences=None):
+        """Replace the interface preferences and persist them."""
+        self.set_ui_preferences(preferences)
+        return self.persist_ui_preferences()
 
 
 def _replace_mapping(current, new):
