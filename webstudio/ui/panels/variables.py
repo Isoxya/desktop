@@ -17,7 +17,7 @@ from webstudio.ui.animation import flash
 from webstudio.variables.ui.child_type_picker import ChildTypePickerDialog
 from webstudio.ui.dnd import attach_file_drop_target
 from webstudio.ui.editor.variables import (
-    handle_external_drop, populate_var_level,
+    handle_external_drop, populate_var_children, populate_var_level,
 )
 
 
@@ -62,9 +62,8 @@ class VariablePanelMixin:
     def toggle_var_collapse(self, path, holder=None):
         """Flip a container's collapsed flag.
 
-        For dict/list rows the caller passes the per-row ``holder`` so the change
-        animates through the row's revealer; folders have to rebuild because their
-        contents are listed lazily.
+        The first expansion builds only the container's first page, so a large
+        dictionary or list cannot freeze the window.
         """
         if path in self.collapsed_vars:
             self.collapsed_vars.remove(path)
@@ -74,6 +73,8 @@ class VariablePanelMixin:
 
         revealer = (holder or {}).get("revealer")
         if revealer is not None:
+            if not collapsed:
+                populate_var_children(self, holder)
             revealer.set_transition_duration(220)
             revealer.set_reveal_child(not collapsed)
             btn = (holder or {}).get("btn")

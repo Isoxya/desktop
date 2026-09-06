@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 import os
 import json
-from collections import OrderedDict
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -15,6 +14,10 @@ from webstudio.command_engine.builders import (
 from webstudio import variables as variable_module
 from webstudio.settings.ui_preferences import variable_thumbnails_enabled
 from webstudio.ui.editor.actions import create_chip
+from webstudio.ui.editor import previews
+from webstudio.variables.paging import (
+    page_slice, should_collapse_container,
+)
 from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui.animation import enable_revealer_animation
 from webstudio.ui.dnd import attach_drag_handle, attach_row_drop_target
@@ -24,26 +27,8 @@ VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".flv", ".m4v"}
 TEXT_EXTS = {".txt", ".md", ".json", ".py", ".html", ".css", ".js", ".csv", ".xml", ".ini", ".cfg", ".log"}
 
 # Preview work is keyed by the content id, so a rebuild after an unrelated
-# variable change does not read the same blob again.  Keep the cache small:
-# scaled thumbnails are the only sizeable entries.
-_PREVIEW_CACHE = OrderedDict()
-_PREVIEW_CACHE_LIMIT = 256
-
-
-def _cached_preview(key, loader):
-    """Return a cached preview, loading it once and evicting the oldest."""
-    if key in _PREVIEW_CACHE:
-        value = _PREVIEW_CACHE.pop(key)
-        _PREVIEW_CACHE[key] = value
-        return value
-    try:
-        value = loader()
-    except Exception:
-        value = None
-    _PREVIEW_CACHE[key] = value
-    if len(_PREVIEW_CACHE) > _PREVIEW_CACHE_LIMIT:
-        _PREVIEW_CACHE.popitem(last=False)
-    return value
+# variable change does not read the same blob again.  Image decoding happens on
+# the shared worker pool in ``previews`` so a large photo cannot freeze the UI.
 
 
 def _load_thumbnail(value):
@@ -59,6 +44,36 @@ def _load_text_preview(value):
     with value.open() as handle:
         return handle.read(50).decode(
             "utf-8", "ignore").replace("\n", " ").strip()
+
+
+def _apply_thumbnail(image, pixbuf):
+    """Apply a decoded thumbnail to a widget that is still in the window."""
+    if pixbuf is None or image.get_root() is None:
+        return
+    image.set_from_pixbuf(pixbuf)
+
+
+def _finish_thumbnail(key, future):
+    """Hand a decoded thumbnail back to the main loop."""
+    pixbuf, waiters = previews.finish(key, future)
+    for image in waiters:
+        _apply_thumbnail(image, pixbuf)
+    return GLib.SOURCE_REMOVE
+
+
+def _request_thumbnail(image, value):
+    """Show a thumbnail once a worker has read and decoded the blob.
+
+    The image widget starts with a generic icon.  Repeated requests for the
+    same blob while a decode is in flight share that decode, and callbacks for
+    rows that a rebuild has already removed are ignored.
+    """
+    key = ("thumb", value.blob.blob_id)
+    cached = previews.request(
+        key, image, lambda value=value: _load_thumbnail(value),
+        lambda name, future: GLib.idle_add(_finish_thumbnail, name, future))
+    if cached is not previews.MISSING and cached is not None:
+        image.set_from_pixbuf(cached)
 
 
 def style_nested_frame(frame, level):
@@ -207,7 +222,53 @@ def handle_external_drop(window, files):
     return added
 
 
-def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path_segments=None):
+# Building one row per item freezes the sidebar for a large dictionary or list.
+# Show a page at a time and keep the rest behind a "Show more" row.
+VAR_PAGE_SIZE = 50
+
+
+def _container_items(container):
+    if isinstance(container, dict):
+        return list(container.items())
+    return list(enumerate(container))
+
+
+def _add_show_more_row(window, items, container, list_box, level,
+                       path_segments, shown):
+    """Add a row that appends the next page of a large container."""
+    remaining = len(items) - shown
+    row = Adw.ActionRow()
+    row.set_use_markup(False)
+    row.set_title(
+        f"Show {min(remaining, VAR_PAGE_SIZE)} more ({remaining} remaining)")
+    row.set_activatable(True)
+    row.add_css_class("var-row")
+
+    def show_more(*_args):
+        parent = row.get_parent()
+        if parent is not None:
+            parent.remove(row)
+        populate_var_level(
+            window, container, list_box, level=level, path_prefix="",
+            path_segments=path_segments, shown=shown, items=items)
+
+    row.connect("activated", show_more)
+    list_box.append(row)
+
+
+def populate_var_children(window, holder):
+    """Build a container's first page the first time it is expanded."""
+    if holder.get("populated"):
+        return
+    holder["populated"] = True
+    populate_var_level(
+        window, holder["container"], holder["frame"],
+        level=holder["level"], path_prefix="",
+        path_segments=holder["segments"])
+
+
+def populate_var_level(window, var_dict, list_box, level=0, path_prefix="",
+                       path_segments=None, shown=0, items=None):
     if path_segments is None:
         path_segments = path_prefix.split(".") if path_prefix else []
 
@@ -219,13 +280,17 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path
     if not hasattr(window, "collapsed_vars"):
         window.collapsed_vars = set()
 
-    items = list(var_dict.items() if isinstance(var_dict, dict) else enumerate(var_dict))
+    if items is None:
+        items = _container_items(var_dict)
+    # A search must scan the whole container to keep the empty state and the
+    # match set exactly as they were before paging.
+    page, end = page_slice(items, shown, 0 if filter_txt else VAR_PAGE_SIZE)
 
     image_exts = IMAGE_EXTS
     video_exts = VIDEO_EXTS
     text_exts = TEXT_EXTS
 
-    for idx, (key, val) in enumerate(items):
+    for idx, (key, val) in enumerate(page, start=shown):
         current_segments = path_segments + [key]
         full_path_str = variable_module.format_path(current_segments)
 
@@ -237,9 +302,11 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path
             window.seen_var_paths = set()
         if full_path_str not in window.seen_var_paths:
             window.seen_var_paths.add(full_path_str)
-            if (isinstance(val, (dict, list))
-                    and level == 0
-                    and not hasattr(window, "_initialized_collapsed")):
+            first_render = (level == 0
+                            and not hasattr(window, "_initialized_collapsed"))
+            # Big nested containers also start closed; otherwise opening
+            # one folder would build every row below it at once.
+            if should_collapse_container(val, first_render):
                 window.collapsed_vars.add(full_path_str)
 
         display_val = val
@@ -306,23 +373,20 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path
 
             if ext in image_exts:
                 if show_thumbnails:
-                    pixbuf = _cached_preview(
-                        ("thumb", val.blob.blob_id),
-                        lambda value=val: _load_thumbnail(value))
-                    if pixbuf is not None:
-                        preview_widget = Gtk.Image.new_from_pixbuf(pixbuf)
-                        preview_widget.add_css_class("image-thumbnail")
-                    else:
-                        preview_widget = Gtk.Image.new_from_icon_name(
-                            "image-x-generic-symbolic")
-                        preview_widget.set_pixel_size(24)
+                    # Decode off the UI thread; the generic icon stays until
+                    # the worker hands back a scaled pixbuf.
+                    preview_widget = Gtk.Image.new_from_icon_name(
+                        "image-x-generic-symbolic")
+                    preview_widget.set_pixel_size(24)
+                    preview_widget.add_css_class("image-thumbnail")
+                    _request_thumbnail(preview_widget, val)
             elif ext in video_exts:
                 if show_thumbnails:
                     preview_widget = Gtk.Image.new_from_icon_name(
                         "video-x-generic-symbolic")
                     preview_widget.set_pixel_size(24)
             elif ext in text_exts:
-                sample = _cached_preview(
+                sample = previews.cached(
                     ("text", val.blob.blob_id),
                     lambda value=val: _load_text_preview(value))
                 if sample:
@@ -430,19 +494,29 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="", path
         list_box.append(row)
 
         target_container = display_val
-        expanded = full_path_str not in window.collapsed_vars
-        if isinstance(target_container, (dict, list)) and expanded:
+        if isinstance(target_container, (dict, list)):
+            expanded = full_path_str not in window.collapsed_vars
             children_frame = Gtk.ListBox()
             style_nested_frame(children_frame, level + 1)
-            populate_var_level(window, target_container, children_frame, level=level + 1, path_prefix="", path_segments=current_segments)
 
             revealer = Gtk.Revealer()
             revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
             revealer.set_child(children_frame)
             enable_revealer_animation(revealer)
-            revealer.set_reveal_child(True)
+            revealer.set_reveal_child(expanded)
             reveal_holder["revealer"] = revealer
+            reveal_holder["frame"] = children_frame
+            reveal_holder["container"] = target_container
+            reveal_holder["segments"] = current_segments
+            reveal_holder["level"] = level + 1
+            reveal_holder["populated"] = False
+            if expanded:
+                populate_var_children(window, reveal_holder)
             list_box.append(revealer)
+
+    if end < len(items):
+        _add_show_more_row(
+            window, items, var_dict, list_box, level, path_segments, end)
 
     if level == 0:
         window._initialized_collapsed = True
