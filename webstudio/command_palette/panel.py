@@ -232,6 +232,9 @@ class CommandPaletteMixin(CommandRowsMixin, CommandCompletionsMixin):
         if depth == 0:
             self._command_batch_changed = False
             self._command_batch_variables = False
+            # The first command in the batch captures the pre-batch undo
+            # state; the rest of the batch reuses it.
+            self._command_batch_undo_pushed = False
         self._command_batch_depth = depth + 1
 
     def end_command_batch(self):
@@ -241,6 +244,8 @@ class CommandPaletteMixin(CommandRowsMixin, CommandCompletionsMixin):
             return
         depth -= 1
         self._command_batch_depth = depth
+        if depth == 0:
+            self._command_batch_undo_pushed = False
         if depth == 0 and getattr(self, "_command_batch_changed", False):
             variables = bool(getattr(self, "_command_batch_variables", False))
             self._command_batch_changed = False

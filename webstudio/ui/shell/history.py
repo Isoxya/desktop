@@ -7,6 +7,7 @@ from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
 from webstudio.actions.tree import walk_actions
 from webstudio.app.command_history import (
+    UNDO_SIZE_KEY, batch_undo_needed, estimate_state_size,
     trim_command_history, trim_undo_stack,
 )
 from webstudio.app.timestamps import command_timestamp
@@ -305,7 +306,7 @@ class WindowHistoryMixin:
 
     def _project_history_state(self):
         """The parts of a project an undo step must restore together."""
-        return {
+        state = {
             "actions": _history_actions(self.actions),
             "variables": copy.deepcopy(self.variables),
             "project_inputs": copy.deepcopy(
@@ -313,8 +314,17 @@ class WindowHistoryMixin:
             "project_outputs": copy.deepcopy(
                 getattr(self, "project_outputs", [])),
         }
+        state[UNDO_SIZE_KEY] = estimate_state_size(state)
+        return state
 
     def push_undo_state(self):
+        depth = getattr(self, "_command_batch_depth", 0)
+        already_pushed = bool(
+            getattr(self, "_command_batch_undo_pushed", False))
+        if not batch_undo_needed(depth, already_pushed):
+            return
+        if depth:
+            self._command_batch_undo_pushed = True
         state = self._project_history_state()
         self.undo_stack.append(state)
         self.redo_stack.clear()
