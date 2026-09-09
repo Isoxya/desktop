@@ -235,10 +235,35 @@ class RunReport:
     def actions(self):
         return self.data.get("actions", [])
 
-    def view_snapshot(self):
-        """A copy safe for the report dialog to read on the UI thread."""
+    def view_snapshot(self, offset=0, limit=None):
+        """A copy safe for the report dialog to read on the UI thread.
+
+        ``limit`` pages the action list so a report with thousands of entries
+        does not deep-copy and build every row at once.  The metadata,
+        variables and failure record are always copied.  ``action_total`` is
+        the full number of recorded actions, not the length of this page.
+        """
         with self._lock:
-            return copy.deepcopy(self.data)
+            data = {
+                key: copy.deepcopy(value)
+                for key, value in self.data.items() if key != "actions"
+            }
+            actions = self.data.get("actions", [])
+            total = len(actions)
+            try:
+                start = max(0, int(offset or 0))
+            except (TypeError, ValueError):
+                start = 0
+            if limit is None:
+                data["actions"] = copy.deepcopy(actions)
+            else:
+                try:
+                    count = max(0, int(limit))
+                except (TypeError, ValueError):
+                    count = 0
+                data["actions"] = copy.deepcopy(actions[start:start + count])
+            data["action_total"] = total
+            return data
 
     def summary(self):
         """A one-line description for a toast or window subtitle."""
