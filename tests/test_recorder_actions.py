@@ -179,6 +179,9 @@ class RecorderActionsTest(unittest.TestCase):
         self.assertIn("_queue_recorded_action", source)
         self.assertIn("_flush_recorded_events", source)
         self.assertIn("_locator_probe_cache", source)
+        self.assertIn("RECORD_BATCH_MS", source)
+        self.assertIn("GLib.timeout_add", source)
+        self.assertIn("RECORDER_PROBE_TIMEOUT", source)
 
     def test_recorder_handles_new_event_types(self):
         recorder_path = REPO_ROOT / "webstudio" / "browser" / "ui" / "recorder.py"
