@@ -55,6 +55,19 @@ class ApplicationStateTest(unittest.TestCase):
         self.assertFalse(
             data["ui_preferences"]["show_variable_thumbnails"])
 
+    def test_ui_preferences_can_be_applied_before_the_file_write(self):
+        state = ApplicationState()
+        live = state.ui_preferences
+        state.set_ui_preferences({"show_variable_thumbnails": False})
+        self.assertIs(state.ui_preferences, live)
+        self.assertFalse(live["show_variable_thumbnails"])
+        self.assertFalse(os.path.exists(self.path))
+
+        self.assertTrue(state.persist_ui_preferences())
+        data = json.loads(Path(self.path).read_text(encoding="utf-8"))
+        self.assertFalse(
+            data["ui_preferences"]["show_variable_thumbnails"])
+
     def test_ai_changes_are_saved_without_the_removed_format_key(self):
         state = ApplicationState()
         live = state.ai_config

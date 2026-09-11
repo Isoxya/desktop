@@ -60,6 +60,7 @@ class WindowSessionMixin:
         dialog.present()
 
     SAVE_DEBOUNCE_MS = 350
+    UI_PREFERENCES_SAVE_MS = 300
 
     def _cancel_pending_save(self):
         source = getattr(self, "_save_source", None)
@@ -286,13 +287,22 @@ class WindowSessionMixin:
         # Tabs may close while the window is shutting down; never turn that
         # into recorded workflow actions.
         self._shutting_down = True
+        # A debounced preference write may still be waiting; close is the last
+        # chance to keep the user's choice.
+        if getattr(self, "_ui_preferences_save_source", None) is not None:
+            self._flush_ui_preferences_now()
         # Keep the newest streamed text and the unfinished run on disk.  Do
         # not write over unsaved editor changes here: closing may still be
         # cancelled, and the normal save/discard prompt must stay in charge.
-        if ((getattr(self, "ai_busy", False) or self._ai_has_active_run())
-                and not self.has_unsaved_changes):
+        # The checkpoint blocks here because the window may be destroyed
+        # before a worker finishes; it also waits for an in-flight checkpoint
+        # that a run transition started earlier.
+        pending_save = (getattr(self, "_save_in_flight", False)
+                        or getattr(self, "_save_pending_after_worker", False))
+        if ((getattr(self, "ai_busy", False) or self._ai_has_active_run()
+                or pending_save) and not self.has_unsaved_changes):
             try:
-                self._ai_checkpoint(force=True)
+                self._ai_checkpoint(force=True, blocking=True)
             except Exception as exc:
                 print(f"Could not save the AI run before closing: {exc}")
         # Profiles may hold mutations from browsing or from a run that was
@@ -383,18 +393,48 @@ class WindowSessionMixin:
         return True
 
     def on_ui_preferences_saved(self, new_config, _new_name=None):
-        """Persist interface preferences and refresh the visible variables."""
-        if not self.application_state.save_ui_preferences(new_config):
-            self._show_error_dialog(
-                "Could Not Save Preferences",
-                "WebStudio could not write the application settings. "
-                "Your changes are still applied for this session.",
-            )
+        """Apply interface preferences and coalesce their file write."""
+        self.application_state.set_ui_preferences(new_config)
+        self._schedule_ui_preferences_save()
         if hasattr(self, "var_list_box"):
             self.rebuild_var_list()
         if hasattr(self, "apply_debug_options"):
             self.apply_debug_options()
         return True
+
+    def _schedule_ui_preferences_save(self):
+        """Write UI preferences once after a burst of toggles."""
+        source = getattr(self, "_ui_preferences_save_source", None)
+        if source is not None:
+            try:
+                GLib.source_remove(source)
+            except Exception:
+                pass
+        self._ui_preferences_save_source = GLib.timeout_add(
+            self.UI_PREFERENCES_SAVE_MS, self._flush_ui_preferences_save)
+
+    def _flush_ui_preferences_now(self):
+        """Cancel a pending preference write and write the live values."""
+        source = getattr(self, "_ui_preferences_save_source", None)
+        self._ui_preferences_save_source = None
+        if source is not None:
+            try:
+                GLib.source_remove(source)
+            except Exception:
+                pass
+        return self.application_state.persist_ui_preferences()
+
+    def _flush_ui_preferences_save(self):
+        if getattr(self, "_shutting_down", False):
+            self._ui_preferences_save_source = None
+            return GLib.SOURCE_REMOVE
+        if not self._flush_ui_preferences_now():
+            self._show_error_dialog(
+                "Could Not Save Preferences",
+                "WebStudio could not write the application settings. "
+                "Your changes are still applied for this session.",
+            )
+        return GLib.SOURCE_REMOVE
 
     def project_name(self):
         """The current project's bare name (file name without extension)."""
