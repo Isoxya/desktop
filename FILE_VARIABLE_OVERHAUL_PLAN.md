@@ -1,7 +1,9 @@
 # WebStudio File Variable Overhaul Plan
 
-**Status:** implementation complete; host tests and Ruff are green. Flatpak
-build validation remains pending because `flatpak-builder` is unavailable.
+**Status:** implementation complete; host tests and Ruff are green. The GTK/WebKit
+live suite now passes on the host, including the B4 upload, download, and
+screenshot paths. Flatpak build validation remains pending because
+`flatpak-builder` is unavailable.
 **Date:** 2026-11-06 (implemented 2026-11-07)
 **Scope:** variable model, references, project archive, runtime file handling,
 actions, subflows, editor UI, AI, CLI, reports/journals, migrations, tests, and

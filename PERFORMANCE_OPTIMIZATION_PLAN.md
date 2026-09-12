@@ -6,8 +6,12 @@ P2-5 from Phase 4 are implemented. P3-1 and P3-2 are implemented, and P3-3 is
 implemented except for the deliberately uncached recent-project stat, which is
 bounded and left alone to keep manager refreshes correct. P2-4 is not changing:
 the eager idle editor build is intentional and was restored unchanged after
-review. Host tests, Ruff, and `compileall` are green. Desktop profiling and the
-GTK interaction checks below still need a working desktop session.
+review. Host tests, Ruff, and `compileall` are green. The GTK/WebKit live suite
+now runs on this host with `env -u LD_LIBRARY_PATH WEBSTUDIO_GTK_TESTS=1`
+(the AppImage's older pango was shadowing the host library). Automated live
+checks cover startup, browser actions, and report paging; scale checks cover a
+5,000-action run and 1,000 undo pushes. Kill/resume and interactive
+responsiveness remain manual.
 **Date:** 2026-11-06 (Phase 1 implemented 2026-11-07; Phase 2, 3, and 4 work
 continued 2026-11-07)
 **Scope:** the entire Python codebase under `webstudio/`, plus the project manager,
@@ -185,9 +189,8 @@ Effort is a rough implementation estimate, not a schedule commitment:
 - **P0-5:** streamed AI chunks are coalesced per idle turn; pending text is
   flushed before a run finishes or is cancelled.
 
-The host suite reports **583 passed, 33 skipped** after these changes. GTK
-interaction checks and desktop profiling remain manual because the host GTK
-runtime is unavailable in this environment.
+The host suite reported **583 passed, 33 skipped** at this checkpoint. The GTK
+live suite now runs on the host; see the current status above.
 
 ### Phase 2 implementation status
 
@@ -282,7 +285,8 @@ runtime is unavailable in this environment.
   remaining observations are either already covered by P1-4/P2-2 or reviewed
   and left unchanged for correctness.
 
-The host suite reports **663 passed, 33 skipped** after this work.
+The host suite reports **668 passed, 33 skipped** after this work; with the
+GTK/WebKit live suite enabled, **701 tests pass and none are skipped**.
 
 ## 5. Detailed findings and fixes
 
@@ -765,7 +769,8 @@ the AI is streaming. It also writes assets and project data that did not change.
 
 **Host validation:** `tests/test_ai_checkpoint.py` covers the throttle, the
 forced-background choice, the debounced streaming choice, and the blocking
-close choice. The desktop kill/resume check still needs a working GTK session.
+close choice. A process-kill/resume check remains a manual or headless-CLI
+follow-up.
 
 ---
 
@@ -946,8 +951,10 @@ actions and variables. Each edit also pays a full deep copy before it happens.
 - Undo/redo behavior across add, edit, delete, move, variable changes, and
   subflow edits is unchanged because snapshots still hold the same live object
   graphs; the cap only removes old snapshots.
-- Measure peak memory for 1,000 edits on a large project in a desktop session
-  (still pending).
+- `tests/test_performance_stress.py` pushes 1,000 edits against a shared
+  1,000-action project and confirms the stored-size path stays linear and the
+  stack stays bounded. Peak RSS in a real desktop session remains a manual
+  measurement.
 
 ---
 
@@ -1287,7 +1294,7 @@ event can make recording feel laggy and can create large undo stacks.
 
 **Host validation:** `tests/test_command_history.py` covers the one-snapshot
 rule and `tests/test_recorder_actions.py` still checks the frame/ignore/flush
-source contract. The desktop record-and-undo check remains.
+source contract. A live recorder burst remains a manual check.
 
 ---
 
@@ -1397,6 +1404,8 @@ Desktop profile switching remains a manual check.
   and the report dialog builds the first 200 rows with a “Show more actions”
   button instead of deep-copying and constructing every row at once.
   `action_total` keeps the full recorded count visible.
+  `tests/test_report_dialog_live.py` drives both pages of a 405-action report
+  on a real GTK session.
 - The archive index cache, copy-on-write `write_archive()` preparation, and
   trimmed `_json_result()` work from P1-4/P2-2 already cover the repeated-set,
   deep-copy, and redact-before-truncate observations.
@@ -1550,8 +1559,9 @@ ruff check webstudio tests
 python3 -m compileall -q webstudio tests
 ```
 
-The current suite has 64 test files and last reported 663 passed, 33 skipped.
-Keep all existing tests passing after each phase.
+The current suite has 67 test files and last reported 668 passed, 33 skipped
+(701 passed, 0 skipped with the GTK/WebKit live suite enabled). Keep all
+existing tests passing after each phase.
 
 ### New focused tests
 
@@ -1643,9 +1653,30 @@ Keep these opt-in (`WEBSTUDIO_PERF=1`) so the normal suite stays fast:
 These are starting targets, not hard release gates. Adjust after desktop
 profiling and real project measurements.
 
-### Manual desktop checks
+### Automated desktop checks
 
-Because GTK cost cannot be measured headlessly, verify on a real session:
+Run the real GTK/WebKit path on a desktop session:
+
+```bash
+env -u LD_LIBRARY_PATH WEBSTUDIO_GTK_TESTS=1 \
+  python3 -m unittest discover -s tests -q
+```
+
+- `tests/test_startup_live.py` opens the real project manager and waits for the
+  eager editor prewarm to finish.
+- `tests/test_report_dialog_live.py` pages a 405-action report through both
+  "Show more actions" clicks.
+- `tests/test_performance_stress.py` runs 5,000 actions and pushes 1,000 edits
+  through the bounded undo stack.
+- The B2–B6 live browser tests exercise the real WebKit driver, including the
+  file-variable upload/download/screenshot paths.
+
+On this host the live suite reports **701 passed, 0 skipped**; without the live
+suite the host run reports **668 passed, 33 skipped**.
+
+### Remaining manual desktop checks
+
+GTK cost and human interaction still need a real session for:
 
 - Open the manager and immediately click an action while the editor builds.
 - Open a project with a large asset folder twice; watch CPU and disk I/O.
@@ -1654,7 +1685,8 @@ Because GTK cost cannot be measured headlessly, verify on a real session:
   UI smoothness and journal timing.
 - Stream a long AI answer with secrets present; check redaction and scrolling.
 - Record a browser interaction burst; check action insertion and undo.
-- Undo/redo through a long editing session; watch memory.
+- Undo/redo through a long editing session; watch peak memory.
+- Switch profiles and confirm cookies/history still restore.
 - Run a long AI session; check that the command console stays responsive and
   bounded.
 
