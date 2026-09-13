@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """Live WebKit checks for the B6 headless browser; gated by WEBSTUDIO_GTK_TESTS."""
 
+import contextlib
+import io
 import json
 import os
 import tempfile
@@ -8,7 +10,13 @@ import time
 import unittest
 from pathlib import Path
 
-from webstudio.cli import run_project
+from webstudio.cli import (
+    _import_runtime, _load_project, _load_subflows, _project_hash,
+    run_project,
+)
+from webstudio.actions.runtime.execution.journal import (
+    RunJournal, discard_journal, load_journal,
+)
 
 
 @unittest.skipUnless(
@@ -35,6 +43,24 @@ class HeadlessBrowserLiveTest(unittest.TestCase):
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(project, handle)
         return path
+
+    def _journal_for(self, path, project_hash=None, subflow_library=None):
+        """Create a durable journal with the first action already done."""
+        runtime = _import_runtime()
+        (actions, variables, config, _locked, _chat,
+         inputs, outputs) = _load_project(path)
+        config = runtime["normalize_project_config"](
+            runtime["strip_execution_settings"](config))
+        subflows = _load_subflows(subflow_library)
+        if project_hash is None:
+            project_hash = _project_hash(
+                runtime, actions, variables, config, inputs, outputs,
+                subflows)
+        journal = RunJournal(
+            path, project_hash, "resume-run", len(actions), durable=True)
+        journal.start(variables)
+        journal.record_action(0, actions[0], variables)
+        return journal
 
     def test_headless_run_loads_page_and_extracts_text(self):
         path = self._write_project([
@@ -129,6 +155,108 @@ class HeadlessBrowserLiveTest(unittest.TestCase):
             exit_code = run_project(path, report_events=False)
             self.assertNotEqual(exit_code, 0)
         finally:
+            os.unlink(path)
+
+    def test_headless_run_writes_a_json_report(self):
+        path = self._write_project([
+            {"id": "a1", "name": "Comment", "content": "hello"},
+        ])
+        report_path = path + ".report.json"
+        try:
+            exit_code = run_project(
+                path, report_events=False, report_path=report_path)
+            self.assertEqual(exit_code, 0)
+            with open(report_path, "r", encoding="utf-8") as handle:
+                report = json.load(handle)
+            self.assertEqual(report["status"], "success")
+            self.assertEqual(report["completed_count"], 1)
+        finally:
+            os.unlink(path)
+            if os.path.exists(report_path):
+                os.unlink(report_path)
+
+    def test_headless_json_output_redacts_secrets(self):
+        old_backend = os.environ.get("WEBSTUDIO_SECRET_BACKEND")
+        old_secret = os.environ.get("WEBSTUDIO_SECRET_API_KEY")
+        os.environ["WEBSTUDIO_SECRET_BACKEND"] = "env"
+        os.environ["WEBSTUDIO_SECRET_API_KEY"] = "supersecret"
+        path = self._write_project(
+            [{"id": "a1", "name": "Comment", "content": "hello"}],
+            variables={
+                "api_key": {
+                    "__webstudio_secret__": {"key": "api_key"},
+                },
+            })
+        report_path = path + ".report.json"
+        stdout = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(stdout):
+                exit_code = run_project(
+                    path, report_events=False, json_output=True,
+                    report_path=report_path)
+            self.assertEqual(exit_code, 0)
+            text = stdout.getvalue()
+            self.assertNotIn("supersecret", text)
+            payload = json.loads(text)
+            self.assertTrue(payload["ok"])
+            self.assertEqual(
+                payload["report"]["final_variables"]["api_key"], "***")
+            with open(report_path, "r", encoding="utf-8") as handle:
+                self.assertNotIn("supersecret", handle.read())
+        finally:
+            if old_backend is None:
+                os.environ.pop("WEBSTUDIO_SECRET_BACKEND", None)
+            else:
+                os.environ["WEBSTUDIO_SECRET_BACKEND"] = old_backend
+            if old_secret is None:
+                os.environ.pop("WEBSTUDIO_SECRET_API_KEY", None)
+            else:
+                os.environ["WEBSTUDIO_SECRET_API_KEY"] = old_secret
+            os.unlink(path)
+            if os.path.exists(report_path):
+                os.unlink(report_path)
+
+    def test_headless_resume_uses_the_journal(self):
+        path = self._write_project([
+            {"id": "a1", "name": "Comment", "content": "first"},
+            {
+                "id": "a2", "name": "Set_Variable",
+                "assignment": "resumed = yes",
+            },
+        ])
+        report_path = path + ".report.json"
+        library = tempfile.TemporaryDirectory()
+        self.addCleanup(library.cleanup)
+        try:
+            self._journal_for(path, subflow_library=library.name)
+            exit_code = run_project(
+                path, report_events=False, resume=True,
+                report_path=report_path, subflow_library=library.name)
+            self.assertEqual(exit_code, 0)
+            with open(report_path, "r", encoding="utf-8") as handle:
+                report = json.load(handle)
+            self.assertEqual(
+                report["final_variables"].get("resumed"), "yes")
+            self.assertIsNone(load_journal(path))
+        finally:
+            discard_journal(path)
+            os.unlink(path)
+            if os.path.exists(report_path):
+                os.unlink(report_path)
+
+    def test_headless_resume_refuses_a_changed_project(self):
+        path = self._write_project([
+            {"id": "a1", "name": "Comment", "content": "first"},
+            {"id": "a2", "name": "Comment", "content": "second"},
+        ])
+        try:
+            self._journal_for(path, project_hash="not-the-project-hash")
+            exit_code = run_project(
+                path, report_events=False, resume=True)
+            self.assertEqual(exit_code, 2)
+            self.assertIsNotNone(load_journal(path))
+        finally:
+            discard_journal(path)
             os.unlink(path)
 
 

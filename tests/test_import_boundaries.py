@@ -123,6 +123,7 @@ class HeadlessImportTest(unittest.TestCase):
         "webstudio.command_palette.sources.variables",
         "webstudio.project.subflows",
         "webstudio.app.session",
+        "webstudio.cli",
         "webstudio.browser.selection",
         "webstudio.settings.encoding",
         "webstudio.ai",

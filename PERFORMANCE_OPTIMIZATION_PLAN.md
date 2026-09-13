@@ -285,8 +285,8 @@ live suite now runs on the host; see the current status above.
   remaining observations are either already covered by P1-4/P2-2 or reviewed
   and left unchanged for correctness.
 
-The host suite reports **668 passed, 33 skipped** after this work; with the
-GTK/WebKit live suite enabled, **701 tests pass and none are skipped**.
+The host suite reports **679 passed, 37 skipped** after this work; with the
+GTK/WebKit live suite enabled, **716 tests pass and none are skipped**.
 
 ## 5. Detailed findings and fixes
 
@@ -1559,8 +1559,8 @@ ruff check webstudio tests
 python3 -m compileall -q webstudio tests
 ```
 
-The current suite has 67 test files and last reported 668 passed, 33 skipped
-(701 passed, 0 skipped with the GTK/WebKit live suite enabled). Keep all
+The current suite has 68 test files and last reported 679 passed, 37 skipped
+(716 passed, 0 skipped with the GTK/WebKit live suite enabled). Keep all
 existing tests passing after each phase.
 
 ### New focused tests
@@ -1671,8 +1671,8 @@ env -u LD_LIBRARY_PATH WEBSTUDIO_GTK_TESTS=1 \
 - The B2–B6 live browser tests exercise the real WebKit driver, including the
   file-variable upload/download/screenshot paths.
 
-On this host the live suite reports **701 passed, 0 skipped**; without the live
-suite the host run reports **668 passed, 33 skipped**.
+On this host the live suite reports **716 passed, 0 skipped**; without the live
+suite the host run reports **679 passed, 37 skipped**.
 
 ### Remaining manual desktop checks
 

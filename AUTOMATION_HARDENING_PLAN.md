@@ -5,11 +5,13 @@ Progress: Phases 0, 1, 2, 3A, 3B, 3C, 4, 5, 6, and 7 are complete. Phase 4
 now uses lazy `FileValue` variables and dictionary folders, as specified by the
 completed `FILE_VARIABLE_OVERHAUL_PLAN.md`; disk paths exist only at
 `Load_from_Disk` and `Save_to_Disk`. Phase 5 (browser hardening) was completed
-through `BROWSER_HARDENING_PLAN.md` phases B0–B8. The remaining Phase 8 scope
-is the headless CLI; bounded undo and scale work are tracked in
+through `BROWSER_HARDENING_PLAN.md` phases B0–B8. Phase 8's headless CLI is in
+progress: dry-run, JSON, exit codes, inputs/sets, subflow-library override,
+reports, resume, and secret redaction are implemented. Remaining Phase 8 work is
+per-run profile staging/cleanup, scheduler documentation, CLI benchmarks, and a
+stricter missing-variable check. Bounded undo and scale work are tracked in
 `PERFORMANCE_OPTIMIZATION_PLAN.md`, and the template catalog is deferred and
-not currently required. Phase 8 remains blocked on the performance plan, and
-Phase 9 waits for that plan and Phase 8. The subflow design was revised after Phase 2: subflows are now
+not currently required. Phase 9 waits for Phase 8. The subflow design was revised after Phase 2: subflows are now
 normal project files imported into an app-level library, and new project files
 are zip archives that also carry flat `files/<sha256>` file values. The older
 embedded-subflow and `.wssubflow` plan text below is retained as history.
@@ -119,7 +121,7 @@ Recommended defaults are listed first.
 | 5 | Browser hardening | 12–15 days |
 | 6 | Debugger, run reports, observability | 8–10 days |
 | 7 | Secrets, shell hardening, Python isolation | 8–10 days |
-| 8 | Headless CLI (blocked) | 3–5 days |
+| 8 | Headless CLI (in progress) | 3–5 days |
 | 9 | Migration, docs, full verification, release (blocked) | 5 days |
 
 Estimates assume one senior engineer and no major platform surprises. Add
@@ -773,16 +775,19 @@ unsafe escape hatches are contained.
 
 ---
 
-## 13. Phase 8 — Headless CLI (blocked)
+## 13. Phase 8 — Headless CLI (in progress)
 
-**Status:** blocked until `PERFORMANCE_OPTIMIZATION_PLAN.md` and
-`FILE_VARIABLE_OVERHAUL_PLAN.md` are finished, for the same reasons as Phase 9.
-The remaining Phase 8 scope is the headless CLI. Bounded undo and
-scale/performance work are tracked in `PERFORMANCE_OPTIMIZATION_PLAN.md` (see
-P1-9 and the scale benchmarks). The template catalog is deferred and not
-currently required. The subflow library command surface is implemented
-separately. The original scale, template, and undo text below is retained for
-context.
+**Status:** unblocked now that `PERFORMANCE_OPTIMIZATION_PLAN.md` and
+`FILE_VARIABLE_OVERHAUL_PLAN.md` are finished. The core CLI is implemented:
+GTK-free parsing/help/dry-run, JSON output, documented exit codes, project
+inputs and runtime variables, subflow-library override, reports, resume, and
+secret redaction. Remaining work is per-run profile staging/cleanup, scheduler
+documentation, CLI benchmarks, and a stricter missing-variable check for
+dry-run. Bounded undo and scale/performance work are tracked in
+`PERFORMANCE_OPTIMIZATION_PLAN.md` (see P1-9 and the scale benchmarks). The
+template catalog is deferred and not currently required. The subflow library
+command surface is implemented separately. The original scale, template, and
+undo text below is retained for context.
 
 ### Current baseline
 
@@ -798,9 +803,10 @@ context.
 - Undo/redo bounds and scale work are tracked in
   `PERFORMANCE_OPTIMIZATION_PLAN.md`; they are not Phase 8 work here.
 - Run reports, durable journals/resume, secret redaction, and environment-backed
-  secrets exist. A first headless CLI and `HeadlessWindow` exist from
-  `BROWSER_HARDENING_PLAN.md` B6, but the Phase 8 CLI features below are not
-  complete.
+  secrets exist. The headless CLI from `BROWSER_HARDENING_PLAN.md` B6 now
+  supports `--dry-run`, `--json`, `--input`, `--set`, `--subflow-library`,
+  `--report`, and `--resume`; parsing, help, dry-run, and validation stay
+  GTK-free, and only a real run loads `HeadlessWindow`.
 - The template catalog is deferred and not currently required.
 
 ### Outcome
@@ -852,29 +858,33 @@ python -m webstudio.cli run project.webstudio \
 ```
 
 - CLI features:
-  - `--dry-run` validates actions, variables, expressions, project inputs, and
-    subflow references without executing or writing project files;
-  - `--json` machine-readable stdout and report output;
-  - exit codes: 0 success, 1 run failure, 2 validation error, 3 stopped;
-  - `--input` project inputs and `--set` runtime variables, with clear
-    precedence;
-  - secret values from the existing environment-backed store;
-  - redact secrets and credential-like values from stdout/stderr, reports, and
-    structured events;
-  - keep CLI parsing, help, dry-run, and validation free of GTK and
-    `webstudio.ui` imports; only the actual browser run may load
+  - **Implemented:** `--dry-run` validates actions, expressions, required
+    project inputs, unknown inputs, and subflow references without executing
+    or writing project files. Arbitrary missing-variable analysis is still
+    pending.
+  - **Implemented:** `--json` machine-readable stdout and report output.
+  - **Implemented:** exit codes: 0 success, 1 run failure, 2 validation error,
+    3 stopped.
+  - **Implemented:** `--input` project inputs and `--set` runtime variables,
+    with saved variables < input defaults < `--input` < `--set` precedence.
+  - **Implemented:** secret values from the existing environment-backed store.
+  - **Implemented:** redact secrets and credential-like values from
+    stdout/stderr, reports, and structured events.
+  - **Implemented:** CLI parsing, help, dry-run, and validation stay free of
+    GTK and `webstudio.ui` imports; only the actual browser run loads
     `HeadlessWindow`.
-- Resolve subflows from the application library by default, with an explicit
-  `--subflow-library` override for CI and scheduled jobs. Dry-run must report
-  every missing subflow before execution starts.
+- **Implemented:** resolve subflows from the application library by default,
+  with an explicit `--subflow-library` override for CI and scheduled jobs.
+  Dry-run reports missing subflow references before execution starts.
 - Handle browser and asset lifecycles explicitly:
-  - load project assets through the `FileValue`/blob store once the file
-    overhaul lands; until then use the archive/VFS path;
-  - clean run-scoped directories on exit;
-  - honor the built-in profile and default-selector settings;
-  - use `HeadlessWindow` and offscreen mode; there is no external browser
-    fallback;
-  - stage profile data per run and remove temporary copies afterwards.
+  - **Implemented:** load project assets through the `FileValue`/blob store
+    (the file-variable overhaul is complete);
+  - **Implemented:** clean run-scoped directories on exit;
+  - **Implemented:** honor the built-in profile and default-selector settings;
+  - **Implemented:** use `HeadlessWindow` and offscreen mode; there is no
+    external browser fallback;
+  - **Remaining:** stage profile data per run and remove temporary copies
+    afterwards.
 - **Implemented:** `HeadlessWindow` implements the runtime window protocol
   (`check_pause_and_stop`, `ui_queue`, `active_driver`, `active_process`) plus
   the driver and process shutdown hooks used by the GUI runner.
@@ -895,18 +905,25 @@ python -m webstudio.cli run project.webstudio \
   - keep the existing preference for expressions, subflows, and first-class
     actions; use Python only as a last resort.
 
-### Acceptance (remaining)
+### Acceptance
+
+Implemented: headless run and documented exit codes; GTK-free parsing, help,
+dry-run, and validation; invalid-action, bad-expression, required-project-input,
+unknown-input, and missing-subflow checks; resume with the project-hash check;
+secret redaction in output and reports. Remaining: arbitrary missing-variable
+analysis for dry-run, per-run profile staging, scheduler documentation, and CLI
+startup/memory benchmarks.
 
 - CLI runs a project headlessly with the built-in browser through
   `HeadlessWindow` and returns the documented exit codes.
 - CLI parsing, help, dry-run, and validation work without GTK; only the actual
   browser run loads `HeadlessWindow`.
-- Dry-run catches invalid actions, missing variables, bad expressions, unknown
-  project inputs, and missing subflows.
+- Dry-run catches invalid actions, bad expressions, unknown project inputs, and
+  missing subflows; arbitrary missing-variable analysis remains.
 - Resume works from the CLI without bypassing the project-hash check.
 - CLI output, reports, and structured events redact secrets and
   credential-like values.
-- CLI startup time and peak memory are documented.
+- CLI startup time and peak memory are not yet documented.
 - Bounded undo and scale are out of scope here; they are tracked in
   `PERFORMANCE_OPTIMIZATION_PLAN.md`.
 - Templates are deferred and not part of this acceptance.
