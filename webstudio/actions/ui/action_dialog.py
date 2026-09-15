@@ -2,7 +2,6 @@
 """The schema-driven action editor dialog."""
 
 import copy
-import re
 
 import gi
 
@@ -12,9 +11,13 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk
 
 from webstudio.app.session import command_target
+from webstudio.app.scroll_anchor import capture_host_anchor, restore_host_anchor
 from webstudio.command_engine.builders import action_command, action_with_settings
 from webstudio.command_engine.engine import carry_out
 from webstudio.command_engine.language import CommandError
+from webstudio.actions.documentation import (
+    documentation_entries, retry_documentation_entries,
+)
 from webstudio.actions.registry import get_spec, param_options
 from webstudio.actions.spec import ActionSpec, ParamType
 from webstudio.actions.ui.dialog_special import (
@@ -23,7 +26,7 @@ from webstudio.actions.ui.dialog_special import (
 from webstudio.actions.ui.dialog_views import (
     AttachmentsView, FieldsView, LOCATOR_VALUE_STRATEGIES, LocatorTextView,
     SECTION_HINTS, SelectView, SubflowArgumentsView, SwitchView,
-    TextEntryView, TextView, VariableView, VariablesView, param_summary,
+    TextEntryView, TextView, VariableView, VariablesView,
 )
 
 
@@ -93,12 +96,49 @@ class ActionDialog(Adw.Window):
 
         if self.spec.danger:
             warning = Gtk.Label(
-                label=self.spec.notes
-                or "This action can run code, delete data or spend money.")
+                label="This action can run code, delete data or spend money. "
+                      "Review its documentation before using it.")
             warning.set_wrap(True)
             warning.set_xalign(0.0)
             warning.add_css_class("action-dialog-warning")
             self.content.append(warning)
+
+    def _build_documentation(self):
+        """The action's notes and every setting's help, collapsed by default."""
+        group = Adw.PreferencesGroup()
+        expander = Adw.ExpanderRow()
+        expander.set_title("Documentation")
+        expander.set_subtitle("Action details and every setting explained")
+        expander.set_expanded(False)
+
+        def make_row(title, text):
+            row = Adw.ActionRow(title=title)
+            row.set_use_markup(False)
+            row.set_title_lines(0)
+            row.set_subtitle(text)
+            row.set_subtitle_lines(0)
+            row.set_activatable(False)
+            row.add_css_class("action-dialog-documentation")
+            return row
+
+        for title, text in documentation_entries(self.spec):
+            expander.add_row(make_row(title, text))
+
+        # Retry help is long and only relevant for occasional failures.  Keep
+        # it in its own nested section, collapsed even after Documentation is
+        # opened, so the action's own settings stay easy to scan.
+        retry_entries = retry_documentation_entries(self.spec)
+        if retry_entries:
+            retry = Adw.ExpanderRow()
+            retry.set_title("Retry settings")
+            retry.set_subtitle("Optional retry behavior and limits")
+            retry.set_expanded(False)
+            for title, text in retry_entries:
+                retry.add_row(make_row(title, text))
+            expander.add_row(retry)
+
+        group.add(expander)
+        return group
 
     def _build_description(self):
         """The action's name and purpose, as a quiet accent card."""
@@ -122,12 +162,30 @@ class ActionDialog(Adw.Window):
         return card
 
     def _build_form(self):
+        # Build every view first.  A subflow's documentation belongs beside
+        # its selection row, so the arguments view must exist before the row
+        # order is decided.
+        for param in self.params:
+            self.views[param.key] = self._make_view(
+                param, self.initial_action.get(param.key))
+
+        arguments_view = self.views.get("arguments")
+        bind = getattr(arguments_view, "bind_subflow", None)
+        if callable(bind):
+            bind(self.views.get("subflow"))
+
         groups = {}
         retry_expander = None
+        documentation_added = False
         for param in self.params:
+            view = self.views[param.key]
             section = param.section or "Settings"
             if section == "Retry":
                 if retry_expander is None:
+                    # Documentation sits directly above the optional retry
+                    # settings, after all of the action's own settings.
+                    self.content.append(self._build_documentation())
+                    documentation_added = True
                     group = Adw.PreferencesGroup()
                     group.set_title("Reliability")
                     retry_expander = Adw.ExpanderRow()
@@ -138,9 +196,6 @@ class ActionDialog(Adw.Window):
                     retry_expander.set_expanded(False)
                     group.add(retry_expander)
                     self.content.append(group)
-                view = self._make_view(
-                    param, self.initial_action.get(param.key))
-                self.views[param.key] = view
                 retry_expander.add_row(view.row)
                 view.connect_changed(self._on_changed)
                 continue
@@ -154,17 +209,19 @@ class ActionDialog(Adw.Window):
                 self.content.append(group)
                 if section == "AI":
                     self._add_ai_settings_button(group)
-            view = self._make_view(param, self.initial_action.get(param.key))
-            self.views[param.key] = view
             groups[section].add(view.row)
+            if param.key == "subflow":
+                # The subflow documentation is filled in by the arguments
+                # view, but belongs immediately under this selector.
+                docs = getattr(arguments_view, "docs_expander", None)
+                if docs is not None:
+                    groups[section].add(docs)
             for extra in getattr(view, "extra_rows", ()):
                 groups[section].add(extra)
             view.connect_changed(self._on_changed)
 
-        arguments_view = self.views.get("arguments")
-        bind = getattr(arguments_view, "bind_subflow", None)
-        if callable(bind):
-            bind(self.views.get("subflow"))
+        if not documentation_added:
+            self.content.append(self._build_documentation())
 
         if not self.params:
             group = Adw.PreferencesGroup()
@@ -392,9 +449,24 @@ class ActionDialog(Adw.Window):
     def on_save_clicked(self, _button):
         """Run the command the form describes; the engine owns the change."""
         self.error_label.set_visible(False)
+        # Adding an action changes the list height.  Prefer the anchor taken
+        # when the row menu was pressed; fall back to the current viewport for
+        # dialogs opened in another way.  Either way the list is returned to
+        # the same place once the new row exists.
+        scroll_anchor = None
+        if self.is_new:
+            scroll_anchor = getattr(
+                self.parent_window, "_pending_add_scroll_anchor", None)
+            if scroll_anchor is None:
+                scroll_anchor = capture_host_anchor(self.parent_window)
         try:
             line = self.command_line()
             context = {"target_list": self.target_list} if self.is_new else {}
+            if self.is_new:
+                insert_index = getattr(
+                    self.parent_window, "active_insert_index", None)
+                if insert_index is not None:
+                    context["insert_index"] = insert_index
             message = carry_out(
                 command_target(self.parent_window), line, context=context)
         except CommandError as exc:
@@ -405,9 +477,17 @@ class ActionDialog(Adw.Window):
         if changed is not None:
             try:
                 self.parent_window.flash_action = changed
-                self.parent_window.rebuild_list_box()
+                refresh = getattr(
+                    self.parent_window, "refresh_action_row", None)
+                if callable(refresh):
+                    refresh(changed)
+                else:
+                    self.parent_window.rebuild_list_box()
             except Exception:
                 pass
+        if self.is_new:
+            self.parent_window._pending_add_scroll_anchor = None
+        restore_host_anchor(self.parent_window, scroll_anchor)
         if message and hasattr(self.parent_window, "command_said"):
             self.parent_window.command_said(message)
         self.close()

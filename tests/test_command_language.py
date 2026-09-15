@@ -91,12 +91,10 @@ class CommandParsingTest(unittest.TestCase):
             with self.assertRaises(CommandError):
                 parse_command(line)
 
-    def test_action_names_accept_aliases_and_case(self):
-        self.assertEqual(read_action_name(r"Comment_Note\children=2"),
-                         ("Action_Group", "children=2"))
+    def test_action_names_accept_case(self):
         self.assertEqual(read_action_name(r"open_url\url=x"),
                          ("Open_URL", "url=x"))
-        self.assertEqual(canonical_action_name("save_dictionary_as_json"),
+        self.assertEqual(canonical_action_name("save_as_json"),
                          "Save_as_JSON")
 
 

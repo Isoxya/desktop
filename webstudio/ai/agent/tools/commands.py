@@ -11,20 +11,19 @@ from webstudio.command_engine.builders import (
 )
 from webstudio.command_engine.checks.actions import check_action_settings
 from webstudio.command_engine.definitions import (
-    ACTION_PLACEMENT_KEYS, PLACEMENT_LABELS, find_command,
+    find_command,
 )
 from webstudio.command_engine.engine import carry_out, is_complete
 from webstudio.command_engine.help import command_help
 from webstudio.command_engine.language import (
-    SEPARATOR, CommandError, canonical_action_name, escape_piece,
-    parse_command, split_arguments,
+    SEPARATOR, CommandError, canonical_action_name, parse_command, split_arguments,
 )
 from webstudio.actions import registry as action_registry
 from webstudio.variables.tree import VariablePathError, find_variable
 from webstudio.ai.agent.tools.actions import _action_help
 from webstudio.ai.agent.tools.common import (
     AGENT_COMMAND_IDS, _AGENT_COMMAND_SET, ToolError, _guard_writable,
-    _json_result, _internal_command_id, _public_command_id,
+    _internal_command_id, _public_command_id,
     _public_command_line,
 )
 

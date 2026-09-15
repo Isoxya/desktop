@@ -133,23 +133,17 @@ def action_with_settings(project, action, settings):
     spec = get_spec(str(merged.get("name") or ""))
     for key, value in settings.items():
         param = spec.param(key) if spec is not None else None
-        if param is None and spec is not None:
-            for candidate in spec.params_with_retry:
-                if key in candidate.aliases:
-                    param = candidate
-                    break
         target_key = param.key if param is not None else key
         merged[target_key] = coerce_setting(param, value)
     return normalize_action(merged)
 
 
 def setting_keys(name, settings):
-    """The settings a line gives, with legacy spellings turned into keys."""
+    """The settings a line gives."""
     keys = set(settings)
     spec = get_spec(name)
     if spec is not None:
         for param in spec.params_with_retry:
-            if param.key in settings or any(
-                    alias in settings for alias in param.aliases):
+            if param.key in settings:
                 keys.add(param.key)
     return keys

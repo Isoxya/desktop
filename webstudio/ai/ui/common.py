@@ -7,8 +7,6 @@ from gi.repository import Gtk, Gdk
 class AICommonMixin:
     """Names, avatars, icons and cursor helpers shared by the chat mixins."""
 
-    AI_NAMES = {"user": "User", "assistant": "AI", "tool": "Tool"}
-
     AI_AVATARS = {
         "user": "avatar-default-symbolic",
         "assistant": "starred-symbolic",

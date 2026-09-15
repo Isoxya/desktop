@@ -44,14 +44,6 @@ def _parse_assignments(items, option="--set"):
     return variables
 
 
-def _parse_variables(items):
-    """Backward-compatible ``--var`` parser used by older callers."""
-    try:
-        return _parse_assignments(items, "--var")
-    except ValueError as exc:
-        raise SystemExit(str(exc)) from exc
-
-
 def _event_summary(event):
     """A one-line description of a run event for the CLI log."""
     from webstudio.secrets import redact_text
@@ -444,15 +436,17 @@ def run_project(path, variables=None, run_timeout=0, offscreen=False,
 
     window = runtime["HeadlessWindow"]()
     window.install_signal_handlers()
-    window.start()
-    window.run_id = run_id
-    window.is_running = True
+    # The first tab binds to the project's profile, so the configuration must
+    # be in place before ``start`` creates it.
     window.webdriver_config = config
     window.default_webdriver_config = {
         key: value for key, value in config.items()
         if key in ("max_loop_iterations", "run_timeout", "run_journal",
                    "failure_snapshots")
     }
+    window.start()
+    window.run_id = run_id
+    window.is_running = True
     window.actions = actions
     window.variables = project_vars
     window.project_inputs = project_inputs
@@ -526,6 +520,10 @@ def run_project(path, variables=None, run_timeout=0, offscreen=False,
             except Exception:
                 pass
             try:
+                window.reset_incognito_session()
+            except Exception:
+                pass
+            try:
                 runtime["cleanup_run"](run_id)
             except Exception:
                 pass
@@ -578,9 +576,6 @@ def main(argv=None):
         help="Set a runtime variable (repeatable). Takes precedence over "
              "--input.")
     run_parser.add_argument(
-        "--var", action="append", dest="legacy_vars", metavar="NAME=VALUE",
-        help=argparse.SUPPRESS)
-    run_parser.add_argument(
         "--timeout", type=int, default=0, metavar="SECONDS",
         help="Run timeout in seconds. 0 means no deadline.")
     run_parser.add_argument(
@@ -609,10 +604,14 @@ def main(argv=None):
         parser.print_help()
         return EXIT_VALIDATION
 
+    # The importable registry is built-ins only; a real run needs the same
+    # user provider manifests the desktop app loads during startup.
+    from webstudio.ai.providers import registry
+    registry.reload_providers()
+
     try:
         inputs = _parse_assignments(args.input, "--input")
-        set_values = _parse_assignments(
-            (args.legacy_vars or []) + (args.set_vars or []), "--set")
+        set_values = _parse_assignments(args.set_vars or [], "--set")
     except ValueError as exc:
         if args.json_output:
             print(_safe_json({
@@ -632,14 +631,14 @@ def main(argv=None):
         _print_validation(result, json_output=args.json_output)
         return result["exit_code"]
 
-    # The headless command may be the first entry point used after an
-    # update, so migrate before loading the project or its settings.
-    from webstudio.app.migration import migrate_legacy_data
-    migration_output = (
+    # The headless command may be the first entry point used after an update,
+    # so load user provider manifests before loading the project or settings.
+    from webstudio.ai.providers import registry
+    provider_output = (
         contextlib.redirect_stdout(sys.stderr)
         if args.json_output else contextlib.nullcontext())
-    with migration_output:
-        migrate_legacy_data()
+    with provider_output:
+        registry.reload_providers()
     return run_project(
         args.project, variables=set_values, run_timeout=args.timeout,
         offscreen=args.offscreen, inputs=inputs,

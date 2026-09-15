@@ -2,8 +2,8 @@
 """Small static checks for the Python escape hatch.
 
 Trusted mode is the only mode that receives live browser and app objects.
-An old project that used ``driver`` is migrated to trusted mode on load; a
-new action that names it gets a clear error instead of a bare NameError.
+An action that names ``driver`` without trusted mode gets a clear error
+instead of a bare NameError.
 """
 
 import ast

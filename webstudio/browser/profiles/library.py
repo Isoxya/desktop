@@ -3,16 +3,15 @@
 
 import os
 import shutil
-import tempfile
 import zipfile
 
 from webstudio.browser.profiles.archive import (
     _manifest_from_zip, read_manifest, zip_working_dir,
 )
 from webstudio.browser.profiles.names import (
-    BUILTIN_TOKEN, DEFAULT_PROFILE, KNOWN_TOKENS, ProfileSessionError,
-    browser_token, parse_wsp_filename, sanitize_profile_name, token_to_label,
-    wsp_filename,
+    BUILTIN_TOKEN, DEFAULT_PROFILE, INCOGNITO_PROFILE, KNOWN_TOKENS,
+    is_incognito, parse_wsp_filename,
+    sanitize_profile_name, token_to_label,
 )
 from webstudio.browser.profiles.paths import (
     COPIES_DIRNAME, _SYNC_LOCK, library_root, profile_dirs, wsp_path,
@@ -65,6 +64,47 @@ def list_library_profiles(token=None, adopt=True):
     out.sort(key=lambda r: (token_to_label(r["token"]).lower(), r["name"].lower()))
     return out
 
+def incognito_record():
+    """Selector record of the permanent, never-saved temporary profile."""
+    return {
+        "name": INCOGNITO_PROFILE,
+        "token": BUILTIN_TOKEN,
+        "path": "",
+        "size": 0,
+        "mtime": 0,
+        "ephemeral": True,
+    }
+
+def _profile_choice_order(record):
+    """Incognito first, then Default, then imported profiles alphabetically."""
+    name = record.get("name") or ""
+    if is_incognito(name):
+        return (0, "")
+    if name == DEFAULT_PROFILE:
+        return (1, "")
+    return (2, name.casefold())
+
+def list_profile_choices(token=None, adopt=True):
+    """Profiles a project may select, including the temporary profile.
+
+    ``list_library_profiles`` deliberately stays a record of real archives.
+    This user-facing view adds Incognito and hides any real archive that used
+    its reserved name before the temporary profile existed.
+    """
+    try:
+        records = [record
+                   for record in list_library_profiles(token, adopt=adopt)
+                   if not is_incognito(record["name"])]
+    except Exception as exc:
+        # A broken library must not make the permanent temporary profile
+        # disappear from every selector.
+        print(f"Could not list browser profiles: {exc}")
+        records = []
+    if token is None or token == BUILTIN_TOKEN:
+        records.append(incognito_record())
+    records.sort(key=_profile_choice_order)
+    return records
+
 def _library_names(token=None):
     """Names already present in the library, optionally for one browser.
 
@@ -103,7 +143,7 @@ def adopt_working_dirs():
     except OSError:
         return
     for entry in entries:
-        if entry in known or entry == COPIES_DIRNAME:
+        if entry in known or entry == COPIES_DIRNAME or is_incognito(entry):
             continue
         path = os.path.join(paths.DATA_ROOT, entry)
         if not os.path.isdir(path):
@@ -121,6 +161,10 @@ def adopt_working_dirs():
 def create_profile(name, token=BUILTIN_TOKEN):
     """Create an empty profile directory plus its archive; returns the name."""
     name = sanitize_profile_name(name)
+    if is_incognito(name):
+        raise ValueError(
+            "The Incognito profile is built in and cannot be created or "
+            "replaced.")
     if token == BUILTIN_TOKEN:
         ensure_profile(name)
     root = working_root(name, token)
@@ -165,6 +209,10 @@ def import_from_file(src_path):
                 "Unrecognized profile file. Name it '<profile>.<browser>.wsp' "
                 "(e.g. 'selleraccount.webstudio.wsp').")
     name = sanitize_profile_name(name or DEFAULT_PROFILE)
+    if is_incognito(name):
+        raise ValueError(
+            "The Incognito profile is reserved for the built-in temporary "
+            "profile and cannot be imported.")
     base, n = name, 2
     while os.path.exists(wsp_path(name, token)):
         name = f"{base} ({n})"
@@ -176,10 +224,7 @@ def import_from_file(src_path):
     return {"name": name, "token": token, "path": dest}
 
 def import_from_bundle(src_path):
-    """Import a profile from a ``.webstudio`` exchange bundle.
-
-    Older ``.wsp`` profile files are still accepted when passed directly.
-    """
+    """Import a profile from a ``.webstudio`` exchange bundle."""
     from webstudio.project.bundle import import_profile_bundle
     return import_profile_bundle(src_path)
 
@@ -190,6 +235,9 @@ def export_to_file(name, token, dest_path):
     mutations an automation made.
     """
     name = sanitize_profile_name(name)
+    if is_incognito(name):
+        raise ValueError(
+            "The Incognito profile is temporary and cannot be exported.")
     src = wsp_path(name, token)
     if not os.path.exists(src) and not os.path.isdir(working_root(name, token)):
         raise ValueError(f"Profile '{name}' does not exist.")
@@ -210,15 +258,25 @@ def export_to_file(name, token, dest_path):
 
 def export_to_bundle(name, token, dest_path):
     """Write a profile to a ``.webstudio`` exchange bundle."""
+    if is_incognito(name):
+        raise ValueError(
+            "The Incognito profile is temporary and cannot be exported.")
     from webstudio.project.bundle import export_profile_bundle
     return export_profile_bundle(name, token, dest_path)
 
 def duplicate_profile(token, name, new_name):
     """Copy a profile under ``new_name``; returns the name actually used."""
     name = sanitize_profile_name(name)
+    if is_incognito(name):
+        raise ValueError(
+            "The Incognito profile is temporary and cannot be duplicated.")
     if not new_name or sanitize_profile_name(new_name) != new_name:
         raise ValueError("Enter a valid name for the copy (it must not be "
                          "empty or contain path separators).")
+    if is_incognito(new_name):
+        raise ValueError(
+            "The name 'Incognito' is reserved for the built-in temporary "
+            "profile.")
     src = wsp_path(name, token)
     if not os.path.exists(src) and not os.path.isdir(working_root(name, token)):
         raise ValueError(f"Profile '{name}' does not exist.")
@@ -243,10 +301,17 @@ def rename_profile(token, old_name, new_name):
     # (an empty entry, separators, "..") would silently rename another profile.
     if not old_name or sanitize_profile_name(old_name) != old_name:
         raise ValueError(f"Profile '{old_name}' does not exist.")
+    if is_incognito(old_name):
+        raise ValueError(
+            "The Incognito profile is permanent and cannot be renamed.")
     if not new_name or sanitize_profile_name(new_name) != new_name:
         raise ValueError("Enter a valid profile name (it must not be empty "
                          "or contain path separators).")
     new_name = sanitize_profile_name(new_name)
+    if is_incognito(new_name):
+        raise ValueError(
+            "The name 'Incognito' is reserved for the built-in temporary "
+            "profile.")
     if new_name == old_name:
         return new_name
     old_wsp = wsp_path(old_name, token)
@@ -276,6 +341,9 @@ def delete_profile(token, name):
     again at any time.
     """
     name = sanitize_profile_name(name)
+    if is_incognito(name):
+        raise ValueError(
+            "The Incognito profile is permanent and cannot be deleted.")
     archive = wsp_path(name, token)
     root = working_root(name, token)
     if not os.path.exists(archive) and not os.path.isdir(root):
@@ -294,11 +362,16 @@ def clear_profile_data(name, token=BUILTIN_TOKEN):
     The working copy, its cache and the archived snapshot all have to go: if
     only the working copy were removed, ``prepare_working_dir`` would restore
     the old cookies from the archive on the next launch.  The profile is
-    recreated empty so it remains selectable in the library.
+    recreated empty so it remains selectable in the library.  Incognito has
+    no archive, so clearing it starts a fresh temporary session instead.
     """
     if token != BUILTIN_TOKEN:
         raise ValueError("Only built-in browser profiles can be cleared.")
     name = sanitize_profile_name(name)
+    if is_incognito(name):
+        from webstudio.browser.profiles.incognito import reset_incognito
+        reset_incognito()
+        return True
     archive = wsp_path(name, token)
     root = working_root(name, token)
     _data_dir, cache_dir = profile_dirs(name)

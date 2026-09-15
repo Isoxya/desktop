@@ -52,7 +52,7 @@ def classify_expr(expr, runtime_vars):
         return "var"
     if is_quoted(s):
         return "quoted"
-    # A legacy name may itself hold a dot; an exact match wins over a path.
+    # A name may itself hold a dot; an exact match wins over a path.
     if s in runtime_vars:
         return "var"
     base, _ = split_var_path(s)
@@ -103,7 +103,7 @@ def resolve_val(val_str, runtime_vars, parent_window=None, strict=False):
     clean_val = val_str.strip()
     var_expr = clean_val.lstrip("@")
 
-    # A legacy name may itself hold a dot; an exact match wins over a path.
+    # A name may itself hold a dot; an exact match wins over a path.
     if var_expr in runtime_vars:
         return runtime_vars[var_expr]
 
@@ -168,13 +168,19 @@ def get_container(action, key, runtime_vars, parent_window, expected, label):
 def set_variable_target(target, value, runtime_vars, parent_window,
                          action_name="Set Variable"):
     """Write ``value`` to a variable or to an item addressed by a path."""
-    target = str(target or "").strip().lstrip("@")
+    from webstudio.actions.runtime.variable_paths import (
+        is_dynamic_path, resolve_variable_path,
+    )
+    if is_dynamic_path(target):
+        target = resolve_variable_path(target, runtime_vars, parent_window)
+    else:
+        target = str(target or "").strip().lstrip("@")
     if not target:
         raise ValueError(
             f"{action_name} needs a variable or item before '='.")
 
-    # A legacy variable name may itself contain a dot, so an exact top-level
-    # name wins over reading it as a path.
+    # A variable name may itself contain a dot, so an exact top-level name
+    # wins over reading it as a path.
     if target in runtime_vars:
         base, keys = target, []
     else:

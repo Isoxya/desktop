@@ -1,16 +1,11 @@
 # -*- coding: utf-8 -*-
 """Project locking, interactive state and runtime resets."""
 
-import copy
-import os
+from gi.repository import Adw
 
-from gi.repository import Gtk, Adw, GLib
-
-from webstudio.app.command_history import trim_undo_stack
+from webstudio.app import reset as app_reset
+from webstudio.app.application_state import ApplicationState
 from webstudio.command_engine.builders import settings_command
-from webstudio.project import backup_state_file
-from webstudio.project.subflows import load_library
-from webstudio.settings.defaults import DEFAULT_PROJECT_CONFIG
 
 
 class WindowLockMixin:
@@ -33,8 +28,10 @@ class WindowLockMixin:
         configure_view = getattr(self, "configure_view", None)
         if configure_view is not None:
             configure_view.set_sensitive(interactive)
-        self.var_type_dropdown.set_sensitive(editable)
         self.add_var_btn.set_sensitive(editable)
+        empty_add_btn = getattr(self, "empty_add_var_btn", None)
+        if empty_add_btn is not None:
+            empty_add_btn.set_sensitive(editable)
         self.rebuild_var_list()
         self.rebuild_list_box()
         update_ai_send = getattr(self, "_ai_update_send_button", None)
@@ -144,6 +141,14 @@ class WindowLockMixin:
         dialog.present()
 
     def reset_app_data(self):
+        """Delete every WebStudio file after keeping a backup in Downloads.
+
+        Subflows, imported projects, browser profiles, settings and saved
+        secrets all live in directories owned by the application, so the reset
+        removes those roots instead of only clearing the open project.  The
+        backup is written first; an unwritable Downloads folder aborts the
+        reset rather than losing the user's work.
+        """
         # A locked project is protected from the nuclear option too: unlocking
         # is an explicit, confirmed step, wiping is not.
         if self.refuse_edit():
@@ -155,43 +160,118 @@ class WindowLockMixin:
             self.toast_overlay.add_toast(Adw.Toast.new(
                 "Stop the automation before resetting the application."))
             return
-        # Keep the pre-reset project instead of deleting it outright.  The
-        # timestamped copy is made before the reset is written, so it survives
-        # any number of subsequent saves.  If it cannot be made, do not reset:
-        # the user asked for a recoverable reset, not an irreversible wipe.
-        backup = None
+
+        # Cancel pending writes before deleting their targets.  Holding the
+        # save lock briefly lets an in-flight worker finish, and bumping the
+        # generation makes any queued snapshot skip its write instead of
+        # recreating a file after the reset.
+        cancel_save = getattr(self, "_cancel_pending_save", None)
+        if callable(cancel_save):
+            cancel_save()
+        save_lock = getattr(self, "_save_lock", None)
+        if callable(save_lock):
+            with save_lock():
+                self._save_generation = getattr(
+                    self, "_save_generation", 0) + 1
+        flush_preferences = getattr(self, "_flush_ui_preferences_now", None)
+        if callable(flush_preferences):
+            try:
+                flush_preferences()
+            except Exception as exc:
+                print(f"Could not flush preferences before reset: {exc}")
+
+        # Close the automation browser first: its profile directories live in
+        # the data and cache roots that are about to be removed.
+        driver = getattr(self, "active_driver", None)
+        if driver is not None:
+            self._quit_driver_once(driver)
+            self.active_driver = None
+
         try:
-            backup = backup_state_file(self.state_file_path, reason="before-reset")
-        except Exception as e:
+            result = app_reset.reset_app_data()
+        except Exception as exc:
             self._show_error_dialog(
-                "Could Not Back Up Project",
-                f"The application was not reset because the current project could not "
-                f"be backed up first:\n\n{e}",
+                "Could Not Back Up Application Data",
+                "The application was not reset because its data could not be "
+                f"backed up first:\n\n{exc}",
             )
             return
 
-        self.push_undo_state()
-        trim_undo_stack(self.undo_stack)
-        self.actions = []
-        self.variables = copy.deepcopy(self.default_variables)
-        self.subflows = load_library()
-        self.project_inputs = []
-        self.project_outputs = []
-        self.runtime_variables = copy.deepcopy(self.variables)
-        self.webdriver_config = copy.deepcopy(getattr(
-            self, "default_project_config", DEFAULT_PROJECT_CONFIG))
+        # The files are gone, so rebuild the live application-wide settings
+        # from the defaults instead of keeping the deleted values in memory.
+        self.application_state = ApplicationState()
+        self.default_webdriver_config = self.application_state.webdriver_config
+        self.ai_config = self.application_state.ai_config
+        self.ui_preferences = self.application_state.ui_preferences
+
+        # The reset is final; recovery is the backup, not an in-memory undo
+        # that would restore a project whose file was just deleted.
+        self.undo_stack = []
+        self.redo_stack = []
+        self._prepare_empty_project()
+        self._refresh_subflow_library()
 
         self.rebuild_var_list(animate=True)
         self.rebuild_list_box()
         self.main_stack.set_visible_child_name("empty")
 
-        # Also re-homes the browser panel if the reset changed the profile.
-        if not self.on_webdriver_config_saved():
-            return
+        # The driver quit closed the browser tabs.  Point the panel at the
+        # fresh Default profile so its automatic replacement tab cannot
+        # recreate a profile directory that was just deleted.
+        self._applied_builtin_profile = None
+        refresh_button = getattr(
+            self, "refresh_browser_profile_button", None)
+        if callable(refresh_button):
+            try:
+                refresh_button()
+            except Exception as exc:
+                print(f"Could not refresh the browser profile button: {exc}")
 
-        if backup:
-            message = f"Application reset. Previous project backed up to {os.path.basename(backup)}."
+        # Preferences (where Reset lives) is embedded in the Settings window.
+        # Close it: its pages still hold the deleted values, and it is modal
+        # to the main window, so the result dialog could not be shown.
+        settings_window = getattr(self, "_settings_window", None)
+        if settings_window is not None:
+            close = getattr(settings_window, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception as exc:
+                    print(f"Could not close the settings window: {exc}")
+
+        application = self.get_application()
+        manager = getattr(application, "_project_manager_window", None)
+        if manager is not None:
+            refresh = getattr(manager, "refresh_projects_list", None)
+            if callable(refresh):
+                try:
+                    refresh()
+                except Exception as exc:
+                    print(f"Could not refresh the project manager: {exc}")
+
+        self._show_reset_result(result)
+
+    def _show_reset_result(self, result):
+        """Tell the user what was deleted and where the backup is."""
+        lines = [
+            "WebStudio has been reset to its defaults.",
+            "Subflows, projects, browser profiles, settings, and saved "
+            "secrets were deleted.",
+        ]
+        if result.backup:
+            lines.append("A backup was saved to:\n" + result.backup)
         else:
-            message = "Application has been reset to defaults."
-        toast = Adw.Toast.new(message)
-        self.toast_overlay.add_toast(toast)
+            lines.append("There was no application data to back up.")
+        if result.errors:
+            lines.append("Some items could not be deleted:")
+            lines.extend(
+                f"{path}: {error}" for path, error in result.errors)
+        dialog = Adw.MessageDialog(
+            transient_for=self,
+            heading="Application Reset",
+            body="\n\n".join(lines),
+        )
+        dialog.add_response("ok", "OK")
+        dialog.set_default_response("ok")
+        dialog.set_close_response("ok")
+        dialog.present()

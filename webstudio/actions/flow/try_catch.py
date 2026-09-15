@@ -130,7 +130,8 @@ def _save_error(ctx, error):
 
 
 def _try_catch(ctx):
-    state = {"error": None, "flow": None, "handled": False}
+    state = {"error": None, "flow": None, "handled": False,
+             "index": ctx.index}
     try:
         result = ctx.run_children()
     except Exception as exc:
@@ -160,6 +161,7 @@ def _catch_block(ctx):
         result = ctx.run_children(caught_error=error)
     except Exception as exc:
         state["error"] = as_action_error(exc, ctx.action, ctx.index)
+        state["index"] = ctx.index
         state["flow"] = None
         return None
     state["error"] = None
@@ -188,6 +190,7 @@ def _finally_block(ctx):
             cleanup=cleanup, cleanup_deadline=deadline)
     except Exception as exc:
         state["error"] = as_action_error(exc, ctx.action, ctx.index)
+        state["index"] = ctx.index
         state["flow"] = None
         return None
     result = _normalize_flow(result)

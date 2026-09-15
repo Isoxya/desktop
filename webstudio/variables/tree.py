@@ -91,7 +91,7 @@ def find_variable(variables, reference):
     if not reference:
         raise VariablePathError("No variable was named.")
 
-    # A legacy name may itself hold a dot; keep it addressable whole.
+    # A name may itself hold a dot; keep it addressable whole.
     if isinstance(variables, dict) and reference in variables:
         return variables, reference, variables[reference]
 

@@ -9,8 +9,6 @@ import os
 import tempfile
 import urllib.request
 
-from webstudio.actions.runtime.values import resolve_path
-
 _TEXT_BOMS = (
     (b"\x00\x00\xfe\xff", "utf-32"),
     (b"\xff\xfe\x00\x00", "utf-32"),
@@ -108,20 +106,6 @@ def csv_text(value):
     writer = csv.writer(buffer, lineterminator="\n")
     writer.writerows(csv_rows(value))
     return buffer.getvalue()
-
-def save_variable_path(raw_path, file_format, runtime_vars, parent_window):
-    """Resolve the destination and add the format's extension when missing."""
-    resolved = resolve_path(raw_path or "data", runtime_vars, parent_window)
-    if not resolved:
-        resolved = "data"
-    file_path = os.path.expanduser(str(resolved))
-    if file_path.endswith(os.sep):
-        raise IsADirectoryError(
-            f"'{file_path}' is a directory, not a file")
-    root, extension = os.path.splitext(file_path)
-    if not extension:
-        file_path += ".csv" if file_format == "CSV" else ".json"
-    return file_path
 
 def download(url, dest_path, parent_window=None):
     if getattr(parent_window, "stop_requested", False):

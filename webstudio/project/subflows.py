@@ -23,16 +23,31 @@ from webstudio.utils.files import atomic_copy_file
 SUBFLOW_LIBRARY_DIR = os.path.join(app_data_dir(), "subflows")
 PROJECT_EXTENSION = ".webstudio"
 
+# How Call_Subflow places the subflow in the browser.  A separate tab is
+# temporary: it is closed and the caller's tab is selected again when the
+# subflow finishes, fails, or is stopped.
+SUBFLOW_TAB_SAME = "same"
+SUBFLOW_TAB_SEPARATE = "separate"
+SUBFLOW_TAB_MODES = (SUBFLOW_TAB_SAME, SUBFLOW_TAB_SEPARATE)
+SUBFLOW_TAB_MODE_LABELS = {
+    SUBFLOW_TAB_SAME: "Same tab as project",
+    SUBFLOW_TAB_SEPARATE: "Separate tab",
+}
+SUBFLOW_TAB_MODE_ALIASES = {
+    "same": SUBFLOW_TAB_SAME,
+    "same tab": SUBFLOW_TAB_SAME,
+    "same tab as project": SUBFLOW_TAB_SAME,
+    "project": SUBFLOW_TAB_SAME,
+    "separate": SUBFLOW_TAB_SEPARATE,
+    "separate tab": SUBFLOW_TAB_SEPARATE,
+    "new tab": SUBFLOW_TAB_SEPARATE,
+    "new tab then close": SUBFLOW_TAB_SEPARATE,
+}
+
 PARAM_TYPES = (
     "text", "integer", "number", "boolean", "list", "dictionary",
     "file", "any",
 )
-PARAM_TYPE_LABELS = {
-    "text": "Text", "integer": "Whole number", "number": "Decimal number",
-    "boolean": "True or false", "list": "List", "dictionary": "Dictionary",
-    "file": "File", "any": "Any value",
-}
-
 _PARAM_TYPE_ALIASES = {
     "string": "text", "str": "text", "int": "integer", "float": "number",
     "decimal": "number", "bool": "boolean", "dict": "dictionary",
@@ -87,6 +102,7 @@ def subflow_path(name, directory=None):
 def _record(path, actions, variables, webdriver_config, locked, chat,
             subflow_inputs=None, subflow_protected=False,
             subflow_description=None, subflow_input_descriptions=None,
+            subflow_tab_mode=None, subflow_tab_profile=None,
             loaded=True):
     name = subflow_name(path)
     return {
@@ -103,6 +119,8 @@ def _record(path, actions, variables, webdriver_config, locked, chat,
         "subflow_description": str(subflow_description or ""),
         "subflow_input_descriptions": dict(
             subflow_input_descriptions or {}),
+        "subflow_tab_mode": subflow_tab_mode,
+        "subflow_tab_profile": subflow_tab_profile,
         "missing": False,
         "loaded": bool(loaded),
     }
@@ -114,13 +132,16 @@ def load_subflow(path):
 
     (actions, variables, config, locked, chat, subflow_inputs,
      subflow_protected, subflow_description,
-     subflow_input_descriptions) = load_app_state(
+     subflow_input_descriptions, subflow_tab_mode,
+     subflow_tab_profile) = load_app_state(
         path, {}, {}, include_subflow_inputs=True,
         include_subflow_protected=True, include_subflow_description=True,
-        include_subflow_input_descriptions=True)
+        include_subflow_input_descriptions=True,
+        include_subflow_tab=True)
     return _record(path, actions, variables, config, locked, chat,
                    subflow_inputs, subflow_protected, subflow_description,
-                   subflow_input_descriptions)
+                   subflow_input_descriptions, subflow_tab_mode,
+                   subflow_tab_profile)
 
 
 def load_subflow_metadata(path):
@@ -128,20 +149,14 @@ def load_subflow_metadata(path):
 
     The record still carries the raw action tree and variable names so lists,
     output names, and nested-call discovery keep working.  Values that need
-    secret decoding, archive migration, or default rendering are loaded by
+    secret decoding or default rendering are loaded by
     :func:`ensure_subflow_loaded` only when a caller actually needs them.
     """
-    from webstudio.project.archive import is_archive, read_project_json
-    from webstudio.project.schema import migrate_project_data
+    from webstudio.project.archive import read_project_json
+    from webstudio.project.schema import validate_project_data
 
-    if is_archive(path):
-        data = read_project_json(path)
-    else:
-        with open(path, "r", encoding="utf-8") as handle:
-            data = json.load(handle)
-    if not isinstance(data, dict):
-        raise StateLoadError("The subflow file does not contain an object.")
-    data = migrate_project_data(data)
+    data = read_project_json(path)
+    data = validate_project_data(data)
 
     actions = data.get("actions")
     if not isinstance(actions, list):
@@ -157,10 +172,15 @@ def load_subflow_metadata(path):
         data.get("subflow_description"))
     subflow_input_descriptions = normalize_subflow_input_descriptions(
         data.get("subflow_input_descriptions"), variables)
+    subflow_tab_mode = normalize_subflow_tab_mode(
+        data.get("subflow_tab_mode"))
+    subflow_tab_profile = normalize_subflow_tab_profile(
+        data.get("subflow_tab_profile"))
     return _record(
         path, actions, variables, {}, bool(data.get("locked")), [],
         subflow_inputs, subflow_protected, subflow_description,
-        subflow_input_descriptions, loaded=False)
+        subflow_input_descriptions, subflow_tab_mode, subflow_tab_profile,
+        loaded=False)
 
 
 def ensure_subflow_loaded(subflow):
@@ -251,7 +271,8 @@ def create_subflow(name, actions=None, variables=None, webdriver_config=None,
                    chat=None, locked=False, directory=None,
                    subflow_inputs=None, subflow_protected=None,
                    subflow_description=None,
-                   subflow_input_descriptions=None):
+                   subflow_input_descriptions=None,
+                   subflow_tab_mode=None, subflow_tab_profile=None):
     """Create an empty project file in the app-level subflow library."""
     from webstudio.project.persistence import save_app_state
 
@@ -264,7 +285,9 @@ def create_subflow(name, actions=None, variables=None, webdriver_config=None,
             subflow_inputs=subflow_inputs,
             subflow_protected=subflow_protected,
             subflow_description=subflow_description,
-            subflow_input_descriptions=subflow_input_descriptions):
+            subflow_input_descriptions=subflow_input_descriptions,
+            subflow_tab_mode=subflow_tab_mode,
+            subflow_tab_profile=subflow_tab_profile):
         raise OSError(f"Could not write subflow: {path}")
     return path
 
@@ -302,7 +325,8 @@ def import_subflow_file(source, directory=None, name=None,
     # subflow projects.  Import them too, and rewrite this copy's references
     # if any of them had to be renamed.
     from webstudio.project.bundle import (
-        bundle_members, install_bundle_extras, set_project_profile,
+        bundle_members, bundle_profile, install_bundle_extras,
+        set_project_profile,
     )
     subflows, profiles = bundle_members(source)
     if subflows or profiles:
@@ -311,26 +335,16 @@ def import_subflow_file(source, directory=None, name=None,
             install_subflows=install_embedded_subflows,
             install_profile=install_embedded_profile)
         if profiles and not install_embedded_profile and profile_name:
-            set_project_profile(destination, profile_name, profile_token)
+            embedded = bundle_profile(source) or {}
+            set_project_profile(
+                destination, profile_name, profile_token,
+                replace_profile=embedded.get("name"))
     return load_subflow(destination)
 
 
 def delete_subflow(path):
     """Remove one subflow project file."""
     os.remove(path)
-
-
-def rename_subflow(path, new_name):
-    """Rename a subflow project file and return its new path."""
-    new_name = strip_project_extension(str(new_name or "").strip())
-    if not is_safe_project_name(new_name):
-        raise ValueError("Use a single subflow name without path separators.")
-    destination = os.path.join(os.path.dirname(os.path.abspath(path)),
-                               new_name + PROJECT_EXTENSION)
-    if os.path.exists(destination):
-        raise ValueError(f'A subflow named "{new_name}" already exists.')
-    os.replace(path, destination)
-    return destination
 
 
 def export_subflow(path, destination):
@@ -384,6 +398,38 @@ def normalize_subflow_description(value):
     if not isinstance(value, str):
         raise StateLoadError("'subflow_description' must be text.")
     return value.strip()
+
+
+def normalize_subflow_tab_mode(value):
+    """Validate how a called subflow uses the browser tabs.
+
+    ``None`` means the project predates the setting, which is treated as
+    ``same``.  Labels are accepted so command lines can use the same words
+    the Configure page shows.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise StateLoadError("'subflow_tab_mode' must be text.")
+    text = value.strip().casefold()
+    mode = SUBFLOW_TAB_MODE_ALIASES.get(text)
+    if mode is None:
+        raise StateLoadError(
+            "'subflow_tab_mode' must be 'same' or 'separate'.")
+    return mode
+
+
+def normalize_subflow_tab_profile(value):
+    """Validate the profile a separate subflow tab should use.
+
+    The name is kept as written.  The runtime resolves it against the current
+    profile library and falls back to Default if that profile was removed.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise StateLoadError("'subflow_tab_profile' must be text.")
+    return value.strip() or None
 
 
 def normalize_subflow_input_descriptions(value, variables):
@@ -470,6 +516,27 @@ def subflow_output_names(subflow):
     return names
 
 
+def subflow_call_settings(subflow):
+    """The saved tab mode and profile a Call_Subflow block should use.
+
+    A profile only applies to a separate tab; same-tab calls stay in the
+    caller's page and therefore keep the caller's profile.  Invalid saved
+    values are treated as the default so an older or damaged file cannot stop
+    the caller from opening the subflow.
+    """
+    try:
+        mode = (normalize_subflow_tab_mode(
+            (subflow or {}).get("subflow_tab_mode")) or SUBFLOW_TAB_SAME)
+    except Exception:
+        mode = SUBFLOW_TAB_SAME
+    profile = str((subflow or {}).get("subflow_tab_profile") or "").strip()
+    return {
+        "tab_mode": mode,
+        "tab_profile": ((profile or None)
+                        if mode == SUBFLOW_TAB_SEPARATE else None),
+    }
+
+
 def subflow_documentation(subflow):
     """Everything a caller or an AI agent needs to use one subflow."""
     if not isinstance(subflow, dict):
@@ -483,6 +550,7 @@ def subflow_documentation(subflow):
         "description": str(subflow.get("subflow_description") or ""),
         "protected": bool(subflow.get("subflow_protected")),
         "editable": not bool(subflow.get("subflow_protected")),
+        "call": subflow_call_settings(subflow),
         "inputs": [
             {
                 "name": row["name"],
@@ -521,11 +589,6 @@ def parse_argument_lines(text):
             raise ValueError(f'Argument "{name}" is given more than once.')
         arguments[name] = value.strip()
     return arguments
-
-
-def format_argument_lines(arguments):
-    """The text of a Call_Subflow argument setting."""
-    return "\n".join(f"{name}={value}" for name, value in arguments.items())
 
 
 def call_argument_problems(subflow, arguments):
@@ -615,14 +678,6 @@ def normalize_param_type(type_name):
     name = str(type_name or "").strip().lower()
     name = _PARAM_TYPE_ALIASES.get(name, name)
     return name if name in PARAM_TYPES else "text"
-
-
-def default_param(name=""):
-    """A new parameter definition with the defaults the editor uses."""
-    return {
-        "name": str(name or "").strip().lstrip("@"), "type": "text",
-        "required": True, "default": "", "description": "",
-    }
 
 
 def _default_for_type(type_name):
@@ -773,11 +828,6 @@ def apply_input_defaults(variables, inputs):
         if param.get("default") not in (None, ""):
             result[name] = param_default_value(param)
     return result
-
-
-def output_names_text(outputs):
-    """The comma-separated spelling the editor uses for outputs."""
-    return ", ".join(normalize_outputs(outputs))
 
 
 def parse_output_names(text):

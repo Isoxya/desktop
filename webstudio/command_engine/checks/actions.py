@@ -22,10 +22,7 @@ def check_action_settings(name, settings):
     spec = get_spec(name)
     if spec is None:
         raise CommandError(f"There is no action called \"{name}\".")
-    allowed = set()
-    for param in spec.params_with_retry:
-        allowed.add(param.key)
-        allowed.update(param.aliases)
+    allowed = {param.key for param in spec.params_with_retry}
     items = settings.items() if hasattr(settings, "items") else settings
     for key, _value in items:
         if key in ("id", "name", "children", "collapsed"):

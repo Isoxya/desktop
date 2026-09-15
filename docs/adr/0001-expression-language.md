@@ -29,19 +29,18 @@ reference    := "@" path
 function     := name "(" arguments? ")"
 ```
 
-Coercion follows the old conditions: strings are trimmed, numeric strings
-compare as numbers, and `"true"`/`"false"` compare as booleans. `+` joins when
-either side is not a number. `-`, `/`, and `%` require numbers. `and` and `or`
-short-circuit and return booleans. `and`/`or`/`not` keywords are
-case-insensitive; comparison words are case-insensitive.
+Strings are trimmed, numeric strings compare as numbers, and
+`"true"`/`"false"` compare as booleans. `+` joins when either side is not a
+number. `-`, `/`, and `%` require numbers. `and` and `or` short-circuit and
+return booleans. `and`/`or`/`not` keywords are case-insensitive; comparison
+words are case-insensitive.
 
 The initial functions are `len`, `lower`, `upper`, `trim`, `int`, `float`,
 `str`, `bool`, `contains`, `startsWith`, `endsWith`, `matches`, `json`, and
 `now`.
 
-Old conditions and math first try the new parser. If the text is not valid in
-the new grammar, the original implementation handles it, so legacy
-multi-word comparisons keep working.
+Conditions and math use this grammar only. Text that does not parse is
+reported as an error instead of falling back to another evaluator.
 
 ## Consequences
 

@@ -20,6 +20,32 @@ class Target(object):
         self.profile = profile
         self.tab_id = tab_id
 
+
+def frame_path(target):
+    """The AI's current frame path inside ``target``; [] means the top page."""
+    try:
+        path = getattr(target.view, "_ws_ai_frame_path", None)
+    except Exception:
+        path = None
+    if not isinstance(path, list):
+        return []
+    return [step for step in path if isinstance(step, (int, str))]
+
+
+def set_frame_path(target, path):
+    """Remember the AI's frame path per tab so tab switches keep their place."""
+    clean = [step for step in (path or []) if isinstance(step, (int, str))]
+    try:
+        target.view._ws_ai_frame_path = clean
+    except Exception:
+        pass
+    return list(clean)
+
+
+def reset_frame_path(target):
+    return set_frame_path(target, [])
+
+
 def _tab_id(view):
     tab_id = getattr(view, "_ws_ai_tab_id", None)
     if not tab_id:
@@ -154,26 +180,67 @@ def target_state(target):
         "url": _page_url(target.view),
         "profile": target.profile,
         "loading": _page_loading(target.view),
+        "frame_path": frame_path(target),
     }
 
 def page_state(target):
-    return {
+    path = frame_path(target)
+    state = {
         "url": _page_url(target.view),
         "title": _page_title(target.page, target.view),
         "loading": _page_loading(target.view),
-        "ready_state": _ready_state(target.view),
+        "can_go_back": _history_flag(target.view, "can_go_back"),
+        "can_go_forward": _history_flag(target.view, "can_go_forward"),
+        "frame_path": path,
     }
+    state.update(_page_metrics(target.view, path))
+    return state
 
-def _ready_state(view):
+def _history_flag(view, name):
+    getter = getattr(view, name, None)
+    if not callable(getter):
+        return False
+    try:
+        return bool(getter())
+    except Exception:
+        return False
+
+_EMPTY_PAGE_METRICS = {
+    "ready_state": "", "scroll_x": 0, "scroll_y": 0,
+    "viewport_width": 0, "viewport_height": 0,
+}
+
+
+def _page_metrics(view, path=None):
+    """Ready state, viewport and scroll position in one round trip."""
+    body = (
+        "var __w = document.defaultView || window;\n"
+        "return {ok: {ready_state: String(document.readyState || ''),\n"
+        "             scroll_x: Math.round(__w.scrollX || 0),\n"
+        "             scroll_y: Math.round(__w.scrollY || 0),\n"
+        "             viewport_width: Math.round(__w.innerWidth || 0),\n"
+        "             viewport_height: Math.round(__w.innerHeight || 0)}};"
+    )
     try:
         state = evaluate(
-            view,
-            "return {ok: String(document.readyState || '')};",
-            timeout=3.0,
-            label="the page state")
-        return str(state or "")
+            view, body, timeout=3.0, label="the page state",
+            frame_path=path)
     except Exception:
-        return ""
+        return dict(_EMPTY_PAGE_METRICS)
+    if not isinstance(state, dict):
+        return dict(_EMPTY_PAGE_METRICS)
+    result = {}
+    for key in ("ready_state", "scroll_x", "scroll_y",
+                "viewport_width", "viewport_height"):
+        value = state.get(key)
+        if key == "ready_state":
+            result[key] = str(value or "")
+            continue
+        try:
+            result[key] = int(value or 0)
+        except (TypeError, ValueError):
+            result[key] = 0
+    return result
 
 def _find_page(window, tab_id):
     tab_view = _tab_view(window)

@@ -4,11 +4,11 @@
 import copy
 import json
 import os
-import re
 
 from webstudio import variables as variable_module
 from webstudio.browser.selection import (
-    browser_token_for_config, resolve_browser, resolve_profile,
+    SelectionError, browser_token_for_config, profile_names, resolve_browser,
+    resolve_profile,
 )
 from webstudio.command_engine.definitions import (
     PROJECT_SETTING_LABELS, SUBFLOW_SETTING_KEYS, SUBFLOW_SETTING_LABELS,
@@ -20,7 +20,9 @@ from webstudio.project.naming import (
     is_safe_project_name, strip_project_extension,
 )
 from webstudio.project.subflows import (
-    normalize_subflow_input_descriptions, normalize_subflow_inputs,
+    SUBFLOW_TAB_SEPARATE, normalize_subflow_input_descriptions,
+    normalize_subflow_inputs, normalize_subflow_tab_mode,
+    normalize_subflow_tab_profile,
 )
 from webstudio.settings.encoding import canonical_selector
 from webstudio.settings.defaults import DEFAULT_SELECTORS
@@ -31,9 +33,7 @@ def _browser_token(config):
 
 
 def _library_profile_names(token):
-    from webstudio.browser import profiles as browser_profiles
-    return [record["name"]
-            for record in browser_profiles.list_library_profiles(token)]
+    return profile_names(token)
 
 
 def _profile_key(token):
@@ -50,7 +50,11 @@ def _settle_profile(config, token):
     current = config.get(key)
     if current in names:
         return
-    if names:
+    # Incognito is listed first, but an invalid selection should fall back to
+    # the durable Default profile rather than the temporary one.
+    if browser_profiles.DEFAULT_PROFILE in names:
+        config[key] = browser_profiles.DEFAULT_PROFILE
+    elif names:
         config[key] = names[0]
     else:
         config[key] = browser_profiles.DEFAULT_PROFILE
@@ -236,6 +240,45 @@ def set_project_settings(target, tail, context=None):
         except Exception as exc:
             raise CommandError(str(exc)) from exc
         subflow_changes["subflow_input_descriptions"] = mapping
+    if "subflow_tab_mode" in values:
+        try:
+            mode = normalize_subflow_tab_mode(values["subflow_tab_mode"])
+        except Exception as exc:
+            raise CommandError(str(exc)) from exc
+        if mode is None:
+            raise CommandError(
+                "Write subflow_tab_mode=same or subflow_tab_mode=separate.")
+        subflow_previous["subflow_tab_mode"] = getattr(
+            target, "subflow_tab_mode", None)
+        subflow_changes["subflow_tab_mode"] = mode
+    if "subflow_tab_profile" in values:
+        try:
+            profile = normalize_subflow_tab_profile(
+                values["subflow_tab_profile"])
+        except Exception as exc:
+            raise CommandError(str(exc)) from exc
+        if not profile:
+            raise CommandError(
+                "Choose the profile a separate subflow tab should use.")
+        token = _browser_token(new_config)
+        try:
+            profile = resolve_profile(profile, token)
+        except SelectionError as exc:
+            raise CommandError(str(exc)) from exc
+        final_mode = subflow_changes.get("subflow_tab_mode")
+        if final_mode is None:
+            try:
+                final_mode = normalize_subflow_tab_mode(getattr(
+                    target, "subflow_tab_mode", None))
+            except Exception:
+                final_mode = None
+        if final_mode != SUBFLOW_TAB_SEPARATE:
+            raise CommandError(
+                "subflow_tab_profile can only be set while the subflow's "
+                "tab mode is separate.")
+        subflow_previous["subflow_tab_profile"] = getattr(
+            target, "subflow_tab_profile", None)
+        subflow_changes["subflow_tab_profile"] = profile
 
     for key, value in subflow_changes.items():
         setattr(target, key, value)

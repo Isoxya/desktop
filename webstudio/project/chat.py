@@ -70,8 +70,7 @@ def _validate_chat(chat, preserve_pending=False):
             call_id = entry.get("id")
             if isinstance(call_id, str) and call_id.strip():
                 message["id"] = call_id.strip()
-            for key in ("summary", "detail", "warning", "run_id",
-                        "thought_signature"):
+            for key in ("summary", "detail", "warning", "run_id"):
                 value = entry.get(key)
                 if isinstance(value, str) and value.strip():
                     message[key] = value

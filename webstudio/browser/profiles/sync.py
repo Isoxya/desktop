@@ -5,14 +5,14 @@ import os
 import threading
 
 from webstudio.browser.profiles.archive import (
-    _should_skip_arcname, prepare_working_dir, zip_working_dir,
+    _should_skip_arcname, zip_working_dir,
 )
 from webstudio.browser.profiles.names import (
-    BUILTIN_TOKEN, ProfileSessionError, sanitize_profile_name,
+    BUILTIN_TOKEN, is_incognito, sanitize_profile_name,
 )
 from webstudio.browser.profiles.paths import (
-    _DIRTY, _DIRTY_LOCK, _LOCK, _SESSIONS, profile_dirs, working_root,
-    wsp_path,
+    _DIRTY, _DIRTY_LOCK, _LOCK, _SESSIONS, incognito_root, profile_dirs,
+    working_root, wsp_path,
 )
 
 
@@ -62,12 +62,30 @@ def _tree_fingerprint(root):
 
 def mark_dirty(name, token=BUILTIN_TOKEN):
     """Remember that a profile's working copy may hold unsaved mutations."""
+    name = sanitize_profile_name(name)
+    if is_incognito(name):
+        return
     with _DIRTY_LOCK:
-        _DIRTY.add((sanitize_profile_name(name), token))
+        _DIRTY.add((name, token))
 
 def forget_profile(name, token=BUILTIN_TOKEN):
     """Drop the cached session and dirty state of a renamed/deleted profile."""
     name = sanitize_profile_name(name)
+    if is_incognito(name):
+        # Never create a fresh throwaway root just to forget the old one.
+        # Match every spelling: a project may store "incognito" while the
+        # canonical selector name is "Incognito".
+        root = incognito_root(create=False)
+        with _LOCK:
+            for key in [k for k in _SESSIONS if is_incognito(k[0])]:
+                _SESSIONS.pop(key, None)
+        with _DIRTY_LOCK:
+            for key in [k for k in _DIRTY if is_incognito(k[0])]:
+                _DIRTY.discard(key)
+        with _FINGERPRINT_LOCK:
+            if root:
+                _LAST_FINGERPRINTS.pop((os.path.abspath(root), token), None)
+        return
     root = working_root(name, token)
     with _LOCK:
         for key in [k for k in _SESSIONS if k[0] == name and k[1] == root]:
@@ -80,6 +98,9 @@ def forget_profile(name, token=BUILTIN_TOKEN):
 
 def _sync_one(name, token):
     """Snapshot one working copy over its archive; True when up to date."""
+    name = sanitize_profile_name(name)
+    if is_incognito(name):
+        return True
     root = working_root(name, token)
     archive = wsp_path(name, token)
     key = (os.path.abspath(root), token)
@@ -128,8 +149,13 @@ def sync_dirty_profiles(include_builtin_sessions=False):
     if include_builtin_sessions:
         with _LOCK:
             for name, _data_dir in _SESSIONS:
-                pending.add((name, BUILTIN_TOKEN))
+                if not is_incognito(name):
+                    pending.add((name, BUILTIN_TOKEN))
     for name, token in sorted(pending):
+        if is_incognito(name):
+            with _DIRTY_LOCK:
+                _DIRTY.discard((name, token))
+            continue
         if _sync_one(name, token):
             with _DIRTY_LOCK:
                 _DIRTY.discard((name, token))

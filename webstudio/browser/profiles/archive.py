@@ -11,7 +11,7 @@ import zipfile
 from urllib.parse import quote
 
 from webstudio.browser.profiles.names import (
-    BUILTIN_TOKEN, sanitize_profile_name, wsp_filename,
+    BUILTIN_TOKEN, sanitize_profile_name,
 )
 from webstudio.browser.profiles.paths import (
     CACHE_DIR_NAMES, LOCK_FILE_NAMES, _SYNC_LOCK, working_root, wsp_path,

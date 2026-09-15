@@ -24,9 +24,3 @@ def command_batch(target):
         yield
     finally:
         end()
-
-
-def supports_command_batch(target):
-    """Whether a target can defer its command-changed work."""
-    return callable(getattr(target, "begin_command_batch", None)) and callable(
-        getattr(target, "end_command_batch", None))

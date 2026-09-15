@@ -37,9 +37,11 @@ def profile_names(token):
     """The profile names a project may select, with Default available."""
     from webstudio.browser import profiles as browser_profiles
     names = [record["name"]
-             for record in browser_profiles.list_library_profiles(token)]
+             for record in browser_profiles.list_profile_choices(token)]
     if browser_profiles.DEFAULT_PROFILE not in names:
-        names.insert(0, browser_profiles.DEFAULT_PROFILE)
+        # Keep the permanent Incognito entry on top; Default follows it.
+        index = 1 if names and browser_profiles.is_incognito(names[0]) else 0
+        names.insert(index, browser_profiles.DEFAULT_PROFILE)
     return names
 
 

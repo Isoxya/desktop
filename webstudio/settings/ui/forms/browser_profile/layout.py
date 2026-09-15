@@ -2,34 +2,22 @@
 """Browser and WebDriver settings form."""
 
 import copy
-import os
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Gtk, Adw, Gdk, Gio, GLib
+from gi.repository import Gtk, Adw, GLib
 
 from webstudio.browser.config import (
     BROWSER_LABEL, BROWSER_NAME, BROWSER_TYPE as BUILTIN_BROWSER_TYPE,
 )
-from webstudio.command_engine.builders import settings_command
-from webstudio.project import (
-    backup_state_file,
-    is_safe_project_name,
-    save_app_state as write_state_file,
-    strip_project_extension,
+from webstudio.project.subflows import (
+    SUBFLOW_TAB_MODE_LABELS, SUBFLOW_TAB_MODES, SUBFLOW_TAB_SAME,
+    SUBFLOW_TAB_SEPARATE, normalize_subflow_tab_mode,
 )
 from webstudio.settings.defaults import DEFAULT_SELECTORS
-from webstudio.settings.encoding import canonical_selector
-from webstudio.ui.a11y import describe_icon_controls
-from webstudio.ui.dialog_helpers import (
-    _call_on_saved, _is_safe_project_name, _run_bg,
-    _strip_project_extension, _toast,
-)
-from webstudio.utils.files import atomic_copy_file
-from webstudio import variables as variable_module
 
 
 class BrowserProfileLayoutMixin:
@@ -41,10 +29,13 @@ class BrowserProfileLayoutMixin:
                  subflow_protected=False,
                  subflow_description="",
                  subflow_input_descriptions=None,
+                 subflow_tab_mode=None, subflow_tab_profile=None,
                  on_subflow_inputs_saved=None,
                  on_subflow_protected_saved=None,
                  on_subflow_description_saved=None,
-                 on_subflow_input_descriptions_saved=None):
+                 on_subflow_input_descriptions_saved=None,
+                 on_subflow_tab_mode_saved=None,
+                 on_subflow_tab_profile_saved=None):
         super().__init__(transient_for=parent, modal=True)
         self.parent_window = parent
         self.config_dict = config_dict
@@ -68,17 +59,26 @@ class BrowserProfileLayoutMixin:
         self.subflow_description = str(subflow_description or "")
         self.subflow_input_descriptions = dict(
             subflow_input_descriptions or {})
+        try:
+            self.subflow_tab_mode = (
+                normalize_subflow_tab_mode(subflow_tab_mode)
+                or SUBFLOW_TAB_SAME)
+        except Exception:
+            self.subflow_tab_mode = SUBFLOW_TAB_SAME
+        self.subflow_tab_profile = str(subflow_tab_profile or "")
         self.on_subflow_inputs_saved = on_subflow_inputs_saved
         self.on_subflow_protected_saved = on_subflow_protected_saved
         self.on_subflow_description_saved = on_subflow_description_saved
         self.on_subflow_input_descriptions_saved = (
             on_subflow_input_descriptions_saved)
+        self.on_subflow_tab_mode_saved = on_subflow_tab_mode_saved
+        self.on_subflow_tab_profile_saved = on_subflow_tab_profile_saved
         self.subflow_input_switches = {}
         self.subflow_input_description_rows = {}
-        self.subflow_inputs_group = None
-        self.subflow_protected_switch = None
-        self.subflow_description_row = None
-        self.subflow_description_view = None
+        self.subflow_tab_mode_row = None
+        self.subflow_tab_profile_row = None
+        self._subflow_tab_mode_values = list(SUBFLOW_TAB_MODES)
+        self._subflow_profile_names = []
         self.subflow_description_buffer = None
         self._subflow_description_debounce_id = None
         self._subflow_inputs_description_debounce_id = None
@@ -154,12 +154,12 @@ class BrowserProfileLayoutMixin:
                 protected_row.set_active(self.subflow_protected)
                 protected_row.connect(
                     "notify::active", self._on_subflow_protected_toggled)
-                self.subflow_protected_switch = protected_row
                 project_group.add(protected_row)
 
             page.add(project_group)
 
         if self.is_subflow:
+            self._build_subflow_call_group(page)
             self._build_subflow_inputs_group(page)
 
         # Browser, profile and selector choices belong to the open project.
@@ -198,7 +198,8 @@ class BrowserProfileLayoutMixin:
         self.profile_dropdown = Adw.ComboRow()
         self.profile_dropdown.set_title("Built-in Profile")
         self.profile_dropdown.set_subtitle(
-            "Cookies and site data are kept separately for each profile.")
+            "Cookies and site data are kept separately for each profile. "
+            "Incognito is never saved.")
         self.profile_dropdown.set_use_subtitle(True)
         self.profile_dropdown.set_model(self.profile_model)
         self.profile_dropdown.connect(
@@ -223,8 +224,9 @@ class BrowserProfileLayoutMixin:
         self.selector_group = None
         if self.is_subflow:
             # A subflow still has actions of its own, but its browser and
-            # profile come from the calling project.  Keep only the selector
-            # that those actions use.
+            # default profile come from the calling project.  A separate call
+            # tab can choose a profile in the "When Called" group instead.
+            # Keep only the selector that those actions use.
             selector_group = Adw.PreferencesGroup()
             selector_group.set_title("Actions")
             selector_group.set_description(
@@ -346,7 +348,7 @@ class BrowserProfileLayoutMixin:
             reset_row = Adw.ActionRow()
             reset_row.set_title("Reset Application to Defaults")
             reset_row.set_subtitle(
-                "Keeps a timestamped backup of the current project first.")
+                "Deletes all app data after saving a backup to Downloads.")
             reset_btn = Gtk.Button(label="Reset")
             reset_btn.add_css_class("destructive-action")
             reset_btn.set_valign(Gtk.Align.CENTER)
@@ -356,6 +358,8 @@ class BrowserProfileLayoutMixin:
             page.add(reset_group)
 
         self.populate_profile_list()
+        if self.is_subflow:
+            self.populate_subflow_profile_list()
         self._loading = False
 
     def build_page(self):
@@ -394,8 +398,6 @@ class BrowserProfileLayoutMixin:
         row.set_expanded(True)
 
         buffer.connect("changed", self._on_subflow_description_changed)
-        self.subflow_description_row = row
-        self.subflow_description_view = text_view
         self.subflow_description_buffer = buffer
         group.add(row)
 
@@ -418,6 +420,119 @@ class BrowserProfileLayoutMixin:
             return "List"
         return "Text"
 
+    def _build_subflow_call_group(self, page):
+        """Choose where a Call_Subflow block runs this subflow."""
+        group = Adw.PreferencesGroup()
+        group.set_title("When Called")
+        group.set_description(
+            "Choose where Call_Subflow runs this subflow and which browser "
+            "profile a separate tab uses.")
+
+        labels = [SUBFLOW_TAB_MODE_LABELS[mode]
+                  for mode in self._subflow_tab_mode_values]
+        mode_row = Adw.ComboRow()
+        mode_row.set_title("Tab")
+        mode_row.set_subtitle(
+            "Same tab keeps the caller's page. Separate tab starts a "
+            "temporary tab, then closes it and returns to the caller's tab "
+            "when the subflow finishes.")
+        mode_row.set_use_subtitle(True)
+        mode_row.set_model(Gtk.StringList.new(labels))
+        try:
+            selected = self._subflow_tab_mode_values.index(
+                self.subflow_tab_mode)
+        except ValueError:
+            selected = 0
+        mode_row.set_selected(selected)
+        mode_row.connect("notify::selected", self._on_subflow_tab_mode_changed)
+        self.subflow_tab_mode_row = mode_row
+        group.add(mode_row)
+
+        profile_row = Adw.ComboRow()
+        profile_row.set_title("Separate Tab Profile")
+        profile_row.set_subtitle(
+            "Profile used by the temporary tab. Available only when Tab is "
+            "set to Separate tab.")
+        profile_row.set_use_subtitle(True)
+        profile_row.set_model(Gtk.StringList.new(["Default"]))
+        profile_row.connect(
+            "notify::selected", self._on_subflow_tab_profile_changed)
+        self.subflow_tab_profile_row = profile_row
+        group.add(profile_row)
+
+        page.add(group)
+        self._sync_subflow_tab_profile_sensitivity()
+
+    def _selected_subflow_tab_mode(self):
+        row = getattr(self, "subflow_tab_mode_row", None)
+        if row is None:
+            return self.subflow_tab_mode
+        index = row.get_selected()
+        if 0 <= index < len(self._subflow_tab_mode_values):
+            return self._subflow_tab_mode_values[index]
+        return SUBFLOW_TAB_SAME
+
+    def _selected_subflow_tab_profile(self):
+        names = getattr(self, "_subflow_profile_names", [])
+        row = getattr(self, "subflow_tab_profile_row", None)
+        if row is None:
+            return self.subflow_tab_profile
+        index = row.get_selected()
+        if 0 <= index < len(names):
+            return names[index]
+        return ""
+
+    def _sync_subflow_tab_profile_sensitivity(self):
+        row = getattr(self, "subflow_tab_profile_row", None)
+        if row is None:
+            return
+        row.set_sensitive(
+            self._selected_subflow_tab_mode() == SUBFLOW_TAB_SEPARATE)
+
+    def _on_subflow_tab_mode_changed(self, row, _pspec):
+        if getattr(self, "_loading", False) or not self.is_subflow:
+            return
+        mode = self._selected_subflow_tab_mode()
+        handler = self.on_subflow_tab_mode_saved
+        if callable(handler) and handler(mode) is False:
+            self._loading = True
+            try:
+                try:
+                    saved = normalize_subflow_tab_mode(getattr(
+                        self.parent_window, "subflow_tab_mode", None))
+                except Exception:
+                    saved = SUBFLOW_TAB_SAME
+                saved = saved or SUBFLOW_TAB_SAME
+                try:
+                    index = self._subflow_tab_mode_values.index(saved)
+                except ValueError:
+                    index = 0
+                row.set_selected(index)
+            finally:
+                self._loading = False
+        else:
+            self.subflow_tab_mode = mode
+        self._sync_subflow_tab_profile_sensitivity()
+
+    def _on_subflow_tab_profile_changed(self, row, _pspec):
+        if getattr(self, "_loading", False) or not self.is_subflow:
+            return
+        if self._selected_subflow_tab_mode() != SUBFLOW_TAB_SEPARATE:
+            return
+        profile = self._selected_subflow_tab_profile()
+        if not profile:
+            return
+        handler = self.on_subflow_tab_profile_saved
+        if callable(handler) and handler(profile) is False:
+            self._loading = True
+            try:
+                self.select_subflow_profile_by_name(getattr(
+                    self.parent_window, "subflow_tab_profile", None))
+            finally:
+                self._loading = False
+        else:
+            self.subflow_tab_profile = profile
+
     def _build_subflow_inputs_group(self, page):
         """Choose the variables a Call_Subflow block may set."""
         group = Adw.PreferencesGroup()
@@ -426,7 +541,6 @@ class BrowserProfileLayoutMixin:
             "Choose which variables Call_Subflow can set. Unselected "
             "variables stay available inside the subflow but are not exposed "
             "to the calling project.")
-        self.subflow_inputs_group = group
 
         chosen = (set(self.subflow_variables)
                   if self.subflow_inputs is None

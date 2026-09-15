@@ -238,8 +238,12 @@ class JournalViewTest(unittest.TestCase):
         journal.record_action(
             0, {"id": "a1", "name": "Wait"}, {"secret": "y"})
         snapshot = journal.view_snapshot()
+        self.assertEqual(snapshot["run_id"], "run-1")
+        self.assertEqual(snapshot["action_count"], 2)
         self.assertEqual(snapshot["status"], "running")
         self.assertEqual(snapshot["completed"][0]["name"], "Wait")
+        self.assertIn("started_at", snapshot)
+        self.assertIn("updated_at", snapshot)
         self.assertNotIn("variables", snapshot)
         self.assertNotIn("pre_snapshot", snapshot)
 

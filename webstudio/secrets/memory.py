@@ -24,3 +24,7 @@ class MemorySecretStore:
 
     def delete(self, key):
         self.values.pop(str(key or ""), None)
+
+    def clear_all(self):
+        self.values.clear()
+        return True

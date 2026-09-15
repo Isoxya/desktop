@@ -52,13 +52,16 @@ PROJECT_SETTING_LABELS = {
 # only meaningful while one is open in the editor.
 SUBFLOW_SETTING_KEYS = (
     "subflow_description", "subflow_protected", "subflow_inputs",
-    "subflow_input_description",
+    "subflow_input_description", "subflow_tab_mode",
+    "subflow_tab_profile",
 )
 SUBFLOW_SETTING_LABELS = {
     "subflow_description": "Subflow description",
     "subflow_protected": "Protect subflow",
     "subflow_inputs": "Exposed subflow inputs",
     "subflow_input_description": "Subflow input description",
+    "subflow_tab_mode": "Subflow call tab",
+    "subflow_tab_profile": "Separate tab profile",
 }
 
 
@@ -80,8 +83,8 @@ def setting_keys_for(project):
     """The settings ``settings\\set`` accepts for the open project."""
     keys = list(PROJECT_SETTING_KEYS)
     if subflow_is_open(project):
-        # Browser and profile choices belong to the calling project, not to
-        # a subflow; Configure hides them while one is open.
+        # Browser and project-profile choices belong to the calling project.
+        # A subflow only gets its own separate-tab profile setting.
         keys = [key for key in keys if key not in ("browser", "profile")]
         keys.extend(SUBFLOW_SETTING_KEYS)
     return tuple(keys)

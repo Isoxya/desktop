@@ -19,7 +19,7 @@ import uuid
 
 from webstudio.app.paths import app_state_dir
 from webstudio.secrets.redaction import (
-    REDACTED, is_secret_name, redact_value as _central_redact_value,
+    redact_value as _central_redact_value,
 )
 from webstudio.utils.files import atomic_write_text
 
@@ -309,6 +309,10 @@ class RunReport:
             now = time.time()
             for entry in completed or []:
                 if not isinstance(entry, dict):
+                    continue
+                # Durable resume stays top-level; nested rows are journal
+                # display detail, not resume positions.
+                if "." in str(entry.get("path") or ""):
                     continue
                 index = entry.get("index")
                 try:

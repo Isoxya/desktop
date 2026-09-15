@@ -92,7 +92,7 @@ def path_parts(reference):
     """The container keys a variable path names.
 
     ``parent.child``, ``items[0]`` and ``items[0].name`` all work, so a
-    list item and a legacy dotted name can both be written.  Folder
+    list item and a dotted variable name can both be written.  Folder
     variables use the same integer subscripts as lists.
     """
     return _reference_parts(reference, dynamic=False)

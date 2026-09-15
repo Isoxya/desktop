@@ -16,6 +16,7 @@ from webstudio.project.subflows import is_library_path
 from webstudio.settings.ui.forms.browser_profile import WebDriverConfigDialog
 from webstudio.ui.shell.status_bar import build_run_status_bar
 from webstudio.ui.shell.styles import install_window_css
+from webstudio.ui.dnd import attach_edge_autoscroll
 from webstudio import variables as variable_module
 
 
@@ -36,6 +37,8 @@ class WindowBuildMixin:
         self.subflow_protected = None
         self.subflow_description = ""
         self.subflow_input_descriptions = {}
+        self.subflow_tab_mode = None
+        self.subflow_tab_profile = None
         self.editor_context = "project"
         self._main_project_path = None
         self.active_subflow_id = None
@@ -61,6 +64,27 @@ class WindowBuildMixin:
         self.window_overlay = Gtk.Overlay()
         self.window_overlay.set_child(self.toast_overlay)
         self.set_content(self.window_overlay)
+
+        # A blocking read of a large project still needs feedback.  The layer
+        # is transparent to layout until it is shown, and it keeps the spinner
+        # animating because the read runs on a worker thread.
+        self.loading_layer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.loading_layer.add_css_class("ws-loading-layer")
+        self.loading_layer.set_halign(Gtk.Align.FILL)
+        self.loading_layer.set_valign(Gtk.Align.FILL)
+        loading_box = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        loading_box.set_halign(Gtk.Align.CENTER)
+        loading_box.set_valign(Gtk.Align.CENTER)
+        loading_box.add_css_class("ws-loading-card")
+        self.loading_spinner = Gtk.Spinner()
+        self.loading_spinner.set_size_request(36, 36)
+        loading_box.append(self.loading_spinner)
+        self.loading_label = Gtk.Label(label="Opening project…")
+        loading_box.append(self.loading_label)
+        self.loading_layer.append(loading_box)
+        self.loading_layer.set_visible(False)
+        self.window_overlay.add_overlay(self.loading_layer)
 
         self.overlay_split_view = Adw.OverlaySplitView()
         self.overlay_split_view.set_sidebar_position(Gtk.PackType.END)
@@ -152,7 +176,8 @@ class WindowBuildMixin:
         self.content_toolbar.add_top_bar(self.header_bar)
 
         self.var_sidebar_toggle_btn = Gtk.Button(icon_name="sidebar-show-symbolic")
-        self.var_sidebar_toggle_btn.set_tooltip_text("Show or Hide the Variables Sidebar")
+        self.var_sidebar_toggle_btn.set_tooltip_text(
+            "Show or Hide the Project Library")
         self.var_sidebar_toggle_btn.connect("clicked", self.on_toggle_var_sidebar)
         self.header_bar.pack_start(self.var_sidebar_toggle_btn)
 
@@ -270,7 +295,7 @@ class WindowBuildMixin:
         clamp.set_margin_bottom(0)
         clamp.set_margin_start(0)
         clamp.set_margin_end(0)
-        
+
         self.list_box = Gtk.ListBox()
         self.list_box.add_css_class("boxed-list")
         self.list_box.set_margin_top(12)
@@ -312,6 +337,7 @@ class WindowBuildMixin:
         scrolled.set_child(list_wrapper)
         scrolled.set_vexpand(True)
         self.list_scrolled = scrolled
+        attach_edge_autoscroll(scrolled)
 
         self.main_stack = Gtk.Stack()
         self.main_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
@@ -556,11 +582,15 @@ class WindowBuildMixin:
             subflow_description=getattr(win, "subflow_description", ""),
             subflow_input_descriptions=copy.deepcopy(
                 getattr(win, "subflow_input_descriptions", {})),
+            subflow_tab_mode=getattr(win, "subflow_tab_mode", None),
+            subflow_tab_profile=getattr(win, "subflow_tab_profile", None),
             on_subflow_inputs_saved=win.on_subflow_inputs_saved,
             on_subflow_protected_saved=win.on_subflow_protected_saved,
             on_subflow_description_saved=win.on_subflow_description_saved,
             on_subflow_input_descriptions_saved=(
                 win.on_subflow_input_descriptions_saved),
+            on_subflow_tab_mode_saved=win.on_subflow_tab_mode_saved,
+            on_subflow_tab_profile_saved=win.on_subflow_tab_profile_saved,
         )
         # The detached page keeps the dialog alive through signal handlers.
         # Keep a strong reference while it is embedded and a weak one for the
@@ -616,16 +646,26 @@ class WindowBuildMixin:
         self._switching_builtin_profile = False
         self._shutting_down = False
 
+        # A crashed previous session must not leave temporary browser data
+        # behind.  This is a new app session, so any dead Incognito roots are
+        # safe to remove even if the user never opens that profile.
+        try:
+            from webstudio.browser import profiles
+            profiles.cleanup_stale_incognito_roots()
+        except Exception as exc:
+            print(f"Could not clean stale Incognito sessions: {exc}")
+
         self.is_running = False
         self.run_failed_pending = False
         self.run_complete = False
         self.failed_run_index = None
-        self.failed_run_action = None
         self.failed_run_snapshot = None
         self.failed_run_error = None
         self.skipped_count = 0
         self.run_deadline = None
         self.run_journal = None
+        self._journal_view_snapshot = {}
+        self._document_sessions = None
         self.run_report = None
         self._report_dialog = None
         self._resume_dialog_open = False
@@ -644,11 +684,10 @@ class WindowBuildMixin:
         self.breakpoints = set()
         self.debug_controller = None
         self.debug_paused_path = None
-        self.debug_paused_depth = 0
         self.flash_action = None
         self._scroll_anim = None
         self.ui_queue = queue.Queue()
-        
+
         self.rebuild_var_list()
         self.rebuild_list_box()
         # Debug controls are an application preference; hide them entirely

@@ -1,13 +1,44 @@
 # -*- coding: utf-8 -*-
 """The GTK main-loop bridge used by the browser AI tools."""
 
+import json
 import threading
 import time
 
 from gi.repository import GLib
 
 from webstudio.browser.builtin import _decode, _wrap, javascript_to_python
-from webstudio.browser.ai.common import BrowserToolError
+from webstudio.browser.ai.common import BrowserToolError, DialogOpen
+
+
+def _frame_prefix(frame_path):
+    """Shadow ``document`` with the selected frame's document.
+
+    Page helpers are inserted before the body, and JavaScript hoists a
+    ``var document`` to the whole wrapper function, so both the helpers and
+    the body see the frame.  ``wsCtx`` resolves the path from the top page
+    through open same-origin frames.
+    """
+    path = [step for step in (frame_path or [])
+            if isinstance(step, (int, str))]
+    if not path:
+        return ""
+    return (
+        "var __wsf = wsCtx(%s);\n"
+        "var document = __wsf.doc;\n"
+        % json.dumps(path, ensure_ascii=False)
+    )
+
+
+def _pending_dialog(view):
+    """The dialog the AI broker is holding for this view, if any."""
+    broker = getattr(view, "_ws_ai_dialog_broker", None)
+    if broker is None:
+        return None
+    try:
+        return broker.open_record()
+    except Exception:
+        return None
 
 
 def _on_main_thread():
@@ -26,14 +57,15 @@ def pump(seconds=0.1):
         else:
             time.sleep(0.002)
 
-def evaluate(view, body, timeout=12.0, label="the browser page"):
+def evaluate(view, body, timeout=12.0, label="the browser page",
+             frame_path=None):
     """Run a wrapped JavaScript body in ``view`` and return its ``ok`` value.
 
     The AI tools execute on the GTK main thread, so a nested main-loop pump is
     safe here.  If a caller ever runs this from a worker thread, the script is
     scheduled on the main loop and the worker waits without touching GTK.
     """
-    script = _wrap(body)
+    script = _wrap(_frame_prefix(frame_path) + body)
     state = {}
     done = threading.Event()
 
@@ -57,6 +89,9 @@ def evaluate(view, body, timeout=12.0, label="the browser page"):
         ctx = GLib.MainContext.default()
         deadline = time.monotonic() + float(timeout)
         while not done.is_set():
+            if _pending_dialog(view) is not None:
+                raise DialogOpen(
+                    "A JavaScript dialog is waiting for an answer.")
             if time.monotonic() > deadline:
                 raise BrowserToolError(
                     "Timed out after %.0fs while reading %s."

@@ -1,16 +1,22 @@
 # -*- coding: utf-8 -*-
-"""Popup for choosing a variable reference."""
+"""Popup for choosing a variable reference.
+
+The popup uses the variables sidebar's content widget and tree renderer.  A
+container expands and collapses exactly as it does in the sidebar, which keeps
+the picker's hierarchy, type chips, previews, paging and empty state in sync
+with the editor instead of maintaining a second flat list.
+"""
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Gtk, Adw
+from gi.repository import Gtk, Adw, GLib
 
 from webstudio import variables as variable_module
-from webstudio.actions.ui.rows import _plain_row, _short
 from webstudio.actions.ui.variable_dialog import AddOrEditVariableDialog
+from webstudio.ui.panels.variables import VariablePanelMixin
 
 
 def _accepts_value(value, allowed_types):
@@ -22,10 +28,10 @@ def _accepts_value(value, allowed_types):
     return variable_module.is_secret(value) and str in allowed_types
 
 
-class VariableSelectorPopup(Adw.Window):
+class VariableSelectorPopup(VariablePanelMixin, Adw.Window):
     def __init__(self, parent_edit_dialog, allowed_types, on_variable_selected,
                  on_variable_created, top_level_only=False, multiple=False):
-        super().__init__(transient_for=parent_edit_dialog, modal=True)
+        Adw.Window.__init__(self, transient_for=parent_edit_dialog, modal=True)
         self.edit_dialog = parent_edit_dialog
         self.allowed_types = allowed_types
         self.on_variable_selected = on_variable_selected
@@ -33,6 +39,25 @@ class VariableSelectorPopup(Adw.Window):
         self.top_level_only = bool(top_level_only)
         self.multiple = bool(multiple)
         self.selected = []
+
+        # The shared sidebar content asks its host for the same state the main
+        # window exposes.  Selection mode removes the editing controls while
+        # keeping the nested tree and collapse buttons.
+        self.variable_select_mode = True
+        self.variable_top_level_only = self.top_level_only
+        self.variable_drop_enabled = False
+        self.is_running = False
+        self.runtime_snapshot = None
+        self.var_filter_text = ""
+        self.collapsed_vars = set()
+        self.seen_var_paths = set()
+        self.var_row_widgets = {}
+        self._var_search_source = None
+        self._row_checks = {}
+        self._syncing_checks = False
+
+        main_win = getattr(self.edit_dialog, "parent_window", None)
+        self.ui_preferences = getattr(main_win, "ui_preferences", None)
 
         self.set_default_size(440, 520)
         self.set_title(
@@ -44,109 +69,109 @@ class VariableSelectorPopup(Adw.Window):
         header_bar = Adw.HeaderBar()
         toolbar_view.add_top_bar(header_bar)
 
-        content_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
-        content_box.set_margin_top(16)
-        content_box.set_margin_bottom(20)
-        content_box.set_margin_start(20)
-        content_box.set_margin_end(20)
-
-        create_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        
-        self.var_type_dropdown = Gtk.DropDown.new(
-            Gtk.StringList.new(list(variable_module.TYPE_MENU_LABELS)), None)
-        self.var_type_dropdown.set_selected(0)
-        self.var_type_dropdown.set_hexpand(True)
-
-        add_var_btn = Gtk.Button(icon_name="list-add-symbolic")
-        add_var_btn.set_tooltip_text("Add Variable")
-        add_var_btn.add_css_class("suggested-action")
-        add_var_btn.connect("clicked", self.on_create_clicked)
-
-        create_box.append(self.var_type_dropdown)
-        create_box.append(add_var_btn)
-        content_box.append(create_box)
-
-        sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
-        content_box.append(sep)
-
-        self.search_entry = Gtk.SearchEntry()
-        self.search_entry.set_placeholder_text("Search variables, keys, or list items...")
-        self.search_entry.connect("search-changed", self.on_search_changed)
-        content_box.append(self.search_entry)
-
-        scrolled = Gtk.ScrolledWindow()
-        scrolled.set_vexpand(True)
-        
-        self.list_box = Gtk.ListBox()
-        self.list_box.add_css_class("boxed-list")
-        scrolled.set_child(self.list_box)
-        content_box.append(scrolled)
-
         self.add_selected_button = None
         if self.multiple:
+            selection_bar = Gtk.Box(
+                orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            selection_bar.set_margin_top(8)
+            selection_bar.set_margin_bottom(8)
+            selection_bar.set_margin_start(12)
+            selection_bar.set_margin_end(12)
+
             self.add_selected_button = Gtk.Button(label="Add Selected")
             self.add_selected_button.add_css_class("suggested-action")
             self.add_selected_button.set_sensitive(False)
+            self.add_selected_button.set_hexpand(True)
             self.add_selected_button.connect("clicked", self._add_selected)
-            content_box.append(self.add_selected_button)
+            selection_bar.append(self.add_selected_button)
+            toolbar_view.add_bottom_bar(selection_bar)
 
-        toolbar_view.set_content(content_box)
-        self.populate_list("")
+        toolbar_view.set_content(self.create_variables_content_widget())
+        self.rebuild_var_list()
+        self.connect("close-request", self._on_close_request)
 
-    def populate_list(self, filter_text):
-        while child := self.list_box.get_first_child():
-            self.list_box.remove(child)
+    def _on_close_request(self, *_args):
+        source = getattr(self, "_var_search_source", None)
+        if source is not None:
+            GLib.source_remove(source)
+            self._var_search_source = None
+        self._row_checks.clear()
+        return False
 
+    def rebuild_var_list(self, animate=False):
+        # Check widgets belong to rows that are about to be destroyed.  Paths
+        # that are no longer visible are rebuilt from ``selected``.
+        self._row_checks.clear()
+        VariablePanelMixin.rebuild_var_list(self, animate=animate)
+
+    @property
+    def variables(self):
         main_win = getattr(self.edit_dialog, "parent_window", None)
-        variables = (main_win.variables
-                     if main_win and hasattr(main_win, "variables") else {})
-        filter_lower = filter_text.lower().strip()
-        entries = (variables.items()
-                   if self.top_level_only and isinstance(variables, dict)
-                   else variable_module.walk(variables))
+        variables = getattr(main_win, "variables", None)
+        return variables if isinstance(variables, dict) else {}
 
-        for var_name, var_val in entries:
-            is_valid_type = _accepts_value(var_val, self.allowed_types)
-            haystack = f"{var_name} {_short(var_val)}".lower()
-            if filter_lower and filter_lower not in haystack:
-                continue
+    def edits_locked(self):
+        # Picking is a read operation, so a locked project still exposes the
+        # full hierarchy.
+        return False
 
-            row = _plain_row(
-                title=f"@{var_name}",
-                subtitle=(f"Type: {variable_module.type_label(var_val)} | "
-                          f"Value: {_short(var_val)}")
-                + ("" if is_valid_type else " (Incompatible Type)"),
-            )
-            row.set_activatable(is_valid_type)
-            if not is_valid_type:
-                row.set_sensitive(False)
-            elif self.multiple:
-                check = Gtk.CheckButton()
-                check.set_active(var_name in self.selected)
-                check.set_valign(Gtk.Align.CENTER)
-                check.connect(
-                    "toggled",
-                    lambda button, name=var_name: self._toggle(name,
-                                                               button.get_active()))
-                row.add_suffix(check)
-                row.connect(
-                    "activated",
-                    lambda _row, button=check: button.set_active(
-                        not button.get_active()))
-            else:
-                row.connect("activated",
-                            lambda r, name=var_name: self.on_chosen(name))
-            self.list_box.append(row)
+    def refuse_edit(self):
+        # The picker never edits project data directly.  Creating a variable
+        # goes through the main window's command engine.
+        return True
 
-    def on_search_changed(self, entry):
-        self.populate_list(entry.get_text())
+    def open_edit_variable_dialog(self, key, val, parent_container=None,
+                                  segments=None):
+        """A row activation selects the variable instead of editing it."""
+        if not _accepts_value(val, self.allowed_types):
+            return
+        parts = list(segments or []) + [key]
+        self.on_chosen(variable_module.format_path(parts))
 
-    def _toggle(self, name, active):
+    def configure_variable_row(self, row, path, value):
+        """Add picker-only controls to a row built by the sidebar renderer."""
+        if not _accepts_value(value, self.allowed_types):
+            row.set_activatable(False)
+            reason = (
+                f"{variable_module.type_label(value)} variables cannot be "
+                "used for this field")
+            row.set_tooltip_text(reason)
+            warning = Gtk.Image.new_from_icon_name("dialog-warning-symbolic")
+            warning.set_valign(Gtk.Align.CENTER)
+            warning.set_tooltip_text(reason)
+            row.add_suffix(warning)
+            return
+
+        if not self.multiple:
+            return
+
+        check = Gtk.CheckButton()
+        check.set_active(path in self.selected)
+        check.set_valign(Gtk.Align.CENTER)
+        check.set_tooltip_text("Include this variable")
+        check.connect("toggled", self._on_check_toggled, path)
+        self._row_checks[path] = check
+        row.add_suffix(check)
+
+    def _on_check_toggled(self, button, path):
+        if self._syncing_checks:
+            return
+        self._toggle(path, button.get_active())
+
+    def _toggle(self, path, active):
         if active:
-            if name not in self.selected:
-                self.selected.append(name)
-        elif name in self.selected:
-            self.selected.remove(name)
+            if path not in self.selected:
+                self.selected.append(path)
+        elif path in self.selected:
+            self.selected.remove(path)
+
+        check = self._row_checks.get(path)
+        if check is not None and check.get_active() != active:
+            self._syncing_checks = True
+            try:
+                check.set_active(active)
+            finally:
+                self._syncing_checks = False
         self._update_add_button()
 
     def _update_add_button(self):
@@ -158,10 +183,10 @@ class VariableSelectorPopup(Adw.Window):
         self.add_selected_button.set_sensitive(bool(count))
 
     def _add_selected(self, _button):
-        names = list(self.selected)
+        paths = list(self.selected)
         self.selected = []
-        for name in names:
-            self.on_variable_selected(name)
+        for path in paths:
+            self.on_variable_selected(path)
         self.close()
 
     def _created(self, name, value):
@@ -170,15 +195,14 @@ class VariableSelectorPopup(Adw.Window):
         if self.multiple:
             if name not in self.selected:
                 self.selected.append(name)
-            self.populate_list(self.search_entry.get_text())
+            self.rebuild_var_list(animate=True)
             self._update_add_button()
             return
         if self.on_variable_selected:
             self.on_variable_selected(name)
         self.close()
 
-    def on_create_clicked(self, button):
-        t_idx = self.var_type_dropdown.get_selected()
+    def on_add_variable_clicked(self, button):
         main_win = getattr(self.edit_dialog, "parent_window", None)
 
         # Only reachable from an editor dialog (blocked while locked), but the
@@ -186,32 +210,7 @@ class VariableSelectorPopup(Adw.Window):
         if main_win is not None and main_win.refuse_edit():
             return
 
-        type_name = variable_module.type_from_menu(t_idx)
-        if type_name == "file":
-            dialog = Gtk.FileDialog.new()
-            dialog.set_title("Select File")
-
-            def on_dialog_finished(dlg, res):
-                try:
-                    file = dlg.open_finish(res)
-                    if file:
-                        path = file.get_path()
-                        value = variable_module.file_from_path(path)
-                        var_name = variable_module.name_from_path(
-                            path, "file")
-                        if main_win:
-                            var_name = main_win._unique_var_name(var_name)
-                            if not main_win.run_variable_insert(
-                                    var_name, "file", value):
-                                return
-                        self._created(var_name, value)
-                except Exception as e:
-                    print(f"Selection cancelled or failed: {e}")
-
-            dialog.open(self, None, on_dialog_finished)
-            return
-
-        def on_saved(old_name, new_name, val):
+        def on_saved(old_name, new_name, val, type_name):
             if main_win:
                 if old_name and old_name in main_win.variables:
                     from webstudio.command_engine.handlers.variables import (
@@ -231,10 +230,13 @@ class VariableSelectorPopup(Adw.Window):
                     return
 
             if not _accepts_value(val, self.allowed_types):
+                self.rebuild_var_list(animate=True)
                 dialog = Adw.MessageDialog(
                     transient_for=self,
                     heading="Incompatible Variable Type",
-                    body=f"Created variable '@{new_name}' has type '{variable_module.type_label(val)}', which is not allowed for this field."
+                    body=(f"Created variable '@{new_name}' has type "
+                          f"'{variable_module.type_label(val)}', which is not "
+                          "allowed for this field."),
                 )
                 dialog.add_response("ok", "OK")
                 dialog.present()
@@ -244,15 +246,19 @@ class VariableSelectorPopup(Adw.Window):
 
         dialog = AddOrEditVariableDialog(
             parent=self,
-            var_type_idx=t_idx,
+            var_type_idx=0,
             var_name="",
             var_val=None,
-            on_saved=on_saved,
+            on_saved_type=on_saved,
             name_exists=(lambda n: n in main_win.variables) if main_win else None,
+            allow_type_change=True,
         )
         dialog.present()
 
     def on_chosen(self, var_name):
+        if self.multiple:
+            self._toggle(var_name, var_name not in self.selected)
+            return
         if self.on_variable_selected:
             self.on_variable_selected(var_name)
         self.close()

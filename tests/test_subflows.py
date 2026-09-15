@@ -10,12 +10,14 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 from webstudio.actions.registry import new_action, validate_action
 from webstudio.actions.runtime.execution.errors import ActionError
 from webstudio.actions.runtime.interpreter import execute_actions
 from webstudio.actions.tree import ensure_action_ids
 from webstudio.app.events import VariablesUpdated
+from webstudio.browser.selection import SelectionError
 from webstudio.ai.agent.tools.project import (
     _get_subflow, _get_subflow_documentation, _list_subflows,
     _project_overview,
@@ -27,7 +29,7 @@ from webstudio.project.bundle import (
     bundle_extras, bundle_members, bundle_profile, export_bundle,
     install_bundle_extras,
 )
-from webstudio.project.schema import SCHEMA_VERSION, migrate_project_data
+from webstudio.project.schema import SCHEMA_VERSION, validate_project_data
 from webstudio.project.subflow_usage import used_subflows
 from webstudio.project.subflows import (
     apply_input_defaults, create_subflow, ensure_subflow_loaded, find_subflow,
@@ -35,6 +37,7 @@ from webstudio.project.subflows import (
     missing_subflow_references, normalize_param, normalize_project_inputs,
     params_document, parse_output_names, parse_params_document,
 )
+from webstudio.variables import folder_from_path
 from webstudio.settings.defaults import (
     DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
 )
@@ -61,10 +64,84 @@ class FakeWindow:
         return self.stop_requested
 
 
+class _FakeSwitchTo:
+    def __init__(self, driver):
+        self.driver = driver
+
+    def window(self, handle):
+        if handle not in self.driver.handles:
+            raise RuntimeError("No such window")
+        self.driver.current = handle
+
+
+class _FakeSwitchToWithNewWindow(_FakeSwitchTo):
+    def __init__(self, driver, window):
+        super().__init__(driver)
+        self.tab_window = window
+
+    def new_window(self, type_hint="tab", profile_name=None):
+        self.tab_window.create_browser_tab(
+            "about:blank", select=True, profile_name=profile_name)
+        return self.driver.current
+
+
+class FakeDriver:
+    """The small part of the browser API Call_Subflow needs in these tests."""
+
+    def __init__(self):
+        self.handles = ["original"]
+        self.current = "original"
+        self.closed = []
+        self.visited = []
+        self.fail_url = None
+        self.fail_times = None
+        self.switch_to = _FakeSwitchTo(self)
+
+    @property
+    def window_handles(self):
+        return list(self.handles)
+
+    @property
+    def current_window_handle(self):
+        return self.current
+
+    def get(self, url):
+        if self.fail_url and url == self.fail_url:
+            if self.fail_times is None:
+                raise RuntimeError("navigation failed")
+            if self.fail_times > 0:
+                self.fail_times -= 1
+                raise RuntimeError("navigation failed")
+        self.visited.append((self.current, url))
+
+    def close(self):
+        self.closed.append(self.current)
+        self.handles.remove(self.current)
+        self.current = self.handles[-1] if self.handles else None
+
+
+class FakeTabWindow(FakeWindow):
+    def __init__(self, driver, subflows=None):
+        super().__init__(subflows)
+        self.driver = driver
+        self.created_profiles = []
+        self._tab_seq = 0
+
+    def create_browser_tab(self, url=None, select=True, profile_name=None,
+                           record_open=False):
+        self._tab_seq += 1
+        handle = "tab-%d" % (self._tab_seq + 1)
+        self.driver.handles.append(handle)
+        self.created_profiles.append(profile_name)
+        if select:
+            self.driver.current = handle
+        return object()
+
 
 def _record(name="Add", variables=None, body=None, subflow_inputs=None,
             subflow_protected=False, subflow_description="",
-            subflow_input_descriptions=None):
+            subflow_input_descriptions=None, subflow_tab_mode=None,
+            subflow_tab_profile=None):
     body = body or []
     ensure_action_ids(body)
     return {
@@ -76,6 +153,8 @@ def _record(name="Add", variables=None, body=None, subflow_inputs=None,
         "subflow_protected": subflow_protected,
         "subflow_description": subflow_description,
         "subflow_input_descriptions": dict(subflow_input_descriptions or {}),
+        "subflow_tab_mode": subflow_tab_mode,
+        "subflow_tab_profile": subflow_tab_profile,
         "missing": False,
     }
 
@@ -101,36 +180,23 @@ def _add_body(return_names="sum"):
 
 
 class SchemaTest(unittest.TestCase):
-    def test_version_one_drops_embedded_subflows_and_keeps_io(self):
-        data = migrate_project_data({
-            "schema_version": 1, "actions": [],
-            "subflows": [{"name": "old"}],
-        })
+    def test_version_one_is_accepted(self):
+        data = {"schema_version": SCHEMA_VERSION, "actions": []}
+        self.assertIs(validate_project_data(data), data)
         self.assertEqual(data["schema_version"], SCHEMA_VERSION)
-        self.assertNotIn("subflows", data)
-        self.assertEqual(data["inputs"], [])
-        self.assertEqual(data["outputs"], [])
 
-    def test_version_three_keeps_implicit_all_inputs(self):
-        data = migrate_project_data({
-            "schema_version": 3, "actions": [], "variables": {"a": 1},
-        })
-        self.assertEqual(data["schema_version"], SCHEMA_VERSION)
-        self.assertIsNone(data["subflow_inputs"])
-        self.assertIsNone(data["subflow_protected"])
-        self.assertIsNone(data["subflow_description"])
-        self.assertIsNone(data["subflow_input_descriptions"])
+    def test_other_schema_versions_are_refused(self):
+        for version in (None, 0, 2, 3, 4, SCHEMA_VERSION + 1):
+            with self.subTest(version=version):
+                with self.assertRaises(Exception):
+                    validate_project_data({
+                        "schema_version": version, "actions": [],
+                        "variables": {"a": 1},
+                    })
 
-    def test_version_four_keeps_protection_unset(self):
-        data = migrate_project_data({
-            "schema_version": 4, "actions": [], "variables": {"a": 1},
-        })
-        self.assertEqual(data["schema_version"], SCHEMA_VERSION)
-        self.assertIsNone(data["subflow_protected"])
-
-    def test_newer_schema_is_refused(self):
+    def test_non_object_is_refused(self):
         with self.assertRaises(Exception):
-            migrate_project_data({"schema_version": SCHEMA_VERSION + 1})
+            validate_project_data([])
 
 
 class ProjectInputTest(unittest.TestCase):
@@ -290,6 +356,100 @@ class SubflowRuntimeTest(unittest.TestCase):
         with self.assertRaisesRegex(ActionError, "recursion"):
             self.run_actions(window, [_call(name="Loop", arguments="")], {})
 
+    def test_same_tab_subflow_uses_the_callers_tab(self):
+        driver = FakeDriver()
+        body = [new_action("Open_URL")]
+        body[0]["url"] = "https://example.com"
+        window = FakeTabWindow(driver, [_record(
+            variables={}, body=body, subflow_tab_mode="same")])
+        execute_actions(window, [_call(arguments="")], {}, driver)
+        self.assertEqual(window.created_profiles, [])
+        self.assertEqual(driver.visited,
+                         [("original", "https://example.com")])
+        self.assertEqual(driver.closed, [])
+        self.assertEqual(driver.current, "original")
+
+    def test_separate_tab_subflow_closes_and_returns_to_callers_tab(self):
+        driver = FakeDriver()
+        body = [new_action("Open_URL")]
+        body[0]["url"] = "https://example.com"
+        window = FakeTabWindow(driver, [_record(
+            variables={}, body=body, subflow_tab_mode="separate",
+            subflow_tab_profile="Work")])
+        with mock.patch(
+                "webstudio.browser.selection.resolve_profile",
+                return_value="Work"):
+            execute_actions(window, [_call(arguments="")], {}, driver)
+        self.assertEqual(window.created_profiles, ["Work"])
+        self.assertEqual(driver.visited,
+                         [("tab-2", "https://example.com")])
+        self.assertEqual(driver.closed, ["tab-2"])
+        self.assertEqual(driver.current, "original")
+
+    def test_separate_tab_uses_the_driver_main_loop_bridge(self):
+        driver = FakeDriver()
+        body = [new_action("Open_URL")]
+        body[0]["url"] = "https://example.com"
+        window = FakeTabWindow(driver, [_record(
+            variables={}, body=body, subflow_tab_mode="separate",
+            subflow_tab_profile="Work")])
+        driver.switch_to = _FakeSwitchToWithNewWindow(driver, window)
+        with mock.patch(
+                "webstudio.browser.selection.resolve_profile",
+                return_value="Work"):
+            execute_actions(window, [_call(arguments="")], {}, driver)
+        self.assertEqual(window.created_profiles, ["Work"])
+        self.assertEqual(driver.visited,
+                         [("tab-2", "https://example.com")])
+        self.assertEqual(driver.current, "original")
+
+    def test_missing_separate_tab_profile_falls_back_to_default(self):
+        driver = FakeDriver()
+        body = [new_action("Open_URL")]
+        body[0]["url"] = "https://example.com"
+        window = FakeTabWindow(driver, [_record(
+            variables={}, body=body, subflow_tab_mode="separate",
+            subflow_tab_profile="Gone")])
+        with mock.patch(
+                "webstudio.browser.selection.resolve_profile",
+                side_effect=SelectionError("gone")):
+            execute_actions(window, [_call(arguments="")], {}, driver)
+        self.assertEqual(window.created_profiles, ["Default"])
+        self.assertEqual(driver.current, "original")
+
+    def test_retrying_a_separate_tab_subflow_reopens_and_closes_a_tab(self):
+        driver = FakeDriver()
+        driver.fail_url = "https://retry.example"
+        driver.fail_times = 1
+        body = [new_action("Open_URL")]
+        body[0]["url"] = "https://retry.example"
+        window = FakeTabWindow(driver, [_record(
+            variables={}, body=body, subflow_tab_mode="separate")])
+        variables = {}
+        with self.assertRaises(ActionError) as caught:
+            execute_actions(window, [_call(arguments="")], variables, driver)
+        continuation = getattr(
+            caught.exception, "retry_continuation", None)
+        self.assertIsNotNone(continuation)
+        continuation(driver, variables)
+        self.assertEqual(window.created_profiles, ["Default", "Default"])
+        self.assertEqual(driver.closed, ["tab-2", "tab-3"])
+        self.assertEqual(driver.visited,
+                         [("tab-3", "https://retry.example")])
+        self.assertEqual(driver.current, "original")
+
+    def test_failed_separate_tab_subflow_still_closes_its_tab(self):
+        driver = FakeDriver()
+        driver.fail_url = "https://bad.example"
+        body = [new_action("Open_URL")]
+        body[0]["url"] = "https://bad.example"
+        window = FakeTabWindow(driver, [_record(
+            variables={}, body=body, subflow_tab_mode="separate")])
+        with self.assertRaises(ActionError):
+            execute_actions(window, [_call(arguments="")], {}, driver)
+        self.assertEqual(driver.closed, ["tab-2"])
+        self.assertEqual(driver.current, "original")
+
     def test_writing_a_parent_container_is_refused(self):
         body = []
         change = new_action("Set_Variable")
@@ -338,8 +498,8 @@ class SubflowLibraryTest(unittest.TestCase):
         self.assertEqual(
             loaded["chat"][0]["content"], "saved conversation")
 
-    def test_legacy_subflow_without_selection_exposes_every_variable(self):
-        path = create_subflow("Legacy", variables={"a": 1, "b": 2})
+    def test_subflow_without_selection_exposes_every_variable(self):
+        path = create_subflow("Unsorted", variables={"a": 1, "b": 2})
         loaded = load_library()[0]
         self.assertIsNone(loaded["subflow_inputs"])
         self.assertFalse(loaded["subflow_protected"])
@@ -383,6 +543,22 @@ class SubflowLibraryTest(unittest.TestCase):
         self.assertEqual(loaded["subflow_description"], "Changed.")
         self.assertEqual(loaded["subflow_input_descriptions"],
                          {"b": "Second number."})
+
+    def test_call_tab_mode_and_profile_round_trip(self):
+        path = create_subflow(
+            "Tabbed", variables={"a": 1},
+            subflow_tab_mode="separate",
+            subflow_tab_profile="Work")
+        loaded = load_library()[0]
+        self.assertEqual(loaded["subflow_tab_mode"], "separate")
+        self.assertEqual(loaded["subflow_tab_profile"], "Work")
+
+        self.assertTrue(save_app_state(
+            path, [], {"a": 1}, DEFAULT_WEBDRIVER_CONFIG,
+            subflow_tab_mode="same", subflow_tab_profile="Default"))
+        loaded = load_library()[0]
+        self.assertEqual(loaded["subflow_tab_mode"], "same")
+        self.assertEqual(loaded["subflow_tab_profile"], "Default")
 
     def test_input_selection_round_trips_and_ignores_removed_variables(self):
         path = create_subflow(
@@ -510,7 +686,8 @@ class AISubflowToolTest(unittest.TestCase):
     def test_documentation_carries_inputs_outputs_and_switch_command(self):
         self.window.subflows = [_record(
             body=_add_body(), subflow_description="Adds two numbers.",
-            subflow_input_descriptions={"a": "First number."})]
+            subflow_input_descriptions={"a": "First number."},
+            subflow_tab_mode="separate", subflow_tab_profile="Work")]
         prepared = prepare_tool(
             self.window, "get_subflow_documentation", {"id": "Add"})
         payload = json.loads(execute_tool(self.window, prepared)["content"])
@@ -520,9 +697,25 @@ class AISubflowToolTest(unittest.TestCase):
         self.assertEqual(payload["inputs"][0]["description"],
                          "First number.")
         self.assertEqual(payload["outputs"], ["sum"])
+        self.assertEqual(payload["call"], {
+            "tab_mode": "separate", "tab_profile": "Work"})
         self.assertEqual(payload["switch_command"], "subflows\\switch_to\\Add")
         self.assertTrue(payload["editable"])
         self.assertIn("subflows\\switch_back", payload["notes"])
+
+    def test_list_subflows_reports_the_call_tab_and_profile(self):
+        self.window.subflows = [
+            _record(name="Tabbed", subflow_tab_mode="separate",
+                    subflow_tab_profile="Work"),
+            _record(name="Inline", subflow_tab_mode="same",
+                    subflow_tab_profile="Work"),
+        ]
+        prepared = prepare_tool(self.window, "list_subflows", {})
+        payload = json.loads(execute_tool(self.window, prepared)["content"])
+        self.assertEqual(payload["subflows"][0]["call"], {
+            "tab_mode": "separate", "tab_profile": "Work"})
+        self.assertEqual(payload["subflows"][1]["call"], {
+            "tab_mode": "same", "tab_profile": None})
 
     def test_protected_subflow_documentation_is_not_editable(self):
         self.window.subflows = [_record(
@@ -572,7 +765,7 @@ class BundleTest(unittest.TestCase):
             (source / "item.txt").write_text("asset", encoding="utf-8")
             project = os.path.join(directory, "demo.webstudio")
             save_app_state(
-                project, [], {"folder": str(source)},
+                project, [], {"folder": folder_from_path(source)},
                 DEFAULT_WEBDRIVER_CONFIG)
             bundle = os.path.join(directory, "bundle.webstudio")
             export_bundle(project, bundle)
@@ -611,7 +804,7 @@ class BundleTest(unittest.TestCase):
             project = os.path.join(directory, "demo.webstudio")
             subflow = os.path.join(directory, "login.webstudio")
             save_app_state(
-                project, [], {"folder": str(source)},
+                project, [], {"folder": folder_from_path(source)},
                 DEFAULT_WEBDRIVER_CONFIG)
             save_app_state(
                 subflow, [], {"user": ""}, DEFAULT_WEBDRIVER_CONFIG)
@@ -757,6 +950,52 @@ class BundleTest(unittest.TestCase):
             self.assertEqual(
                 [item["name"] for item in load_library(library)], ["login"])
             self.assertEqual(reused["subflows"][0]["name"], "login")
+
+    def test_import_subflow_repoints_its_separate_tab_profile(self):
+        from webstudio.browser import profiles
+
+        with tempfile.TemporaryDirectory() as directory:
+            old_data = profiles.DATA_ROOT
+            old_library = profiles.LIBRARY_ROOT
+            profiles.DATA_ROOT = os.path.join(directory, "data")
+            profiles.LIBRARY_ROOT = os.path.join(directory, "library")
+            os.makedirs(profiles.DATA_ROOT, exist_ok=True)
+            os.makedirs(profiles.LIBRARY_ROOT, exist_ok=True)
+            try:
+                profiles.create_profile("Embedded", profiles.BUILTIN_TOKEN)
+                profiles.create_profile("Installed", profiles.BUILTIN_TOKEN)
+                config = copy.deepcopy(DEFAULT_WEBDRIVER_CONFIG)
+                config.update({
+                    "browser": "Builtin", "browser_type": "builtin",
+                    "builtin_profile": "Embedded",
+                })
+                subflow = os.path.join(directory, "login.webstudio")
+                save_app_state(
+                    subflow, [], {}, config,
+                    subflow_tab_mode="separate",
+                    subflow_tab_profile="Embedded")
+                bundle = os.path.join(directory, "bundle.webstudio")
+                export_bundle(
+                    subflow, bundle, (),
+                    ("Embedded", profiles.BUILTIN_TOKEN))
+                profiles.delete_profile(
+                    profiles.BUILTIN_TOKEN, "Embedded")
+
+                library = os.path.join(directory, "subflows")
+                os.makedirs(library)
+                imported = import_subflow_file(
+                    bundle, directory=library,
+                    install_embedded_profile=False,
+                    profile_name="Installed",
+                    profile_token=profiles.BUILTIN_TOKEN)
+                self.assertEqual(
+                    imported["webdriver_config"]["builtin_profile"],
+                    "Installed")
+                self.assertEqual(imported["subflow_tab_mode"], "separate")
+                self.assertEqual(imported["subflow_tab_profile"], "Installed")
+            finally:
+                profiles.DATA_ROOT = old_data
+                profiles.LIBRARY_ROOT = old_library
 
     def test_import_subflow_can_use_an_installed_profile_instead(self):
         from webstudio.browser import profiles

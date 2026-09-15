@@ -20,6 +20,7 @@ from webstudio.ui.shell.build import WindowBuildMixin
 from webstudio.ui.shell.layout import WindowLayoutMixin
 from webstudio.ui.shell.lock import WindowLockMixin
 from webstudio.ui.shell.session import WindowSessionMixin
+from webstudio.ui.shell.subflow_settings import WindowSubflowSettingsMixin
 from webstudio.ui.shell.status import WindowStatusMixin
 from webstudio.ui.shell.history import WindowHistoryMixin
 from webstudio.ui.shell.journal import WindowJournalMixin
@@ -40,6 +41,7 @@ class MyAppWindow(
         WindowBuildMixin,
         WindowLayoutMixin,
         WindowSessionMixin,
+        WindowSubflowSettingsMixin,
         WindowStatusMixin,
         WindowLockMixin,
         ActionPanelMixin,

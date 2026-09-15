@@ -50,3 +50,7 @@ class EnvSecretStore:
     def delete(self, key):
         raise SecretStoreUnavailable(
             "Environment secrets are read-only.")
+
+    def clear_all(self):
+        """Environment variables belong to the user's shell, not to us."""
+        return False

@@ -25,16 +25,15 @@ finish-args:
   - --own-name=com.github.allaeddineomc.webstudio
   - --talk-name=org.a11y.Bus
   - --talk-name=org.freedesktop.portal.*
+  # GTK's built-in chooser cannot see host files inside the sandbox; the
+  # document portal must be used instead.
+  - --env=GTK_USE_PORTAL=1
   # Save_to_Disk and Load_from_Disk are rooted at the home directory.  In the
   # sandbox the home directory itself is private, so expose the standard user
   # folders those actions are meant to exchange files with.
   - --filesystem=xdg-desktop
   - --filesystem=xdg-documents
   - --filesystem=xdg-download
-  # Transitional: read the old host-side config once so the first launch after
-  # this update can import its projects, subflows and profile archives into
-  # the app's XDG data directories.  The app only reads this path.
-  - --filesystem=~/.config/webstudio:ro
 modules:
   - webstudio/python-modules.json
   - name: webstudio

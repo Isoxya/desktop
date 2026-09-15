@@ -20,10 +20,6 @@ def _plain_row(title="", subtitle=""):
     row.set_use_markup(False)
     return row
 
-def _short(value, limit=80):
-    text = variable_module.secret_display(value)
-    return text if len(text) <= limit else text[:limit - 3] + "..."
-
 def _row_text(value):
     """How a list/dictionary row shows an existing value.
 

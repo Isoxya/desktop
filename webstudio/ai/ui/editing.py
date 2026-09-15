@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Editing and deleting a message row in the transcript."""
 
-from gi.repository import Gtk, Gdk, GLib
+from gi.repository import Gtk, Gdk
 
 
 
@@ -107,8 +107,39 @@ class AIEditingMixin:
         view.grab_focus()
         buffer.place_cursor(buffer.get_end_iter())
 
+    def _ai_reset_for_transcript_change(self):
+        """Drop an unfinished run before the conversation is changed.
+
+        Editing or deleting a turn invalidates whatever the old run was doing.
+        Bumping the run id makes late worker callbacks harmless.
+        """
+        self._ai_run_id = getattr(self, "_ai_run_id", 0) + 1
+        if getattr(self, "ai_busy", False):
+            cancel = getattr(self, "ai_cancel", None)
+            if cancel is not None:
+                cancel.set()
+            self.ai_busy = False
+        self.ai_run = None
+        self._ai_resume_scheduled = False
+        self._ai_force_send_after_resume = False
+        self._ai_retry_pending = False
+        self._ai_stopped_kind = None
+        self._ai_stop_model_wait_status()
+        self._ai_close_fallback_approval()
+        self._ai_close_fallback_question()
+        self._ai_approval_waiters.clear()
+        getattr(self, "_ai_answer_waiters", {}).clear()
+        self._ai_clear_pending_user_messages()
+        self._ai_status_text = ""
+
+    def _ai_drop_following(self, message, include):
+        """Remove ``message`` (when asked) and everything after it."""
+        from webstudio.ai.transcript_edit import truncate_messages
+
+        return truncate_messages(self.ai_chat, message, include=include)
+
     def on_ai_save_message(self, row):
-        """Keep what was written."""
+        """Keep what was written, then regenerate from that point."""
         parts = self.ai_rows.get(row)
         if parts is None:
             return
@@ -123,11 +154,20 @@ class AIEditingMixin:
             self._set_ai_status("A message cannot be empty.")
             return
         message = parts.get("message")
-        if message is not None:
-            message["content"] = text
+        if message is None:
+            return
+        message["content"] = text
         self._ai_end_edit(row)
-        self._set_ai_status(None)
+        # An edited turn invalidates every later turn.  Keeping them would
+        # make the model answer a conversation that the user no longer sees.
+        self._ai_drop_following(message, include=False)
+        self._ai_reset_for_transcript_change()
+        self.render_ai_chat()
+        self._ai_sync_status_bar()
         self.save_ai_chat()
+        self._ai_send_request(
+            continue_turn=str(message.get("role") or "") == "assistant")
+
 
     def on_ai_cancel_edit(self, row):
         """Leave the message as it was."""
@@ -202,27 +242,21 @@ class AIEditingMixin:
         return None
 
     def on_ai_delete_message(self, message):
-        """Take a message out of the conversation.
+        """Take a message and every later turn out of the conversation.
 
         The message is looked for by identity, so two messages that say the
-        same thing are not confused with one another.
+        same thing are not confused with one another.  Deleting is truncation:
+        a conversation cannot keep a reply whose prompt was removed.
         """
-        index = None
-        for position, entry in enumerate(self.ai_chat):
-            if entry is message:
-                index = position
-                break
-        if index is None:
+        removed = self._ai_drop_following(message, include=True)
+        if not removed:
             return
-        del self.ai_chat[index]
-        rows = self._ai_message_rows()
-        if 0 <= index < len(rows):
-            row = rows[index]
-            self.ai_log.remove(row)
-            self.ai_rows.pop(row, None)
+        self._ai_reset_for_transcript_change()
         if not self.ai_chat:
             # An empty conversation has no edits to allow.
             self.ai_auto_approve_edits = False
             self._ai_browser_anchor = None
+        self.render_ai_chat()
+        self._ai_sync_status_bar()
         self._ai_update_send_button()
         self.save_ai_chat()

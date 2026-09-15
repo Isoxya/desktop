@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# ruff: noqa: F401
 """Shared WebKit and browser key-code definitions."""
 
 import gi
@@ -36,15 +37,12 @@ from webstudio.browser.compat import (
     WebDriverException,
 )
 
-from webstudio.browser.config import (
-    BROWSER_LABEL, BROWSER_NAME, BROWSER_TYPE, is_builtin_config,
-)
-
 
 JOB_TIMEOUT = 30.0        # one bridge round trip (JS, snapshot, cookies, ...)
 NAV_TIMEOUT = 30.0        # waiting for a page load to finish
 DIALOG_GRACE_MS = 700     # how often an unanswered dialog gets re-checked
 DIALOG_MAX_HOLD_MS = 6000 # never hold an unhandled dialog longer than this
+AI_DIALOG_MAX_HOLD_MS = 45000  # the AI needs a model round trip to answer
 ALERT_TTL_S = 5.0         # keep answered dialogs visible to late Accept/Dismiss actions
 _KEY_TABLE = {
     "\ue001": ("special", "Cancel", "", 3),

@@ -5,18 +5,20 @@ import copy
 
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
+from webstudio.actions.runtime.execution.journal import discard_journal
 from webstudio.actions.tree import walk_actions
 from webstudio.app.command_history import (
     UNDO_SIZE_KEY, batch_undo_needed, estimate_state_size,
     trim_command_history, trim_undo_stack,
 )
+from webstudio.app.document_sessions import DocumentSessions
 from webstudio.app.timestamps import command_timestamp
 from webstudio.app.shortcuts import edit_command_for_key
 from webstudio.app.session import command_target
 from webstudio.command_engine.engine import carry_out
 from webstudio.secrets import redact_text
 from webstudio.command_engine.language import (
-    SEPARATOR, CommandError, escape_piece,
+    SEPARATOR, CommandError,
 )
 
 
@@ -284,20 +286,82 @@ class WindowHistoryMixin:
         else:
             button.set_tooltip_text("Show Command History")
 
-    def _clear_command_history(self):
-        """Forget the previous project's commands when another one opens."""
-        entries = getattr(self, "command_history", None)
-        if entries is not None:
-            entries.clear()
-        self._command_history_seq = 0
-        revealer = getattr(self, "command_history_revealer", None)
-        if revealer is not None:
-            revealer.set_reveal_child(False)
-        button = getattr(self, "history_btn", None)
-        if button is not None:
-            button.set_tooltip_text("Show Command History")
+    def _document_sessions_store(self):
+        store = getattr(self, "_document_sessions", None)
+        if store is None:
+            store = DocumentSessions()
+            self._document_sessions = store
+        return store
+
+    def _journal_view_data(self):
+        """The journal view as it should look after switching back."""
+        journal = getattr(self, "run_journal", None)
+        if journal is not None:
+            try:
+                return journal.view_snapshot()
+            except Exception as exc:
+                print(f"Could not snapshot the run journal view: {exc}")
+        return copy.deepcopy(
+            getattr(self, "_journal_view_snapshot", None) or {})
+
+    def _save_document_history(self, document_path=None):
+        """Remember the console, undo state and journal view for a document."""
+        path = document_path or getattr(self, "state_file_path", None)
+        if not path:
+            return False
+        main_path = getattr(self, "_main_project_path", None) or path
+        state = {
+            "command_history": list(
+                getattr(self, "command_history", None) or []),
+            "sequence": int(getattr(self, "_command_history_seq", 0) or 0),
+            "undo_stack": list(getattr(self, "undo_stack", None) or []),
+            "redo_stack": list(getattr(self, "redo_stack", None) or []),
+            "journal_view": self._journal_view_data(),
+        }
+        return self._document_sessions_store().save(path, main_path, state)
+
+    def _restore_document_history(self, document_path):
+        """Restore a document's console, undo state and journal view."""
+        state = self._document_sessions_store().restore(document_path)
+        if not isinstance(state, dict):
+            self._reset_document_history()
+            return False
+        self.command_history = list(state.get("command_history") or [])
+        self._command_history_seq = int(state.get("sequence") or 0)
+        self.undo_stack = list(state.get("undo_stack") or [])
+        self.redo_stack = list(state.get("redo_stack") or [])
+        # The saved rows are display state; a run in this document is not
+        # resumed until the user asks for it.
+        self.run_journal = None
+        self._journal_view_snapshot = copy.deepcopy(
+            state.get("journal_view") or {})
+        self.clear_journal_view()
+        self.refresh_journal_view()
         self._update_command_status()
         self._refresh_command_history_console()
+        return True
+
+    def _reset_document_history(self):
+        """Forget the histories that belonged to the document being left."""
+        self.command_history = []
+        self._command_history_seq = 0
+        self.undo_stack = []
+        self.redo_stack = []
+        self.run_journal = None
+        self._journal_view_snapshot = {}
+        self.clear_journal_view()
+        self._update_command_status()
+        self._refresh_command_history_console()
+
+    def _forget_main_project(self, main_path):
+        """Flush every saved document that belonged to an old main project."""
+        if not main_path:
+            return
+        store = self._document_sessions_store()
+        for document_path in store.paths_for_main(main_path):
+            discard_journal(document_path)
+        discard_journal(main_path)
+        store.discard_main(main_path)
 
     def copy_action_id(self, action_id):
         """Put an action id on the clipboard, for the command palette."""

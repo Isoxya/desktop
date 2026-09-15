@@ -1,17 +1,15 @@
 # -*- coding: utf-8 -*-
 """Schema-driven widgets used by the action editor."""
 
-import copy
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, GLib, Gtk
+from gi.repository import Adw, Gtk
 
-from webstudio.actions.registry import get_spec, param_options
-from webstudio.actions.spec import ActionSpec, ParamType
+from webstudio.actions.spec import ParamType
 
 
 SECTION_HINTS = {
@@ -59,9 +57,6 @@ class TextEntryView(_View):
         self.row.set_show_apply_button(False)
         if param.type in (ParamType.INTEGER, ParamType.NUMBER):
             self.row.set_input_purpose(Gtk.InputPurpose.NUMBER)
-        note = param.help or param.placeholder
-        if note:
-            self.row.set_tooltip_text(note)
         self.row.connect("changed", lambda *_: self._emit())
 
     def get(self):
@@ -177,8 +172,6 @@ class TextView(_View):
         super().__init__(dialog, param, value)
         self.row = Adw.ExpanderRow(title=param.label)
         self.row.set_use_markup(False)
-        if param.help or param.placeholder:
-            self.row.set_subtitle(param.help or param.placeholder)
         self.row.set_title_lines(2)
         self.row.set_subtitle_lines(3)
 
@@ -263,7 +256,7 @@ class FieldsView(TextView):
             names = [name for name in names if name]
             self.row.set_subtitle(
                 f"{len(names)} field(s): {', '.join(names)}"
-                if names else param_summary(self.param))
+                if names else "No named fields yet")
         else:
             self.row.set_subtitle("No fields yet")
 
@@ -275,27 +268,49 @@ class FieldsView(TextView):
     def get(self):
         return self._parse_fields(super().get())
 
-def param_summary(param):
-    """The help text a row falls back to."""
-    return param.help or param.placeholder or ""
-
 class VariableView(_View):
-    """A variable picked from the project, shown as a button."""
+    """A variable picked from the project, or a dynamic path expression."""
 
     def __init__(self, dialog, param, value):
         super().__init__(dialog, param, value)
-        self.reference = str(value or "").strip().lstrip("@")
+        raw = str(value or "").strip()
+        self.reference = "" if raw.startswith("=") else raw.lstrip("@")
+        self.expression = self._expression_text(raw)
+        self._syncing = False
         self.row = Adw.ActionRow(title=param.label)
         self.row.set_use_markup(False)
         self.row.set_title_lines(2)
-        if param.help:
-            self.row.set_subtitle(param.help)
 
-        self.button = Gtk.Button()
-        self.button.add_css_class("flat")
+        self.entry = None
+        if param.allow_expression:
+            self.entry = Gtk.Entry()
+            self.entry.set_placeholder_text('= "item_" + @index')
+            self.entry.set_width_chars(22)
+            self.entry.set_valign(Gtk.Align.CENTER)
+            self.entry.set_hexpand(True)
+            self.entry.set_text(
+                self.expression if self.expression
+                else (f"@{self.reference}" if self.reference else ""))
+            self.entry.connect("changed", self._on_text_changed)
+
+        self.button = Gtk.Button(icon_name="pan-down-symbolic")
         self.button.set_valign(Gtk.Align.CENTER)
+        self.button.set_tooltip_text("Select or create a variable")
         self.button.connect("clicked", self._pick)
-        self.row.add_suffix(self.button)
+
+        self.picker = None
+        if self.entry is not None:
+            # The entry and picker share one frame; the selected variable is
+            # visible in the entry, so the button is icon-only.
+            self.picker = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+            self.picker.add_css_class("linked")
+            self.picker.set_valign(Gtk.Align.CENTER)
+            self.picker.append(self.entry)
+            self.picker.append(self.button)
+            self.row.add_suffix(self.picker)
+        else:
+            self.button.add_css_class("flat")
+            self.row.add_suffix(self.button)
 
         self.clear_button = None
         if not param.required and not param.default:
@@ -305,19 +320,47 @@ class VariableView(_View):
             self.clear_button.set_tooltip_text("Clear this variable")
             self.clear_button.connect("clicked", self._clear)
             self.row.add_suffix(self.clear_button)
-        self._update_label()
 
-    def _update_label(self):
-        self.button.set_label(
-            f"@{self.reference}" if self.reference else "Select variable…")
+    @staticmethod
+    def _expression_text(value):
+        text = str(value or "").strip()
+        return text if text.startswith("=") else ""
+
+    def _on_text_changed(self, entry):
+        if self._syncing:
+            return
+        text = entry.get_text().strip()
+        if text.startswith("="):
+            self.expression = text
+            self.reference = ""
+        else:
+            self.expression = ""
+            self.reference = text.lstrip("@").strip()
+        self._emit()
+
+    def _set_value(self, value):
+        self._syncing = True
+        try:
+            if self.entry is not None:
+                self.entry.set_text(value)
+            text = str(value or "").strip()
+            if text.startswith("="):
+                self.expression = text
+                self.reference = ""
+            else:
+                self.expression = ""
+                self.reference = text.lstrip("@").strip()
+        finally:
+            self._syncing = False
+        self._emit()
 
     def _pick(self, _button):
         allowed = self.param.accepts or None
 
         def on_selected(name):
-            self.reference = str(name or "").strip().lstrip("@")
-            self._update_label()
-            self._emit()
+            clean = str(name or "").strip().lstrip("@")
+            prefix = "@" if self.param.ref_prefix == "@" else ""
+            self._set_value(f"{prefix}{clean}")
 
         def on_created(name, _value):
             on_selected(name)
@@ -325,11 +368,11 @@ class VariableView(_View):
         self.dialog.pick_variable(allowed, on_selected, on_created)
 
     def _clear(self, _button):
-        self.reference = ""
-        self._update_label()
-        self._emit()
+        self._set_value("")
 
     def get(self):
+        if self.expression:
+            return self.expression
         if not self.reference:
             return ""
         if self.param.ref_prefix == "@":
@@ -344,9 +387,6 @@ class SelectView(_View):
         self.row = Adw.ComboRow(title=param.label)
         self.row.set_use_markup(False)
         self.row.set_title_lines(2)
-        if param.help:
-            self.row.set_subtitle(param.help)
-            self.row.set_use_subtitle(True)
         self.values, labels = dialog.option_pairs(param, value)
         self.row.set_model(Gtk.StringList.new(labels))
         self._select_value(value)
@@ -382,8 +422,6 @@ class SwitchView(_View):
         super().__init__(dialog, param, value)
         self.row = Adw.SwitchRow(title=param.label)
         self.row.set_use_markup(False)
-        if param.help:
-            self.row.set_subtitle(param.help)
         if isinstance(value, str):
             active = value.strip().lower() in ("1", "true", "yes", "on")
         else:
@@ -488,8 +526,6 @@ class VariablesView(_View):
 
         self.row = Adw.ExpanderRow(title=param.label)
         self.row.set_use_markup(False)
-        if param.help:
-            self.row.set_tooltip_text(param.help)
         self.rows = []
 
         self.add_button = Gtk.Button(label="Add Variables…")
@@ -565,11 +601,14 @@ class SubflowArgumentsView(_View):
         super().__init__(dialog, param, value)
         self.row = Adw.ExpanderRow(title=param.label)
         self.row.set_use_markup(False)
-        if param.help:
-            self.row.set_subtitle(param.help)
         self.rows = []
         self.entries = {}
         self.subflow_view = None
+        self.docs_rows = []
+        self.docs_expander = Adw.ExpanderRow(
+            title="Subflow documentation",
+            subtitle="Description, inputs, outputs, and status")
+        self.docs_expander.set_expanded(True)
         self._build_from(str(value or ""))
         self.row.set_expanded(True)
 
@@ -612,7 +651,11 @@ class SubflowArgumentsView(_View):
             self.row.remove(child)
         self.rows = []
         self.entries = {}
+        for child in self.docs_rows:
+            self.docs_expander.remove(child)
+        self.docs_rows = []
         subflow = self._current_subflow()
+        self._build_documentation(subflow)
         if subflow is None and self.subflow_view is not None \
                 and str(self.subflow_view.get() or "").strip():
             missing = Adw.ActionRow(
@@ -641,6 +684,84 @@ class SubflowArgumentsView(_View):
                 if subflow is None else "This subflow has no exposed inputs.")
             self.row.add_row(empty)
             self.rows.append(empty)
+
+    def _add_docs_row(self, title, subtitle=""):
+        row = Adw.ActionRow(title=title)
+        row.set_use_markup(False)
+        row.set_title_lines(0)
+        if subtitle:
+            row.set_subtitle(str(subtitle))
+            row.set_subtitle_lines(0)
+        self.docs_expander.add_row(row)
+        self.docs_rows.append(row)
+        return row
+
+    def _build_documentation(self, subflow):
+        from webstudio.project.subflows import (
+            SUBFLOW_TAB_MODE_LABELS, SUBFLOW_TAB_SEPARATE,
+            subflow_documentation,
+        )
+
+        if subflow is None:
+            selected = (self.subflow_view is not None
+                        and str(self.subflow_view.get() or "").strip())
+            if selected:
+                self.docs_expander.set_subtitle("Selected subflow is missing")
+                self._add_docs_row(
+                    "Subflow is missing",
+                    "The saved input values are kept. Import this project "
+                    "file again in Settings → Subflows.")
+            else:
+                self.docs_expander.set_subtitle("No subflow selected")
+                self._add_docs_row(
+                    "No subflow selected",
+                    "Choose a subflow above to see its documentation.")
+            return
+
+        docs = subflow_documentation(subflow)
+        if docs is None:
+            self.docs_expander.set_subtitle("Documentation unavailable")
+            self._add_docs_row(
+                "Documentation unavailable",
+                "The selected subflow could not be read.")
+            return
+
+        name = docs.get("name") or "Unnamed subflow"
+        self.docs_expander.set_subtitle(
+            f"{name} — {docs.get('action_count', 0)} action(s)")
+        description = docs.get("description") or "No description provided."
+        self._add_docs_row("Description", description)
+        status = ("Protected (read-only)" if docs.get("protected")
+                  else "Editable")
+        self._add_docs_row("Status", status)
+        call = docs.get("call") or {}
+        tab_mode = str(call.get("tab_mode") or "")
+        tab_label = SUBFLOW_TAB_MODE_LABELS.get(tab_mode, tab_mode)
+        details = [tab_label] if tab_label else []
+        if tab_mode == SUBFLOW_TAB_SEPARATE and call.get("tab_profile"):
+            details.append(f"profile: {call['tab_profile']}")
+        if details:
+            self._add_docs_row("Call tab", " · ".join(details))
+        self._add_docs_row(
+            "Actions", f"{docs.get('action_count', 0)} action(s)")
+
+        inputs = docs.get("inputs") or []
+        if not inputs:
+            self._add_docs_row("Inputs", "This subflow has no inputs.")
+        for item in inputs:
+            details = [str(item.get("type") or "text")]
+            default = self._default_text(item.get("default"))
+            details.append(f"default: {default}")
+            description = str(item.get("description") or "").strip()
+            if description:
+                details.append(description)
+            self._add_docs_row(
+                f"Input: {item.get('name', '')}", " — ".join(details))
+
+        outputs = docs.get("outputs") or []
+        self._add_docs_row(
+            "Outputs", ", ".join(str(item) for item in outputs)
+            if outputs else "No explicit outputs.")
 
     @staticmethod
     def _default_text(value):

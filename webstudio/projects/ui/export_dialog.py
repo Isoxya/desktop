@@ -8,13 +8,14 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gio, GLib, Gtk
+from gi.repository import Adw, Gtk
 
-from webstudio.browser.profiles.names import browser_token
+from webstudio.browser.profiles.names import browser_token, is_incognito
 from webstudio.project import load_project_actions
 from webstudio.project.bundle import export_bundle
 from webstudio.project.subflow_usage import used_subflows
 from webstudio.projects import library as project_library
+from webstudio.ui import file_dialogs
 from webstudio.ui.dialog_helpers import _run_bg
 
 
@@ -95,17 +96,25 @@ class ProjectExportDialog(Adw.Window):
         group.add(self.chat_switch)
 
         profile_name = self._profile_name()
+        ephemeral_profile = bool(profile_name and is_incognito(profile_name))
+        if ephemeral_profile:
+            profile_subtitle = (
+                "Incognito is temporary and cannot be included in an export")
+        elif profile_name:
+            profile_subtitle = (f"Include '{profile_name}' with its cookies "
+                                "and site data")
+        else:
+            profile_subtitle = (
+                "No browser profile is selected for this project")
         self.profile_switch = Adw.SwitchRow(
-            title="Browser profile",
-            subtitle=(f"Include '{profile_name}' with its cookies and site "
-                      "data" if profile_name
-                      else "No browser profile is selected for this project"))
+            title="Browser profile", subtitle=profile_subtitle)
         self.profile_switch.add_prefix(Gtk.Image.new_from_icon_name(
             "web-browser-symbolic"))
         # Off by default: a profile contains cookies and site sessions.
         self.profile_switch.set_active(False)
-        self.profile_switch.set_sensitive(bool(profile_name))
-        if profile_name:
+        self.profile_switch.set_sensitive(
+            bool(profile_name) and not ephemeral_profile)
+        if profile_name and not ephemeral_profile:
             self.profile_switch.set_tooltip_text(
                 "Profiles contain cookies and site data. Off by default.")
         group.add(self.profile_switch)
@@ -183,23 +192,8 @@ class ProjectExportDialog(Adw.Window):
         if active and os.path.abspath(active) == os.path.abspath(self.filepath):
             if not self.parent_window.save_app_state():
                 return
-        dialog = Gtk.FileDialog.new()
-        dialog.set_title(f"Export '{self.project_name}'")
-        dialog.set_initial_name(f"{self.project_name}.webstudio")
-        file_filter = Gtk.FileFilter()
-        file_filter.set_name("WebStudio Project Archives (*.webstudio)")
-        file_filter.add_pattern("*.webstudio")
-        filters = Gio.ListStore.new(Gtk.FileFilter)
-        filters.append(file_filter)
-        dialog.set_filters(filters)
-        dialog.set_default_filter(file_filter)
 
-        def on_file(dlg, result):
-            try:
-                file = dlg.save_finish(result)
-            except GLib.Error:
-                return
-            path = file.get_path() if file is not None else None
+        def on_file(path):
             if not path:
                 return
             if not path.lower().endswith(project_library.PROJECT_EXTENSION):
@@ -231,7 +225,14 @@ class ProjectExportDialog(Adw.Window):
             else:
                 self._export_to(path)
 
-        dialog.save(self, None, on_file)
+        file_dialogs.save_file(
+            self,
+            f"Export '{self.project_name}'",
+            filters=file_dialogs.project_filter(
+                "WebStudio Project Archives (*.webstudio)"),
+            initial_name=f"{self.project_name}.webstudio",
+            on_picked=on_file,
+        )
 
     def _export_to(self, path):
         """Start writing the export to ``path`` without blocking the UI."""

@@ -8,7 +8,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gtk
+from gi.repository import Adw
 
 # Action types the browser recorder can record.  Each entry is
 # (action_name, human_label).  Users can choose which ones to ignore in

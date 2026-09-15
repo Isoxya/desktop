@@ -7,7 +7,7 @@ builders below.  Nothing here registers an action or knows about GTK.
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Callable, Iterable
+from typing import Any, Iterable
 
 from webstudio.actions.constants import (
     CHIP_COLORS, CHIP_COLOR_LABELS, LOCATOR_STRATEGIES,
@@ -34,7 +34,7 @@ class ParamType(str, Enum):
     JSON = "json"                  # a JSON document typed by hand
     FIELD_LIST = "field_list"      # one "name: description" per line
     FILE_LIST = "file_list"        # a list of variable names holding files
-    PATH = "path"                  # legacy file or folder path
+    PATH = "path"                  # file or folder path
     DISK_PATH = "disk_path"        # a real path at an explicit disk boundary
     COORDINATES = "coordinates"    # "x, y" or "width, height"
 
@@ -71,10 +71,6 @@ class Param:
     ref_prefix: str = ""
     # A project setting that supplies the value when the action does not.
     project_default: str = ""
-    # The name used by an older release, migrated on load.
-    aliases: tuple = ()
-    # Turns a legacy value into the current spelling.
-    upgrade: Callable[[Any], Any] | None = None
     placeholder: str = ""
     help: str = ""
     advanced: bool = False
@@ -89,11 +85,21 @@ class Param:
     # Show the setting only while these settings have one of these values:
     # ((key, (value, ...)), ...).  Presentation only.
     visible_when: tuple = ()
+    # A variable-path setting may also hold ``= expression``; the expression
+    # is evaluated at run time and its result is treated as the path.
+    allow_expression: bool = False
     # Readable words for a fixed list of values: a dict, or a callable
     # returning one (the AI provider names come from the AI settings).
     option_labels: Any = None
     # The first choice of an optional list, for the value "use the default".
     empty_label: str = ""
+
+    def __post_init__(self):
+        # Every variable setting is a path.  Let the editor accept a dynamic
+        # ``= expression`` path for all of them, not only the ones that were
+        # converted first.
+        if self.type is ParamType.VARIABLE:
+            object.__setattr__(self, "allow_expression", True)
 
     @property
     def allows_variable(self) -> bool:
@@ -262,7 +268,7 @@ def save_to(label: str = "Save into variable name", accepts: tuple = (),
         "save_to", label, ParamType.VARIABLE,
         required=False, accepts=accepts, default=default,
         help=help_text,
-        section=section,
+        section=section, allow_expression=True,
     )
 
 

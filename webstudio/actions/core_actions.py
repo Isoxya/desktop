@@ -4,20 +4,22 @@
 import re
 
 from webstudio.actions.spec import (
-    ActionSpec, Param, ParamType, chip_color, save_to,
+    ActionSpec, Param, ParamType, chip_color,
 )
 from webstudio.actions.registry import action
 from webstudio.actions.runtime.conditions import (
-    COMPARISON_RE, evaluate_condition, run_math,
+    evaluate_condition, run_math,
 )
 from webstudio.actions.runtime.errors import ControlFlow, FlowResult
+from webstudio.actions.runtime.execution.errors import ActionError
 from webstudio.actions.runtime.expressions import (
-    evaluate_expression, validate_expression,
+    validate_expression,
 )
 from webstudio.actions.runtime.values import (
     coerce_container_key, detach, resolve_reference_keys, resolve_typed,
     set_variable_target, split_set_assignment,
 )
+from webstudio.actions.runtime.variable_paths import resolve_variable_path
 from webstudio.settings.execution import execution_config
 from webstudio.variables import reference_parts, type_label
 from webstudio.variables.references import split_var_path
@@ -28,7 +30,6 @@ FOR_EACH_MODES = (
     "Number range",
 )
 _RANGE_RE = re.compile(r"^\s*(-?\d+)\s*\.\.\s*(-?\d+)\s*$")
-_LEGACY_MATH_RE = re.compile(r"\s[+\-*]\s")
 
 SPECS = (
     ActionSpec(
@@ -98,14 +99,18 @@ SPECS = (
                   ref_prefix="@", placeholder="@folder[2026][\"invoice.pdf\"]",
                   help="Variable path to copy, such as @items, @items[0], "
                        "@data[\"key\"], or a file value. The source must "
-                       "exist. Indexes and keys may be @variables."),
+                       "exist. Indexes and keys may be @variables. Start "
+                       "with = to compute the path, for example "
+                       "= \"item_\" + @index.",
+                  allow_expression=True),
             Param("destination", "Destination Variable", ParamType.VARIABLE,
                   ref_prefix="@", placeholder="@backup", required=True,
                   help="Variable path to write. A plain name creates or "
                        "replaces a variable; @list[0] updates an item and "
                        "@dict[\"key\"] adds or updates a key. The destination's "
                        "container must already exist when the path is "
-                       "indexed."),
+                       "indexed. Start with = to compute the path.",
+                  allow_expression=True),
         ),
         catalog_summary="Copy a variable, item, or file value",
         notes="Copies a variable value or an item addressed by a variable "
@@ -122,14 +127,18 @@ SPECS = (
                   ref_prefix="@", placeholder="@draft",
                   help="Variable path to move, such as @items, @items[0], "
                        "@data[\"key\"], or a file value. The source must "
-                       "exist. Indexes and keys may be @variables."),
+                       "exist. Indexes and keys may be @variables. Start "
+                       "with = to compute the path, for example "
+                       "= \"item_\" + @index.",
+                  allow_expression=True),
             Param("destination", "Destination Variable", ParamType.VARIABLE,
                   ref_prefix="@", placeholder="@published", required=True,
                   help="Variable path to write. A plain name creates or "
                        "replaces a variable; @list[0] updates an item and "
                        "@dict[\"key\"] adds or updates a key. The destination's "
                        "container must already exist when the path is "
-                       "indexed."),
+                       "indexed. Start with = to compute the path.",
+                  allow_expression=True),
         ),
         catalog_summary="Move a variable, item, or file value",
         notes="Reads the source value, checks Destination, writes the value, "
@@ -165,9 +174,7 @@ SPECS = (
               "target needs its base variable to exist. Division / always "
               "produces a decimal. For text concatenation or type checks, "
               "use String_Operation instead; for assignments without "
-              "calculation, use Set_Variable. A legacy fallback keeps older "
-              "target = a + b projects working when the expression parser "
-              "rejects the text.",
+              "calculation, use Set_Variable.",
     ),
     ActionSpec(
         "Action_Group", "Organization",
@@ -177,7 +184,6 @@ SPECS = (
         (
             Param("note", "Group Heading", ParamType.MULTILINE,
                   required=False, default="",
-                  aliases=("label", "title", "heading"),
                   placeholder="Log in and open the dashboard",
                   help="Optional heading shown on the group row. It is "
                        "display text only, is not evaluated, and does not "
@@ -202,7 +208,6 @@ SPECS = (
         (
             Param("note", "Comment Text", ParamType.MULTILINE,
                   required=False, default="",
-                  aliases=("label", "title", "heading", "text"),
                   placeholder="Wait for the invoice page before reading totals",
                   help="Comment text shown as the row heading. It may use "
                        "several lines and is never evaluated. Leaving it "
@@ -419,7 +424,7 @@ SPECS = (
         "variables to its caller.",
         (
             Param("variables", "Variables to Return", ParamType.MULTILINE,
-                  required=False, default="", aliases=("value",),
+                  required=False, default="",
                   widget="variables", placeholder="sum, status",
                   help="Names of local variables to include in the returned "
                        "dictionary, separated by commas or new lines. Names "
@@ -465,9 +470,9 @@ def _set_variable(ctx):
 
 def _read_variable_reference(ctx, reference):
     """Read a variable path without turning a missing path into text."""
-    text = str(reference or "").strip().lstrip("@")
-    # A legacy variable name may itself contain a dot or brackets, so an
-    # exact top-level name wins over reading it as a path.
+    text = resolve_variable_path(reference, ctx.runtime_vars, ctx.pw)
+    # A variable name may itself contain a dot or brackets, so an exact
+    # top-level name wins over reading it as a path.
     if text in ctx.runtime_vars:
         return ctx.runtime_vars[text]
     parts = reference_parts(text)
@@ -530,7 +535,7 @@ def _variable_location(runtime_vars, reference, parent_window,
     names.  Keeping the location instead of only the value lets Move adjust a
     list index when the source is removed from the same list.
     """
-    target = str(reference or "").strip().lstrip("@")
+    target = resolve_variable_path(reference, runtime_vars, parent_window)
     if target in runtime_vars:
         return runtime_vars, target
     parts = reference_parts(target)
@@ -679,42 +684,103 @@ def _check_loop_limit(ctx, iterations, limit):
             "Maximum Loop Iterations in Preferences, or use 0 for no limit.")
 
 
+def _attach_loop_retry(ctx, error, finish_iteration):
+    """Let Retry finish the failed iteration and then continue the loop.
+
+    The interpreter's failed-action continuation finishes the rest of the
+    loop body.  ``finish_iteration`` then applies the body's control-flow
+    result and schedules the following iterations.
+    """
+    inner = getattr(error, "retry_continuation", None)
+    if inner is None:
+        return
+
+    def chained(driver, runtime_vars=None):
+        try:
+            driver, result = inner(driver, runtime_vars)
+        except ActionError as exc:
+            _attach_loop_retry(ctx, exc, finish_iteration)
+            raise
+        ctx.flow.driver = driver
+        return ctx.flow.driver, finish_iteration(result)
+
+    chained.runtime_root = getattr(inner, "runtime_root", None)
+    chained.run_id = getattr(inner, "run_id", "")
+    error.retry_continuation = chained
+
+
 def _repeat_loop(ctx):
     count = max(0, ctx.to_int(ctx.res(ctx.action.get("count", "1"))))
-    limit = _loop_limit(ctx)
-    for iteration in range(count):
+    return _repeat_from(ctx, count, _loop_limit(ctx), 0)
+
+
+def _repeat_from(ctx, count, limit, start):
+    for iteration in range(start, count):
         _check_loop_limit(ctx, iteration, limit)
         if ctx.check_stop():
-            return ControlFlow.STOP
-        result = ctx.run_children()
+            return FlowResult(ControlFlow.STOP)
+        try:
+            result = ctx.run_children()
+        except ActionError as exc:
+            _attach_loop_retry(
+                ctx, exc,
+                lambda body, index=iteration: _repeat_after(
+                    ctx, count, limit, index, body))
+            raise
         kind = _flow_kind(result)
         if kind is ControlFlow.BREAK:
-            break
-        if kind is ControlFlow.CONTINUE:
-            continue
+            return None
         if kind in (ControlFlow.STOP, ControlFlow.RETURN):
             return result
+    return None
+
+
+def _repeat_after(ctx, count, limit, iteration, result):
+    """Finish the loop after a retried action completed its iteration."""
+    kind = _flow_kind(result)
+    if kind is ControlFlow.BREAK:
+        return None
+    if kind in (ControlFlow.STOP, ControlFlow.RETURN):
+        return result
+    return _repeat_from(ctx, count, limit, iteration + 1)
 
 
 def _while_loop(ctx):
-    limit = _loop_limit(ctx)
-    iterations = 0
+    return _while_from(ctx, _loop_limit(ctx), 0)
+
+
+def _while_from(ctx, limit, iterations):
     while True:
         if ctx.check_stop():
-            return ControlFlow.STOP
+            return FlowResult(ControlFlow.STOP)
         if not evaluate_condition(
                 ctx.action.get("condition", ""), ctx.runtime_vars, ctx.pw):
-            break
+            return None
         _check_loop_limit(ctx, iterations, limit)
         iterations += 1
-        result = ctx.run_children()
+        try:
+            result = ctx.run_children()
+        except ActionError as exc:
+            _attach_loop_retry(
+                ctx, exc,
+                lambda body, done=iterations: _while_after(
+                    ctx, limit, done, body))
+            raise
         kind = _flow_kind(result)
         if kind is ControlFlow.BREAK:
-            break
-        if kind is ControlFlow.CONTINUE:
-            continue
+            return None
         if kind in (ControlFlow.STOP, ControlFlow.RETURN):
             return result
+
+
+def _while_after(ctx, limit, iterations, result):
+    """Finish the loop after a retried action completed its iteration."""
+    kind = _flow_kind(result)
+    if kind is ControlFlow.BREAK:
+        return None
+    if kind in (ControlFlow.STOP, ControlFlow.RETURN):
+        return result
+    return _while_from(ctx, limit, iterations)
 
 
 def _range_values(source):
@@ -767,28 +833,48 @@ def _for_each_items(ctx, source, mode):
 def _for_each(ctx):
     source = ctx.action.get("source", "")
     items = _for_each_items(ctx, source, ctx.action.get("mode", "Auto"))
-    item_var = ctx.dest("item_var", "item")
-    index_var = ctx.dest("index_var", "")
-    key_var = ctx.dest("key_var", "")
-    limit = _loop_limit(ctx)
-    for position, (key, value) in enumerate(items):
+    names = (ctx.dest("item_var", "item"), ctx.dest("index_var", ""),
+             ctx.dest("key_var", ""))
+    return _for_each_from(ctx, items, names, _loop_limit(ctx), 0)
+
+
+def _for_each_from(ctx, items, names, limit, start):
+    item_var, index_var, key_var = names
+    for position in range(start, len(items)):
         _check_loop_limit(ctx, position, limit)
         if ctx.check_stop():
-            return ControlFlow.STOP
+            return FlowResult(ControlFlow.STOP)
+        key, value = items[position]
         ctx.runtime_vars[item_var] = ctx.detach(value)
         if index_var:
             ctx.runtime_vars[index_var] = position
         if key_var:
             ctx.runtime_vars[key_var] = ctx.detach(key)
         ctx.notify()
-        result = ctx.run_children()
+        try:
+            result = ctx.run_children()
+        except ActionError as exc:
+            _attach_loop_retry(
+                ctx, exc,
+                lambda body, index=position: _for_each_after(
+                    ctx, items, names, limit, index, body))
+            raise
         kind = _flow_kind(result)
         if kind is ControlFlow.BREAK:
-            break
-        if kind is ControlFlow.CONTINUE:
-            continue
+            return None
         if kind in (ControlFlow.STOP, ControlFlow.RETURN):
             return result
+    return None
+
+
+def _for_each_after(ctx, items, names, limit, position, result):
+    """Finish the loop after a retried action completed its iteration."""
+    kind = _flow_kind(result)
+    if kind is ControlFlow.BREAK:
+        return None
+    if kind in (ControlFlow.STOP, ControlFlow.RETURN):
+        return result
+    return _for_each_from(ctx, items, names, limit, position + 1)
 
 
 def _break(ctx):
@@ -822,7 +908,7 @@ def _validate_math(action, wanted, variables, subflows=None):
         return ['"Assignment" needs target = expression.']
     expression = assignment[1].strip()
     problem = validate_expression(expression)
-    if problem and not _LEGACY_MATH_RE.search(expression):
+    if problem:
         return [f'"Assignment" is not a valid expression: {problem}']
     if variables is None:
         return []
@@ -850,7 +936,7 @@ def _validate_condition(action, wanted, variables, subflows=None):
     if not text:
         return []
     problem = validate_expression(text)
-    if problem and not COMPARISON_RE.match(text):
+    if problem:
         return [f'"Condition" is not a valid expression: {problem}']
     return []
 

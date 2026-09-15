@@ -138,10 +138,3 @@ class RunFailed:
     failed_action: dict | None = None
     snapshot: Any = None
     error: BaseException | None = None
-
-
-UiEvent = (
-    Highlight | ActionStarted | ActionFinished | ActionFailed
-    | VariableChanged | RunStarted | RunPaused | StatusUpdate
-    | VariablesUpdated | UserPrompt | RunFinished | RunFailed
-)

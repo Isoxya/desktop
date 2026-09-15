@@ -8,8 +8,13 @@ class BrowserToolError(Exception):
     """A browser tool call that the agent can answer and try again."""
 
 
+class DialogOpen(BrowserToolError):
+    """A page dialog is blocking the script that a tool is waiting on."""
+
+
 PAGE_TOOLS = ("browser_dom", "browser_visible", "browser_url",
-              "browser_action")
+              "browser_wait", "browser_action", "browser_frame_action",
+              "browser_dialog", "browser_screenshot", "browser_download")
 
 BROWSER_TOOLS = PAGE_TOOLS + ("browser_tabs", "browser_tab_action")
 

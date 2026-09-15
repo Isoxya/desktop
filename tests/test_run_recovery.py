@@ -37,7 +37,6 @@ class FakeRunner(WindowRunnerMixin, WindowReportMixin):
         self.quit_drivers = []
         self.run_failed_pending = False
         self.failed_run_index = None
-        self.failed_run_action = None
         self.failed_run_snapshot = None
         self.failed_run_error = None
 

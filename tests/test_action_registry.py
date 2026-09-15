@@ -24,10 +24,6 @@ class NewActionTest(unittest.TestCase):
         action = new_action("If_Condition")
         self.assertEqual(action["children"], [])
 
-    def test_removed_new_window_action_aliases_to_new_tab(self):
-        action = new_action("Open_New_Window")
-        self.assertEqual(action["name"], "Open_New_Tab")
-
     def test_project_selector_is_used_when_creating_an_element_action(self):
         action = new_action("Press_Element", FakeWindow())
         self.assertEqual(action["locator_strategy"], "CSS Selector")
@@ -117,9 +113,8 @@ class ValidationTest(unittest.TestCase):
 
     def test_one_spec_per_catalog_action(self):
         self.assertEqual(len(ACTION_SCHEMA), 95)
-        self.assertIsNotNone(get_definition("Save_Dictionary_as_JSON"))
-        self.assertIsNotNone(get_definition("Open_New_Window"))
-        self.assertNotIn("Open_New_Window", ACTION_SCHEMA)
+        self.assertIsNotNone(get_definition("Save_as_JSON"))
+        self.assertIsNotNone(get_definition("Open_New_Tab"))
         self.assertIsNone(get_definition("Not_An_Action"))
 
 

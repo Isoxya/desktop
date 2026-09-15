@@ -1,5 +1,11 @@
 # -*- coding: utf-8 -*-
+import os
 import sys
+
+# Inside the Flatpak sandbox only the document portal can reach the user's
+# files.  This must be set before ``gi`` loads GTK's repository.
+os.environ.setdefault("GTK_USE_PORTAL", "1")
+
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -41,6 +47,13 @@ class WebStudioApp(Adw.Application):
     def _on_window_destroyed(self, window):
         if getattr(self, "_main_window", None) is window:
             self._main_window = None
+            # Closing the editor ends that browser session.  Reopening a
+            # project must not inherit the old temporary Incognito data.
+            try:
+                from webstudio.browser import profiles
+                profiles.cleanup_incognito()
+            except Exception as exc:
+                print(f"Could not clean the Incognito session: {exc}")
 
     def _main_window_is_visible(self):
         window = getattr(self, "_main_window", None)
@@ -156,10 +169,10 @@ class WebStudioApp(Adw.Application):
         return False
 
 def main():
-    # Move data from the pre-XDG layout before anything reads the settings or
-    # libraries.  This is a no-op after the first successful launch.
-    from webstudio.app.migration import migrate_legacy_data
-    migrate_legacy_data()
+    # User provider manifests are runtime data.  Load them once here so the
+    # importable provider registry stays deterministic for tests and tools.
+    from webstudio.ai.providers import registry
+    registry.reload_providers()
     app = WebStudioApp()
     return app.run(sys.argv)
 

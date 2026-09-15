@@ -57,7 +57,15 @@ def add_action(target, tail, context=None):
 
     guard(target)
     target.push_undo_state()
-    if placement_target is None:
+    insert_index = (context or {}).get("insert_index")
+    if placement_target is None and insert_index is not None:
+        try:
+            position = int(insert_index)
+        except (TypeError, ValueError):
+            position = len(destination)
+        position = max(0, min(position, len(destination)))
+        destination.insert(position, action)
+    elif placement_target is None:
         destination.append(action)
     elif placement_target[0] == "parent":
         holder = placement_target[1]

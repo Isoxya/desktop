@@ -96,3 +96,21 @@ class LibSecretStore:
         except Exception as exc:
             raise SecretStoreUnavailable(
                 f"Could not remove the secret \"{key}\": {exc}") from exc
+
+    def clear_all(self):
+        """Remove every item WebStudio stored under its schema."""
+        Secret = _secret_module()
+        try:
+            service = Secret.Service.get_sync(
+                Secret.ServiceFlags.OPEN_SESSION, None)
+            # An empty attribute map matches every item of the schema, so
+            # this removes exactly the secrets this application created and
+            # leaves other applications' keyring entries alone.
+            items = service.search_sync(
+                _schema(Secret), {}, Secret.SearchFlags.ALL, None)
+            for item in items:
+                item.delete_sync(None)
+        except Exception as exc:
+            raise SecretStoreUnavailable(
+                f"Could not remove the saved secrets: {exc}") from exc
+        return True

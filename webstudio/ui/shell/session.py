@@ -7,6 +7,7 @@ import threading
 
 from gi.repository import Gtk, Adw, GLib
 
+from webstudio.app.document_sessions import switch_plan
 from webstudio.project import (
     StateLoadError,
     backup_state_file,
@@ -16,12 +17,13 @@ from webstudio.project import (
 from webstudio.project.naming import is_safe_project_name
 from webstudio.project.subflows import (
     find_subflow, is_library_path, load_library, missing_subflow_references,
-    normalize_subflow_input_descriptions, subflow_name,
+    subflow_name,
 )
 from webstudio.projects.recent import forget_project, remember_project
 from webstudio.settings.defaults import DEFAULT_PROJECT_CONFIG
 from webstudio.settings.execution import strip_execution_settings
 from webstudio.settings.ui.window import SettingsWindow
+from webstudio.ui.shell.status_bar import clear_status_bar_outcome
 
 
 class WindowSessionMixin:
@@ -125,6 +127,10 @@ class WindowSessionMixin:
                 getattr(self, "subflow_description", "") or None),
             "subflow_input_descriptions": copy.deepcopy(
                 getattr(self, "subflow_input_descriptions", {}) or None),
+            "subflow_tab_mode": copy.deepcopy(
+                getattr(self, "subflow_tab_mode", None)),
+            "subflow_tab_profile": copy.deepcopy(
+                getattr(self, "subflow_tab_profile", None)),
         }
 
     def _write_save_snapshot(self, snapshot, generation=None):
@@ -631,7 +637,7 @@ class WindowSessionMixin:
         window = SettingsWindow(self, initial=initial)
         self._settings_window = window
         window.connect("close-request",
-                       lambda w: (setattr(self, "_settings_window", None), False)[1])
+                       lambda _w: (setattr(self, "_settings_window", None), False)[1])
         window.present()
         return window
 
@@ -652,7 +658,8 @@ class WindowSessionMixin:
                        project_inputs=None, project_outputs=None,
                        subflow_inputs=None, subflow_protected=None,
                        subflow_description=None,
-                       subflow_input_descriptions=None):
+                       subflow_input_descriptions=None,
+                       subflow_tab_mode=None, subflow_tab_profile=None):
         """Switch the whole editor over to a project that has already loaded."""
         # A pending debounced save belongs to the project being left.
         self._cancel_pending_save()
@@ -666,7 +673,23 @@ class WindowSessionMixin:
         if getattr(self, "ai_busy", False):
             self.on_ai_stop_clicked(None)
         previous_path = getattr(self, "state_file_path", None)
+        previous_main = getattr(self, "_main_project_path", None)
         on_subflow = is_library_path(filepath)
+        if on_subflow:
+            next_main = previous_main
+            if (not next_main and previous_path
+                    and not is_library_path(previous_path)):
+                next_main = previous_path
+        else:
+            next_main = filepath
+        plan = switch_plan(
+            previous_path, previous_main, filepath, next_main)
+        save_history = getattr(self, "_save_document_history", None)
+        if plan.save_document and callable(save_history):
+            save_history(plan.save_document)
+        forget_main = getattr(self, "_forget_main_project", None)
+        if plan.discard_main and callable(forget_main):
+            forget_main(plan.discard_main)
         if on_subflow:
             self.editor_context = "subflow"
             self.active_subflow_id = subflow_name(filepath)
@@ -693,6 +716,8 @@ class WindowSessionMixin:
         self.subflow_description = str(subflow_description or "")
         self.subflow_input_descriptions = dict(
             subflow_input_descriptions or {})
+        self.subflow_tab_mode = subflow_tab_mode
+        self.subflow_tab_profile = subflow_tab_profile
         settings_window = getattr(self, "_settings_window", None)
         if settings_window is not None:
             settings_window.refresh_subflows()
@@ -711,11 +736,23 @@ class WindowSessionMixin:
         self.flash_action = None
         self.last_focused_action = None
         self.active_parent_list = None
+        clear_status_bar_outcome(getattr(self, "status_bar_box", None))
+        status_label = getattr(self, "status_label", None)
+        if status_label is not None:
+            status_label.set_text("Ready")
+        sync_status = getattr(self, "_sync_status_bar_mode", None)
+        if callable(sync_status):
+            sync_status()
 
-        # Undo history belongs to the project that was open, not this one.
-        self.undo_stack.clear()
-        self.redo_stack.clear()
-        self._clear_command_history()
+        # A subflow switch inside one main project restores that document's
+        # console, undo state and journal view.  A different main project
+        # starts with clean histories.
+        restore_history = getattr(self, "_restore_document_history", None)
+        reset_history = getattr(self, "_reset_document_history", None)
+        if plan.restore_document and callable(restore_history):
+            restore_history(plan.restore_document)
+        elif callable(reset_history):
+            reset_history()
         self.clipboard_action = None
         self._save_error_path = None
 
@@ -730,7 +767,12 @@ class WindowSessionMixin:
 
         self.has_unsaved_changes = False
         self.rebuild_var_list()
-        self.rebuild_list_box()
+        try:
+            self.rebuild_list_box(preserve_scroll=False)
+        except TypeError:
+            # A lightweight host (tests, embeds) may only offer the old
+            # no-argument rebuild.
+            self.rebuild_list_box()
         self.refresh_project_settings()
         self.apply_project_lock()
         # The project's own built-in profile must drive the browser panel and
@@ -746,16 +788,42 @@ class WindowSessionMixin:
         """Point a loaded project config at an installed profile."""
         config["builtin_profile"] = profile_name
 
-    def load_project_from_path(self, filepath, profile_name=None,
-                               profile_token=None, transient_for=None):
-        """Open ``filepath``.  Returns ``False`` and keeps the current project
-        untouched if the file cannot be read."""
+    def show_loading(self, message="Opening project…"):
+        """Show the busy overlay while a project is read and adopted."""
+        layer = getattr(self, "loading_layer", None)
+        if layer is None:
+            return
+        label = getattr(self, "loading_label", None)
+        if label is not None:
+            label.set_text(message)
+        spinner = getattr(self, "loading_spinner", None)
+        if spinner is not None:
+            spinner.start()
+        layer.set_visible(True)
         try:
-            (actions, variables, webdriver_config, locked, chat,
-             ai_run, ai_mode, project_inputs,
-             project_outputs, subflow_inputs,
-             subflow_protected, subflow_description,
-             subflow_input_descriptions) = read_state_file(
+            layer.update_property(
+                [Gtk.AccessibleProperty.LABEL], [message])
+        except Exception:
+            pass
+
+    def hide_loading(self):
+        """Hide the busy overlay, whether the open succeeded or failed."""
+        spinner = getattr(self, "loading_spinner", None)
+        if spinner is not None:
+            spinner.stop()
+        layer = getattr(self, "loading_layer", None)
+        if layer is not None:
+            layer.set_visible(False)
+
+    def _read_project_async(self, filepath):
+        """Read the project on a worker thread, keeping the spinner alive."""
+        from webstudio.app.loading import BackgroundRead
+        from webstudio.ui.main_context import pump_main_context
+
+        holder = {}
+
+        def read():
+            return read_state_file(
                 filepath,
                 self.default_variables,
                 getattr(self, "default_project_config",
@@ -767,8 +835,53 @@ class WindowSessionMixin:
                 include_subflow_protected=True,
                 include_subflow_description=True,
                 include_subflow_input_descriptions=True,
+                include_subflow_tab=True,
             )
+
+        def done(value):
+            holder["value"] = value
+
+        def failed(exc):
+            holder["error"] = exc
+
+        BackgroundRead(
+            read, on_done=done, on_error=failed,
+            pump=pump_main_context,
+        ).run()
+        if "error" in holder:
+            raise holder["error"]
+        return holder["value"]
+
+    def load_project_from_path(self, filepath, profile_name=None,
+                               profile_token=None, transient_for=None):
+        """Open ``filepath``.  Returns ``False`` and keeps the current project
+        untouched if the file cannot be read."""
+        # ``load_app_state`` treats a missing path as a new, unsaved project.
+        # Opening a project is different: a stale recent entry or a deleted
+        # file must report an error instead of showing a blank editor.
+        if not filepath or not os.path.isfile(filepath):
+            self._show_error_dialog(
+                "Could Not Open Project",
+                f"WebStudio could not read:\n{filepath or '(no file)'}\n\n"
+                "The project file does not exist or is not a file.\n\n"
+                "The current project was left open and unchanged.",
+                transient_for=transient_for,
+            )
+            return False
+        self.show_loading("Opening project…")
+        try:
+            loaded = self._read_project_async(filepath)
         except StateLoadError as exc:
+            self.hide_loading()
+            self._show_error_dialog(
+                "Could Not Open Project",
+                f"WebStudio could not read:\n{filepath}\n\n{exc}\n\n"
+                "The current project was left open and unchanged.",
+                transient_for=transient_for,
+            )
+            return False
+        except Exception as exc:
+            self.hide_loading()
             self._show_error_dialog(
                 "Could Not Open Project",
                 f"WebStudio could not read:\n{filepath}\n\n{exc}\n\n"
@@ -777,19 +890,31 @@ class WindowSessionMixin:
             )
             return False
 
-        if profile_name:
-            self._apply_profile_choice(
-                webdriver_config, profile_name, profile_token)
+        try:
+            (actions, variables, webdriver_config, locked, chat,
+             ai_run, ai_mode, project_inputs,
+             project_outputs, subflow_inputs,
+             subflow_protected, subflow_description,
+             subflow_input_descriptions, subflow_tab_mode,
+             subflow_tab_profile) = loaded
 
-        self._adopt_project(filepath, actions, variables, webdriver_config,
-                            locked=locked, chat=chat, ai_run=ai_run,
-                            ai_mode=ai_mode,
-                            project_inputs=project_inputs,
-                            project_outputs=project_outputs,
-                            subflow_inputs=subflow_inputs,
-                            subflow_protected=subflow_protected,
-                            subflow_description=subflow_description,
-                            subflow_input_descriptions=subflow_input_descriptions)
+            if profile_name:
+                self._apply_profile_choice(
+                    webdriver_config, profile_name, profile_token)
+
+            self._adopt_project(filepath, actions, variables, webdriver_config,
+                                locked=locked, chat=chat, ai_run=ai_run,
+                                ai_mode=ai_mode,
+                                project_inputs=project_inputs,
+                                project_outputs=project_outputs,
+                                subflow_inputs=subflow_inputs,
+                                subflow_protected=subflow_protected,
+                                subflow_description=subflow_description,
+                                subflow_input_descriptions=subflow_input_descriptions,
+                                subflow_tab_mode=subflow_tab_mode,
+                                subflow_tab_profile=subflow_tab_profile)
+        finally:
+            self.hide_loading()
         return True
 
     def _open_project_with_extras(self, filepath, on_loaded,

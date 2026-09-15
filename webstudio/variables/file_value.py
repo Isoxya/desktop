@@ -7,7 +7,7 @@ the archive member is read only when an action, preview, or save needs it.
 
 The important rule is that a file value never carries a user-visible path.
 Paths belong to the explicit disk boundary (``Load_from_Disk`` /
-``Save_to_Disk``) and to migration-only sources.
+``Save_to_Disk``) and to sources created from a chosen real file.
 """
 
 from __future__ import annotations
@@ -99,11 +99,11 @@ class MemoryBlob:
 
 
 class PathBlobSource:
-    """Migration-only source that reads blobs from real filesystem paths.
+    """A short-lived source that reads blobs from real filesystem paths.
 
-    The mapping is intentionally private and short-lived.  New values created
-    by the application use :class:`MemoryBlob`, :class:`BlobCache`, or an
-    archive-backed source instead.
+    New values created by the application use :class:`MemoryBlob`,
+    :class:`BlobCache`, or an archive-backed source.  A path source is only
+    used for a real file the user explicitly selected.
     """
 
     def __init__(self, paths=None):
@@ -243,7 +243,7 @@ class _ZipStream:
     def __enter__(self):
         return self
 
-    def __exit__(self, exc_type, exc, traceback):
+    def __exit__(self, _exc_type, exc, traceback):
         self.close()
         return False
 
@@ -274,50 +274,6 @@ class ProjectBlobStore:
         try:
             with zipfile.ZipFile(self.path) as archive:
                 return self.member_name(blob_id) in archive.namelist()
-        except (OSError, zipfile.BadZipFile):
-            return False
-
-    def is_loaded(self, blob_id):
-        return False
-
-
-class ArchiveMemberBlobSource:
-    """Read arbitrary archive members through a blob-id mapping.
-
-    This is used only while converting archives written before the flat
-    ``files/<sha256>`` layout existed.
-    """
-
-    def __init__(self, path, members=None):
-        self.path = os.path.abspath(os.path.expanduser(str(path)))
-        self.members = dict(members or {})
-
-    def add(self, blob_id, member):
-        self.members[blob_id] = member
-        return blob_id
-
-    def open(self, blob_id):
-        member = self.members.get(blob_id)
-        if member is None:
-            raise BlobMissingError(blob_id)
-        try:
-            archive = zipfile.ZipFile(self.path)
-            handle = archive.open(member)
-        except (OSError, KeyError, zipfile.BadZipFile) as exc:
-            raise BlobMissingError(blob_id) from exc
-        return _ZipStream(archive, handle)
-
-    def read(self, blob_id):
-        with self.open(blob_id) as handle:
-            return handle.read()
-
-    def exists(self, blob_id):
-        member = self.members.get(blob_id)
-        if member is None:
-            return False
-        try:
-            with zipfile.ZipFile(self.path) as archive:
-                return member in archive.namelist()
         except (OSError, zipfile.BadZipFile):
             return False
 
@@ -421,7 +377,7 @@ class FileValue:
 
     @classmethod
     def from_path(cls, name, path, source=None):
-        """Create a migration-only value backed by a real file path."""
+        """Create a value backed by a real file path."""
         path = os.path.abspath(os.path.expanduser(str(path)))
         if not os.path.isfile(path):
             raise BlobMissingError(path)
@@ -585,7 +541,7 @@ def decode_file_values(value, source=None):
 
 
 __all__ = [
-    "BLOB_MEMBER_ROOT", "FILE_DESCRIPTOR_KEY", "ArchiveMemberBlobSource",
+    "BLOB_MEMBER_ROOT", "FILE_DESCRIPTOR_KEY",
     "BlobCache", "BlobError", "BlobIntegrityError", "BlobMissingError",
     "BlobRef", "BlobResolver", "BlobSource", "FileValue", "MemoryBlob",
     "PathBlobSource", "ProjectBlobStore", "RunBlobStore", "app_blob_cache",

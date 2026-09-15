@@ -2,12 +2,12 @@
 """Resuming an interrupted run and finishing the agent turn."""
 
 import threading
-import time
 
 from gi.repository import GLib
 
 from webstudio.ai.agent.prompts import build_system_prompt
 from webstudio.ai.agent.tools.specs import tool_specs
+from webstudio.ai import retry as ai_retry
 from webstudio.app.workers import start_daemon_thread
 from webstudio.secrets import redact_text
 
@@ -17,10 +17,145 @@ from webstudio.secrets import redact_text
 class AIResumeMixin:
     """Resumes saved runs and closes the agent turn."""
 
+    def _ai_resume_kind(self):
+        """``retry`` after a failure, ``continue`` when the AI is idle."""
+        if getattr(self, "ai_busy", False):
+            return None
+        if getattr(self, "_ai_retry_pending", False):
+            # An automatic retry is already on its way.
+            return None
+        run = getattr(self, "ai_run", None)
+        if isinstance(run, dict) and run.get("active") \
+                and not run.get("cancelled"):
+            status = str(run.get("status") or "").lower()
+            if status in ("error", "interrupted"):
+                return "retry"
+            return "continue"
+        kind = getattr(self, "_ai_stopped_kind", None)
+        if kind in ("retry", "continue"):
+            return kind
+        # The control belongs at the bottom of the conversation whenever the
+        # AI is idle.  A finished answer can be continued, and a new request
+        # is only a click away.
+        if getattr(self, "ai_chat", None):
+            return "continue"
+        return None
+
+    def _ai_update_resume_button(self):
+        """Show Retry/Continue exactly while the conversation needs it."""
+        button = getattr(self, "ai_resume_btn", None)
+        if button is None:
+            return
+        kind = self._ai_resume_kind()
+        row = getattr(self, "ai_resume_row", None)
+        log = getattr(self, "ai_log", None)
+        was_shown = bool(row is not None
+                         and row.get_visible()
+                         and row.get_parent() is not None)
+        button.set_visible(kind is not None)
+        bar = getattr(self, "ai_resume_bar", None)
+        if bar is not None:
+            bar.set_visible(kind is not None)
+        if row is not None:
+            if kind is None:
+                row.set_visible(False)
+                if row.get_parent() is not None:
+                    row.get_parent().remove(row)
+            else:
+                row.set_visible(True)
+                if log is not None and (row.get_parent() is not log
+                                        or row.get_next_sibling() is not None):
+                    if row.get_parent() is not None:
+                        row.get_parent().remove(row)
+                    log.append(row)
+        if kind is None:
+            return
+        label = getattr(self, "ai_resume_label", None)
+        icon = getattr(self, "ai_resume_icon", None)
+        if kind == "retry":
+            text, icon_name = "Retry", "view-refresh-symbolic"
+            tooltip = "Retry the AI after a failure"
+        else:
+            text, icon_name = "Continue", "media-playback-start-symbolic"
+            tooltip = "Continue where the AI stopped"
+        if label is not None:
+            label.set_text(text)
+        else:
+            # A host without the themed icon+label child still gets a button
+            # that says what it does.
+            button.set_label(text)
+        if icon is not None:
+            icon.set_from_icon_name(icon_name)
+        button.set_tooltip_text(tooltip)
+        if not was_shown:
+            scroll = getattr(self, "_ai_scroll_soon", None)
+            if callable(scroll):
+                scroll()
+
+    def _ai_capture_scroll(self):
+        """The conversation's vertical adjustment and current position."""
+        scrolled = getattr(self, "ai_log_scrolled", None)
+        if scrolled is None:
+            return None, None
+        adjustment = scrolled.get_vadjustment()
+        if adjustment is None:
+            return None, None
+        return adjustment, adjustment.get_value()
+
+    def _ai_restore_scroll_value(self, adjustment, value):
+        """Put the conversation back where the user left it."""
+        if adjustment is not None and value is not None:
+            adjustment.set_value(value)
+        return False
+
+    def _ai_keep_scroll(self, adjustment, value):
+        """Restore the scroll position after the focused row disappears.
+
+        Removing the Retry/Continue row while it has focus can make GTK move
+        focus and scroll the conversation away.  The button starts a new
+        request rather than adding a message, so the view should stay put.
+        """
+        if adjustment is None:
+            return
+        GLib.idle_add(
+            self._ai_restore_scroll_value, adjustment, value)
+        GLib.timeout_add(
+            50, self._ai_restore_scroll_value, adjustment, value)
+
+    def on_ai_resume_clicked(self, button=None):
+        """Retry a failed run, or continue one the user stopped."""
+        if getattr(self, "ai_busy", False):
+            return
+        adjustment, scroll_value = self._ai_capture_scroll()
+        kind = self._ai_resume_kind()
+        self._ai_stopped_kind = None
+        run = getattr(self, "ai_run", None)
+        if isinstance(run, dict):
+            if not run.get("active") or run.get("cancelled"):
+                run["active"] = True
+                run["cancelled"] = False
+            # A manual retry gets the full automatic retry budget again.
+            run["retries"] = 0
+            self._set_ai_status(
+                "Continuing…" if kind == "continue" else "Retrying…")
+            self._ai_resume_interrupted()
+            self._ai_keep_scroll(adjustment, scroll_value)
+            return
+        if getattr(self, "ai_chat", None):
+            self._ai_send_request(continue_turn=kind == "continue")
+        self._ai_keep_scroll(adjustment, scroll_value)
+
     def _ai_schedule_resume(self):
         # The chat is now part of the main window, but an interrupted run
         # still only continues once its view is actually on screen.
         if not self._ai_chat_visible():
+            return
+        if getattr(self, "_ai_retry_pending", False):
+            return
+        if self._ai_resume_kind() == "retry":
+            # A failed run waits for the user's Retry button instead of
+            # surprising them with another request when they open the chat.
+            self._ai_update_resume_button()
             return
         if getattr(self, "_ai_resume_scheduled", False):
             return
@@ -31,6 +166,8 @@ class AIResumeMixin:
         """Continue a run that the app or a tool interruption left unfinished."""
         self._ai_resume_scheduled = False
         force_send = bool(getattr(self, "_ai_force_send_after_resume", False))
+        self._ai_retry_pending = False
+        self._ai_stopped_kind = None
         if getattr(self, "ai_busy", False):
             return False
         if not self._ai_chat_visible():
@@ -62,11 +199,6 @@ class AIResumeMixin:
             return False
 
         from webstudio.ai.agent import loop as agent_module
-        from webstudio.ai.agent.tools.browser import (
-            browser_gate_accepted, resolve_browser_gate,
-        )
-        from webstudio.ai.agent.tools.common import ToolError
-        from webstudio.ai.agent.tools.registry import execute_tool, prepare_tool
         from webstudio.ai import client as ai_module
 
         run_id = getattr(self, "_ai_run_id", 0) + 1
@@ -218,7 +350,7 @@ class AIResumeMixin:
             if self._ai_chat_ready():
                 self._add_ai_message(
                     "assistant", text, str(message.get("time") or ""),
-                    message=message)
+                    message=message, follow=False)
         elif self._ai_chat_ready():
             parts = self._ai_row_for_message(message)
             if parts is not None:
@@ -241,6 +373,7 @@ class AIResumeMixin:
         """
         self._ai_flush_pending_streams()
         run_id = getattr(self, "_ai_run_id", None)
+        self._ai_retry_pending = False
         cancel = getattr(self, "ai_cancel", None)
         if cancel is not None:
             cancel.set()
@@ -275,36 +408,40 @@ class AIResumeMixin:
 
         cancelled = isinstance(result, dict) and bool(result.get("cancelled"))
         if error:
+            self._ai_stopped_kind = "retry"
             explanation = self._ai_describe_error(error)
             run = getattr(self, "ai_run", None)
-            retryable = self._ai_retryable_error(error)
+            config = dict(getattr(self, "ai_config", None) or {})
+            policy = ai_retry.retry_config(config)
+            retryable = self._ai_retryable_error(error, config)
             if isinstance(run, dict) and run.get("active"):
                 retries = int(run.get("retries") or 0)
-                run["retries"] = retries + 1
-                if not retryable:
-                    # A missing model, a rejected key, or a malformed
-                    # request will not fix itself. Stop the saved run so the
-                    # next message is a fresh attempt after the user changes
-                    # the settings.
-                    self._ai_set_run_status("error", error)
-                    run["active"] = False
-                    self._ai_finalize_pending_tools(
-                        "cancelled", "The model could not continue.")
-                    self.ai_run = None
-                    self._set_ai_status(explanation)
-                elif retries < 1 and self._ai_chat_ready():
-                    # One automatic retry covers a dropped connection or a
-                    # provider hiccup.
+                if (retryable
+                        and ai_retry.should_retry(error, retries, config)
+                        and self._ai_chat_ready()):
+                    run["retries"] = retries + 1
+                    delay = ai_retry.retry_delay(retries + 1, config)
                     self._ai_set_run_status("interrupted", error)
+                    self._ai_retry_pending = True
                     self._set_ai_status(
-                        f"{explanation}\n\nRetrying once…")
-                    GLib.timeout_add_seconds(
-                        2, self._ai_resume_interrupted)
+                        f"{explanation}\n\nRetrying in {delay:.1f}s "
+                        f"({retries + 1}/{policy.attempts})…")
+                    GLib.timeout_add(
+                        max(1, int(round(delay * 1000))),
+                        self._ai_resume_interrupted)
                 else:
-                    self._ai_set_run_status("interrupted", error)
+                    # The run stays saved and active.  Retry is always
+                    # available, even when the error needs a settings change
+                    # first, and a manual retry gets a fresh retry budget.
+                    self._ai_retry_pending = False
+                    run["retries"] = retries + 1
+                    self._ai_set_run_status("error", error)
+                    hint = ("Press Retry to try again."
+                            if retryable
+                            else "Fix the cause in AI Settings, then press "
+                                 "Retry.")
                     self._set_ai_status(
-                        f"{explanation}\n\nIt will continue when the chat "
-                        "is opened again.")
+                        f"{explanation}\n\n{hint}")
             else:
                 self._ai_finalize_pending_tools(
                     "cancelled", "The run was interrupted.")
@@ -314,6 +451,7 @@ class AIResumeMixin:
             self._ai_mark_assistant_complete(run_id)
             self._ai_finalize_pending_tools("cancelled", "Stopped by user.")
             self.ai_run = None
+            self._ai_stopped_kind = "continue"
             # The queued messages stay in the conversation, but stopping
             # must not immediately start another run for them.
             self._ai_clear_pending_user_messages()
@@ -327,6 +465,7 @@ class AIResumeMixin:
             if isinstance(result, dict):
                 content = str(result.get("content") or "").strip()
             self.ai_run = None
+            self._ai_stopped_kind = None
             if not content:
                 # A provider can finish without sending any text.  Never leave
                 # the user with a tool card and then silence.

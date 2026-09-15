@@ -24,7 +24,6 @@ from webstudio.ai.prompts import format_field_lines, parse_field_lines
 from webstudio.ai.providers.base import (
     USER_AGENT, _request_headers, build_options, provider_endpoint_url,
 )
-from webstudio.ai.providers.google import _google_generation_config
 from webstudio.ai.providers.openai import (
     openai_chat_request, openai_generate_request, openai_response_text,
 )
@@ -51,8 +50,7 @@ class AIStructureTest(unittest.TestCase):
             "webstudio/ai/attachments.py",
             "webstudio/ai/prompts.py",
             "webstudio/ai/providers/base.py",
-            "webstudio/ai/providers/google.py",
-            "webstudio/ai/providers/ollama.py",
+            "webstudio/ai/providers/anthropic.py",
             "webstudio/ai/providers/openai.py",
             "webstudio/ai/providers/registry.py",
             "webstudio/ai/providers/manifests/ollama/provider.json",
@@ -118,42 +116,195 @@ class AIStructureTest(unittest.TestCase):
 
 
 class BuildPromptTest(unittest.TestCase):
-    def test_build_prompt_requires_discovery_and_guards_python(self):
+    def test_build_prompt_teaches_the_webstudio_workflow(self):
         prompt = build_system_prompt(
             SimpleNamespace(ai_config={}, is_running=False, project_locked=False),
             "build",
         )
         for phrase in (
-            "Before you write or run anything, discover the target",
-            "Never invent CSS selectors",
-            "After every run_command that changes the project",
+            "WebStudio's project agent",
+            "Read the project before writing",
+            "Discover every selector from the page; never guess one",
+            "Never invent an action ID",
             "project_overview",
-            "Run_Python_Code is highly not recommended",
-            "no catalog action or command",
+            "search_project",
+            "get_execution_journal",
+            "Use `Run_Python_Code` only when no catalog action or command",
             "Use subflows instead of copying",
-            "Return action",
+            "`Return` sends a dictionary",
             "get_subflow",
             "list_subflows",
             "get_subflow_documentation",
             "subflows\\switch_to\\<name>",
             "subflows\\switch_back",
             "subflow_description=<text>",
+            "- Mode: build",
+            "Current context",
         ):
             self.assertIn(phrase, prompt)
+
+    def test_mode_prompts_have_separate_overrides(self):
+        window = SimpleNamespace(
+            ai_config={
+                "system_prompt_build": "CUSTOM BUILD PROMPT",
+                "system_prompt_agent": "CUSTOM AGENT PROMPT",
+            },
+            is_running=False,
+            project_locked=False,
+        )
+        build = build_system_prompt(window, "build")
+        agent = build_system_prompt(window, "agent")
+        self.assertTrue(build.startswith("CUSTOM BUILD PROMPT"))
+        self.assertTrue(agent.startswith("CUSTOM AGENT PROMPT"))
+        self.assertIn("# Current context", build)
+        self.assertIn("# Current context", agent)
+        self.assertNotIn("WebStudio's project agent", build)
+        self.assertNotIn("WebStudio's web agent", agent)
+
+    def test_preview_base_is_used_without_saving_an_override(self):
+        prompt = build_system_prompt(
+            SimpleNamespace(ai_config={}, is_running=False,
+                            project_locked=False),
+            "build",
+            base="PREVIEW PROMPT",
+        )
+        self.assertTrue(prompt.startswith("PREVIEW PROMPT"))
+        self.assertNotIn("WebStudio's project agent", prompt)
+        self.assertIn("# Current context", prompt)
+
+    def test_empty_override_uses_the_built_in_prompt(self):
+        prompt = build_system_prompt(
+            SimpleNamespace(
+                ai_config={"system_prompt_build": "   "},
+                is_running=False,
+                project_locked=False,
+            ),
+            "build",
+        )
+        self.assertIn("WebStudio's project agent", prompt)
+
+    def test_legacy_system_prompt_is_not_appended_to_mode_prompts(self):
+        window = SimpleNamespace(
+            ai_config={"system_prompt": "LEGACY INSTRUCTIONS"},
+            is_running=False,
+            project_locked=False,
+        )
+        self.assertNotIn(
+            "LEGACY INSTRUCTIONS", build_system_prompt(window, "build"))
+        self.assertNotIn(
+            "LEGACY INSTRUCTIONS", build_system_prompt(window, "agent"))
+
+    def test_agent_prompt_is_browser_only_and_waits_for_page_changes(self):
+        prompt = build_system_prompt(
+            SimpleNamespace(ai_config={}, is_running=False, project_locked=False),
+            "agent",
+        )
+        for phrase in (
+            "WebStudio's web agent",
+            "You do not change the project",
+            "browser_wait",
+            "condition=\"not_loading\"",
+            "shadow_css",
+            "browser_tab_action",
+            "Do not use `run_command`",
+            "Current context",
+        ):
+            self.assertIn(phrase, prompt)
+
+
+class BrowserToolTest(unittest.TestCase):
+    def test_selector_wait_states_match_their_names(self):
+        from webstudio.browser.ai.wait_conditions import selector_matches
+
+        counts = {"match_count": 2, "visible_count": 1, "clickable_count": 1}
+        self.assertTrue(selector_matches({"state": "present"}, counts))
+        self.assertTrue(selector_matches({"state": "visible"}, counts))
+        self.assertTrue(selector_matches({"state": "clickable"}, counts))
+        self.assertFalse(selector_matches({"state": "invisible"}, counts))
+        self.assertTrue(selector_matches(
+            {"state": "invisible"}, {"match_count": 0}))
+
+    def test_wait_constants_match_between_tool_and_browser_layers(self):
+        from webstudio.ai.agent.tools.common import (
+            _BROWSER_WAIT_CONDITIONS, _BROWSER_WAIT_STATES,
+        )
+        from webstudio.browser.ai.wait_conditions import (
+            WAIT_CONDITIONS, WAIT_STATES,
+        )
+
+        self.assertEqual(tuple(_BROWSER_WAIT_CONDITIONS),
+                         tuple(WAIT_CONDITIONS))
+        self.assertEqual(tuple(_BROWSER_WAIT_STATES), tuple(WAIT_STATES))
+
+    def test_wait_preparation_validates_and_clamps(self):
+        from webstudio.ai.agent.tools.browser import _prepare_browser_wait
+        from webstudio.ai.agent.tools.common import ToolError
+
+        ai_tools = SimpleNamespace(selector_by=lambda _value: "css selector")
+        prepared = _prepare_browser_wait(
+            {"condition": "time", "seconds": 2, "timeout": 100},
+            {"tab_id": "tab-1"}, {"index": 0, "title": "Page"}, ai_tools)
+        self.assertEqual(prepared["wait"]["timeout"], 60.0)
+        self.assertEqual(prepared["wait"]["seconds"], 2.0)
+        self.assertIn("Wait 2 seconds", prepared["summary"])
+        with self.assertRaises(ToolError):
+            _prepare_browser_wait(
+                {"condition": "selector"}, {"tab_id": "tab-1"},
+                {"index": 0, "title": "Page"}, ai_tools)
+        with self.assertRaises(ToolError):
+            _prepare_browser_wait(
+                {"condition": "text", "text": ""}, {"tab_id": "tab-1"},
+                {"index": 0, "title": "Page"}, ai_tools)
+
+    def test_search_project_finds_actions_variables_and_settings(self):
+        from webstudio.ai.agent.tools.project import _search_project
+
+        window = SimpleNamespace(
+            actions=[{
+                "id": "a1",
+                "name": "Press_Element",
+                "locator_value": "#submit",
+                "children": [],
+            }],
+            variables={"greeting": "hello world"},
+            webdriver_config={"profile": "Work"},
+            subflows=[],
+        )
+        by_type = _search_project(window, {"query": "press"})
+        self.assertEqual(by_type["matches"][0]["kind"], "action")
+        by_value = _search_project(window, {"query": "hello"})
+        self.assertEqual(by_value["matches"][0]["kind"], "variable")
+        by_setting = _search_project(window, {"query": "work"})
+        self.assertEqual(by_setting["matches"][0]["kind"], "setting")
+
+        from webstudio.secrets import SecretStr
+
+        window.variables = {"auth": {"token": SecretStr("hunter2")}}
+        hidden = _search_project(window, {"query": "hunter2"})
+        self.assertEqual(hidden["matches"], [])
 
 
 class AIProviderTest(unittest.TestCase):
     def test_provider_defaults_replace_the_other_providers_url(self):
         config = normalize_config({
             "provider": PROVIDER_GOOGLE,
-            "url": "http://localhost:11434",
+            "url": "https://api.groq.com/openai/v1",
         })
         self.assertEqual(config["provider"], PROVIDER_GOOGLE)
         self.assertEqual(
             config["url"],
-            "https://generativelanguage.googleapis.com/v1beta")
+            "https://generativelanguage.googleapis.com/v1beta/openai")
         self.assertEqual(
             provider_ids(), [PROVIDER_OLLAMA, PROVIDER_GOOGLE, PROVIDER_GROQ])
+
+    def test_builtin_providers_are_openai_compatible_manifests(self):
+        for provider in (PROVIDER_OLLAMA, PROVIDER_GOOGLE, PROVIDER_GROQ):
+            info = provider_info(provider)
+            self.assertEqual(info["protocol"], "openai")
+            self.assertTrue(info["chat"]["path"])
+            self.assertFalse(
+                (REPO_ROOT / "webstudio" / "ai" / "providers" /
+                 f"{provider}.py").exists())
 
     def test_groq_is_a_manifest_driven_openai_provider(self):
         info = provider_info(PROVIDER_GROQ)
@@ -171,27 +322,209 @@ class AIProviderTest(unittest.TestCase):
             normalize_config({"round_delay": "not-a-number"})["round_delay"],
             0.0)
 
+    def test_retry_settings_are_normalized_and_clamped(self):
+        config = normalize_config({
+            "retry_attempts": "5",
+            "retry_delay": "0.5",
+            "retry_backoff": "1.5",
+            "retry_max_delay": "12",
+            "retry_on": "  timeout, 429  ",
+        })
+        self.assertEqual(config["retry_attempts"], 5)
+        self.assertEqual(config["retry_delay"], 0.5)
+        self.assertEqual(config["retry_backoff"], 1.5)
+        self.assertEqual(config["retry_max_delay"], 12.0)
+        self.assertEqual(config["retry_on"], "timeout, 429")
+
+        clamped = normalize_config({
+            "retry_attempts": "-3",
+            "retry_delay": "-1",
+            "retry_backoff": "0.2",
+            "retry_max_delay": "-2",
+        })
+        self.assertEqual(clamped["retry_attempts"], 0)
+        self.assertEqual(clamped["retry_delay"], 0.0)
+        self.assertEqual(clamped["retry_backoff"], 1.0)
+        self.assertEqual(clamped["retry_max_delay"], 0.0)
+
+        defaults = normalize_config({})
+        self.assertEqual(defaults["retry_attempts"], 3)
+        self.assertGreater(defaults["retry_delay"], 0)
+        self.assertGreaterEqual(defaults["retry_backoff"], 1.0)
+        self.assertEqual(defaults["retry_on"], "")
+
+    def test_round_delay_and_token_rate_are_normalized(self):
+        config = normalize_config({
+            "round_delay": "1.5",
+            "max_tokens_per_minute": "6000",
+        })
+        self.assertEqual(config["round_delay"], 1.5)
+        self.assertEqual(config["max_tokens_per_minute"], 6000)
+        self.assertEqual(
+            normalize_config({"max_tokens_per_minute": "-5"})[
+                "max_tokens_per_minute"],
+            0)
+
+    def test_round_delay_and_token_limiter_reach_the_agent_loop(self):
+        for relative in ("webstudio/ai/ui/model.py",
+                         "webstudio/ai/ui/resume.py"):
+            source = (REPO_ROOT / relative).read_text(encoding="utf-8")
+            self.assertIn("round_delay=config.get(\"round_delay\", 0)",
+                          source, relative)
+        model = (REPO_ROOT / "webstudio" / "ai" / "ui" /
+                 "model.py").read_text(encoding="utf-8")
+        self.assertIn("rate_limit.request_cost", model)
+        self.assertIn("limiter.wait(", model)
+        self.assertIn("limiter.record(", model)
+
+    def test_prompt_overrides_are_preserved_and_default_to_empty(self):
+        config = normalize_config({
+            "system_prompt": "legacy action prompt",
+            "system_prompt_build": "custom build",
+            "system_prompt_agent": None,
+        })
+        self.assertEqual(config["system_prompt"], "legacy action prompt")
+        self.assertEqual(config["system_prompt_build"], "custom build")
+        self.assertEqual(config["system_prompt_agent"], "")
+        defaults = normalize_config({})
+        self.assertEqual(defaults["system_prompt_build"], "")
+        self.assertEqual(defaults["system_prompt_agent"], "")
+
+    def test_ai_settings_expose_editable_mode_prompts(self):
+        source = (
+            REPO_ROOT / "webstudio" / "settings" / "ui" / "forms" /
+            "ai_provider.py").read_text(encoding="utf-8")
+        editor = (
+            REPO_ROOT / "webstudio" / "settings" / "ui" / "forms" /
+            "ai_prompt.py").read_text(encoding="utf-8")
+        for phrase in (
+            "Build Mode Prompt",
+            "Agent Mode Prompt",
+            "Default System Prompt",
+            "_build_ai_actions_group",
+            "_open_prompt_editor",
+            "PromptEditorDialog",
+            'cfg["system_prompt_build"]',
+            'cfg["system_prompt_agent"]',
+        ):
+            self.assertIn(phrase, source)
+        for phrase in (
+            "Reset to Default", "on_save", "PromptEditorDialog",
+        ):
+            self.assertIn(phrase, editor)
+        for phrase in ("Preview", "preview_builder", "Gtk.Stack"):
+            self.assertNotIn(phrase, editor)
+        self.assertNotIn("_prompt_preview", source)
+        self.assertNotIn("build_system_prompt", source)
+
+    def test_ai_settings_offer_custom_provider_json_import(self):
+        source = (
+            REPO_ROOT / "webstudio" / "settings" / "ui" / "forms" /
+            "ai_provider.py").read_text(encoding="utf-8")
+        for phrase in (
+            "_build_custom_provider_group",
+            "Import Provider JSON",
+            "Provider JSON Folder",
+            "install_provider_manifest",
+            "reload_providers",
+            "provider_errors",
+        ):
+            self.assertIn(phrase, source)
+        main_source = (
+            REPO_ROOT / "webstudio" / "main.py").read_text(encoding="utf-8")
+        self.assertIn("registry.reload_providers()", main_source)
+        cli_source = (
+            REPO_ROOT / "webstudio" / "cli.py").read_text(encoding="utf-8")
+        self.assertIn("registry.reload_providers()", cli_source)
+        from webstudio.ai.providers import registry
+
+        self.assertIn("openai", registry.SUPPORTED_PROTOCOLS)
+        self.assertIn("anthropic", registry.SUPPORTED_PROTOCOLS)
+        self.assertNotIn("google", registry.SUPPORTED_PROTOCOLS)
+        self.assertNotIn("ollama", registry.SUPPORTED_PROTOCOLS)
+
+    def test_ai_settings_expose_the_action_style_retry_controls(self):
+        source = (
+            REPO_ROOT / "webstudio" / "settings" / "ui" / "forms" /
+            "ai_provider.py").read_text(encoding="utf-8")
+        self.assertIn("_build_retry_group", source)
+        for title in ("Retry Attempts", "Retry Delay (seconds)",
+                      "Retry Backoff", "Retry Max Delay (seconds)",
+                      "Retry On"):
+            self.assertIn(title, source)
+        for key in ("retry_attempts", "retry_delay", "retry_backoff",
+                    "retry_max_delay", "retry_on"):
+            self.assertIn(f'cfg["{key}"]', source)
+        self.assertIn("Max Tokens per Minute", source)
+        self.assertIn('cfg["max_tokens_per_minute"]', source)
+        self.assertIn("_on_model_changed", source)
+        self.assertIn("_apply_model_metadata", source)
+        self.assertIn('cfg["model_metadata"]', source)
+        self.assertIn("list_model_catalog", source)
+
     def test_groq_url_is_replaced_when_switching_providers(self):
         config = normalize_config({
             "provider": PROVIDER_GROQ,
-            "url": "http://localhost:11434",
+            "url": "https://generativelanguage.googleapis.com/v1beta/openai",
         })
         self.assertEqual(config["provider"], PROVIDER_GROQ)
         self.assertEqual(config["url"], "https://api.groq.com/openai/v1")
+
+    def test_an_explicit_url_is_not_rewritten_for_an_old_endpoint(self):
+        config = normalize_config({
+            "provider": PROVIDER_GOOGLE,
+            "url": "http://localhost:11434",
+        })
+        self.assertEqual(config["url"], "http://localhost:11434")
 
     def test_manifest_endpoints_drive_ollama_and_google_urls(self):
         ollama = normalize_config({"provider": PROVIDER_OLLAMA})
         self.assertEqual(
             provider_endpoint_url(
                 ollama, provider_info(PROVIDER_OLLAMA), "chat"),
-            "http://localhost:11434/api/chat")
+            "http://localhost:11434/v1/chat/completions")
         google = normalize_config({"provider": PROVIDER_GOOGLE})
         self.assertEqual(
             provider_endpoint_url(
-                google, provider_info(PROVIDER_GOOGLE), "generate",
-                model="models/gemini-3.8-flash"),
-            "https://generativelanguage.googleapis.com/v1beta/"
-            "models/gemini-3.8-flash:generateContent")
+                google, provider_info(PROVIDER_GOOGLE), "generate"),
+            "https://generativelanguage.googleapis.com/v1beta/openai/"
+            "chat/completions")
+        self.assertEqual(
+            provider_endpoint_url(
+                normalize_config({
+                    "provider": PROVIDER_GROQ,
+                    "model": "qwen/qwen3.8-27b",
+                }),
+                provider_info(PROVIDER_GROQ), "model",
+                model="qwen/qwen3.8-27b"),
+            "https://api.groq.com/openai/v1/models/qwen/qwen3.8-27b")
+
+    def test_google_and_ollama_use_the_openai_chat_shape(self):
+        google = normalize_config({
+            "provider": PROVIDER_GOOGLE,
+            "model": "gemini-3.8-flash",
+            "api_key": "google-key",
+        })
+        _cfg, url, request = openai_chat_request(
+            google, provider_info(PROVIDER_GOOGLE),
+            [{"role": "user", "content": "hello"}], None, False)
+        self.assertEqual(
+            url,
+            "https://generativelanguage.googleapis.com/v1beta/openai/"
+            "chat/completions")
+        self.assertEqual(
+            request.get_header("Authorization"), "Bearer google-key")
+
+        ollama = normalize_config({
+            "provider": PROVIDER_OLLAMA,
+            "model": "llama3.2",
+        })
+        _cfg, url, request = openai_chat_request(
+            ollama, provider_info(PROVIDER_OLLAMA),
+            [{"role": "user", "content": "hello"}], None, False)
+        self.assertEqual(
+            url, "http://localhost:11434/v1/chat/completions")
+        self.assertIsNone(request.get_header("Authorization"))
 
     def test_requests_identify_webstudio_to_cloudflare(self):
         headers = _request_headers({
@@ -295,60 +628,38 @@ class AIProviderTest(unittest.TestCase):
         })
         self.assertEqual(answer, "hello")
 
-    def test_the_old_google_v1_url_is_migrated_to_v1beta(self):
-        config = normalize_config({
-            "provider": PROVIDER_GOOGLE,
-            "url": "https://generativelanguage.googleapis.com/v1",
-        })
-        self.assertEqual(
-            config["url"],
-            "https://generativelanguage.googleapis.com/v1beta")
+    def test_old_native_roots_are_not_rewritten(self):
+        for old in (
+                "https://generativelanguage.googleapis.com/v1",
+                "https://generativelanguage.googleapis.com/v1beta",
+                "http://192.0.2.10:11434",
+        ):
+            with self.subTest(url=old):
+                self.assertEqual(
+                    normalize_config({"url": old})["url"], old)
 
-    def test_a_custom_google_v1beta_url_is_kept(self):
+    def test_a_custom_google_url_is_kept(self):
         config = normalize_config({
             "provider": PROVIDER_GOOGLE,
             "url": "https://example.test/v1beta",
         })
         self.assertEqual(config["url"], "https://example.test/v1beta")
 
+    def test_a_custom_ollama_path_is_kept(self):
+        config = normalize_config({
+            "provider": PROVIDER_OLLAMA,
+            "url": "https://example.test/ollama",
+        })
+        self.assertEqual(config["url"], "https://example.test/ollama")
+
     def test_options_are_typed_and_unknown_options_are_dropped(self):
         options = build_options({
             "temperature": "0.5",
-            "num_ctx": "4096",
+            "top_k": "40",
             "unknown": "ignored",
             "top_p": "",
         })
-        self.assertEqual(options, {"temperature": 0.5, "num_ctx": 4096})
-
-    def test_google_generation_config_uses_typed_options(self):
-        config = normalize_config({
-            "provider": PROVIDER_GOOGLE,
-            "temperature": "0.2",
-            "num_predict": "256",
-            "top_k": "40",
-        })
-        generation = _google_generation_config(config)
-        self.assertEqual(generation["temperature"], 0.2)
-        self.assertEqual(generation["maxOutputTokens"], 256)
-        self.assertEqual(generation["topK"], 40)
-
-    def test_gemini_38_uses_the_fast_thinking_level_by_default(self):
-        config = normalize_config({
-            "provider": PROVIDER_GOOGLE,
-            "model": "gemini-3.8-flash",
-        })
-        generation = _google_generation_config(config)
-        self.assertEqual(
-            generation["thinkingConfig"], {"thinkingLevel": "low"})
-
-    def test_gemini_thinking_level_can_be_automatic(self):
-        config = normalize_config({
-            "provider": PROVIDER_GOOGLE,
-            "model": "gemini-3.8-flash",
-            "thinking_level": "auto",
-        })
-        generation = _google_generation_config(config)
-        self.assertNotIn("thinkingConfig", generation)
+        self.assertEqual(options, {"temperature": 0.5, "top_k": 40})
 
     def test_field_lines_round_trip(self):
         fields = [{"name": "title", "hint": "the title"},
@@ -480,23 +791,62 @@ class AgentLoopTest(unittest.TestCase):
         names = {spec["function"]["name"] for spec in tool_specs("agent")}
         self.assertEqual(names, {
             "ask_user", "thought", "browser_tabs", "browser_dom",
-            "browser_visible", "browser_url", "browser_action",
-            "browser_tab_action",
+            "browser_visible", "browser_url", "browser_wait",
+            "browser_action", "browser_tab_action",
+            "browser_frame_action", "browser_dialog",
+            "browser_screenshot", "browser_download",
         })
         build_names = {spec["function"]["name"]
                        for spec in tool_specs("build")}
         self.assertIn("run_command", build_names)
         self.assertIn("project_overview", build_names)
+        self.assertIn("get_execution_journal", build_names)
         self.assertIn("get_subflow", build_names)
         self.assertIn("list_subflows", build_names)
         self.assertIn("get_subflow_documentation", build_names)
         self.assertNotIn("get_subflow", names)
         self.assertNotIn("list_subflows", names)
+        self.assertNotIn("get_execution_journal", names)
 
     def test_tool_specs_are_reused_per_mode(self):
         self.assertIs(tool_specs("agent"), tool_specs("agent"))
         self.assertIs(tool_specs("build"), tool_specs("build"))
         self.assertIsNot(tool_specs("agent"), tool_specs("build"))
+
+    def test_browser_tools_include_waits_pointer_actions_and_selectors(self):
+        specs = {spec["function"]["name"]: spec
+                 for spec in tool_specs("agent")}
+        wait = specs["browser_wait"]["function"]["parameters"]["properties"]
+        self.assertIn("selector", wait["condition"]["enum"])
+        self.assertIn("time", wait["condition"]["enum"])
+        self.assertIn("invisible", wait["state"]["enum"])
+        action = specs["browser_action"]["function"]["parameters"]["properties"]
+        for op in ("hover", "double_click", "right_click", "drag",
+                   "evaluate"):
+            self.assertIn(op, action["op"]["enum"])
+        for strategy in ("shadow_css", "shadow_text", "id", "name",
+                         "class_name", "tag_name", "link_text",
+                         "partial_link_text"):
+            self.assertIn(strategy, action["selector_type"]["enum"])
+        for parameter in ("modifiers", "target_selector",
+                          "target_selector_type", "script", "timeout"):
+            self.assertIn(parameter, action)
+        self.assertEqual(action["modifiers"]["items"]["enum"],
+                         ["ctrl", "shift", "alt", "meta"])
+        frame = specs["browser_frame_action"]["function"]["parameters"]
+        self.assertEqual(frame["properties"]["op"]["enum"],
+                         ["switch", "parent", "main", "list"])
+        dialog = specs["browser_dialog"]["function"]["parameters"]
+        self.assertEqual(dialog["properties"]["op"]["enum"],
+                         ["read", "wait", "accept", "dismiss"])
+        screenshot = specs["browser_screenshot"]["function"]["parameters"]
+        self.assertEqual(screenshot["properties"]["region"]["enum"],
+                         ["visible", "full"])
+        download = specs["browser_download"]["function"]["parameters"]
+        self.assertEqual(download["properties"]["op"]["enum"],
+                         ["list", "wait"])
+        self.assertIn("search_project",
+                      {spec["function"]["name"] for spec in tool_specs("build")})
 
 
 if __name__ == "__main__":

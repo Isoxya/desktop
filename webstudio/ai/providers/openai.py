@@ -8,6 +8,7 @@ request and response shapes.
 
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from webstudio.ai.providers.base import (
@@ -158,25 +159,75 @@ def openai_generate_request(cfg, info, text, images, system_prompt,
         endpoint="generate")
 
 
-def _openai_models_from_payload(payload):
+def _openai_int(value):
+    if value is None or value == "":
+        return None
+    try:
+        number = int(float(value))
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+def _openai_model_entry(entry):
+    """Normalize one model object, keeping the limits the provider sent."""
+    if isinstance(entry, dict):
+        name = entry.get("id") or entry.get("name") or entry.get("model")
+    else:
+        name = entry
+    name = str(name or "").strip()
+    if not name:
+        return {}
+    item = {"id": name}
+    if isinstance(entry, dict):
+        for source, target in (
+                ("name", "name"),
+                ("owned_by", "owned_by"),
+                ("description", "description")):
+            value = str(entry.get(source) or "").strip()
+            if value:
+                item[target] = value
+        for sources, target in (
+                (("context_window", "context_length", "context"),
+                 "context_window"),
+                (("max_completion_tokens", "max_output_length",
+                  "max_output_tokens", "max_tokens"), "max_output_tokens"),
+                (("max_tokens_per_minute", "tokens_per_minute", "tpm",
+                  "rate_limit_tokens_per_minute"), "max_tokens_per_minute")):
+            for source in sources:
+                value = _openai_int(entry.get(source))
+                if value:
+                    item[target] = value
+                    break
+        active = entry.get("active")
+        if isinstance(active, bool):
+            item["active"] = active
+    return item
+
+
+def _openai_model_catalog_from_payload(payload):
     if not isinstance(payload, dict):
         return []
     entries = payload.get("data")
     if not isinstance(entries, list):
         entries = payload.get("models")
     models = []
+    seen = set()
     for entry in entries or []:
-        if isinstance(entry, dict):
-            name = entry.get("id") or entry.get("name") or entry.get("model")
-        else:
-            name = entry
-        if name and str(name) not in models:
-            models.append(str(name))
+        item = _openai_model_entry(entry)
+        name = str(item.get("id") or "")
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        models.append(item)
     return models
 
 
-def list_openai_models(cfg, info):
-    """The model names an OpenAI-compatible provider reports."""
+def _openai_models_from_payload(payload):
+    return [item["id"] for item in _openai_model_catalog_from_payload(payload)]
+
+
+def _openai_models_payload(cfg, info):
     url = provider_endpoint_url(cfg, info, "models")
     request = urllib.request.Request(
         url, headers=_request_headers(cfg))
@@ -197,7 +248,53 @@ def list_openai_models(cfg, info):
     error = _response_error(payload)
     if error:
         raise RuntimeError("The provider reported an error: " + error)
-    return _openai_models_from_payload(payload)
+    return payload
+
+
+def list_openai_models(cfg, info):
+    """The model names an OpenAI-compatible provider reports."""
+    return _openai_models_from_payload(_openai_models_payload(cfg, info))
+
+
+def list_openai_model_catalog(cfg, info):
+    """The model names plus the limits the provider exposes."""
+    return _openai_model_catalog_from_payload(
+        _openai_models_payload(cfg, info))
+
+
+def openai_model_details(cfg, info, model):
+    """Ask for one model's metadata, when the endpoint supports it."""
+    model = str(model or "").strip()
+    if not model:
+        return {}
+    spec = info.get("model") if isinstance(info.get("model"), dict) else {}
+    if spec.get("path"):
+        url = provider_endpoint_url(cfg, info, "model", model=model)
+    else:
+        base = provider_endpoint_url(cfg, info, "models").rstrip("/")
+        quoted = urllib.parse.quote(model, safe="/")
+        url = f"{base}/{quoted}"
+    request = urllib.request.Request(
+        url, headers=_request_headers(cfg))
+    try:
+        with urllib.request.urlopen(
+                request, timeout=_timeout(cfg)) as response:
+            body = response.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(
+            f"{_http_error_message(exc)} (from {url})") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"Could not reach {url}: {exc.reason}") from exc
+    try:
+        payload = json.loads(body)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"{url} did not return JSON: {body[:200]}") from exc
+    error = _response_error(payload)
+    if error:
+        raise RuntimeError("The provider reported an error: " + error)
+    if isinstance(payload, dict) and isinstance(payload.get("data"), dict):
+        payload = payload["data"]
+    return _openai_model_entry(payload)
 
 
 def _openai_message_text(content):
@@ -271,6 +368,25 @@ def _iter_openai_events(response):
             pass
 
 
+def _openai_token_usage(data):
+    """Map an OpenAI-compatible usage object onto the shared keys."""
+    if not isinstance(data, dict):
+        return {}
+    usage = {}
+    for source, target in (
+            ("prompt_tokens", "prompt_tokens"),
+            ("completion_tokens", "completion_tokens"),
+            ("total_tokens", "total_tokens")):
+        value = data.get(source)
+        if value is None:
+            continue
+        try:
+            usage[target] = int(value)
+        except (TypeError, ValueError):
+            continue
+    return usage
+
+
 def _merge_tool_call(accumulator, call):
     if not isinstance(call, dict):
         return
@@ -320,6 +436,7 @@ def stream_openai_chat(cfg, url, request, on_chunk=None, should_stop=None):
     done_reason = ""
     finished = False
     stopped = False
+    usage = {}
     try:
         with cancellable_urlopen(request, timeout=_timeout(cfg),
                                    should_stop=should_stop) as response:
@@ -334,6 +451,9 @@ def stream_openai_chat(cfg, url, request, on_chunk=None, should_stop=None):
                     raise RuntimeError(
                         "The provider reported an error: "
                         + stream_error[:300])
+                metadata = data.get("usage")
+                if isinstance(metadata, dict):
+                    usage = _openai_token_usage(metadata)
                 choices = data.get("choices")
                 if not isinstance(choices, list) or not choices:
                     continue
@@ -380,4 +500,5 @@ def stream_openai_chat(cfg, url, request, on_chunk=None, should_stop=None):
         "thinking": thinking,
         "tool_calls": _normalized_tool_calls(tool_calls),
         "done_reason": done_reason,
+        "usage": usage,
     }

@@ -9,7 +9,6 @@ from gi.repository import Gio, GLib
 from webstudio.browser.builtin.common import (
     JOB_TIMEOUT, JavascriptException, NoSuchWindowException,
     StaleElementReferenceException, TimeoutException, WebDriverException,
-    WebKit,
 )
 from webstudio.browser.builtin.dialogs import DialogBroker
 from webstudio.browser.builtin.jobs import _Job, _run_job

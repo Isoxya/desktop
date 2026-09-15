@@ -2,10 +2,9 @@
 """The open session as the command engine sees it.
 
 During the UI-shell migration the window still owns the project's data.  This
-adapter is the one place that connects the window to
-:class:`webstudio.command_engine.target.CommandTarget`, so handlers never
-import GTK and the window can later be replaced by a ProjectState owner
-without changing the engine.
+adapter is the one place that connects the window to the command engine, so
+handlers never import GTK and the window can later be replaced by a
+ProjectState owner without changing the engine.
 """
 
 
@@ -150,6 +149,22 @@ class WindowCommandTarget:
     @subflow_input_descriptions.setter
     def subflow_input_descriptions(self, value):
         self._window.subflow_input_descriptions = dict(value or {})
+
+    @property
+    def subflow_tab_mode(self):
+        return getattr(self._window, "subflow_tab_mode", None)
+
+    @subflow_tab_mode.setter
+    def subflow_tab_mode(self, value):
+        self._window.subflow_tab_mode = value
+
+    @property
+    def subflow_tab_profile(self):
+        return getattr(self._window, "subflow_tab_profile", None)
+
+    @subflow_tab_profile.setter
+    def subflow_tab_profile(self, value):
+        self._window.subflow_tab_profile = value
 
     def switch_to_subflow(self, reference):
         return self._window.switch_to_subflow(reference)

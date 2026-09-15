@@ -9,7 +9,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Gtk, Adw, GdkPixbuf, Gio, GLib, GObject, Gdk
 
 from webstudio.command_engine.builders import (
-    variable_add_command, variable_move_command, variable_parent_command,
+    variable_move_command, variable_parent_command,
 )
 from webstudio import variables as variable_module
 from webstudio.settings.ui_preferences import variable_thumbnails_enabled
@@ -274,6 +274,8 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="",
 
     filter_txt = getattr(window, "var_filter_text", "").lower()
     locked = window.edits_locked()
+    select_mode = bool(getattr(window, "variable_select_mode", False))
+    top_level_only = bool(getattr(window, "variable_top_level_only", False))
     show_thumbnails = variable_thumbnails_enabled(
         getattr(window, "ui_preferences", None))
 
@@ -320,6 +322,9 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="",
         row.set_use_markup(False)  # titles/previews are user data, not Pango markup
         row.set_title(str(key) if isinstance(var_dict, dict) else f"[{key}]")
         row.add_css_class("var-row")
+        row_widgets = getattr(window, "var_row_widgets", None)
+        if row_widgets is not None:
+            row_widgets[full_path_str] = row
         # Filled in for dict/list rows so the collapse button can drive a revealer
         # instead of rebuilding the whole variable tree.
         reveal_holder = {}
@@ -331,8 +336,9 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="",
             add_type_chip(row, val)
 
         # The drag handle and the drop zones are shared with the actions list.
-        # Run mode is read-only, so the reorder handle is not built there.
-        run_mode = getattr(window, "is_running", False)
+        # Run mode and the picker's selection mode are read-only, so the
+        # reorder handle is not built there.
+        run_mode = getattr(window, "is_running", False) or select_mode
         payload_json = json.dumps(current_segments)
 
         def prepare_variable_drag():
@@ -351,12 +357,13 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="",
             return lambda value, place: handle_drop_action(
                 window, value, segments, place)
 
-        attach_row_drop_target(
-            row,
-            GObject.TYPE_STRING,
-            isinstance(val, (dict, list)),
-            make_drop_handler(current_segments),
-        )
+        if not select_mode:
+            attach_row_drop_target(
+                row,
+                GObject.TYPE_STRING,
+                isinstance(val, (dict, list)),
+                make_drop_handler(current_segments),
+            )
 
         subtitle_text = ""
         preview_widget = None
@@ -411,22 +418,24 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="",
             row.set_activatable(True)
             row.connect("activated", lambda r, k=key, v=val, c=var_dict, s=path_segments: window.open_edit_variable_dialog(k, v, c, s))
 
-            collapse_btn = Gtk.Button(icon_name="pan-down-symbolic" if not is_collapsed else "pan-end-symbolic")
-            collapse_btn.add_css_class("flat")
-            collapse_btn.set_valign(Gtk.Align.CENTER)
-            collapse_btn.set_tooltip_text("Collapse/Expand section")
-            reveal_holder["btn"] = collapse_btn
-            collapse_btn.connect("clicked", lambda b, p=full_path_str, h=reveal_holder: window.toggle_var_collapse(p, h))
-            row.add_suffix(collapse_btn)
+            if not top_level_only:
+                collapse_btn = Gtk.Button(icon_name="pan-down-symbolic" if not is_collapsed else "pan-end-symbolic")
+                collapse_btn.add_css_class("flat")
+                collapse_btn.set_valign(Gtk.Align.CENTER)
+                collapse_btn.set_tooltip_text("Collapse/Expand section")
+                reveal_holder["btn"] = collapse_btn
+                collapse_btn.connect("clicked", lambda b, p=full_path_str, h=reveal_holder: window.toggle_var_collapse(p, h))
+                row.add_suffix(collapse_btn)
 
-            add_child_btn = Gtk.Button(icon_name="list-add-symbolic")
-            add_child_btn.add_css_class("flat")
-            add_child_btn.set_valign(Gtk.Align.CENTER)
-            add_child_btn.set_tooltip_text("Add child item")
-            if locked:
-                add_child_btn.set_sensitive(False)
-            add_child_btn.connect("clicked", lambda b, container=val, s=current_segments: window.open_add_child_variable_dialog(container, s))
-            row.add_suffix(add_child_btn)
+            if not select_mode and not top_level_only:
+                add_child_btn = Gtk.Button(icon_name="list-add-symbolic")
+                add_child_btn.add_css_class("flat")
+                add_child_btn.set_valign(Gtk.Align.CENTER)
+                add_child_btn.set_tooltip_text("Add child item")
+                if locked:
+                    add_child_btn.set_sensitive(False)
+                add_child_btn.connect("clicked", lambda b, container=val, s=current_segments: window.open_add_child_variable_dialog(container, s))
+                row.add_suffix(add_child_btn)
 
         else:
             val_repr = variable_module.secret_display(val)
@@ -490,12 +499,19 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="",
                 "leave", lambda *_, r=del_revealer: r.set_reveal_child(False))
             row.add_controller(hover)
 
+        configure_row = getattr(window, "configure_variable_row", None)
+        if callable(configure_row):
+            configure_row(row, full_path_str, display_val)
+
         describe_icon_controls(row)
         list_box.append(row)
 
         target_container = display_val
-        if isinstance(target_container, (dict, list)):
-            expanded = full_path_str not in window.collapsed_vars
+        if isinstance(target_container, (dict, list)) and not top_level_only:
+            # Search should reveal matching descendants instead of leaving them
+            # hidden inside a collapsed container.
+            expanded = bool(filter_txt) or (
+                full_path_str not in window.collapsed_vars)
             children_frame = Gtk.ListBox()
             style_nested_frame(children_frame, level + 1)
 

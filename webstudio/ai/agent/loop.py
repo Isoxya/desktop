@@ -33,7 +33,7 @@ EMPTY_REPLY_FALLBACK = (
 
 EMPTY_REPLY_CONTEXT = (
     "The model ran out of context before it could answer. Start a new chat, "
-    "or raise the model's context size in AI Settings, then try again."
+    "or choose a model with a larger context window, then try again."
 )
 
 
@@ -221,9 +221,6 @@ def run_agent(provider_messages, tools, call_model, run_tool, on_chunk,
             }
             if call_id:
                 tool_call["id"] = call_id
-            signature = str(call.get("thought_signature") or "").strip()
-            if signature:
-                tool_call["thought_signature"] = signature
             provider_messages.append({
                 "role": "assistant",
                 "content": "",

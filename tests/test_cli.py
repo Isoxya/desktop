@@ -17,6 +17,8 @@ from webstudio.cli import (
     _emit_run_result, _parse_assignments, _prepare_variables, main,
     validate_project,
 )
+from webstudio.project import save_app_state
+from webstudio.settings.defaults import DEFAULT_WEBDRIVER_CONFIG
 
 
 class CliTestCase(unittest.TestCase):
@@ -27,13 +29,9 @@ class CliTestCase(unittest.TestCase):
     def write_project(self, actions, variables=None, inputs=None,
                       outputs=None):
         path = Path(self.directory.name) / "project.webstudio"
-        path.write_text(json.dumps({
-            "actions": actions,
-            "variables": variables or {},
-            "webdriver_config": {},
-            "inputs": inputs or [],
-            "outputs": outputs or [],
-        }), encoding="utf-8")
+        self.assertTrue(save_app_state(
+            str(path), actions, variables or {}, DEFAULT_WEBDRIVER_CONFIG,
+            project_inputs=inputs or [], project_outputs=outputs or []))
         return str(path)
 
     def test_parse_assignments_keeps_values_with_equals(self):

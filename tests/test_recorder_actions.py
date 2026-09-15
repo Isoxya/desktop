@@ -78,20 +78,17 @@ class RecorderActionsTest(unittest.TestCase):
         self.assertEqual(method, "XPath")
         self.assertEqual(path, [{"index": 1, "name": "checkout"}])
 
-    def test_parse_eyedropper_legacy_and_double_encoded_payloads(self):
-        locator, method, path = parse_eyedropper_payload(
-            "//*[@id='legacy']", "CSS Selector")
-        self.assertEqual(locator, "//*[@id='legacy']")
-        self.assertEqual(method, "CSS Selector")
-        self.assertEqual(path, [])
-
-        quoted = json.dumps("//*[@id='quoted']")
-        self.assertEqual(parse_eyedropper_payload(quoted)[0],
-                         "//*[@id='quoted']")
-
+    def test_parse_eyedropper_double_encoded_payload(self):
         double = json.dumps(json.dumps({"locator": "//*[@id='double']"}))
         self.assertEqual(parse_eyedropper_payload(double)[0],
                          "//*[@id='double']")
+
+    def test_parse_eyedropper_ignores_non_objects(self):
+        locator, method, path = parse_eyedropper_payload(
+            "//*[@id='plain']", "CSS Selector")
+        self.assertEqual(locator, "")
+        self.assertEqual(method, "CSS Selector")
+        self.assertEqual(path, [])
 
     def test_apply_mode_javascript_quotes_the_selector(self):
         js = frame_scripts.apply_mode_js(True, False, 'CSS "Selector"')

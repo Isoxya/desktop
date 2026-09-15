@@ -621,7 +621,7 @@ Remaining browser items are not Phase 5 work:
   native input events, and DevTools/network interception are tracked in
   `BROWSER_HARDENING_PLAN.md`.
 - The `FileValue`/blob migration for `Upload_File`, `Wait_for_Download`,
-  `Save_Download`, `Save_Element_to_Disk`, and screenshots is tracked in
+  `Save_Download`, `Save_Element`, and screenshots is tracked in
   `FILE_VARIABLE_OVERHAUL_PLAN.md`.
 
 ---

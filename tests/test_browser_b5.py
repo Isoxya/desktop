@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
-"""B5: locator testing, built-in project settings and legacy configs."""
+"""B5: locator testing and built-in project settings."""
 
-import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,7 +10,7 @@ from webstudio.browser.config import normalize_project_config
 from webstudio.browser.locator_probe import (
     LocatorProbeError, describe_probe, probe_locator,
 )
-from webstudio.project.persistence import load_app_state, load_project_config
+from webstudio.project.persistence import load_project_config
 from webstudio.project.persistence import save_app_state
 from webstudio.settings.defaults import DEFAULT_PROJECT_CONFIG
 
@@ -55,35 +54,7 @@ class NormalizeProjectConfigTest(unittest.TestCase):
             self.assertEqual(config["default_selector"], "XPath")
 
 
-class LegacyProjectConfigTest(unittest.TestCase):
-    def test_legacy_json_with_external_browser_loads_as_builtin(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "old.webstudio"
-            path.write_text(json.dumps({
-                "actions": [],
-                "variables": {},
-                "webdriver_config": {
-                    "browser": "Firefox",
-                    "browser_type": "flatpak",
-                    "browser_app_id": "org.mozilla.firefox",
-                    "browser_exec": "firefox",
-                    "profile": "Default",
-                    "default_selector": "CSS Selector",
-                    "wait_timeout": 7,
-                },
-            }), encoding="utf-8")
-            actions, _variables, config, _locked, _chat = load_app_state(
-                str(path), {}, DEFAULT_PROJECT_CONFIG)
-            self.assertEqual(actions, [])
-            self.assertEqual(config["browser"], "Builtin")
-            self.assertEqual(config["browser_type"], "builtin")
-            self.assertEqual(config["builtin_profile"], "Default")
-            self.assertEqual(config["default_selector"], "CSS Selector")
-            self.assertEqual(config["wait_timeout"], 7)
-            self.assertNotIn("profile", config)
-            self.assertNotIn("browser_app_id", config)
-            self.assertNotIn("browser_exec", config)
-
+class ExternalProjectConfigTest(unittest.TestCase):
     def test_saving_strips_external_fields(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "clean.webstudio"

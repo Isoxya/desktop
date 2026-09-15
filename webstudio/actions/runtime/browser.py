@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# ruff: noqa: F401
 """Browser helpers shared by the browser action modules."""
 
 import re

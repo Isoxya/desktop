@@ -276,25 +276,6 @@ class VariableFileActionTest(unittest.TestCase):
             ])
         self.assertEqual(self.variables["folder"], {"a": 1})
 
-    def test_legacy_delete_file_writes_back_to_a_migrated_variable(self):
-        file_value = FileValue.from_text("notes.txt", "hello")
-        self.variables["file"] = file_value
-        self.run_actions([
-            make("Delete_File", path="@file"),
-        ])
-        self.assertNotIn("file", self.variables)
-
-    def test_legacy_delete_file_removes_multiple_list_items(self):
-        self.variables["items"] = [
-            FileValue.from_text("one.txt", "one"),
-            FileValue.from_text("two.txt", "two"),
-        ]
-        self.run_actions([
-            make("Delete_File", path="@items[0]"),
-            make("Delete_File", path="@items[0]"),
-        ])
-        self.assertEqual(self.variables["items"], [])
-
     def test_delete_removes_files_and_container_items(self):
         file_value = FileValue.from_text("notes.txt", "hello")
         self.variables["file"] = file_value
@@ -350,7 +331,7 @@ class DataActionTest(unittest.TestCase):
         self.assertEqual(self.variables["sorted"], ["a", "b", "b"])
         self.assertEqual(self.variables["keys"], ["a"])
 
-    def test_dates_and_paths(self):
+    def test_dates(self):
         self.run_actions([
             make("Date_Time", operation="Parse", value="2026-11-04",
                  save_to="parsed"),
@@ -358,13 +339,10 @@ class DataActionTest(unittest.TestCase):
                  output_format="%d/%m/%Y", save_to="formatted"),
             make("Date_Time", operation="Add", value="2026-11-04",
                  amount=2, unit="days", save_to="added"),
-            make("Path_Operation", operation="Extension",
-                 path="reports/a.csv", save_to="ext"),
         ])
         self.assertEqual(self.variables["parsed"], "2026-11-04T00:00:00")
         self.assertEqual(self.variables["formatted"], "04/11/2026")
         self.assertEqual(self.variables["added"], "2026-11-06T00:00:00")
-        self.assertEqual(self.variables["ext"], ".csv")
 
 
 class SqliteActionTest(unittest.TestCase):
@@ -372,13 +350,15 @@ class SqliteActionTest(unittest.TestCase):
         window = FakeWindow()
         variables = {}
         execute_actions(window, [
-            make("SQLite_Execute", database="test.db",
-                 sql="CREATE TABLE items (name TEXT)"),
-            make("SQLite_Execute", database="test.db",
+            make("SQLite_Execute", database="", database_name="test.db",
+                 sql="CREATE TABLE items (name TEXT)", save_database_to="@db"),
+            make("SQLite_Execute", database="@db",
                  sql="INSERT INTO items (name) VALUES (?)",
-                 parameters='["Ada"]', save_to="inserted"),
-            make("SQLite_Query", database="test.db",
-                 sql="SELECT name FROM items", save_to="rows"),
+                 parameters='["Ada"]', save_database_to="@db",
+                 save_to="inserted"),
+            make("SQLite_Query", database="@db",
+                 sql="SELECT name FROM items", save_database_to="@db",
+                 save_to="rows"),
         ], variables, None)
         self.assertEqual(variables["inserted"]["rows_affected"], 1)
         self.assertEqual(variables["rows"], [{"name": "Ada"}])

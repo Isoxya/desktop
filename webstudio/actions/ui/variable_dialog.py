@@ -1,29 +1,38 @@
 # -*- coding: utf-8 -*-
 """Add/edit variable dialog."""
 
-import json
-import os
+import mimetypes
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
+gi.require_version("GdkPixbuf", "2.0")
 
-from gi.repository import Gtk, Adw, GLib
+from gi.repository import Gtk, Adw, GLib, Gio, GdkPixbuf
 
 from webstudio import variables as variable_module
 from webstudio.actions.ui.rows import (
-    _NEW_ROW, _new_row_value, _row_text, _row_value,
+    _NEW_ROW, _row_text, _row_value,
 )
 from webstudio.secrets import (
     SecretError, SecretRef, is_secret, secret_key, set_secret,
 )
-from webstudio.command_engine.builders import (
-    variable_add_command, variable_edit_command,
-)
+from webstudio.ui import file_dialogs
 from webstudio.variables.paging import (
     merge_dict_page, merge_list_page, page_slice,
 )
+
+
+def _fmt_size(num):
+    try:
+        num = float(num)
+    except (TypeError, ValueError):
+        return "?"
+    for unit in ("B", "KB", "MB", "GB"):
+        if num < 1024 or unit == "GB":
+            return f"{num:.1f} {unit}" if unit != "B" else f"{int(num)} B"
+    return f"{num:.1f} GB"
 
 
 # Building one widget row per item freezes the window for large containers.
@@ -33,22 +42,34 @@ VARIABLE_DIALOG_PAGE_SIZE = 100
 
 
 class AddOrEditVariableDialog(Adw.Window):
-    def __init__(self, parent, var_type_idx, var_name="", var_val=None, on_saved=None, is_container_item=False, name_exists=None):
+    def __init__(self, parent, var_type_idx, var_name="", var_val=None,
+                 on_saved=None, is_container_item=False, name_exists=None,
+                 allow_type_change=False, on_saved_type=None):
         super().__init__(transient_for=parent, modal=True)
         self.old_name = var_name
         self.on_saved = on_saved
+        self.on_saved_type = on_saved_type
         self.var_type_idx = var_type_idx
         self.type_name = variable_module.type_from_menu(var_type_idx)
         self.is_container_item = is_container_item
         # Callable that reports whether a name would overwrite a sibling.
         self.name_exists = name_exists
-        
+        # Type changes are only offered while creating a new top-level
+        # variable.  Editing keeps the stored type fixed.
+        self.allow_type_change = bool(allow_type_change) and not (
+            var_name or is_container_item)
+
         type_names = list(variable_module.TYPE_MENU_LABELS)
         type_label = (type_names[var_type_idx]
                       if 0 <= var_type_idx < len(type_names) else "Variable")
-        
-        mode_str = f"Edit Variable ({type_label})" if var_name or is_container_item else f"Add New {type_label} Variable"
-        self.set_default_size(460, 420)
+
+        if self.allow_type_change:
+            mode_str = "Add Variable"
+        elif var_name or is_container_item:
+            mode_str = f"Edit Variable ({type_label})"
+        else:
+            mode_str = f"Add New {type_label} Variable"
+        self.set_default_size(460, 440)
         self.set_title(mode_str)
 
         toolbar_view = Adw.ToolbarView()
@@ -62,71 +83,140 @@ class AddOrEditVariableDialog(Adw.Window):
         content_box.set_margin_bottom(20)
         content_box.set_margin_start(20)
         content_box.set_margin_end(20)
-        
+
         scrolled = Gtk.ScrolledWindow()
         scrolled.set_vexpand(True)
         scrolled.set_child(content_box)
         toolbar_view.set_content(scrolled)
 
-        lbl_name = Gtk.Label(label="Variable Name (string):")
+        self.type_dropdown = None
+        if self.allow_type_change:
+            lbl_type = Gtk.Label(label="Variable Type:")
+            lbl_type.set_halign(Gtk.Align.START)
+            content_box.append(lbl_type)
+
+            self.type_dropdown = Gtk.DropDown.new(
+                Gtk.StringList.new(type_names), None)
+            self.type_dropdown.set_selected(var_type_idx)
+            self.type_dropdown.set_hexpand(True)
+            content_box.append(self.type_dropdown)
+
+        lbl_name = Gtk.Label(label="Variable Name:")
         lbl_name.set_halign(Gtk.Align.START)
         content_box.append(lbl_name)
 
         self.name_entry = Gtk.Entry()
-        self.name_entry.set_placeholder_text("(string)")
+        self.name_entry.set_placeholder_text("my_variable")
         self.name_entry.set_text(var_name)
         # A name is written into @references and conditions, where a space
         # would end it, so one is stored as an underscore.
         self.name_entry.set_tooltip_text('Spaces are stored as "_".')
         content_box.append(self.name_entry)
 
+        # The type-specific controls live in their own box so selecting a new
+        # type can swap them without rebuilding the name field or dialog.
+        self.form_box = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        content_box.append(self.form_box)
+        self._reset_type_form()
+        self._build_type_form(var_val)
+
+        save_btn = Gtk.Button(label="Save Variable")
+        save_btn.add_css_class("suggested-action")
+        save_btn.add_css_class("pill")
+        save_btn.set_margin_top(12)
+        save_btn.connect("clicked", self.on_save_clicked)
+        content_box.append(save_btn)
+
+        if self.type_dropdown is not None:
+            self.type_dropdown.connect(
+                "notify::selected", self._on_type_selected)
+
+    def _reset_type_form(self):
+        """Remove the previous type's widgets and forget their state."""
+        while child := self.form_box.get_first_child():
+            self.form_box.remove(child)
+
+        self.val_entry = None
+        self.bool_dropdown = None
+        self.secret_entry = None
+        self.list_rows_container = None
+        self.list_row_entries = []
+        self._list_items = []
+        self._list_next = 0
+        self.list_show_more_btn = None
+        self.dict_rows_container = None
+        self.dict_row_entries = []
+        self._dict_items = []
+        self._dict_next = 0
+        self.dict_show_more_btn = None
+        self.selected_file = None
+        self.file_preview_box = None
+        self.replace_file_btn = None
+
+    def _on_type_selected(self, dropdown, _pspec):
+        selected = dropdown.get_selected()
+        type_name = variable_module.type_from_menu(selected)
+        if type_name == self.type_name:
+            return
+        self.var_type_idx = selected
+        self.type_name = type_name
+        self._reset_type_form()
+        self._build_type_form(None)
+
+    def _build_type_form(self, var_val):
+        """Build the controls that match the dialog's current type."""
+        box = self.form_box
+
         if self.type_name == "string":
             lbl_val = Gtk.Label(label="String Value:")
             lbl_val.set_halign(Gtk.Align.START)
-            content_box.append(lbl_val)
+            box.append(lbl_val)
             self.val_entry = Gtk.Entry()
             self.val_entry.set_placeholder_text("(string)")
             self.val_entry.set_text(str(var_val) if var_val is not None else "")
-            content_box.append(self.val_entry)
+            box.append(self.val_entry)
 
         elif self.type_name == "integer":
             lbl_val = Gtk.Label(label="Whole number value:")
             lbl_val.set_halign(Gtk.Align.START)
-            content_box.append(lbl_val)
+            box.append(lbl_val)
             self.val_entry = Gtk.Entry()
             self.val_entry.set_placeholder_text("(whole number)")
             self.val_entry.set_text(str(var_val) if var_val is not None else "")
-            content_box.append(self.val_entry)
+            box.append(self.val_entry)
 
         elif self.type_name == "float":
             lbl_val = Gtk.Label(label="Decimal number value:")
             lbl_val.set_halign(Gtk.Align.START)
-            content_box.append(lbl_val)
+            box.append(lbl_val)
             self.val_entry = Gtk.Entry()
             self.val_entry.set_placeholder_text("(decimal number)")
             self.val_entry.set_text(str(var_val) if var_val is not None else "")
-            content_box.append(self.val_entry)
+            box.append(self.val_entry)
 
         elif self.type_name == "boolean":
             lbl_val = Gtk.Label(label="Boolean Value:")
             lbl_val.set_halign(Gtk.Align.START)
-            content_box.append(lbl_val)
-            
+            box.append(lbl_val)
+
             bool_options = ["True", "False"]
-            self.bool_dropdown = Gtk.DropDown.new(Gtk.StringList.new(bool_options), None)
+            self.bool_dropdown = Gtk.DropDown.new(
+                Gtk.StringList.new(bool_options), None)
             if isinstance(var_val, bool):
                 self.bool_dropdown.set_selected(0 if var_val else 1)
             else:
                 self.bool_dropdown.set_selected(0)
-            content_box.append(self.bool_dropdown)
+            box.append(self.bool_dropdown)
 
         elif self.type_name == "list":
             lbl_val = Gtk.Label(label="List Items:")
             lbl_val.set_halign(Gtk.Align.START)
-            content_box.append(lbl_val)
+            box.append(lbl_val)
 
-            self.list_rows_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-            content_box.append(self.list_rows_container)
+            self.list_rows_container = Gtk.Box(
+                orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            box.append(self.list_rows_container)
 
             self.list_row_entries = []
             self._list_items = (
@@ -139,13 +229,13 @@ class AddOrEditVariableDialog(Adw.Window):
             self.list_show_more_btn.connect(
                 "clicked", lambda b: self._show_list_page())
             self.list_show_more_btn.set_visible(False)
-            content_box.append(self.list_show_more_btn)
+            box.append(self.list_show_more_btn)
 
             add_list_row_btn = Gtk.Button(icon_name="list-add-symbolic")
             add_list_row_btn.set_tooltip_text("Add Item")
             add_list_row_btn.set_halign(Gtk.Align.START)
             add_list_row_btn.connect("clicked", lambda b: self.add_list_row(""))
-            content_box.append(add_list_row_btn)
+            box.append(add_list_row_btn)
 
             if self._list_items:
                 self._show_list_page()
@@ -155,10 +245,11 @@ class AddOrEditVariableDialog(Adw.Window):
         elif self.type_name == "dictionary":
             lbl_val = Gtk.Label(label="Dictionary Key-Value Pairs:")
             lbl_val.set_halign(Gtk.Align.START)
-            content_box.append(lbl_val)
+            box.append(lbl_val)
 
-            self.dict_rows_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-            content_box.append(self.dict_rows_container)
+            self.dict_rows_container = Gtk.Box(
+                orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            box.append(self.dict_rows_container)
 
             self.dict_row_entries = []
             self._dict_items = (
@@ -170,13 +261,14 @@ class AddOrEditVariableDialog(Adw.Window):
             self.dict_show_more_btn.connect(
                 "clicked", lambda b: self._show_dict_page())
             self.dict_show_more_btn.set_visible(False)
-            content_box.append(self.dict_show_more_btn)
+            box.append(self.dict_show_more_btn)
 
             add_dict_row_btn = Gtk.Button(icon_name="list-add-symbolic")
             add_dict_row_btn.set_tooltip_text("Add Key-Value Pair")
             add_dict_row_btn.set_halign(Gtk.Align.START)
-            add_dict_row_btn.connect("clicked", lambda b: self.add_dict_row("", ""))
-            content_box.append(add_dict_row_btn)
+            add_dict_row_btn.connect(
+                "clicked", lambda b: self.add_dict_row("", ""))
+            box.append(add_dict_row_btn)
 
             if self._dict_items:
                 self._show_dict_page()
@@ -186,11 +278,12 @@ class AddOrEditVariableDialog(Adw.Window):
         elif self.type_name == "secret":
             lbl_val = Gtk.Label(label="Secret Name:")
             lbl_val.set_halign(Gtk.Align.START)
-            content_box.append(lbl_val)
+            box.append(lbl_val)
             self.val_entry = Gtk.Entry()
             self.val_entry.set_placeholder_text("api_key")
-            self.val_entry.set_text(secret_key(var_val) if is_secret(var_val) else "")
-            content_box.append(self.val_entry)
+            self.val_entry.set_text(
+                secret_key(var_val) if is_secret(var_val) else "")
+            box.append(self.val_entry)
 
             note = Gtk.Label(
                 label="The project stores only this name. The value lives in "
@@ -199,68 +292,142 @@ class AddOrEditVariableDialog(Adw.Window):
             note.set_xalign(0)
             note.set_wrap(True)
             note.add_css_class("dim-label")
-            content_box.append(note)
+            box.append(note)
 
             lbl_secret = Gtk.Label(label="Secret Value:")
             lbl_secret.set_halign(Gtk.Align.START)
-            content_box.append(lbl_secret)
+            box.append(lbl_secret)
             self.secret_entry = Gtk.PasswordEntry()
             self.secret_entry.set_show_peek_icon(True)
             self.secret_entry.set_tooltip_text(
                 "Leave empty to keep the stored value")
-            content_box.append(self.secret_entry)
+            box.append(self.secret_entry)
 
             secret_hint = Gtk.Label(
                 label="Leave empty to keep the stored value")
             secret_hint.set_xalign(0)
             secret_hint.set_wrap(True)
             secret_hint.add_css_class("dim-label")
-            content_box.append(secret_hint)
+            box.append(secret_hint)
 
         elif self.type_name == "file":
             lbl_val = Gtk.Label(label="File Value:")
             lbl_val.set_halign(Gtk.Align.START)
-            content_box.append(lbl_val)
+            box.append(lbl_val)
 
-            val_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            self.val_entry = Gtk.Entry()
             self.selected_file = (
                 var_val
                 if isinstance(var_val, variable_module.FileValue) else None)
-            self.val_entry.set_text(
-                variable_module.describe(self.selected_file)
-                if self.selected_file is not None else "")
-            self.val_entry.set_hexpand(True)
-            self.val_entry.set_editable(False)
-            val_box.append(self.val_entry)
+            # The file value is immutable until Save: the preview only shows
+            # what will be stored, and the replace button swaps the whole
+            # value rather than exposing a path.
+            self.file_preview_box = Gtk.Box(
+                orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            self.file_preview_box.add_css_class("ws-file-preview")
+            box.append(self.file_preview_box)
+            self._render_file_preview()
 
-            browse_btn = Gtk.Button(label="Browse...")
-            browse_btn.connect("clicked", self.on_browse_clicked)
-            val_box.append(browse_btn)
-            content_box.append(val_box)
-
-        save_btn = Gtk.Button(label="Save Variable")
-        save_btn.add_css_class("suggested-action")
-        save_btn.add_css_class("pill")
-        save_btn.set_margin_top(12)
-        save_btn.connect("clicked", self.on_save_clicked)
-        content_box.append(save_btn)
+            self.replace_file_btn = Gtk.Button(
+                label="Load another file…"
+                if self.selected_file is not None else "Choose file…")
+            self.replace_file_btn.connect("clicked", self.on_browse_clicked)
+            box.append(self.replace_file_btn)
 
     def on_browse_clicked(self, button):
-        dialog = Gtk.FileDialog.new()
-        dialog.set_title("Select File")
-        dialog.open(self, None, lambda s, res: self.on_file_selected(dialog, res))
+        file_dialogs.open_file(
+            self, "Select File", on_picked=self.on_file_picked)
 
-    def on_file_selected(self, dialog, result):
+    def on_file_picked(self, path):
         try:
-            file = dialog.open_finish(result)
-            if file:
-                self.selected_file = variable_module.file_from_path(
-                    file.get_path())
-                self.val_entry.set_text(
-                    variable_module.describe(self.selected_file))
-        except Exception as e:
-            print(f"File select failed: {e}")
+            self.selected_file = variable_module.file_from_path(path)
+        except Exception as exc:
+            dialog = Adw.MessageDialog(
+                transient_for=self,
+                heading="Could Not Read File",
+                body=str(exc),
+            )
+            dialog.add_response("ok", "OK")
+            dialog.present()
+            return
+        if getattr(self, "replace_file_btn", None) is not None:
+            self.replace_file_btn.set_label("Load another file…")
+        self._render_file_preview()
+
+    def _render_file_preview(self):
+        """Show an image, a short text preview, or file metadata."""
+        box = getattr(self, "file_preview_box", None)
+        if box is None:
+            return
+        while child := box.get_first_child():
+            box.remove(child)
+
+        value = self.selected_file
+        if value is None:
+            empty = Gtk.Label(label="No file chosen yet.")
+            empty.set_xalign(0)
+            empty.add_css_class("dim-label")
+            box.append(empty)
+            return
+
+        mime_type = mimetypes.guess_type(value.name)[0] or ""
+        if mime_type.startswith("image/"):
+            picture = self._preview_image(value)
+            if picture is not None:
+                box.append(picture)
+        else:
+            preview_text = self._preview_text(value, mime_type)
+            if preview_text:
+                preview = Gtk.Label(label=preview_text)
+                preview.set_xalign(0)
+                preview.set_wrap(True)
+                preview.set_selectable(False)
+                preview.add_css_class("ws-file-preview-text")
+                box.append(preview)
+            else:
+                placeholder = Gtk.Label(label="No text preview available.")
+                placeholder.set_xalign(0)
+                placeholder.add_css_class("dim-label")
+                box.append(placeholder)
+
+        metadata = Gtk.Label(
+            label=f"{value.name} · {_fmt_size(value.size)} · "
+                  f"{mime_type or 'unknown type'}")
+        metadata.set_xalign(0)
+        metadata.set_wrap(True)
+        metadata.add_css_class("dim-label")
+        box.append(metadata)
+
+    @staticmethod
+    def _preview_image(value):
+        """A bounded thumbnail; a huge image must not freeze the dialog."""
+        try:
+            data = value.read_bytes()
+            stream = Gio.MemoryInputStream.new_from_bytes(
+                GLib.Bytes.new(data))
+            pixbuf = GdkPixbuf.Pixbuf.new_from_stream_at_scale(
+                stream, 160, 120, True, None)
+        except Exception:
+            return None
+        image = Gtk.Image.new_from_pixbuf(pixbuf)
+        image.set_halign(Gtk.Align.START)
+        return image
+
+    @staticmethod
+    def _preview_text(value, mime_type):
+        """The first few readable lines of a text file, capped for safety."""
+        looks_text = (mime_type.startswith("text/")
+                      or mime_type in ("application/json", "application/xml")
+                      or not mime_type)
+        if not looks_text:
+            return ""
+        try:
+            with value.open() as handle:
+                raw = handle.read(400)
+        except Exception:
+            return ""
+        text = raw.decode("utf-8", "ignore")
+        lines = [line for line in text.splitlines()[:6]]
+        return "\n".join(lines).strip()
 
     @staticmethod
     def _update_more_button(button, shown, total):
@@ -441,7 +608,10 @@ class AddOrEditVariableDialog(Adw.Window):
             else:
                 parsed_val = ""
 
-            if self.on_saved:
+            if self.on_saved_type is not None:
+                self.on_saved_type(
+                    self.old_name, name, parsed_val, self.type_name)
+            elif self.on_saved:
                 self.on_saved(self.old_name, name, parsed_val)
             self.close()
         except SecretError as e:

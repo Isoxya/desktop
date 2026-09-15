@@ -6,7 +6,6 @@ import unittest
 
 from tests.schema_snapshot import build_schema_snapshot
 from tests.support import SNAPSHOTS
-from webstudio.actions.constants import ACTION_NAME_ALIASES
 from webstudio.actions.registry import (
     ACTION_CATALOG, ACTION_SCHEMA, ACTION_SPECS, BLOCK_ACTIONS,
     SINGLE_ELEMENT_ACTIONS, check_schema,
@@ -38,11 +37,6 @@ class ActionSchemaSnapshotTest(unittest.TestCase):
         for name in SINGLE_ELEMENT_ACTIONS:
             self.assertIn(name, ACTION_SCHEMA)
             self.assertFalse(ACTION_SCHEMA[name].is_block)
-
-    def test_aliases_point_at_real_actions(self):
-        for old, new in ACTION_NAME_ALIASES.items():
-            self.assertIn(new, ACTION_SCHEMA)
-            self.assertNotIn(old, ACTION_SCHEMA)
 
 
 if __name__ == "__main__":

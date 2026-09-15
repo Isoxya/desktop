@@ -84,7 +84,7 @@ class BlobSourceTest(unittest.TestCase):
             self.assertEqual(cache.read(blob_id), b"cached")
             self.assertEqual(os.listdir(directory), [blob_id])
 
-    def test_path_source_is_for_migration_only(self):
+    def test_path_source_reads_a_chosen_file(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "note.txt"
             path.write_text("hello", encoding="utf-8")

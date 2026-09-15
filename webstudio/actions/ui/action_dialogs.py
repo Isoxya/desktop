@@ -11,6 +11,7 @@ from gi.repository import Gtk, Adw, GLib
 from webstudio.actions.registry import new_action
 from webstudio.actions.ui.action_dialog import ActionDialog
 from webstudio.actions.ui.rows import _plain_row
+from webstudio.app.scroll_anchor import restore_host_anchor
 
 
 class EditActionDialog(ActionDialog):
@@ -121,3 +122,9 @@ class AddActionDialog(Adw.Window):
             is_new=True,
         )
         edit_dialog.present()
+        # The chooser closing briefly returns focus to the main window; make
+        # sure that focus change did not move the action list before the
+        # editor takes over.
+        restore_host_anchor(
+            self.parent_window,
+            getattr(self.parent_window, "_pending_add_scroll_anchor", None))

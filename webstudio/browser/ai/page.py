@@ -8,7 +8,8 @@ from webstudio.browser.ai.common import (
     MAX_PAGE_TEXT, BrowserToolError, _assert_prepared_target,
 )
 from webstudio.browser.ai.target import (
-    _page_loading, _tab_label, page_state, selected_target, target_state,
+    frame_path, page_state, selected_target,
+    target_state,
 )
 
 
@@ -17,17 +18,42 @@ function wsEscapeId(v) {
     if (window.CSS && CSS.escape) return CSS.escape(String(v));
     return String(v).replace(/([^a-zA-Z0-9_-])/g, "\\$1");
 }
-function wsUnique(sel) {
-    try { return document.querySelectorAll(sel).length === 1; }
+function wsUnique(sel, node) {
+    var root = document;
+    if (node && node.getRootNode) {
+        try { root = node.getRootNode() || document; } catch (e) {}
+    }
+    if (!root || !root.querySelectorAll) return false;
+    try { return root.querySelectorAll(sel).length === 1; }
     catch (e) { return false; }
+}
+function wsAttrSelector(name, value) {
+    var escaped = String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    return "[" + name + '="' + escaped + '"]';
+}
+function wsStablePath(el) {
+    if (!el || !el.getAttribute) return "";
+    var attrs = ["data-testid", "data-test-id", "data-cy", "data-qa",
+                 "name", "aria-label", "placeholder", "title"];
+    var tag = (el.tagName || "").toLowerCase();
+    for (var i = 0; i < attrs.length; i++) {
+        var value = el.getAttribute(attrs[i]);
+        if (!value) continue;
+        var attr = wsAttrSelector(attrs[i], value);
+        if (wsUnique(tag + attr, el)) return tag + attr;
+        if (wsUnique(attr, el)) return attr;
+    }
+    return "";
 }
 function wsCssPath(el) {
     if (!el || el.nodeType !== 1) return "";
-    if (el.id && wsUnique("#" + wsEscapeId(el.id)))
+    if (el.id && wsUnique("#" + wsEscapeId(el.id), el))
         return "#" + wsEscapeId(el.id);
+    var stable = wsStablePath(el);
+    if (stable) return stable;
     var parts = [], node = el;
     while (node && node.nodeType === 1 && node !== document.documentElement) {
-        if (node.id && wsUnique("#" + wsEscapeId(node.id))) {
+        if (node.id && wsUnique("#" + wsEscapeId(node.id), node)) {
             parts.unshift("#" + wsEscapeId(node.id));
             break;
         }
@@ -117,8 +143,10 @@ function wsAccName(el) {
         return wsNorm(el.innerText || el.textContent || "").slice(0, 120);
     return "";
 }
-function wsDescribe(el, withText) {
+function wsDescribe(el, withText, withRect) {
     var tag = (el.tagName || "").toLowerCase();
+    var r = el.getBoundingClientRect();
+    var view = el.ownerDocument && el.ownerDocument.defaultView;
     var rec = {
         tag: tag,
         role: wsRole(el),
@@ -126,8 +154,21 @@ function wsDescribe(el, withText) {
         selector: wsCssPath(el),
         visible: wsVisible(el),
         disabled: !wsEnabled(el),
-        editable: wsEditable(el)
+        editable: wsEditable(el),
+        in_viewport: !!(view && r.bottom >= 0 && r.right >= 0
+                        && r.top <= view.innerHeight
+                        && r.left <= view.innerWidth)
     };
+    try {
+        var root = el.getRootNode ? el.getRootNode() : null;
+        if (root && root.host) rec.shadow = true;
+    } catch (e) {}
+    if (withRect) {
+        rec.rect = {
+            x: Math.round(r.left), y: Math.round(r.top),
+            width: Math.round(r.width), height: Math.round(r.height)
+        };
+    }
     var type = String(el.type || "").toLowerCase();
     if (type) rec.type = type;
     if (el.id) rec.id = String(el.id);
@@ -151,7 +192,25 @@ function wsDescribe(el, withText) {
         }
         if (tag === "input" && (type === "checkbox" || type === "radio"))
             rec.checked = !!el.checked;
+        if (el.readOnly) rec.readonly = true;
+        if (el.required) rec.required = true;
     }
+    if (tag === "select") {
+        var options = [];
+        for (var i = 0; i < el.options.length && i < 50; i++) {
+            var option = el.options[i];
+            options.push({
+                value: String(option.value).slice(0, 120),
+                label: wsNorm(option.textContent || option.label || "").slice(0, 120),
+                selected: !!option.selected,
+                disabled: !!option.disabled
+            });
+        }
+        rec.options = options;
+        if (options.length < el.options.length)
+            rec.options_truncated = true;
+    }
+    if (wsSelected(el)) rec.selected = true;
     attr = el.getAttribute ? el.getAttribute("aria-checked") : null;
     if (attr !== null) rec.checked = attr === "true";
     attr = el.getAttribute ? el.getAttribute("aria-expanded") : null;
@@ -166,14 +225,40 @@ function wsDescribe(el, withText) {
 }
 """
 
+_SELECTOR_STRATEGIES = {
+    "css": "css selector",
+    "css selector": "css selector",
+    "cssselector": "css selector",
+    "xpath": "xpath",
+    "x path": "xpath",
+    "shadow css": "shadow css",
+    "shadowcss": "shadow css",
+    "shadow text": "shadow text",
+    "shadowtext": "shadow text",
+    "id": "id",
+    "name": "name",
+    "tag name": "tag name",
+    "tagname": "tag name",
+    "class name": "class name",
+    "classname": "class name",
+    "link text": "link text",
+    "linktext": "link text",
+    "partial link text": "partial link text",
+    "partiallinktext": "partial link text",
+}
+
+
 def _selector_by(selector_type):
-    value = str(selector_type or "css").strip().lower().replace("_", " ")
-    if value in ("css", "css selector", "cssselector"):
-        return "css selector"
-    if value in ("xpath", "x path"):
-        return "xpath"
-    raise BrowserToolError(
-        "selector_type must be \"css\" or \"xpath\".")
+    value = str(selector_type or "css").strip().lower()
+    value = value.replace("_", " ").replace("-", " ")
+    value = " ".join(value.split())
+    by = _SELECTOR_STRATEGIES.get(value)
+    if by is None:
+        raise BrowserToolError(
+            "selector_type must be one of: css, xpath, shadow_css, "
+            "shadow_text, id, name, class_name, tag_name, link_text, "
+            "partial_link_text.")
+    return by
 
 def _selector_body(selector, selector_type, max_matches):
     by = _selector_by(selector_type)
@@ -188,7 +273,7 @@ def _selector_body(selector, selector_type, max_matches):
         + "var els = wsAll(document, document, A.by, A.sel);\n"
         + "var matches = [];\n"
         + "for (var i = 0; i < els.length && i < A.max_matches; i++)\n"
-        + "    matches.push(wsDescribe(els[i], true));\n"
+        + "    matches.push(wsDescribe(els[i], true, true));\n"
         + "var visible = 0;\n"
         + "for (var j = 0; j < els.length; j++)\n"
         + "    if (wsVisible(els[j])) visible++;\n"
@@ -207,7 +292,8 @@ def describe_selector(window, selector, selector_type="css", max_matches=5,
             target.view,
             _selector_body(selector, selector_type, max_matches),
             timeout=8.0,
-            label="the selector")
+            label="the selector",
+            frame_path=frame_path(target))
     except BrowserToolError:
         raise
     result = result if isinstance(result, dict) else {}
@@ -236,8 +322,9 @@ def _tree_body(max_nodes, max_depth, visible_only):
         + "    count++;\n"
         + "    var rec = wsDescribe(el, false);\n"
         + "    var text = wsNorm(el.innerText || '');\n"
+        + "    var hasChildren = el.children.length > 0 || !!el.shadowRoot;\n"
         + "    if (text && text !== rec.name\n"
-        + "            && (!el.children.length\n"
+        + "            && (!hasChildren\n"
         + "                || ['button','a','label','option','summary']\n"
         + "                   .indexOf(tag) >= 0))\n"
         + "        rec.text = text.slice(0, 240);\n"
@@ -247,6 +334,15 @@ def _tree_body(max_nodes, max_depth, visible_only):
         + "        var child = wsTree(el.children[i], depth + 1);\n"
         + "        if (child) kids.push(child);\n"
         + "    }\n"
+        + "    try {\n"
+        + "        var shadow = el.shadowRoot;\n"
+        + "        if (shadow) {\n"
+        + "            for (var j = 0; j < shadow.children.length; j++) {\n"
+        + "                var shadowChild = wsTree(shadow.children[j], depth + 1);\n"
+        + "                if (shadowChild) kids.push(shadowChild);\n"
+        + "            }\n"
+        + "        }\n"
+        + "    } catch (e) {}\n"
         + "    if (kids.length) rec.children = kids;\n"
         + "    return rec;\n"
         + "}\n"
@@ -271,7 +367,8 @@ def dom_snapshot(window, selector=None, selector_type="css",
             target.view,
             _tree_body(max_nodes, max_depth, visible_only),
             timeout=15.0,
-            label="the page structure")
+            label="the page structure",
+            frame_path=frame_path(target))
     except BrowserToolError:
         raise
     result = result if isinstance(result, dict) else {}
@@ -291,7 +388,8 @@ def visible_text(window, limit=MAX_PAGE_TEXT, prepared=None):
         + "             truncated: text.length > A.limit}};\n"
     )
     result = evaluate(target.view, body, timeout=12.0,
-                      label="the visible text")
+                      label="the visible text",
+                      frame_path=frame_path(target))
     result = result if isinstance(result, dict) else {}
     result["tab"] = target_state(target)
     result["page"] = page_state(target)

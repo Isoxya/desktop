@@ -12,12 +12,13 @@ import os
 
 from webstudio.app.paths import app_data_dir
 from webstudio.project.bundle import (
-    bundle_members, install_bundle_extras, set_project_profile,
+    bundle_members, bundle_profile, install_bundle_extras,
+    set_project_profile,
 )
 from webstudio.project.chat_archive import rewrite_project_chat
 from webstudio.project.naming import is_safe_project_name, strip_project_extension
-from webstudio.project.persistence import save_app_state
-from webstudio.settings.defaults import DEFAULT_PROJECT_CONFIG
+from webstudio.project.persistence import load_app_state, save_app_state
+from webstudio.settings.defaults import DEFAULT_PROJECT_CONFIG, DEFAULT_VARIABLES
 from webstudio.utils.files import atomic_copy_file
 
 PROJECT_EXTENSION = ".webstudio"
@@ -64,6 +65,31 @@ def list_projects(directory=None):
     return sorted(glob.glob(os.path.join(root, "*" + PROJECT_EXTENSION)))
 
 
+def validate_project_file(path):
+    """Raise ``ValueError`` when ``path`` is not a readable project file.
+
+    Checking before the background copy means a corrupt file is reported
+    immediately instead of leaving an import that fails somewhere in the
+    library.  A file that decodes as JSON but is not actually a WebStudio
+    project (for example an unrelated ``.json`` document) is rejected here
+    too: importing it would later open a blank editor.
+    """
+    path = os.path.abspath(os.path.expanduser(str(path or "")))
+    if not os.path.isfile(path):
+        raise ValueError("The selected file does not exist.")
+    try:
+        with open(path, "rb"):
+            pass
+    except OSError as exc:
+        raise ValueError(f"The selected file cannot be read: {exc}") from exc
+
+    try:
+        load_app_state(path, DEFAULT_VARIABLES, DEFAULT_PROJECT_CONFIG)
+    except Exception as exc:
+        raise ValueError(f"The project file cannot be read: {exc}") from exc
+    return path
+
+
 def export_project(source, destination):
     """Copy a project file to ``destination``, adding the extension if needed."""
     destination = str(destination or "")
@@ -94,7 +120,10 @@ def import_project(source, destination, install_subflows=True,
             install_subflows=install_subflows,
             install_profile=install_profile)
         if profiles and not install_profile and profile_name:
-            set_project_profile(destination, profile_name, profile_token)
+            embedded = bundle_profile(source) or {}
+            set_project_profile(
+                destination, profile_name, profile_token,
+                replace_profile=embedded.get("name"))
     rewrite_project_chat(destination, include_chat=include_chat)
     return destination
 

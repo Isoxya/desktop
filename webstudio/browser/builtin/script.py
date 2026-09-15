@@ -75,7 +75,9 @@ function wsDec(v, depth) {
     return out;
 }
 function wsCtx(path) {
-    var doc = document, win = W;
+    // Use globalThis so a caller can shadow ``document`` with a frame's
+    // document and still resolve the frame path from the top page.
+    var doc = globalThis.document, win = globalThis;
     path = path || [];
     for (var i = 0; i < path.length; i++) {
         var step = path[i];

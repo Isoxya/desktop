@@ -154,7 +154,6 @@ class MathView(_View):
 
         self.row = Adw.ExpanderRow(title=param.label)
         self.row.set_use_markup(False)
-        self.row.set_subtitle(param.help or "target = first + second")
 
         content = _ExpanderRows(self.row)
 
@@ -224,7 +223,6 @@ class ConditionView(_View):
 
         self.row = Adw.ExpanderRow(title=param.label)
         self.row.set_use_markup(False)
-        self.row.set_subtitle(param.help or "left operator right")
 
         content = _ExpanderRows(self.row)
 
@@ -309,10 +307,13 @@ class ExpressionView(_View):
         problem = validate_expression(text) if text.strip() else None
         if problem:
             self.status.set_text(problem)
+            self.status.set_visible(True)
             self.status.add_css_class("error")
         else:
-            self.status.set_text(
-                self.param.help or self.param.placeholder or "")
+            # The full explanation lives in the dialog's Documentation
+            # expander; the inline status is only for a real syntax problem.
+            self.status.set_text("")
+            self.status.set_visible(False)
             self.status.remove_css_class("error")
         self._emit()
 
@@ -384,10 +385,13 @@ class AssignmentView(_View):
         problem = validate_expression(text) if text.strip() else None
         if problem:
             self.status.set_text(problem)
+            self.status.set_visible(True)
             self.status.add_css_class("error")
         else:
-            self.status.set_text(
-                self.param.help or self.param.placeholder or "")
+            # The full explanation lives in the dialog's Documentation
+            # expander; the inline status is only for a real syntax problem.
+            self.status.set_text("")
+            self.status.set_visible(False)
             self.status.remove_css_class("error")
         self._emit()
 

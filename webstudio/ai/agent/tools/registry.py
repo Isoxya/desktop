@@ -16,9 +16,10 @@ from webstudio.ai.agent.tools.commands import (
     _command_help, _execute_command_batch, _prepare_run_command,
 )
 from webstudio.ai.agent.tools.interaction import _prepare_ask_user
+from webstudio.ai.agent.tools.journal import _execution_journal
 from webstudio.ai.agent.tools.project import (
     _get_action, _get_subflow, _get_subflow_documentation, _get_variable,
-    _list_subflows, _project_overview, _read_project_path,
+    _list_subflows, _project_overview, _read_project_path, _search_project,
 )
 from webstudio.ai.agent.tools.common import _trim_overview_result
 
@@ -49,11 +50,22 @@ def prepare_tool(window, name, arguments, browser_anchor=None):
     if name == "project_overview":
         return {"tool": name, "kind": "read",
                 "summary": "Project overview", "arguments": arguments}
+    if name == "get_execution_journal":
+        return {"tool": name, "kind": "read",
+                "summary": "Execution journal", "arguments": arguments}
     if name == "get_action":
         if not str(arguments.get("id") or "").strip():
             raise ToolError("The action id is required.")
         return {"tool": name, "kind": "read",
                 "summary": f"Action {arguments.get('id')}",
+                "arguments": arguments}
+    if name == "search_project":
+        query = str(arguments.get("query") or arguments.get("text")
+                    or arguments.get("term") or "").strip()
+        if not query:
+            raise ToolError("The search query is required.")
+        return {"tool": name, "kind": "read",
+                "summary": f"Search project for {query}",
                 "arguments": arguments}
     if name == "get_subflow":
         reference = str(arguments.get("id") or arguments.get("name")
@@ -152,8 +164,12 @@ def _execute_tool_impl(window, prepared):
     try:
         if name == "project_overview":
             result = _trim_overview_result(_project_overview(window))
+        elif name == "get_execution_journal":
+            result = _execution_journal(window, arguments)
         elif name == "get_action":
             result = _get_action(window, arguments)
+        elif name == "search_project":
+            result = _search_project(window, arguments)
         elif name == "get_subflow":
             result = _get_subflow(window, arguments)
         elif name == "list_subflows":

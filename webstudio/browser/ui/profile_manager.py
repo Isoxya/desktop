@@ -6,14 +6,18 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Gtk, Adw, Gio
+from gi.repository import Gtk, Adw
 
 from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui.dialog_helpers import (
     _fmt_mtime, _fmt_size, _open_profile_bundle, _run_bg,
     _save_profile_bundle, _scroll_boxed_list, _toast,
 )
-from webstudio.utils.files import atomic_copy_file
+
+
+# The flat menu button Adwaita renders at 34x34.  The locked Incognito row
+# uses an equally sized slot so its padlock lines up with the menu icons.
+_ACTION_SLOT_SIZE = 34
 
 
 class ProfileManagerDialog(Adw.Window):
@@ -40,7 +44,7 @@ class ProfileManagerDialog(Adw.Window):
         header_bar = Adw.HeaderBar()
         header_bar.set_title_widget(Adw.WindowTitle(
             title="Profile Manager",
-            subtitle="Imported profile copies"))
+            subtitle="Imported copies and Incognito"))
         toolbar_view.add_top_bar(header_bar)
 
         # Hidden, never shown: the row menus reuse the same handlers, and the
@@ -93,7 +97,9 @@ class ProfileManagerDialog(Adw.Window):
         self.profiles_group.set_title("Profiles")
         self.profiles_group.set_description(
             "Each entry is an imported copy with its own cookies and logins. "
-            "Removing one leaves the browser it came from untouched.")
+            "Removing one leaves the browser it came from untouched. "
+            "Incognito is always available, cannot be changed, and never "
+            "saves its data.")
         page.add(self.profiles_group)
 
         self.profile_list = Gtk.ListBox()
@@ -138,13 +144,19 @@ class ProfileManagerDialog(Adw.Window):
     def _build_profile_row(self, rec):
         """One profile as a row: identity on the left, a menu on the right."""
         from webstudio.browser import profiles as browser_profiles
+        ephemeral = bool(rec.get("ephemeral"))
         row = Adw.ActionRow()
         row.set_title(rec["name"])
-        row.set_subtitle("%s · %s · modified %s" % (
-            browser_profiles.token_to_label(rec["token"]),
-            _fmt_size(rec.get("size")), _fmt_mtime(rec.get("mtime"))))
+        if ephemeral:
+            row.set_subtitle(
+                "Temporary · cleared on session, run start and run end")
+        else:
+            row.set_subtitle("%s · %s · modified %s" % (
+                browser_profiles.token_to_label(rec["token"]),
+                _fmt_size(rec.get("size")), _fmt_mtime(rec.get("mtime"))))
         row._ws_name = rec["name"]
         row._ws_token = rec["token"]
+        row._ws_ephemeral = ephemeral
         row.set_activatable(True)
 
         avatar = Adw.Avatar()
@@ -155,6 +167,29 @@ class ProfileManagerDialog(Adw.Window):
         row.add_prefix(avatar)
 
         row._ws_items = {}
+        row._ws_menu_btn = None
+        if ephemeral:
+            # Match the menu button's footprint exactly: the padlock must sit
+            # on the same vertical centre and in the same column as the menu
+            # icons of the other rows.
+            slot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+            slot.set_size_request(_ACTION_SLOT_SIZE, _ACTION_SLOT_SIZE)
+            # Adw.ActionRow can hand a short row's suffix area extra width.
+            # Anchor the slot to the same right edge as the menu buttons.
+            slot.set_halign(Gtk.Align.END)
+            slot.set_valign(Gtk.Align.CENTER)
+            slot.set_tooltip_text(
+                "Permanent profile; its data is never saved")
+            lock = Gtk.Image.new_from_icon_name("system-lock-screen-symbolic")
+            lock.set_pixel_size(16)
+            lock.set_hexpand(True)
+            lock.set_halign(Gtk.Align.CENTER)
+            lock.set_valign(Gtk.Align.CENTER)
+            slot.append(lock)
+            row.add_suffix(slot)
+            row._ws_lock_slot = slot
+            row._ws_lock_icon = lock
+            return row
 
         def make_item(label, handler, destructive=False):
             item = Gtk.Button(label=label)
@@ -225,14 +260,17 @@ class ProfileManagerDialog(Adw.Window):
             select_name = getattr(row, "_ws_name", None) if row else None
         while child := self.profile_list.get_first_child():
             self.profile_list.remove(child)
-        records = browser_profiles.list_library_profiles()
+        records = browser_profiles.list_profile_choices()
         select_row = None
+        first_real_row = None
         for rec in records:
             row = self._build_profile_row(rec)
             describe_icon_controls(row)
             self.profile_list.append(row)
             if rec["name"] == select_name:
                 select_row = row
+            if first_real_row is None and not rec.get("ephemeral"):
+                first_real_row = row
         if not records:
             empty = Adw.ActionRow(
                 title="No Profiles Yet",
@@ -244,7 +282,10 @@ class ProfileManagerDialog(Adw.Window):
                 "avatar-default-symbolic"))
             self.profile_list.append(empty)
         if select_row is None and records:
-            select_row = self.profile_list.get_row_at_index(0)
+            # Prefer a real, editable profile so the manager does not open
+            # with every action disabled; Incognito is the only fallback.
+            select_row = (first_real_row
+                          or self.profile_list.get_row_at_index(0))
         if select_row is not None:
             self.profile_list.select_row(select_row)
         self._update_sensitivity()
@@ -257,26 +298,32 @@ class ProfileManagerDialog(Adw.Window):
         token = getattr(row, "_ws_token", None)
         if not name:
             return None
-        return {"name": name, "token": token}
+        return {
+            "name": name,
+            "token": token,
+            "ephemeral": bool(getattr(row, "_ws_ephemeral", False)),
+        }
 
     def on_row_selected(self, _listbox, row):
         self._update_sensitivity()
 
     def _update_sensitivity(self):
-        has_row = self.selected_record() is not None
-        editable = has_row and not self._busy
+        rec = self.selected_record()
+        has_row = rec is not None
+        editable = has_row and not self._busy and not rec.get("ephemeral")
         for widget in (self.btn_rename, self.btn_duplicate,
                        self.btn_export, self.btn_delete, self.btn_clear):
             widget.set_sensitive(editable)
         self.btn_import_file.set_sensitive(not self._busy)
         child = self.profile_list.get_first_child()
         while child is not None:
+            # A row's own menu stays usable even while the locked Incognito
+            # row is selected; only the Incognito row itself has no actions.
+            row_editable = (not self._busy
+                            and not getattr(child, "_ws_ephemeral", False))
             items = getattr(child, "_ws_items", None) or {}
             for label, item in items.items():
-                item.set_sensitive(editable)
-            delete = items.get("Delete")
-            if delete is not None:
-                delete.set_sensitive(editable)
+                item.set_sensitive(row_editable)
             child = child.get_next_sibling()
 
     def _set_busy(self, busy):
@@ -360,7 +407,7 @@ class ProfileManagerDialog(Adw.Window):
     # -- row actions ----------------------------------------------------------- #
     def on_rename_clicked(self, button):
         rec = self.selected_record()
-        if not rec:
+        if not rec or rec.get("ephemeral"):
             return
 
         def accept(new_name):
@@ -380,7 +427,7 @@ class ProfileManagerDialog(Adw.Window):
 
     def on_duplicate_clicked(self, button):
         rec = self.selected_record()
-        if not rec:
+        if not rec or rec.get("ephemeral"):
             return
 
         def accept(new_name):
@@ -407,9 +454,8 @@ class ProfileManagerDialog(Adw.Window):
 
     def on_export_clicked(self, button):
         rec = self.selected_record()
-        if not rec:
+        if not rec or rec.get("ephemeral"):
             return
-        from webstudio.browser import profiles as browser_profiles
         initial = f"{rec['name']}.webstudio"
         _save_profile_bundle(
             self, initial, lambda path: self._do_export(rec, path))
@@ -434,7 +480,7 @@ class ProfileManagerDialog(Adw.Window):
 
     def on_clear_clicked(self, button):
         rec = self.selected_record()
-        if not rec:
+        if not rec or rec.get("ephemeral"):
             return
         from webstudio.browser import profiles as browser_profiles
         if rec["token"] != browser_profiles.BUILTIN_TOKEN:
@@ -479,7 +525,7 @@ class ProfileManagerDialog(Adw.Window):
 
     def on_delete_clicked(self, button):
         rec = self.selected_record()
-        if not rec:
+        if not rec or rec.get("ephemeral"):
             return
         dialog = Adw.MessageDialog(
             transient_for=self,

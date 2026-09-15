@@ -24,7 +24,7 @@ from webstudio.variables.containers import (
 )
 from webstudio.variables.errors import VariableError
 from webstudio.variables.file_value import (
-    ArchiveMemberBlobSource, BlobCache, BlobError, BlobIntegrityError,
+    BlobCache, BlobError, BlobIntegrityError,
     BlobMissingError, BlobRef, BlobResolver, BlobSource, FileValue, MemoryBlob,
     PathBlobSource, ProjectBlobStore, RunBlobStore, app_blob_cache,
     decode_file_values, encode_file_values, file_from_path, folder_from_path,
@@ -56,7 +56,7 @@ __all__ = [
     "VariableError", "VariableList", "VariableType", "VariableRef",
     "FileValue", "BlobRef", "BlobSource", "MemoryBlob", "PathBlobSource",
     "BlobCache", "RunBlobStore", "ProjectBlobStore", "BlobResolver",
-    "ArchiveMemberBlobSource", "app_blob_cache", "file_from_path",
+    "app_blob_cache", "file_from_path",
     "folder_from_path",
     "BlobError", "BlobMissingError", "BlobIntegrityError",
     "encode_file_values", "decode_file_values", "is_file_descriptor",

@@ -20,8 +20,7 @@ _IDEMPOTENT_PREFIXES = (
 )
 _IDEMPOTENT_NAMES = {
     "Wait", "Assert_Value", "Evaluate_Expression", "Math_Operation",
-    "RegEx_Match_Extract", "Get_Page_Title", "Get_Current_URL",
-    "Get_Folder_Item_by_Index", "Folder_Count",
+    "RegEx", "Get_Page_Title", "Get_Current_URL",
 }
 _SAFE_HTTP_METHODS = {"GET", "HEAD", "OPTIONS"}
 

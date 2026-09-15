@@ -36,7 +36,11 @@ def coerce_setting(param, value):
             return ""
         if not isinstance(value, str):
             return value
-        clean = value.strip().lstrip("@")
+        text = value.strip()
+        if text.startswith("="):
+            # A dynamic path expression is stored verbatim, without an @.
+            return text
+        clean = text.lstrip("@")
         return "@" + clean if clean and param.ref_prefix == "@" else clean
 
     if param.type is ParamType.BOOLEAN:

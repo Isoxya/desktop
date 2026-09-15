@@ -13,15 +13,11 @@
   "url_label": "API Base URL",
   "url_tooltip": "The Groq OpenAI-compatible API base URL, usually https://api.groq.com/openai/v1",
   "models": {"path": "/models"},
+  "model": {"path": "/models/{model}"},
   "chat": {"path": "/chat/completions"},
   "generate": {"path": "/chat/completions"},
   "options": {
-    "keep_alive": false,
-    "thinking_level": false,
-    "num_ctx": false,
-    "repeat_penalty": false,
     "top_k": false,
-    "seed": false,
     "max_tokens": true
   }
 }

@@ -33,6 +33,10 @@ from webstudio.app.events import (
     ActionFailed, ActionFinished, ActionStarted, RunFailed, RunFinished,
     RunStarted, StatusUpdate, UserPrompt, VariablesUpdated,
 )
+from webstudio.app.run_outcome import (
+    RUNNING, SUCCESS, outcome_for_failed_event,
+    outcome_for_finished, should_auto_exit,
+)
 from webstudio.app.workers import start_daemon_thread
 from webstudio.browser.config import normalize_project_config
 from webstudio.browser.headless import HeadlessWindow
@@ -43,10 +47,17 @@ from webstudio.settings.defaults import (
 )
 from webstudio.settings.execution import strip_execution_settings
 from webstudio.settings.storage import load_app_settings
-from webstudio.ui.shell.status_bar import build_run_status_bar
+from webstudio.ui.shell.status_bar import (
+    build_run_status_bar, clear_status_bar_outcome, set_status_bar_outcome,
+)
 
 
 RUN_POLL_MS = 60
+
+_PROJECT_PLAY_ICON = "media-playback-start-symbolic"
+_PROJECT_PLAY_TOOLTIP = "Run this project in the browser panel"
+_PROJECT_SUCCESS_ICON = "object-select-symbolic"
+_PROJECT_SUCCESS_TOOLTIP = "Last run succeeded — run again"
 
 _JOURNAL_ICONS = {
     "running": "media-playback-start-symbolic",
@@ -236,13 +247,20 @@ class ProjectRunHostMixin:
         self._failed_index = None
         self._failed_snapshot = None
         self._failed_error = None
-        self._failed_action = None
         self._run_deadline = None
 
         self.title_widget.set_title(str(project_name or "Project"))
         self.run_back_btn.set_visible(True)
         self.run_back_btn.set_sensitive(True)
         self.status_label.set_text("Starting automation…")
+        set_status_bar_outcome(
+            getattr(self, "status_bar_box", None), RUNNING)
+        outcomes = getattr(self, "_last_run_outcomes", None)
+        if outcomes is None:
+            outcomes = self._last_run_outcomes = {}
+        if self._current_project_path:
+            outcomes.pop(self._current_project_path, None)
+            self._clear_project_run_badge(self._current_project_path)
         self._clear_journal()
         self._set_journal_status("running", "Running")
         self._set_running_controls(True)
@@ -405,6 +423,8 @@ class ProjectRunHostMixin:
         """Apply one run event to the journal and status bar."""
         if isinstance(event, RunStarted):
             self.status_label.set_text("Running automation…")
+            set_status_bar_outcome(
+                getattr(self, "status_bar_box", None), RUNNING)
             self._set_journal_status("running", "Running")
             count = event.action_count
             self._append_journal(
@@ -426,34 +446,47 @@ class ProjectRunHostMixin:
             self._set_journal_status("failed", "Failed")
         elif isinstance(event, RunFailed):
             message = str(event.message or "Execution failed")
+            set_status_bar_outcome(
+                getattr(self, "status_bar_box", None),
+                outcome_for_failed_event(error=event.error))
             self._run_failed_pending = bool(
                 event.failed_index is not None
                 and event.snapshot is not None)
             self._failed_index = event.failed_index
             self._failed_snapshot = event.snapshot
             self._failed_error = event.error
-            self._failed_action = event.failed_action
             self.status_label.set_text(message)
             self._append_journal(message, "failed")
             self._set_journal_status("failed", "Failed")
             self._clear_running_project()
         elif isinstance(event, RunFinished):
             message = str(event.message or "Run finished")
+            outcome = outcome_for_finished(
+                stopped=event.stopped, error=event.error,
+                status=event.status)
+            set_status_bar_outcome(
+                getattr(self, "status_bar_box", None), outcome)
             self.status_label.set_text(message)
             self._run_failed_pending = False
             self._failed_index = None
             self._failed_snapshot = None
             self._failed_error = None
-            self._failed_action = None
             self._clear_running_project()
-            if event.stopped:
-                status = "stopped"
-            elif event.error is not None or event.status == "failed":
-                status = "failed"
-            else:
-                status = "success"
-            self._append_journal(message, status)
-            self._set_journal_status(status, status.capitalize())
+            self._append_journal(message, outcome)
+            self._set_journal_status(outcome, outcome.capitalize())
+            if outcome == SUCCESS:
+                path = getattr(self, "_current_project_path", None)
+                if path:
+                    outcomes = getattr(self, "_last_run_outcomes", None)
+                    if outcomes is None:
+                        outcomes = self._last_run_outcomes = {}
+                    outcomes[path] = SUCCESS
+                    self._apply_project_run_badge(path, SUCCESS)
+                if should_auto_exit(
+                        outcome,
+                        close_after=getattr(self, "_close_after_run", False)) \
+                        and not getattr(self, "_run_exit_after", False):
+                    GLib.idle_add(self._restore_run_mode)
         elif isinstance(event, StatusUpdate):
             first_line = event.text.splitlines()[0] if event.text else ""
             if first_line:
@@ -603,7 +636,6 @@ class ProjectRunHostMixin:
         self._failed_index = None
         self._failed_snapshot = None
         self._failed_error = None
-        self._failed_action = None
         self._hide_recovery_controls()
 
         self._run_in_progress = True
@@ -615,6 +647,8 @@ class ProjectRunHostMixin:
 
         self._set_running_controls(True)
         self.status_label.set_text("Resuming automation…")
+        set_status_bar_outcome(
+            getattr(self, "status_bar_box", None), RUNNING)
         self._set_journal_status("running", "Running")
         self._append_journal(
             "Retrying the failed action" if retry
@@ -712,6 +746,16 @@ class ProjectRunHostMixin:
                 headless.stop()
             except Exception:
                 pass
+            # ``stop`` can run on the worker thread; close the hidden tabs
+            # here, on the GTK main thread, so the temporary profile's files
+            # cannot be recreated by a live WebKit view after the run ends.
+            reset_incognito = getattr(
+                headless, "reset_incognito_session", None)
+            if callable(reset_incognito):
+                try:
+                    reset_incognito()
+                except Exception as exc:
+                    print(f"Could not reset the Incognito session: {exc}")
             self._headless_window = None
         if run_id:
             try:
@@ -735,7 +779,6 @@ class ProjectRunHostMixin:
         self._failed_index = None
         self._failed_snapshot = None
         self._failed_error = None
-        self._failed_action = None
         self._clear_running_project()
 
     def _restore_run_mode(self):
@@ -748,6 +791,10 @@ class ProjectRunHostMixin:
         self.title_widget.set_title(
             getattr(self, "_base_title", "Manage Projects"))
         self._clear_running_project()
+        path = getattr(self, "_current_project_path", None)
+        outcomes = getattr(self, "_last_run_outcomes", None) or {}
+        self._apply_project_run_badge(path, outcomes.get(path))
+        clear_status_bar_outcome(getattr(self, "status_bar_box", None))
 
     def _mark_running_project(self, path):
         """Pulse the row of the project that is currently running."""
@@ -766,6 +813,49 @@ class ProjectRunHostMixin:
             return
         for row in list_box:
             row.remove_css_class("running-action")
+
+    def _project_row(self, path):
+        """The project-list row for ``path``, if it is currently built."""
+        if not path:
+            return None
+        list_box = getattr(self, "list_box", None)
+        if list_box is None:
+            return None
+        for row in list_box:
+            if getattr(row, "_ws_project_path", None) == path:
+                return row
+        return None
+
+    def _apply_project_run_badge(self, path, outcome):
+        """Show a success marker on one project's play button.
+
+        The journal and status bar already record the outcome; this marker
+        makes the result visible again after the run surface returns to the
+        project list.  Only a success changes the button.
+        """
+        row = self._project_row(path)
+        if row is None:
+            return
+        button = getattr(row, "_ws_play_button", None)
+        if button is None:
+            return
+        if outcome == SUCCESS:
+            button.set_icon_name(_PROJECT_SUCCESS_ICON)
+            button.add_css_class("run-success")
+            tooltip = _PROJECT_SUCCESS_TOOLTIP
+        else:
+            button.set_icon_name(_PROJECT_PLAY_ICON)
+            button.remove_css_class("run-success")
+            tooltip = _PROJECT_PLAY_TOOLTIP
+        button.set_tooltip_text(tooltip)
+        try:
+            button.update_property(
+                [Gtk.AccessibleProperty.LABEL], [tooltip])
+        except Exception:
+            pass
+
+    def _clear_project_run_badge(self, path):
+        self._apply_project_run_badge(path, None)
 
     def on_toggle_browser_panel(self, _button=None):
         """No browser panel in the manager; kept for API compatibility."""
@@ -787,10 +877,6 @@ class ProjectRunHostMixin:
         self._restore_run_mode()
         if close_after:
             GLib.idle_add(self.close)
-
-    def on_run_state_changed(self, running, complete, failed):
-        """Not used in headless mode; run state is managed directly."""
-        pass
 
     def run_close_is_pending(self):
         """True while the manager still owns a headless run."""

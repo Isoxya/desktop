@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""XDG application paths and the one-time migration from the old layout."""
+"""XDG application paths."""
 
 import json
 import os
@@ -7,11 +7,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
 from tests.support import REPO_ROOT
-from webstudio.app import migration, paths
+from webstudio.app import paths
 
 
 class XdgPathsTest(unittest.TestCase):
@@ -81,18 +80,6 @@ class XdgPathsTest(unittest.TestCase):
                     paths.state_home(), os.path.join(home, ".local", "state"))
                 self.assertEqual(paths.runtime_home(), paths.cache_home())
 
-    def test_legacy_directory_is_the_old_literal_config_path(self):
-        with tempfile.TemporaryDirectory() as home:
-            with patch.dict(os.environ, {"HOME": home}, clear=False):
-                self.assertEqual(
-                    paths.legacy_config_dir(),
-                    os.path.join(home, ".config", "webstudio"))
-
-    def test_public_paths_module_reexports_the_helpers(self):
-        from webstudio import paths as public_paths
-        self.assertIs(public_paths.app_data_dir, paths.app_data_dir)
-        self.assertIs(public_paths.legacy_config_dir, paths.legacy_config_dir)
-
     def test_modules_build_their_paths_at_import_time(self):
         with tempfile.TemporaryDirectory() as tmp:
             environment = dict(os.environ)
@@ -156,102 +143,6 @@ class XdgPathsTest(unittest.TestCase):
             os.path.join(tmp, "state", "webstudio", "journals"))
 
 
-class LegacyMigrationTest(unittest.TestCase):
-    def setUp(self):
-        self.directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
-        self.root = self.directory.name
-        self.source = os.path.join(self.root, "legacy")
-        self.config = os.path.join(self.root, "config")
-        self.data = os.path.join(self.root, "data")
-        self.state = os.path.join(self.root, "state")
-        self.destinations = {
-            "app_settings.json": os.path.join(
-                self.config, "app_settings.json"),
-            "projects": os.path.join(self.data, "projects"),
-            "subflows": os.path.join(self.data, "subflows"),
-            "profile_library": os.path.join(self.data, "profile_library"),
-            "journals": os.path.join(self.state, "journals"),
-            "reports": os.path.join(self.state, "reports"),
-        }
-
-    def write(self, relative, text="data"):
-        path = os.path.join(self.source, relative)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        Path(path).write_text(text, encoding="utf-8")
-        return path
-
-    def test_durable_files_are_copied_and_recent_projects_are_rewritten(self):
-        project = self.write("projects/demo.webstudio", "{}")
-        self.write("projects/other.webstudio", "{}")
-        self.write("subflows/shared.webstudio", "{}")
-        self.write("profile_library/account.webstudio.wsp")
-        self.write("journals/run.json", "{}")
-        self.write("reports/run.json", "{}")
-        self.write("browser_profiles/Default/cookies", "ignored")
-        self.write("run_tmp/scratch", "ignored")
-        self.write("app_settings.json", json.dumps({
-            "recent_projects": [project],
-            "ai_config": {"provider": "google"},
-        }))
-
-        migrated = migration.migrate_legacy_data(
-            self.source, self.destinations)
-
-        self.assertIn("projects", migrated)
-        self.assertIn("app_settings.json", migrated)
-        self.assertTrue(Path(project).is_file())
-        self.assertTrue(Path(os.path.join(
-            self.data, "projects", "demo.webstudio")).is_file())
-        self.assertTrue(Path(os.path.join(
-            self.data, "subflows", "shared.webstudio")).is_file())
-        self.assertTrue(Path(os.path.join(
-            self.data, "profile_library", "account.webstudio.wsp")).is_file())
-        self.assertTrue(Path(os.path.join(
-            self.state, "journals", "run.json")).is_file())
-        self.assertTrue(Path(os.path.join(
-            self.state, "reports", "run.json")).is_file())
-        self.assertFalse(Path(os.path.join(
-            self.data, "browser_profiles")).exists())
-        self.assertFalse(Path(os.path.join(
-            self.data, "run_tmp")).exists())
-
-        settings = json.loads(Path(
-            self.destinations["app_settings.json"]).read_text(
-                encoding="utf-8"))
-        self.assertEqual(
-            settings["recent_projects"],
-            [os.path.join(self.data, "projects", "demo.webstudio")])
-        self.assertEqual(settings["ai_config"], {"provider": "google"})
-        self.assertTrue(Path(os.path.join(
-            self.config, migration.MIGRATION_MARKER)).is_file())
-
-    def test_existing_newer_files_are_never_overwritten(self):
-        self.write("projects/demo.webstudio", "old")
-        existing = Path(os.path.join(self.data, "projects", "demo.webstudio"))
-        existing.parent.mkdir(parents=True)
-        existing.write_text("new", encoding="utf-8")
-
-        migration.migrate_legacy_data(self.source, self.destinations)
-
-        self.assertEqual(existing.read_text(encoding="utf-8"), "new")
-
-    def test_migration_is_idempotent(self):
-        self.write("projects/demo.webstudio", "{}")
-        migration.migrate_legacy_data(self.source, self.destinations)
-        Path(os.path.join(
-            self.data, "projects", "demo.webstudio")).unlink()
-
-        self.assertEqual(
-            migration.migrate_legacy_data(self.source, self.destinations), [])
-        self.assertFalse(Path(os.path.join(
-            self.data, "projects", "demo.webstudio")).exists())
-
-    def test_missing_legacy_tree_is_harmless(self):
-        self.assertEqual(
-            migration.migrate_legacy_data(self.source, self.destinations), [])
-        self.assertTrue(Path(os.path.join(
-            self.config, migration.MIGRATION_MARKER)).is_file())
 
 if __name__ == "__main__":
     unittest.main()

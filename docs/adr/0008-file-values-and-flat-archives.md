@@ -17,22 +17,16 @@ made folders a separate variable type, and duplicated large project data.
 - A folder is an ordinary dictionary containing files, nested dictionaries,
   lists, and scalar values.  There is no `folder` variable type.
 - Variable references use bracket paths such as `@folder[2026][report.pdf]`
-  and `@folder[2][1]`.  Dotted paths remain read-only compatibility.
+  and `@folder[2][1]`.  Dotted paths such as `@user.name` are equivalent.
 - A project archive stores file bytes once as flat `files/<sha256>` members.
   `project.json` stores compact descriptors.  Opening a project reads the
   index, not the file bytes.
 - Saving reuses unchanged archive members without reading or recompressing
   them.  Removed blobs may remain until an optional compaction pass.
-- Old `assets/` archives and tokens are converted from member names without
-  reading file contents.  Old plain-JSON path values are converted on save.
 - Only `Load_from_Disk` and `Save_to_Disk` cross the real filesystem boundary.
   Browser and SQLite code may stage a private temporary file when an API
   requires a real path, but no temporary path becomes a variable value.
-- Old path-based file actions remain registered with `legacy=True` and hidden
-  from the catalog.  Migrated values are materialized into the private run
-  scratch, and changes are written back into their variables after a legacy
-  action succeeds.
-- The project schema is version 7.
+- The project and archive schema version is 1.
 
 ## Consequences
 
@@ -40,8 +34,7 @@ made folders a separate variable type, and duplicated large project data.
 - Copying a variable shares immutable file handles instead of duplicating
   bytes.
 - Workflows never depend on user-visible file or folder paths.
-- The old `assets/` layout and project asset cache are no longer written.
 - Flat archive members are content-addressed, so repeated saves can leave
   older blobs behind; a future compaction command can remove them.
-- Legacy actions remain a compatibility boundary rather than part of the new
-  model.
+- Every file action operates on `FileValue` variables; temporary paths exist
+  only inside an action that needs one.

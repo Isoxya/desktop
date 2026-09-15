@@ -3,9 +3,13 @@
 
 from gi.repository import Gtk, Adw, GLib, Gdk, GObject
 
+from webstudio.actions.render_state import diff_render_state, render_state
 from webstudio.actions.ui.action_dialogs import AddActionDialog, EditActionDialog
-from webstudio.actions.tree import ensure_action_ids, holds
+from webstudio.actions.tree import ensure_action_ids, holds, walk_actions
 from webstudio.app.command_history import trim_undo_stack
+from webstudio.app.scroll_anchor import (
+    capture_anchor, capture_host_anchor, restore_host_anchor, restored_value,
+)
 from webstudio.app.session import command_target
 from webstudio.command_engine.engine import carry_out
 from webstudio.command_engine.language import (
@@ -19,7 +23,9 @@ class ActionPanelMixin:
     def on_open_add_dialog(self, button):
         if self.is_running or self.refuse_edit():
             return
+        self._pending_add_scroll_anchor = None
         self.active_parent_list = self.actions
+        self.active_insert_index = None
         dialog = AddActionDialog(parent=self, on_action_selected=lambda: None)
         dialog.present()
 
@@ -29,9 +35,41 @@ class ActionPanelMixin:
         # Make sure the block is open so the child being added (and its highlight
         # animation) is actually visible.
         block_obj["collapsed"] = False
+        self._pending_add_scroll_anchor = None
         self.active_parent_list = block_obj.setdefault("children", [])
+        self.active_insert_index = None
         dialog = AddActionDialog(parent=self, on_action_selected=lambda: None)
         dialog.present()
+
+    def add_action_above(self, target_list, action_obj):
+        """Insert a new action before ``action_obj`` in its own list."""
+        try:
+            index = target_list.index(action_obj)
+        except ValueError:
+            index = 0
+        self._add_action_at(target_list, index)
+
+    def add_action_below(self, target_list, action_obj):
+        """Insert a new action after ``action_obj`` in its own list."""
+        try:
+            index = target_list.index(action_obj) + 1
+        except ValueError:
+            index = len(target_list)
+        self._add_action_at(target_list, index)
+
+    def _add_action_at(self, target_list, index):
+        if self.is_running or self.refuse_edit():
+            return
+        self.active_parent_list = target_list
+        self.active_insert_index = max(0, min(int(index), len(target_list)))
+        # Opening the chooser can move focus, which in turn makes the list
+        # scroll to the focused row.  Remember the viewport now and put it
+        # back once the chooser is on screen; the action dialog restores the
+        # same anchor after it inserts the new row.
+        self._pending_add_scroll_anchor = capture_host_anchor(self)
+        dialog = AddActionDialog(parent=self, on_action_selected=lambda: None)
+        dialog.present()
+        restore_host_anchor(self, self._pending_add_scroll_anchor)
 
     def toggle_breakpoint(self, action_obj, action_id=None, button=None):
         """Turn one action's breakpoint on or off.
@@ -67,7 +105,9 @@ class ActionPanelMixin:
             target_list.remove(action_obj)
         except ValueError:
             pass
-        self.rebuild_list_box()
+        if not self._remove_action_row(action_obj):
+            self.rebuild_list_box()
+        self._remember_rendered_state()
         self.save_app_state()
         if not self.actions:
             self.main_stack.set_visible_child_name("empty")
@@ -82,8 +122,10 @@ class ActionPanelMixin:
             parent=self, action_item=action_obj, is_new=False)
         dialog.present()
 
-    def rebuild_list_box(self):
+    def rebuild_list_box(self, preserve_scroll=True):
         ensure_action_ids(self.actions)
+        anchor = (self._capture_action_scroll_anchor()
+                  if preserve_scroll else None)
         while child := self.list_box.get_first_child():
             self.list_box.remove(child)
 
@@ -94,8 +136,246 @@ class ActionPanelMixin:
         self.current_running_widget = None
         self.action_row_widgets = {}
         self.action_row_labels = {}
+        self.action_children_widgets = {}
 
         populate_action_level(self, self.actions, self.list_box, level=0)
+        self._remember_rendered_state()
+        if anchor is not None:
+            self._restore_action_scroll_anchor(anchor)
+
+    # -- targeted row updates ------------------------------------------------ #
+    def _action_row_bounds(self):
+        """Visible-row bounds relative to the list box, in display order."""
+        rows = getattr(self, "action_row_widgets", None) or {}
+        bounds = []
+
+        def walk(items):
+            for action_obj in items or []:
+                entry = rows.get(id(action_obj))
+                if entry is not None:
+                    try:
+                        ok, rect = entry[0].compute_bounds(self.list_box)
+                    except Exception:
+                        ok, rect = False, None
+                    if ok and rect is not None:
+                        top = float(rect.origin.y)
+                        bounds.append((
+                            str(action_obj.get("id") or ""),
+                            top, top + float(rect.size.height)))
+                children = action_obj.get("children")
+                if isinstance(children, list):
+                    walk(children)
+
+        walk(self.actions)
+        return bounds
+
+    def _capture_action_scroll_anchor(self):
+        scrolled = getattr(self, "list_scrolled", None)
+        if scrolled is None:
+            return None
+        adjustment = scrolled.get_vadjustment()
+        if adjustment is None:
+            return None
+        return capture_anchor(
+            self._action_row_bounds(), adjustment.get_value())
+
+    def _restore_action_scroll_anchor(self, anchor):
+        scrolled = getattr(self, "list_scrolled", None)
+        if scrolled is None:
+            return
+
+        def restore():
+            adjustment = scrolled.get_vadjustment()
+            if adjustment is not None:
+                adjustment.set_value(restored_value(
+                    self._action_row_bounds(), anchor,
+                    adjustment.get_lower(), adjustment.get_upper(),
+                    adjustment.get_page_size()))
+            return False
+
+        GLib.idle_add(restore)
+
+    def _remember_rendered_state(self):
+        self._rendered_action_state = render_state(self.actions)
+        objects = {}
+        for action_obj, _parent, _depth in walk_actions(self.actions):
+            objects[str(action_obj.get("id") or "")] = action_obj
+        self._rendered_action_objects = objects
+
+    def _action_by_id(self, action_id):
+        for action_obj, _parent, _depth in walk_actions(self.actions):
+            if str(action_obj.get("id") or "") == action_id:
+                return action_obj
+        return None
+
+    def _find_action_location(self, target):
+        """The list, nesting level, parent action and index of ``target``."""
+        def walk(items, level, parent):
+            for index, action_obj in enumerate(items or []):
+                if action_obj is target:
+                    return items, level, parent, index
+                children = action_obj.get("children")
+                if isinstance(children, list):
+                    found = walk(children, level + 1, action_obj)
+                    if found is not None:
+                        return found
+            return None
+
+        return walk(self.actions, 0, None)
+
+    def _action_container(self, level, parent_action):
+        if level <= 0:
+            return self.list_box
+        containers = getattr(self, "action_children_widgets", None) or {}
+        return containers.get(id(parent_action))
+
+    def _insert_widget_before(self, container, anchor, widget):
+        if container is None:
+            return False
+        if isinstance(container, Gtk.ListBox):
+            position = 0
+            child = container.get_first_child()
+            while child is not None and child is not anchor:
+                position += 1
+                child = child.get_next_sibling()
+            container.insert(widget, position)
+            return True
+        previous = anchor.get_prev_sibling() if anchor is not None else None
+        if previous is not None:
+            container.insert_child_after(widget, previous)
+        else:
+            container.prepend(widget)
+        return True
+
+    def _forget_action_rows(self, action_obj):
+        rows = getattr(self, "action_row_widgets", None) or {}
+        labels = getattr(self, "action_row_labels", None) or {}
+        containers = getattr(self, "action_children_widgets", None) or {}
+        rows.pop(id(action_obj), None)
+        containers.pop(id(action_obj), None)
+        for child in action_obj.get("children") or []:
+            self._forget_action_rows(child)
+        labels.clear()
+
+    def _remove_action_row(self, action_obj):
+        rows = getattr(self, "action_row_widgets", None) or {}
+        entry = rows.get(id(action_obj))
+        if entry is None:
+            return False
+        wrapper = entry[0]
+        parent = wrapper.get_parent()
+        if parent is None:
+            return False
+        self._forget_action_rows(action_obj)
+        parent.remove(wrapper)
+        return True
+
+    def _build_action_row(self, action_obj, action_list, level):
+        temp = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        populate_action_level(
+            self, action_list, temp, level, only=action_obj)
+        wrapper = temp.get_first_child()
+        if wrapper is not None:
+            temp.remove(wrapper)
+        return wrapper
+
+    def _refresh_action_row(self, action_obj):
+        rows = getattr(self, "action_row_widgets", None) or {}
+        entry = rows.get(id(action_obj))
+        if entry is None:
+            return False
+        old_wrapper = entry[0]
+        parent = old_wrapper.get_parent()
+        if parent is None:
+            return False
+        location = self._find_action_location(action_obj)
+        if location is None:
+            return False
+        action_list, level, _parent_action, _index = location
+        self._forget_action_rows(action_obj)
+        new_wrapper = self._build_action_row(action_obj, action_list, level)
+        if new_wrapper is None:
+            return False
+        self._insert_widget_before(parent, old_wrapper, new_wrapper)
+        parent.remove(old_wrapper)
+        return True
+
+    def _insert_action_row(self, action_obj):
+        location = self._find_action_location(action_obj)
+        if location is None:
+            return False
+        action_list, level, parent_action, index = location
+        container = self._action_container(level, parent_action)
+        if container is None:
+            return False
+        new_wrapper = self._build_action_row(action_obj, action_list, level)
+        if new_wrapper is None:
+            return False
+        next_wrapper = None
+        rows = getattr(self, "action_row_widgets", None) or {}
+        for later in action_list[index + 1:]:
+            entry = rows.get(id(later))
+            if entry is not None:
+                next_wrapper = entry[0]
+                break
+        if next_wrapper is None:
+            container.append(new_wrapper)
+        else:
+            self._insert_widget_before(container, next_wrapper, new_wrapper)
+        return True
+
+    def refresh_action_row(self, action_obj):
+        """Repaint a single row, falling back to a full rebuild."""
+        if self._refresh_action_row(action_obj):
+            self._remember_rendered_state()
+            return True
+        self.rebuild_list_box()
+        return False
+
+    def refresh_action_tree(self):
+        """Apply a command's change to just the affected rows when possible."""
+        ensure_action_ids(self.actions)
+        before = getattr(self, "_rendered_action_state", None)
+        if before is None:
+            self.rebuild_list_box()
+            return
+        after = render_state(self.actions)
+        diff = diff_render_state(before, after)
+        if not (diff.added or diff.removed or diff.edited
+                or diff.structure_changed):
+            self._rendered_action_state = after
+            return
+        if (diff.structure_changed or len(diff.added) > 1
+                or len(diff.removed) > 1 or len(diff.edited) > 1):
+            self.rebuild_list_box()
+            return
+        if diff.added and not diff.removed and not diff.edited:
+            action_obj = self._action_by_id(diff.added[0])
+            if action_obj is not None and self._insert_action_row(action_obj):
+                self._remember_rendered_state()
+                return
+        elif diff.removed and not diff.added and not diff.edited:
+            old_objects = getattr(self, "_rendered_action_objects", None) or {}
+            action_obj = old_objects.get(diff.removed[0])
+            if action_obj is not None and self._remove_action_row(action_obj):
+                self._remember_rendered_state()
+                return
+        elif not diff.added and not diff.removed and len(diff.edited) == 1:
+            action_obj = self._action_by_id(diff.edited[0])
+            if action_obj is not None and self._refresh_action_row(action_obj):
+                self._remember_rendered_state()
+                return
+        self.rebuild_list_box()
+
+    def clear_running_highlight(self):
+        """Remove every ``running-action`` class and restore each row title."""
+        rows = getattr(self, "action_row_widgets", None) or {}
+        for _wrapper, row_box, title_lbl, base_title in rows.values():
+            if row_box.has_css_class("running-action"):
+                row_box.remove_css_class("running-action")
+            if title_lbl.get_label() != base_title:
+                title_lbl.set_label(base_title)
+        self.current_running_widget = None
 
     def _highlight_action_row(self, action):
         """Move the running highlight without rebuilding the whole list.
@@ -111,16 +391,12 @@ class ActionPanelMixin:
         if not wrapper.get_mapped():
             return False
 
-        previous = getattr(self, "current_running_widget", None)
-        if previous is not None and previous is not wrapper:
-            previous.remove_css_class("running-action")
-            old = (getattr(self, "action_row_labels", None) or {}).get(
-                id(previous))
-            if old is not None:
-                old[0].set_label(old[1])
+        # A row's class lives on ``row_box`` while the map stores the wrapper,
+        # so clearing the wrapper alone left the old row highlighted.
+        self.clear_running_highlight()
         row_box.add_css_class("running-action")
         title_lbl.set_label("⚡ [RUNNING] " + base_title)
-        self.current_running_widget = wrapper
+        self.current_running_widget = row_box
         return True
 
     def _compute_running_ancestors(self):

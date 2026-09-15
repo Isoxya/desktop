@@ -125,9 +125,42 @@ WINDOW_CSS_PANELS = """
                 padding: 10px 16px;
                 font-size: 12px;
             }
+            .status-bar.run-running {
+                background-color: alpha(@accent_color, 0.12);
+                border-top-color: alpha(@accent_color, 0.45);
+            }
+            .status-bar.run-success {
+                background-color: alpha(@success_color, 0.16);
+                border-top-color: alpha(@success_color, 0.55);
+                color: @success_color;
+            }
+            .status-bar.run-failed {
+                background-color: alpha(@error_color, 0.16);
+                border-top-color: alpha(@error_color, 0.55);
+                color: @error_color;
+            }
+            .status-bar.run-stopped {
+                background-color: alpha(@warning_color, 0.16);
+                border-top-color: alpha(@warning_color, 0.55);
+                color: @warning_color;
+            }
+            button.run-success {
+                color: @success_color;
+            }
             .command-status {
                 font-family: monospace;
                 font-size: 11px;
+            }
+            /* The status text is clipped, not wrapped.  When it is wider
+               than the bar the tick callback in status_bar.py scrolls it. */
+            .status-marquee {
+                background-color: transparent;
+                border: none;
+                padding: 0;
+                min-height: 0;
+            }
+            .status-marquee label {
+                margin: 0;
             }
             /* Pause, Retry, and Skip are neutral circular actions with an
                exact square hit area, regardless of the theme's button
@@ -587,6 +620,15 @@ WINDOW_CSS_PANELS = """
 
             .running-action {
                 animation: ws-pulse 1.25s ease-in-out infinite;
+            }
+            .ws-loading-layer {
+                background-color: alpha(@window_bg_color, 0.72);
+            }
+            .ws-loading-card {
+                padding: 24px 32px;
+                border-radius: 14px;
+                background-color: @window_bg_color;
+                box-shadow: 0 6px 24px alpha(black, 0.25);
             }
             .ws-flash { animation: ws-flash 620ms ease-out 1; }
             .ws-soft-flash { animation: ws-soft-flash 640ms ease-out 1; }

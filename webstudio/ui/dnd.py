@@ -11,9 +11,113 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 
-from gi.repository import Gdk, GObject, Gtk
+from gi.repository import Gdk, GLib, GObject, Gtk
+
+from webstudio.ui.autoscroll import (
+    AUTOSCROLL_INTERVAL_MS as AUTOSCROLL_INTERVAL,
+    AUTOSCROLL_MAX_STEP as AUTOSCROLL_MAX,
+    EDGE_ZONE as AUTOSCROLL_EDGE_ZONE,
+    autoscroll_speed,
+    clamped_scroll_value,
+)
 
 DROP_ZONES = ("above", "under", "inside")
+
+# Drag-to-edge scrolling: a narrow band at each edge of the scroller adds
+# movement on a timer so a row can be dragged from the top of a long list to
+# the bottom without letting go.
+EDGE_ZONE = AUTOSCROLL_EDGE_ZONE
+AUTOSCROLL_INTERVAL_MS = AUTOSCROLL_INTERVAL
+AUTOSCROLL_MAX_STEP = AUTOSCROLL_MAX
+
+
+def attach_edge_autoscroll(scrolled, drop_widget=None):
+    """Scroll ``scrolled`` while a drag hovers near its top or bottom edge.
+
+    Attach this to the outer ``Gtk.ScrolledWindow`` so nested rows share the
+    same scroller.  The timer stops on leave, drop, or when the adjustment
+    reaches a limit.
+    """
+    surface = drop_widget or scrolled
+    autoscroll = EdgeAutoscroll(scrolled, surface)
+    motion = Gtk.DropControllerMotion.new()
+    surface.add_controller(motion)
+    controller = motion
+
+    motion.connect("motion", lambda _c, _x, y: autoscroll.motion(y))
+    motion.connect("enter", lambda _c, _x, y: autoscroll.motion(y))
+    motion.connect("leave", lambda _c: autoscroll.leave())
+    # Dropping ends the drag; the timer must not keep scrolling afterwards.
+    try:
+        controller.connect("drag-end", lambda *_a: autoscroll.stop())
+    except TypeError:
+        pass
+    return autoscroll
+
+
+class EdgeAutoscroll:
+    """The timer and clamping behind :func:`attach_edge_autoscroll`."""
+
+    def __init__(self, scrolled, surface=None):
+        self.scrolled = scrolled
+        self.surface = surface or scrolled
+        self.y = None
+        self._source = None
+
+    def height(self):
+        try:
+            return self.surface.get_height()
+        except Exception:
+            return 0
+
+    def adjustment(self):
+        try:
+            return self.scrolled.get_vadjustment()
+        except Exception:
+            return None
+
+    def stop(self):
+        if self._source is not None:
+            GLib.source_remove(self._source)
+            self._source = None
+
+    def leave(self):
+        self.y = None
+        self.stop()
+
+    def motion(self, y):
+        self.y = y
+        if autoscroll_speed(y, self.height()):
+            self._ensure_timer()
+        else:
+            self.stop()
+
+    def _ensure_timer(self):
+        if self._source is None:
+            self._source = GLib.timeout_add(
+                AUTOSCROLL_INTERVAL_MS, self.tick)
+
+    def tick(self):
+        adj = self.adjustment()
+        if adj is None or self.y is None:
+            self._source = None
+            return GLib.SOURCE_REMOVE
+        speed = autoscroll_speed(self.y, self.height())
+        if not speed:
+            self._source = None
+            return GLib.SOURCE_REMOVE
+        current = adj.get_value()
+        target = clamped_scroll_value(
+            current + speed, adj.get_lower(), adj.get_upper(),
+            adj.get_page_size())
+        adj.set_value(target)
+        maximum = max(adj.get_lower(),
+                      adj.get_upper() - adj.get_page_size())
+        if target == current or target in (adj.get_lower(), maximum):
+            self._source = None
+            return GLib.SOURCE_REMOVE
+        return GLib.SOURCE_CONTINUE
+
 
 
 def drop_place(can_hold, y, height):

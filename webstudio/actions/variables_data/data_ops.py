@@ -115,34 +115,41 @@ STRING_SPEC = ActionSpec(
               required=False, default="", placeholder="-",
               help="Text or @variable to find. Used by Replace as the text "
                    "to replace, and by Split as the delimiter when Separator "
-                   "is empty."),
+                   "is empty.",
+              visible_when=(("operation", ("Replace", "Split")),)),
         Param("replace", "Replace With", ParamType.TEXT,
               required=False, default="", placeholder="/",
               help="Replacement text for Replace. Leave empty to delete the "
-                   "found text."),
+                   "found text.",
+              visible_when=(("operation", ("Replace",)),)),
         Param("separator", "Separator", ParamType.TEXT,
               required=False, default="", placeholder=",",
               help="Text joining items for Join, or the delimiter for Split. "
                    "For Split, an empty Separator falls back to Find and "
-                   "then to whitespace."),
+                   "then to whitespace.",
+              visible_when=(("operation", ("Join", "Split")),)),
         Param("start", "Substring Start", ParamType.INTEGER,
               required=False, default=0, placeholder="0",
               help="Zero-based character index for Substring; negative "
-                   "indexes count from the end. Ignored by other operations."),
+                   "indexes count from the end. Used only by Substring.",
+              visible_when=(("operation", ("Substring",)),)),
         Param("length", "Substring Length", ParamType.INTEGER,
               required=False, default=0, placeholder="5",
               help="Number of characters for Substring. 0 or a negative "
-                   "value takes the rest of the text. Ignored by other "
-                   "operations."),
+                   "value takes the rest of the text. Used only by "
+                   "Substring.",
+              visible_when=(("operation", ("Substring",)),)),
         Param("width", "Pad Width", ParamType.INTEGER,
               required=False, default=0, placeholder="10",
-              help="Target total length for Pad Left or Pad Right. Ignored "
-                   "by other operations."),
+              help="Target total length for Pad Left or Pad Right. Used "
+                   "only by those operations.",
+              visible_when=(("operation", ("Pad Left", "Pad Right")),)),
         Param("padding", "Pad Character", ParamType.TEXT,
               required=False, default=" ", placeholder="0",
               help="One character used to fill Pad Left or Pad Right; only "
                    "the first character is used, and an empty value means a "
-                   "space."),
+                   "space.",
+              visible_when=(("operation", ("Pad Left", "Pad Right")),)),
         save_to("Save result into variable name", default="string_result"),
     ),
     catalog_summary="Transform text and save the result",
@@ -162,7 +169,6 @@ LIST_SPEC = ActionSpec(
     "number.",
     (
         Param("list", "List", ParamType.VARIABLE, ref_prefix="@",
-              aliases=("items",),
               help="A variable holding a list, written as @name. The original "
                    "list is not modified."),
         Param("operation", "Operation", ParamType.SELECT,
@@ -180,25 +186,32 @@ LIST_SPEC = ActionSpec(
               default="", placeholder="new item",
               help="Item used by Append, Insert, Remove Value, Contains, and "
                    "Index Of. Numbers, true, and false are typed "
-                   "automatically; text stays text. A @variable is read."),
+                   "automatically; text stays text. A @variable is read.",
+              visible_when=(("operation", (
+                  "Append", "Insert", "Remove Value", "Contains",
+                  "Index Of")),)),
         Param("index", "Insert or Remove Index", ParamType.INTEGER,
               required=False, default=0, placeholder="0",
               help="Zero-based position used by Insert and Remove At. "
-                   "Negative values count from the end. Ignored by other "
-                   "operations."),
+                   "Negative values count from the end. Used only by those "
+                   "operations.",
+              visible_when=(("operation", ("Insert", "Remove At")),)),
         Param("start", "Slice Start", ParamType.INTEGER,
               required=False, default=0, placeholder="0",
               help="Zero-based first item kept by Slice; negative values "
-                   "count from the end. Ignored by other operations."),
+                   "count from the end. Used only by Slice.",
+              visible_when=(("operation", ("Slice",)),)),
         Param("end", "Slice End (Exclusive)", ParamType.INTEGER,
               required=False, default=0, placeholder="3",
               help="Zero-based end for Slice, not included. 0 means through "
-                   "the last item; negative values count from the end. "
-                   "Ignored by other operations."),
+                   "the last item; negative values count from the end. Used "
+                   "only by Slice.",
+              visible_when=(("operation", ("Slice",)),)),
         Param("descending", "Sort Descending", ParamType.BOOLEAN,
               required=False, default=False,
-              help="True sorts from highest to lowest for Sort. Has no "
-                   "effect on other operations."),
+              help="True sorts from highest to lowest for Sort. Used only "
+                   "by Sort.",
+              visible_when=(("operation", ("Sort",)),)),
         save_to("Save result into variable name", default="list_result"),
     ),
     catalog_summary="Read or transform a list and save the result",
@@ -217,7 +230,7 @@ DICT_SPEC = ActionSpec(
     "Read or combine a dictionary and save one value, a list, or a number.",
     (
         Param("dictionary", "Dictionary", ParamType.VARIABLE,
-              ref_prefix="@", aliases=("dict",),
+              ref_prefix="@",
               help="A variable holding a dictionary, written as @name."),
         Param("operation", "Operation", ParamType.SELECT,
               options=DICT_OPERATIONS, default="Get",
@@ -230,12 +243,14 @@ DICT_SPEC = ActionSpec(
         Param("key", "Dictionary Key", ParamType.TEXT, required=False,
               default="", placeholder="name",
               help="Key used by Get and Has Key. A @variable is read. "
-                   "Ignored by Keys, Values, Merge, and Length."),
+                   "Used only by those operations.",
+              visible_when=(("operation", ("Get", "Has Key")),)),
         Param("other", "Other Dictionary", ParamType.VARIABLE,
               required=False, default="", ref_prefix="@",
               help="A dictionary variable merged over Dictionary when "
                    "Operation is Merge; its values win on duplicate keys. "
-                   "Required only for Merge."),
+                   "Required only for Merge.",
+              visible_when=(("operation", ("Merge",)),)),
         save_to("Save result into variable name",
                 default="dictionary_result"),
     ),
@@ -262,30 +277,38 @@ DATE_SPEC = ActionSpec(
         Param("value", "Date or Time", ParamType.TEXT,
               required=False, default="",
               placeholder="2026-11-04T09:30:00",
-              help="Date or time text or a @variable. Leave empty to use the "
-                   "current local time. Reading tries Input Format first, "
-                   "then ISO 8601 and common date formats."),
+              help="Date or time text or a @variable. Reading tries Input "
+                   "Format first, then ISO 8601 and common date formats. "
+                   "Not used by Now.",
+              visible_when=(("operation", (
+                  "Format", "Parse", "Add", "Subtract", "Difference")),)),
         Param("input_format", "Input Format", ParamType.TEXT,
               required=False, default="",
               placeholder="%Y-%m-%d %H:%M",
               help="Python strptime format used to read Value, such as "
                    "%Y-%m-%d %H:%M. Leave empty to try ISO 8601 and common "
-                   "date formats. Ignored by Now."),
+                   "date formats. Not used by Now.",
+              visible_when=(("operation", (
+                  "Format", "Parse", "Add", "Subtract", "Difference")),)),
         Param("output_format", "Output Format", ParamType.TEXT,
               required=False, default="%Y-%m-%dT%H:%M:%S",
               placeholder="%d/%m/%Y",
               help="Python strftime format for Now, Format, Add, and "
-                   "Subtract, such as %Y-%m-%dT%H:%M:%S. Ignored by Parse and "
-                   "Difference; empty falls back to %Y-%m-%dT%H:%M:%S."),
+                   "Subtract, such as %Y-%m-%dT%H:%M:%S. Empty falls back "
+                   "to %Y-%m-%dT%H:%M:%S.",
+              visible_when=(("operation", (
+                  "Now", "Format", "Add", "Subtract")),)),
         Param("amount", "Amount", ParamType.NUMBER,
               required=False, default=0, placeholder="1",
               help="Number of Unit values added or subtracted. Decimals are "
-                   "allowed; negative values reverse the direction. Ignored "
-                   "by Now, Format, Parse, and Difference."),
+                   "allowed; negative values reverse the direction. Used "
+                   "only by Add and Subtract.",
+              visible_when=(("operation", ("Add", "Subtract")),)),
         Param("unit", "Unit", ParamType.SELECT,
               options=DATE_UNITS, default="days",
               help="Unit for Amount: seconds, minutes, hours, days, or weeks. "
-                   "Used only by Add and Subtract."),
+                   "Used only by Add and Subtract.",
+              visible_when=(("operation", ("Add", "Subtract")),)),
         save_to("Save result into variable name", default="date_result"),
     ),
     catalog_summary="Create, format, parse, or calculate dates",
@@ -439,6 +462,10 @@ def _list(ctx):
         values.insert(index, value)
         result = values
     elif operation == "Remove At":
+        if index < -len(values) or index >= len(values):
+            raise IndexError(
+                f"List index {index} is out of range for "
+                f"{len(values)} item(s).")
         result = values.pop(index)
     elif operation == "Remove Value":
         values.remove(value)

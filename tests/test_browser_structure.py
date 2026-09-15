@@ -88,14 +88,16 @@ class BrowserStructureTest(unittest.TestCase):
         from webstudio.browser import profiles
 
         for name in (
-            "DEFAULT_PROFILE", "BUILTIN_TOKEN", "ProfileSessionError",
-            "sanitize_profile_name", "browser_token", "token_to_label",
-            "list_library_profiles", "create_profile", "import_from_file",
+            "DEFAULT_PROFILE", "INCOGNITO_PROFILE", "BUILTIN_TOKEN",
+            "ProfileSessionError", "sanitize_profile_name", "is_incognito",
+            "browser_token", "token_to_label", "list_library_profiles",
+            "list_profile_choices", "create_profile", "import_from_file",
             "import_from_bundle", "export_to_file", "export_to_bundle",
             "duplicate_profile", "rename_profile",
-            "delete_profile", "clear_profile_data",
-            "mark_dirty", "sync_dirty_profiles", "ensure_profile",
-            "library_root", "profile_dirs", "working_root", "wsp_path",
+            "delete_profile", "clear_profile_data", "reset_incognito",
+            "cleanup_incognito", "mark_dirty", "sync_dirty_profiles",
+            "ensure_profile", "library_root", "profile_dirs", "working_root",
+            "wsp_path",
         ):
             self.assertTrue(hasattr(profiles, name), name)
 

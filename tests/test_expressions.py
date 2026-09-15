@@ -80,7 +80,7 @@ class ExpressionTest(unittest.TestCase):
         with self.assertRaises(ExpressionError):
             evaluate_expression("@missing == 1", {}, strict=True)
 
-    def test_missing_variable_keeps_legacy_condition_behavior(self):
+    def test_non_strict_missing_variable_is_false(self):
         self.assertFalse(self.evaluate("@missing == 1"))
 
     def test_division_by_zero_is_reported(self):

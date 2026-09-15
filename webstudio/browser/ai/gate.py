@@ -3,7 +3,7 @@
 
 from webstudio.browser.ai.common import (
     ABORT_CHOICE, ANCHORED_TOOLS, BROWSER_TOOLS, OPEN_BROWSER_CHOICE,
-    SWITCH_BACK_CHOICE, BrowserToolError, _assert_prepared_target,
+    SWITCH_BACK_CHOICE, BrowserToolError,
 )
 from webstudio.browser.ai.panel import ensure_visible, panel_visible
 from webstudio.browser.ai.target import (

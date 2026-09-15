@@ -18,7 +18,7 @@ class FlowState:
     def __init__(self, driver=None, cleanup=False, cleanup_deadline=None,
                  caught_error=None, run_id="", run_deadline=None,
                  run_timeout=0, debug=None, depth=0, path_prefix="",
-                 run_report=None):
+                 run_report=None, journal=None):
         self.driver = driver
         self.prev_if = None
         self.prev_try = None
@@ -35,6 +35,14 @@ class FlowState:
         # before it started, so Retry/Skip can discard partial changes.
         self.top_index = 0
         self.pre_snapshot = None
+        # The action actually running inside a list.  A Try group's Catch and
+        # Finally siblings run under the group's top-level index but still
+        # need their own recovery anchor.
+        self.running_index = None
+        self.action_snapshot = None
+        self.action_restore = None
+        self.recovery_resume_index = None
+        self.track_recovery = False
         # One id for the whole run, shared by subflows and recovery, and the
         # attempt number of the action currently running.
         self.run_id = str(run_id or "")
@@ -51,9 +59,10 @@ class FlowState:
         # Reports are shared by nested lists, so child actions keep their
         # timings, retries, and errors instead of only recording the parent.
         self.run_report = run_report
-        # Old SQLite actions used a bare run database name.  Keep those
-        # databases in run-scoped state, never in the project's variables.
-        self.legacy_databases = {}
+        # The journal is shared by nested lists so every executed action is
+        # visible in the run timeline; durable resume still uses top-level
+        # indices only.
+        self.journal = journal
 
     def child_path(self, index):
         """The dotted path of one action below this list."""
@@ -141,7 +150,12 @@ class ActionContext:
         return resolve_typed(expr, self.runtime_vars, self.pw)
 
     def dest(self, key, default):
-        return destination(self.action, key, default)
+        from webstudio.actions.runtime.variable_paths import (
+            resolve_variable_path,
+        )
+        return resolve_variable_path(
+            destination(self.action, key, default),
+            self.runtime_vars, self.pw)
 
     def to_int(self, value):
         return to_int(value)
@@ -181,6 +195,6 @@ class ActionContext:
             run_id=self.flow.run_id, run_deadline=self.flow.run_deadline,
             debug=self.flow.debug, depth=self.flow.depth + 1,
             path_prefix=self.flow.child_path(self.index),
-            run_report=self.flow.run_report)
+            run_report=self.flow.run_report, journal=self.flow.journal)
         self.flow.driver = driver
         return flow

@@ -2,30 +2,22 @@
 """Browser and WebDriver settings form."""
 
 import copy
-import os
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Gtk, Adw, Gdk, Gio, GLib
+from gi.repository import Adw, GLib
 
 from webstudio.command_engine.builders import settings_command
-from webstudio.project import (
-    backup_state_file,
-    is_safe_project_name,
-    save_app_state as write_state_file,
-    strip_project_extension,
+from webstudio.project.subflows import (
+    SUBFLOW_TAB_SAME, normalize_subflow_tab_mode,
 )
 from webstudio.settings.encoding import canonical_selector
-from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui.dialog_helpers import (
-    _call_on_saved, _is_safe_project_name, _run_bg,
-    _strip_project_extension, _toast,
+    _call_on_saved,
 )
-from webstudio.utils.files import atomic_copy_file
-from webstudio import variables as variable_module
 
 
 class BrowserProfileConfigMixin:
@@ -158,6 +150,25 @@ class BrowserProfileConfigMixin:
                 if self.browser_dropdown.get_selected() != index:
                     self.browser_dropdown.set_selected(index)
             self.populate_profile_list()
+            if getattr(self, "is_subflow", False):
+                try:
+                    self.subflow_tab_mode = (
+                        normalize_subflow_tab_mode(getattr(
+                            parent, "subflow_tab_mode", None))
+                        or SUBFLOW_TAB_SAME)
+                except Exception:
+                    self.subflow_tab_mode = SUBFLOW_TAB_SAME
+                self.subflow_tab_profile = str(
+                    getattr(parent, "subflow_tab_profile", None) or "")
+                mode_row = getattr(self, "subflow_tab_mode_row", None)
+                if mode_row is not None:
+                    try:
+                        mode_index = self._subflow_tab_mode_values.index(
+                            self.subflow_tab_mode)
+                    except ValueError:
+                        mode_index = 0
+                    mode_row.set_selected(mode_index)
+                self.populate_subflow_profile_list()
             selector = (canonical_selector(
                 (live or {}).get("default_selector"))
                 or self.selectors_list[0])
@@ -214,8 +225,10 @@ class BrowserProfileConfigMixin:
         confirm_dialog = Adw.MessageDialog(
             transient_for=self,
             heading="Reset Application?",
-            body="This will replace all actions, variables, and configuration options with defaults. "
-                 "A timestamped backup of the current project is kept first, and the reset can still be undone."
+            body="This permanently deletes all WebStudio data: subflows, "
+                 "imported projects, browser profiles, settings, and saved "
+                 "secrets. A backup of your WebStudio data is saved to "
+                 "Downloads first."
         )
         confirm_dialog.add_response("cancel", "Cancel")
         confirm_dialog.add_response("reset", "Reset Everything")
