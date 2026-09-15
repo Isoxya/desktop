@@ -77,6 +77,32 @@ class RunReportTest(unittest.TestCase):
         self.assertGreaterEqual(action_data["duration"], 0.0)
         self.assertIsNotNone(data["finished_at"])
 
+    def test_view_snapshot_can_page_the_action_list(self):
+        report = self.new_report()
+        report.start({})
+        for index in range(5):
+            report.action_started(
+                index, {"id": f"a{index}", "name": "Open_URL"})
+            report.action_finished(index)
+
+        first = report.view_snapshot(0, 2)
+        self.assertEqual(len(first["actions"]), 2)
+        self.assertEqual(first["action_total"], 5)
+        self.assertEqual([entry["index"] for entry in first["actions"]],
+                         [0, 1])
+
+        second = report.view_snapshot(2, 2)
+        self.assertEqual([entry["index"] for entry in second["actions"]],
+                         [2, 3])
+
+        last = report.view_snapshot(4, 2)
+        self.assertEqual([entry["index"] for entry in last["actions"]], [4])
+
+        full = report.view_snapshot()
+        self.assertEqual(len(full["actions"]), 5)
+        self.assertEqual(full["action_total"], 5)
+        self.assertIsNot(full["actions"][0], report.data["actions"][0])
+
     def test_retries_are_recorded_without_losing_the_final_attempt(self):
         report = self.new_report()
         report.start({})

@@ -40,6 +40,9 @@ _STATUS_LABELS = {
     "running": "Running",
 }
 
+# A large report should not build every GTK row before the window appears.
+REPORT_PAGE_SIZE = 200
+
 
 class ReportActionRow(Gtk.ListBoxRow):
     """One compact action row in the report dialog."""
@@ -226,7 +229,7 @@ class WindowReportMixin:
             existing.present()
             return
 
-        data = report.view_snapshot()
+        data = report.view_snapshot(0, REPORT_PAGE_SIZE)
         run_parent = getattr(self, "run_ui_parent", None)
         parent = run_parent() if callable(run_parent) else self
         dialog = Adw.Window(transient_for=parent, modal=True)
@@ -278,7 +281,8 @@ class WindowReportMixin:
                 content.append(error_label)
 
         actions = data.get("actions") or []
-        actions_label = Gtk.Label(label=f"Actions ({len(actions)})")
+        total = int(data.get("action_total") or len(actions))
+        actions_label = Gtk.Label(label=f"Actions ({total})")
         actions_label.set_xalign(0)
         actions_label.add_css_class("report-section-title")
         content.append(actions_label)
@@ -296,6 +300,23 @@ class WindowReportMixin:
         scrolled.set_vexpand(True)
         scrolled.add_css_class("report-scroll")
         content.append(scrolled)
+
+        show_more = Gtk.Button(label="Show more actions")
+        show_more.set_halign(Gtk.Align.CENTER)
+        show_more.set_visible(len(actions) < total)
+        loaded = [len(actions)]
+
+        def load_more(_button):
+            page = report.view_snapshot(loaded[0], REPORT_PAGE_SIZE)
+            more = page.get("actions") or []
+            for entry in more:
+                if isinstance(entry, dict):
+                    list_box.append(ReportActionRow(entry))
+            loaded[0] += len(more)
+            show_more.set_visible(loaded[0] < total)
+
+        show_more.connect("clicked", load_more)
+        content.append(show_more)
 
         content.append(self._report_buttons(dialog, report))
         toolbar.set_content(content)
