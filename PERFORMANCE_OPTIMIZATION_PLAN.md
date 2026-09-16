@@ -1,13 +1,15 @@
 # WebStudio Performance Audit and Optimization Plan
 
-**Status:** Phase 1 implemented; P1-1, P1-3, P1-6, P1-7, P1-10, and P1-11
-from Phase 2, P2-1 and P2-3 from Phase 3, and P2-5 from Phase 4 are
-implemented. P1-4, P1-5, P1-9, and P2-6 are partially implemented; save
-asset-index caching/chat tracking, the undo memory cap, and per-burst recorder
-undo remain pending. The remaining Phase 2–4 items are pending. Host tests,
-Ruff, and `compileall` are green. Desktop profiling and the GTK interaction
-checks below still need a working desktop session.
-**Date:** 2026-11-06 (Phase 1 implemented 2026-11-07; Phase 2 started)
+**Status:** Phase 1 implemented; P1-1, P1-3, P1-4, P1-5, P1-6, P1-7, P1-9,
+P1-10, and P1-11 from Phase 2, P2-1, P2-2, P2-3, and P2-6 from Phase 3, and
+P2-5 from Phase 4 are implemented. P3-1 and P3-2 are implemented, and P3-3 is
+implemented except for the deliberately uncached recent-project stat, which is
+bounded and left alone to keep manager refreshes correct. P2-4 is not changing:
+the eager idle editor build is intentional and was restored unchanged after
+review. Host tests, Ruff, and `compileall` are green. Desktop profiling and the
+GTK interaction checks below still need a working desktop session.
+**Date:** 2026-11-06 (Phase 1 implemented 2026-11-07; Phase 2, 3, and 4 work
+continued 2026-11-07)
 **Scope:** the entire Python codebase under `webstudio/`, plus the project manager,
 startup path, persistence, runtime, editor UI, command engine/palette, subflows,
 AI, browser integration, settings, and headless run paths.  
@@ -158,11 +160,11 @@ Effort is a rough implementation estimate, not a schedule commitment:
 | P2-1 | Project manager run mode loads the project twice | P2 | S | 3 | One load per run; avoids duplicate asset extraction |
 | P2-2 | AI tool result trimming repeatedly serializes whole results | P2 | S–M | 3 | Trimming cost proportional to the retained result |
 | P2-3 | `tool_specs()` rebuilds large static literals on every model call | P2 | S | 3 | Reuse compiled/cached definitions per mode |
-| P2-4 | Startup builds the whole editor before the user chooses a project | P2 | M | 4 | Manager stays interactive; editor work is deferred or chunked |
+| P2-4 | Startup builds the whole editor before the user chooses a project | P2 | M | 4 | Intentional pre-warm; split into idle slices only if profiling shows a stall |
 | P2-5 | Accessibility pass walks entire windows and rebuilt rows | P2 | S | 4 | Targeted, one-time accessible-name work |
 | P2-6 | Recorder probes the page and saves per recorded event | P2 | S–M | 4 | Batched recording; reduced live-page round trips |
 | P3-1 | Settings writes fsync every change | P3 | S | 4 | Keep durability but coalesce non-critical writes |
-| P3-2 | Browser profile sync zips the whole profile | P3 | M | 4 | Already backgrounded; consider incremental archive later |
+| P3-2 | Browser profile sync zips the whole profile | P3 | M | 4 | Unchanged working tree skips the zip; `.wsp` format preserved |
 | P3-3 | Misc. startup/list scans and one-off serialization | P3 | S | 4 | Small wins while touching adjacent code |
 
 ---
@@ -191,26 +193,36 @@ runtime is unavailable in this environment.
 
 - **P1-1:** variable-row image thumbnails and text previews are cached by
   content id in a bounded LRU, and the search box debounces its rebuild by
-  180 ms. Blob reads no longer repeat for every unrelated variable update.
+  180 ms. Image thumbnails are now read and decoded on a small worker pool
+  (`ui/editor/previews.py`) and applied on the main loop, so opening a project
+  with large image variables no longer freezes the UI. Blob reads no longer
+  repeat for every unrelated variable update.
 - **P1-3:** `load_library()` now reads project JSON metadata without loading
   conversations or decoding every value. Records keep the raw action tree for
   list views and nested-call discovery, and `ensure_subflow_loaded()` performs
   the full decode only when a dialog, documentation request, or `Call_Subflow`
   execution needs it.
-- **P1-4 (partial):** `request_save()` debounces ordinary command saves by
-  350 ms. Debounced saves now copy a project snapshot on the UI thread and
+- **P1-4:** `request_save()` debounces ordinary command saves by 350 ms.
+  Debounced saves now copy a project snapshot on the UI thread and
   serialize/write it on a worker; a generation counter prevents an older save
   from clearing newer unsaved changes, and explicit saves, close, run start,
-  and project switches flush synchronously under the same write lock. Asset
-  index caching, chat-member change tracking, and removal of the remaining
-  redundant deep copies are still pending.
-- **P1-5 (partial):** streamed AI checkpoints share the same save debounce.
-  Forced checkpoints at start, finish, approval, and close remain synchronous
-  so crash-sensitive transitions still write immediately.
+  and project switches flush synchronously under the same write lock. The
+  archive layer keeps a stat-keyed member index, so repeated saves do not
+  reread the zip central directory for unchanged file-heavy projects. The
+  manifest records a chat digest, so an unchanged transcript is neither read
+  back nor appended. Save preparation no longer deep-copies the whole state or
+  the project inputs, and `encode_file_values()` reuses containers that hold no
+  file values.
+- **P1-5:** streamed AI checkpoints share the same save debounce. Forced
+  checkpoints snapshot on the main thread and hand the archive write to the
+  save worker; close uses a blocking checkpoint so the window cannot be
+  destroyed before the latest chat/run state lands. The existing guard that
+  leaves unsaved editor changes to the normal save/discard prompt is kept.
 - **P1-10:** `command_batch()` defers `command_changed()` for the AI command
-  batch and the browser recorder. Each batch now performs one list rebuild and
-  one save while keeping the existing per-command undo granularity and partial
-  application behavior.
+  batch and the browser recorder. Each batch now performs one list rebuild,
+  one save, and one undo snapshot; the first mutating command captures the
+  pre-batch state and later commands reuse it. Partial application behavior
+  and per-command history rows are unchanged.
 
 ### Phase 3 implementation status
 
@@ -218,6 +230,11 @@ runtime is unavailable in this environment.
   and chat into `_enter_run_mode()`, so starting a run reads the archive once.
 - **P2-3:** `tool_specs()` caches its static definitions per mode; callers treat
   the returned list as read-only.
+- **P2-2:** overview and DOM-tree trimming encode each action, variable, or node
+  once and choose the retained prefix from those lengths. They no longer
+  re-serialize nearly the whole result for every binary-search step. The
+  action-first overview ordering, truncation metadata, and valid-JSON
+  guarantees are unchanged.
 - **P1-7:** `notify_vars()` queues at most one full snapshot per 50 ms and
   defers a pending snapshot to a forced flush when the action loop or subflow
   finishes. Change comparison now runs only for snapshots that are actually
@@ -225,10 +242,14 @@ runtime is unavailable in this environment.
 - **P1-11:** the command console retains at most 1,000 entries. A successful
   command appends one row and removes the oldest rows when over the cap;
   full rebuilds remain for project switches and undo/redo.
-- **P1-9 (partial):** undo retains at most 50 states, trimmed only after the
-  newest state is tied to its command-history row. Redo is naturally bounded by
-  the undo cap, and direct UI pushes trim immediately. A memory-size cap and
-  compressed/delta snapshots remain to do.
+- **P1-9:** undo retains at most 50 states and trims the oldest snapshots until
+  their estimated memory fits a 256 MB budget, always keeping the newest state.
+  Trimming runs only after the newest state is tied to its command-history row,
+  so undo/redo correlation is preserved; redo is naturally bounded by the undo
+  cap, and direct UI pushes trim immediately. Each snapshot's size is estimated
+  once when it is created and cached in `UNDO_SIZE_KEY`. Coalescing adjacent
+  edits and serialized/delta snapshots were not needed to bound memory and
+  remain optional follow-ups.
 - **P1-6:** the action loop reuses the post-action snapshot as the next
   action's pre-action recovery state. A run now takes one snapshot before the
   first action and one after each action instead of two per action; the journal
@@ -241,15 +262,27 @@ runtime is unavailable in this environment.
 
 ### Phase 4 implementation status
 
-- **P2-6 (partial):** recorder events are queued and applied in one idle batch,
-  so a burst produces one rebuild and one debounced save. Locator probes are
-  cached for two seconds per strategy/selector. Each event still keeps its own
-  undo state rather than sharing one snapshot per burst.
+- **P2-6:** recorder events are queued and applied in one 150 ms trailing
+  batch, so a burst produces one rebuild, one debounced save, and one undo
+  snapshot. The first mutating command captures the pre-batch state and later
+  commands reuse it. Locator probes are cached for two seconds per
+  strategy/selector and bounded to 0.5 seconds so a slow page cannot hold the
+  event handler.
 - **P2-5:** the full-window accessibility pass now runs once per window on an
   idle callback after it is mapped. Rebuilt rows and settings pages continue to
   run the targeted row/page pass.
+- **P2-4:** reviewed and left unchanged; the eager idle editor build is
+  intentional.
+- **P3-1:** UI preference changes apply immediately and coalesce their atomic
+  write for 300 ms; close flushes a pending write. Execution/AI settings keep
+  their immediate durable path.
+- **P3-2:** profile sync fingerprints the working tree and skips an unchanged
+  tree, while keeping the `.wsp` format and SQLite backup path.
+- **P3-3:** the report dialog pages actions (200 rows at a time) and the
+  remaining observations are either already covered by P1-4/P2-2 or reviewed
+  and left unchanged for correctness.
 
-The host suite reports **603 passed, 33 skipped** after this work.
+The host suite reports **663 passed, 33 skipped** after this work.
 
 ## 5. Detailed findings and fixes
 
@@ -490,8 +523,8 @@ The old folder-path scans (`os.path.exists`, `os.path.isdir`, and
 
 - `webstudio/ui/panels/variables.py` removes every row and rebuilds the whole
   tree on each `rebuild_var_list()`;
-- image thumbnails and short text previews still open `FileValue` blobs while
-  the row is built;
+- image thumbnails are decoded off the UI thread; short text previews still
+  read the first bytes of a `FileValue` while the row is built;
 - `current_segments` is serialized to JSON for every row;
 - search still rebuilds the list on every keystroke without debounce.
 
@@ -506,12 +539,21 @@ the same work can happen many times per second.
 - Add a short-lived, invalidatable cache keyed by blob id and size for previews,
   thumbnails, and icons; use a bounded LRU for scaled pixbufs.
 - Load thumbnails and text previews asynchronously or on idle, with a
-  placeholder while loading.
+  placeholder while loading. Done for image thumbnails: a 2-worker pool reads
+  and decodes the blob, in-flight requests for the same content id share one
+  decode, and the result is applied on the main loop only if the row still
+  exists. Text previews remain synchronous because they read only 50 bytes.
 - Debounce search by 150–250 ms and filter an in-memory index instead of
   rebuilding the entire tree on every keystroke.
 - Only rebuild the variable subtree that changed where possible; at minimum,
   avoid rebuilding when the visible variable state is unchanged.
 - Use a model-backed list or lazy container rows for very large variable trees.
+  Done for the row count: the sidebar builds at most 50 children per container
+  and appends the rest behind a "Show more" row; every dict/list row gets a
+  revealer up front, so expanding one no longer rebuilds the whole tree. Large
+  nested containers (50+ items) start collapsed on first sight. The add/edit
+  dialog pages list/dictionary items the same way and preserves items that were
+  never materialized when the variable is saved.
 
 **Validation**
 
@@ -520,6 +562,14 @@ the same work can happen many times per second.
 - Verify search results, collapse/expand, drag/drop, rename, delete, and
   editing still work.
 - Verify thumbnail preference off/on and missing blobs behave gracefully.
+- Verify a large image does not block the UI while its thumbnail decodes, and
+  that a rebuild during decoding does not apply the result to a removed row.
+  `tests/test_previews.py` covers the cache, in-flight sharing, waiter cap, and
+  failure handling without a display.
+- Verify a large dictionary or list opens and expands without freezing, and that
+  saving a partially paged list/dictionary keeps every unloaded item.
+  `tests/test_variable_paging.py` covers page slicing and the loaded/unloaded
+  merge rules without a display.
 
 ---
 
@@ -582,7 +632,23 @@ settings page and project manager can also block while reloading the library.
 
 ---
 
-### P1-4. Save is synchronous, repeated, and re-serializes the whole project — partially implemented
+### P1-4. Save is synchronous, repeated, and re-serializes the whole project — implemented
+
+**Implementation**
+
+- `request_save()` debounces ordinary edits and a worker serializes and writes
+  the snapshot. Explicit saves, close, run start, and project switches flush
+  synchronously under a shared write lock; the generation counter keeps a late
+  worker from clearing newer unsaved changes.
+- The archive layer caches its member index by path plus `mtime_ns`, size, and
+  inode. A repeated save of an unchanged project skips reading the zip central
+  directory, and an external replacement invalidates the cache.
+- The manifest stores a `chat_sha256` digest. An unchanged transcript is not
+  read back from the archive and the member is not appended again.
+- `save_app_state()` no longer encodes and serializes the whole state once just
+  to validate it before the real write. The archive layer prepares variables and
+  inputs without deep-copying the entire project, and `encode_file_values()`
+  reuses containers that contain no file values.
 
 **Evidence**
 
@@ -647,7 +713,20 @@ is a visible pause after each edit. AI and recorded-action batches multiply it.
 
 ---
 
-### P1-5. AI checkpoints save the whole project on the UI thread
+### P1-5. AI checkpoints save the whole project on the UI thread — implemented
+
+**Implemented**
+
+- `webstudio/ai/checkpoint.py` holds the headless policy: streaming
+  checkpoints stay throttled to one per second, ordinary checkpoints use the
+  edit save debounce, forced checkpoints snapshot on the main thread and hand
+  the archive write to the save worker, and close uses a blocking checkpoint.
+- `_ai_checkpoint(force=False, blocking=False)` carries out that policy.
+- `on_close_request()` now uses the blocking checkpoint when a run is active
+  or a checkpoint save is still in flight, so the window cannot be destroyed
+  before the latest chat/run state reaches disk.
+- The existing close guard is preserved: a checkpoint is skipped when the
+  editor has unsaved changes, leaving the normal save/discard prompt in charge.
 
 **Evidence**
 
@@ -683,6 +762,10 @@ the AI is streaming. It also writes assets and project data that did not change.
 - Simulate a long streaming answer and confirm checkpoint writes are coalesced.
 - Kill the process mid-run and verify resume still works.
 - Verify closing during an active run still flushes the latest chat/run state.
+
+**Host validation:** `tests/test_ai_checkpoint.py` covers the throttle, the
+forced-background choice, the debounced streaming choice, and the blocking
+close choice. The desktop kill/resume check still needs a working GTK session.
 
 ---
 
@@ -814,7 +897,7 @@ O(n log n) work per refresh and grows the row count without bound.
 
 ---
 
-### P1-9. Undo/redo stacks are unbounded and store full copies — partially implemented
+### P1-9. Undo/redo stacks are unbounded and store full copies — implemented
 
 **Evidence**
 
@@ -836,23 +919,35 @@ actions and variables. Each edit also pays a full deep copy before it happens.
 
 **Fix**
 
-- Cap undo/redo by both count and estimated memory (for example 50 states or
-  256 MB, whichever is smaller).
-- Coalesce adjacent edits of the same action/setting into one undo step where
-  semantics allow.
-- Store snapshots in compressed/serialized form or as structural deltas instead
-  of live Python object graphs.
-- Drop the oldest redo states first and never let the cap break the
-  command-history correlation (`command_history_id`).
-- Expose a clear “undo history trimmed” behavior only if needed; no user-facing
-  change is required.
+- `webstudio/app/command_history.py` now exposes `MAX_UNDO_STATES` (50),
+  `MAX_UNDO_BYTES` (256 MB), and `trim_undo_stack()`. Trimming first applies
+  the count cap, then drops the oldest states until the estimated total fits
+  the memory budget, always keeping the newest state even when it alone
+  exceeds the budget.
+- `_project_history_state()` estimates the snapshot once with
+  `estimate_state_size()` and caches it in `UNDO_SIZE_KEY`. The estimator walks
+  the live object graph, counts shared sub-trees once, ignores blob bytes that
+  live in the blob store, and uses identity checks for the common container and
+  scalar types so the walk costs roughly a third less than the original
+  `isinstance`/`sys.getsizeof` version.
+- `record_command_history()` trims only after the newest state has been tied to
+  its command-history row, and `perform_redo()` trims after pushing the restored
+  state, so the cap never breaks `command_history_id` correlation. Redo is
+  naturally bounded by the undo cap.
+- Coalescing adjacent edits and compressed/serialized/delta snapshots were not
+  required to bound memory; they remain optional follow-ups if profiling shows
+  the per-edit deep copy is still dominant.
 
 **Validation**
 
-- Verify undo/redo across add, edit, delete, move, variable changes, and
-  subflow-related edits.
-- Verify command history rows still undo/redo in the right order.
-- Measure peak memory for 1,000 edits on a large project.
+- `tests/test_command_history.py` covers the count cap, the memory budget,
+  keeping the newest over-budget state, nested values, shared sub-trees, and
+  container subclasses such as `VariableList`.
+- Undo/redo behavior across add, edit, delete, move, variable changes, and
+  subflow edits is unchanged because snapshots still hold the same live object
+  graphs; the cap only removes old snapshots.
+- Measure peak memory for 1,000 edits on a large project in a desktop session
+  (still pending).
 
 ---
 
@@ -881,8 +976,8 @@ is a major contributor to pauses during AI work and recording.
 - Add a command-batch/transaction context:
   - begin batch: suppress `command_changed()` rebuild/save;
   - apply commands;
-  - end batch: one undo snapshot (or a deliberate policy), one rebuild, one
-    debounced save;
+  - end batch: one undo snapshot (chosen policy: the first mutating command
+    captures the pre-batch state), one rebuild, one debounced save;
   - preserve per-command success/failure reporting and partial-application
     semantics.
 - For the recorder, pass all recorded actions into one batch and apply them with
@@ -894,8 +989,8 @@ is a major contributor to pauses during AI work and recording.
 - Verify a multi-command AI batch produces one rebuild and one save.
 - Verify failure halfway through still leaves earlier commands applied and
   reports the same result.
-- Verify undo after a batch has the intended granularity; document/choose
-  whether a batch is one undo step or several.
+- Verify undo after a batch is one step: the first mutating command captures
+  the pre-batch state and later commands reuse it.
 - Verify recorded typing/click sequences still produce the same actions and
   undo behavior.
 
@@ -975,7 +1070,18 @@ twice. With large assets, this is a noticeable delay before the run starts.
 
 ---
 
-### P2-2. AI tool result trimming repeatedly serializes whole results
+### P2-2. AI tool result trimming repeatedly serializes whole results — implemented
+
+**Implementation**
+
+- `_trim_overview_result()` encodes each action and variable once, then chooses
+  the largest prefix from those lengths. It preserves the existing action-first
+  rule: variables are only offered after every action fits.
+- `_trim_tree_result()` encodes each node once and tracks the serialized size of
+  the assembled prefix while adding nodes, instead of re-encoding the whole tree
+  for every binary-search step.
+- Both helpers still return valid JSON, keep the same totals/returned counts and
+  hints, and are covered by `tests/test_ai_tool_trimming.py`.
 
 **Evidence**
 
@@ -1046,7 +1152,14 @@ largest cost, but it is easy to remove.
 
 ---
 
-### P2-4. Startup builds the whole editor before the user chooses a project
+### P2-4. Startup builds the whole editor before the user chooses a project — intentional
+
+**Decision (2026-11-07):** the eager idle build is intentional. It pre-warms
+the editor while the project manager is visible, so opening a project presents
+a ready window instead of constructing the shell at that moment. The code was
+restored unchanged after review; this item is not a pending change. If startup
+profiling ever shows the idle build stalling the manager, the smaller fix is to
+split that existing build into idle slices, not to remove the pre-warm.
 
 **Evidence**
 
@@ -1125,7 +1238,21 @@ thousands of rows.
 
 ---
 
-### P2-6. Browser recorder probes and saves per recorded event — partially implemented
+### P2-6. Browser recorder probes and saves per recorded event — implemented
+
+**Implemented**
+
+- `_queue_recorded_action()` now coalesces events with a 150 ms trailing
+  timer (`RECORD_BATCH_MS`) instead of an idle callback, so a click, the
+  following typing, and a key press land in one command batch.
+- A command batch now takes one undo snapshot: the first mutating command
+  captures the pre-batch state and later commands reuse it. This also gives AI
+  command batches their intended single undo step.
+- The recorder probe is bounded to 0.5 seconds (`RECORDER_PROBE_TIMEOUT`) and
+  keeps the existing two-second per-selector cache, so a slow page cannot hold
+  the event handler for the full five-second probe timeout.
+- The existing ignore filter, frame wrapping, and one-save-per-batch behavior
+  are unchanged.
 
 **Evidence**
 
@@ -1158,9 +1285,24 @@ event can make recording feel laggy and can create large undo stacks.
 - Verify the match description still appears when available.
 - Verify undo granularity and saved state after recording stops.
 
+**Host validation:** `tests/test_command_history.py` covers the one-snapshot
+rule and `tests/test_recorder_actions.py` still checks the frame/ignore/flush
+source contract. The desktop record-and-undo check remains.
+
 ---
 
-### P3-1. Settings writes fsync every change
+### P3-1. Settings writes fsync every change — implemented for UI preferences
+
+**Implemented**
+
+- `ApplicationState.set_ui_preferences()` applies a preference change to the
+  live dict without writing; `persist_ui_preferences()` performs the atomic
+  write.
+- `WindowSessionMixin.on_ui_preferences_saved()` applies the change and the
+  visible refresh immediately, then coalesces the file write with a 300 ms
+  timer. Closing the window flushes a pending preference write.
+- Execution settings, AI settings (including the API key), and recent-project
+  writes keep their immediate atomic/durable path.
 
 **Evidence**
 
@@ -1190,9 +1332,29 @@ settings edited field by field) adds unnecessary fsyncs.
 - Verify settings survive a crash/close at each stage.
 - Verify AI keys remain private and file permissions remain `0600`.
 
+**Host validation:** `tests/test_application_state.py` covers applying a
+preference before the write and persisting it separately; the existing
+`tests/test_settings_storage.py` permission and round-trip checks still pass.
+
 ---
 
-### P3-2. Browser profile sync zips the whole profile
+### P3-2. Browser profile sync zips the whole profile — implemented as a safe skip
+
+**Implemented**
+
+- `webstudio/browser/profiles/sync.py` keeps a per-working-directory
+  fingerprint of `(file count, total bytes, newest mtime_ns)`. Cache
+  directories and lock files are excluded because the archive does not contain
+  them; SQLite sidecars are included so a WAL-only change still triggers a
+  snapshot.
+- `_sync_one()` skips the zip when the fingerprint matches the last
+  successfully archived tree and the archive still exists. If the tree changes
+  during the zip, the fingerprint is dropped so the next sync runs again.
+- `forget_profile()` drops the fingerprint on rename/delete, and the key
+  includes the absolute working root so tests and profile switches cannot
+  reuse another root's fingerprint.
+- The `.wsp` format, SQLite backup path, and worker/debounce behavior are
+  unchanged.
 
 **Evidence**
 
@@ -1221,32 +1383,53 @@ debounced. This is a lower priority than the project archive paths.
 - Verify browser state survives a close during an active sync.
 - Verify profile switching still restores cookies/history as before.
 
+**Host validation:** `tests/test_profile_sync.py` covers unchanged-tree skips,
+changed-tree rewrites, cache-file changes, and fingerprint invalidation.
+Desktop profile switching remains a manual check.
+
 ---
 
-### P3-3. Miscellaneous lower-priority observations
+### P3-3. Miscellaneous lower-priority observations — implemented/reviewed
+
+**Implemented**
+
+- `RunReport.view_snapshot(offset=0, limit=None)` can page the action list,
+  and the report dialog builds the first 200 rows with a “Show more actions”
+  button instead of deep-copying and constructing every row at once.
+  `action_total` keeps the full recorded count visible.
+- The archive index cache, copy-on-write `write_archive()` preparation, and
+  trimmed `_json_result()` work from P1-4/P2-2 already cover the repeated-set,
+  deep-copy, and redact-before-truncate observations.
+
+**Reviewed and deliberately left unchanged**
+
+- `recent_projects.visible_projects()` stats at most 24 recent paths plus one
+  managed directory. That is bounded and cheap; caching it would risk showing a
+  stale manager list after create/delete/rename, so it stays uncached.
+- `VFS.entries(recursive=True)` is only used by explicit folder-listing
+  actions, not UI/display paths.
+- `cleanup_stale()` is a bounded `listdir` on the run worker, not the UI thread.
+- `RunReport.finish()` already deep-copies only the failed action.
 
 These are not worth a standalone project but are safe to fix while touching the
 area:
 
-- `recent_projects.visible_projects()` stats up to 24 recent projects plus the
-  managed project directory on every manager refresh. This is small, but it can
-  be cached.
-- `describe_icon_controls()` and per-row accessibility setup can be folded into
-  lazy row creation.
-- `RunReport.view_snapshot()` deep-copies the entire report; the report dialog
-  should read a versioned snapshot or a page of actions instead.
-- `RunReport.finish()` deep-copies the failed action only when there is a
-  failure, which is already reasonable.
-- `_archive_matches()` rebuilds sets from all member names on every save. Cache
-  or derive these from the manifest when possible.
-- `write_archive()` deep-copies state and `_plan_assets()` deep-copies variables
-  again. Remove one of these copies.
-- `_json_result()` redacts and serializes before truncation; combine with P2-2.
-- `VFS.entries(recursive=True)` walks the entire tree and sorts it; this is
-  expected for an explicit folder-listing action, but avoid calling it in
-  UI/display paths.
-- `cleanup_stale()` lists the VFS root at run start; this is bounded and
-  acceptable, but should stay off the UI thread if it grows.
+- `recent_projects.visible_projects()` — reviewed; bounded and left uncached
+  so a create/delete/rename is visible immediately.
+- `describe_icon_controls()` and per-row accessibility — done in P2-5: one
+  idle full-window pass plus row/page-level passes.
+- `RunReport.view_snapshot()` — done: paged snapshots and a “Show more” report
+  list.
+- `RunReport.finish()` — already reasonable; no change.
+- `_archive_matches()` — done in P1-4: the archive index cache avoids the
+  repeated set rebuilds.
+- `write_archive()` / `_plan_assets()` — done in P1-4: copy-on-write
+  preparation removes the extra deep copy.
+- `_json_result()` — done in P2-2: encode once and trim from the encoded
+  lengths.
+- `VFS.entries(recursive=True)` — reviewed; only explicit folder-listing
+  actions call it, not UI/display paths.
+- `cleanup_stale()` — reviewed; bounded and already on the run worker.
 
 ---
 
@@ -1294,15 +1477,17 @@ rows; linear report recording; smooth synthetic AI stream.
 
 1. ~~Metadata-only subflow library with lazy full load (P1-3).~~ Done:
    `load_library()` reads metadata and `ensure_subflow_loaded()` loads on use.
-2. ~~Save coordinator: debounce and forced flush are done; background
-   serialization remains (P1-4).~~ Partially done: debounced saves serialize
-   and write on a worker; asset-index caching and redundant copies remain.
-3. Async/coalesced AI checkpoints: debounce is done; forced checkpoints still
-   run synchronously (P1-5).
+2. ~~Save coordinator (P1-4).~~ Done: debounced saves serialize and write on a
+   worker, the archive index and chat digest avoid repeated reads, and save
+   preparation no longer deep-copies the whole project.
+3. ~~Async/coalesced AI checkpoints (P1-5).~~ Done: streaming checkpoints
+   use the edit debounce, forced checkpoints use the save worker, and close
+   uses a blocking checkpoint so the window cannot outrun the write.
 4. ~~Batch transactions for AI and recorder commands (P1-10).~~ Done: batches
    rebuild and save once.
 5. ~~Cache/debounce variable sidebar preview and thumbnail work (P1-1).~~ Done:
-   content-id preview cache and a 180 ms search debounce.
+   content-id preview cache, a 180 ms search debounce, and off-thread image
+   thumbnail decoding with a main-loop callback.
 
 **Exit criteria:** opening a project does not fully decode every subflow;
 normal edits do not block the UI on save. Multi-command AI turns and recorded
@@ -1317,12 +1502,15 @@ longer part of this phase because flat lazy archives replaced it.
    coalesced to one per 50 ms with a forced flush at loop end.
 3. ~~Incremental journal/timeline updates and bounded durable writes (P1-8).~~
    Done: coalesced writes and a 1,000-entry bounded timeline with row removal.
-4. ~~Bounded undo/redo with structural or serialized snapshots (P1-9).~~
-   Partially done: 50-state cap; memory cap and delta snapshots remain.
+4. ~~Bounded undo/redo with structural or serialized snapshots (P1-9).~~ Done:
+   50-state cap plus a 256 MB estimated-memory cap; coalescing and
+   serialized/delta snapshots remain optional follow-ups.
 5. ~~Bound and incrementally update the command-history console (P1-11).~~ Done:
    1,000-entry cap and append/trim rows without a full rebuild.
 6. ~~Remove the double project load in manager run mode (P2-1).~~ Done.
-7. Optimize tool-result trimming (P2-2); ~~cache tool specs (P2-3)~~ Done.
+7. ~~Optimize tool-result trimming (P2-2); cache tool specs (P2-3)~~ Done:
+   each entry or node is encoded once and the retained prefix is chosen from
+   those lengths.
 
 **Exit criteria:** 5,000-action run overhead is near-linear; memory stays bounded
 over long edit sessions; journal writes do not grow quadratically; the command
@@ -1330,13 +1518,20 @@ console stays bounded.
 
 ### Phase 4 — Startup, accessibility, and polish (2–3 days)
 
-1. Defer/chunk editor construction and avoid full hidden-window work (P2-4).
+1. ~~Defer/chunk editor construction and avoid full hidden-window work
+   (P2-4).~~ Reviewed and left unchanged: the eager idle editor build is
+   intentional; the shell is pre-warmed while the manager is visible.
 2. ~~Target accessibility setup to new rows and visible windows (P2-5).~~ Done:
    one idle full-window pass plus row/page-level passes.
-3. ~~Batch recorder events and debounce locator probes (P2-6).~~ Partially
-   done: one idle batch and a two-second probe cache; per-burst undo remains.
-4. Coalesce settings writes and review profile archive work (P3-1, P3-2).
-5. Apply the small safe fixes from P3-3.
+3. ~~Batch recorder events and debounce locator probes (P2-6).~~ Done: a
+   150 ms trailing batch, a 0.5 s probe bound with the two-second cache, and
+   one undo snapshot per command batch.
+4. ~~Coalesce settings writes and review profile archive work (P3-1, P3-2).~~
+   Done: UI preference writes are debounced and flushed on close, and profile
+   sync skips an unchanged working tree by fingerprint.
+5. ~~Apply the small safe fixes from P3-3.~~ Done: paged report snapshots and
+   the report dialog’s “Show more” list; the remaining observations are
+   reviewed above.
 
 **Exit criteria:** manager becomes interactive quickly; recording remains
 responsive; no regressions in settings or profile behavior.
@@ -1355,7 +1550,7 @@ ruff check webstudio tests
 python3 -m compileall -q webstudio tests
 ```
 
-The current suite has 59 test files and last reported 603 passed, 33 skipped.
+The current suite has 64 test files and last reported 663 passed, 33 skipped.
 Keep all existing tests passing after each phase.
 
 ### New focused tests
@@ -1374,7 +1569,9 @@ Add tests for the behavior that the optimizations could accidentally change:
 - **Report**
   - indexed lookup matches the old reverse-scan behavior for repeated paths;
   - counters match a full recount after success/skip/retry/failure;
-  - report serialization remains valid JSON.
+  - report serialization remains valid JSON;
+  - a paged `view_snapshot()` returns the requested page, the full
+    `action_total`, and copies rather than sharing the live action dicts.
 - **Assets**
   - unchanged project open does not rewrite assets;
   - one changed asset rewrites only that asset;
@@ -1391,22 +1588,39 @@ Add tests for the behavior that the optimizations could accidentally change:
   - report-only and no-journal modes behave correctly.
 - **Undo/redo**
   - cap preserves the newest states and command-history correlation;
+  - the first mutating command in a batch captures one snapshot and later
+    commands reuse it, while commands outside a batch keep their own step;
   - undo/redo after a batch has the intended granularity.
 - **Command history**
   - cap preserves the newest entries;
   - appending/trimming keeps the visible order;
   - undo/redo still finds retained entries and tolerates trimmed ones;
   - a long AI/recorder session leaves a bounded number of rows.
+- **Variable sidebar and editor**
+  - a large container builds only its first page and "Show more" appends the next;
+  - expanding a large container does not rebuild the whole tree;
+  - saving a partially paged list/dictionary keeps every unloaded item;
+  - large nested containers start collapsed on first sight.
 - **AI**
   - chunk coalescing does not lose the final text;
   - redaction remains complete in saved chat;
+  - streaming checkpoints stay throttled, forced checkpoints choose the save
+    worker, and close chooses a blocking checkpoint;
   - resume/checkpoint/cancel behavior is unchanged;
-  - tool schema output is byte-for-byte equivalent where feasible.
+  - tool schema output is byte-for-byte equivalent where feasible;
+  - overview trimming keeps actions before variables and tree trimming keeps
+    valid parent links, valid JSON, and the same truncation metadata.
 - **Save coordinator**
   - debounced save lands;
   - forced flush on close/run/switch works;
   - a failed save leaves unsaved state set;
-  - old save completion cannot clear a newer dirty state.
+  - old save completion cannot clear a newer dirty state;
+  - a repeated save reuses the archive index, an external replacement
+    invalidates it, an unchanged chat member is not read back, and saving does
+    not mutate the caller's actions, variables, or inputs;
+  - UI preferences apply before their write and persist separately;
+  - an unchanged browser-profile working tree skips the zip, a changed tree
+    rewrites it, and forgetting a profile drops its fingerprint.
 
 ### Performance regression tests
 
@@ -1514,7 +1728,8 @@ The work is complete when:
 6. Opening a project does not fully load every subflow archive.
 7. Normal edits are saved through a debounced background pipeline, with forced
    flushes on close/switch/run and no lost-write race.
-8. AI streaming cost per chunk is bounded and checkpoints are coalesced.
+8. AI streaming cost per chunk is bounded, checkpoints are coalesced, forced
+   checkpoints use the save worker, and close flushes a blocking checkpoint.
 9. Runtime recovery snapshots are taken only when needed and at most once per
    action.
 10. Journal, undo/redo, command history, and live views have explicit
