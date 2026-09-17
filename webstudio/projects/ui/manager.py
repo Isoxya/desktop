@@ -12,6 +12,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Gtk, Adw
 
 from webstudio.project import backup_state_file, load_app_state
+from webstudio.project.naming import is_safe_project_name, strip_project_extension
 from webstudio.project.subflows import import_subflow_file, load_library
 from webstudio.projects import library as project_library
 from webstudio.projects import recent as recent_projects
@@ -24,10 +25,7 @@ from webstudio.settings.defaults import (
 )
 from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui import file_dialogs
-from webstudio.ui.dialog_helpers import (
-    _is_safe_project_name, _plain_row, _scroll_boxed_list,
-    _strip_project_extension,
-)
+from webstudio.ui.dialog_helpers import _plain_row, _scroll_boxed_list
 
 
 class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
@@ -611,8 +609,8 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
         tb.set_content(box)
 
         def on_save(btn):
-            new_name = _strip_project_extension(entry.get_text().strip())
-            if not _is_safe_project_name(new_name):
+            new_name = strip_project_extension(entry.get_text().strip())
+            if not is_safe_project_name(new_name):
                 self._show_error(
                     "Invalid Project Name",
                     "Use a single file name without '/' or '\\' characters.",
@@ -699,8 +697,8 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
         tb.set_content(box)
 
         def on_create(btn):
-            name = _strip_project_extension(entry.get_text().strip())
-            if not _is_safe_project_name(name):
+            name = strip_project_extension(entry.get_text().strip())
+            if not is_safe_project_name(name):
                 self._show_error(
                     "Invalid Project Name",
                     "Use a single file name without '/' or '\\' characters.",

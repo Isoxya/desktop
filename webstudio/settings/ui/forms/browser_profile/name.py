@@ -9,9 +9,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, GLib
 
-from webstudio.ui.dialog_helpers import (
-    _is_safe_project_name, _strip_project_extension,
-)
+from webstudio.project.naming import is_safe_project_name, strip_project_extension
 
 
 class BrowserProfileNameMixin:
@@ -40,10 +38,10 @@ class BrowserProfileNameMixin:
         """Rename the project from the name row (or restore it if invalid)."""
         if getattr(self, "_loading", False):
             return
-        candidate = _strip_project_extension((row.get_text() or "").strip())
+        candidate = strip_project_extension((row.get_text() or "").strip())
         if not candidate or candidate == self.project_name:
             return
-        if not _is_safe_project_name(candidate):
+        if not is_safe_project_name(candidate):
             self._set_name_text(self.project_name or "")
             error = Adw.MessageDialog(
                 transient_for=self,
