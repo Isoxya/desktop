@@ -10,7 +10,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from webstudio.actions.registry import new_action
 from webstudio.actions.runtime.interpreter import execute_actions
-from webstudio.actions.runtime.vfs import cleanup_run, for_run
+from webstudio.actions.runtime.vfs import cleanup_run
+from webstudio.variables import FileValue
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -165,10 +166,10 @@ class BuiltinBrowserB4LiveTest(unittest.TestCase):
                 self.fail("timed out waiting for the page")
             self.driver.pump_main(0.01)
 
-    def run_upload(self, run_id, locator_value, path="vfs:///upload.txt"):
-        vfs = for_run(run_id)
-        vfs.write_text(path, "upload payload")
-        variables = {"file": path}
+    def run_upload(self, run_id, locator_value):
+        variables = {
+            "file": FileValue.from_text("upload.txt", "upload payload"),
+        }
         action = new_action("Upload_File")
         action.update(locator_strategy="CSS Selector",
                       locator_value=locator_value, file="@file")
@@ -214,39 +215,37 @@ class BuiltinBrowserB4LiveTest(unittest.TestCase):
             self.window, actions, variables, self.driver, run_id=run_id,
             track_recovery=True)
 
-    def png_size(self, path):
-        from gi.repository import GdkPixbuf
-        pixbuf = GdkPixbuf.Pixbuf.new_from_file(path)
+    def png_size(self, data):
+        from gi.repository import GdkPixbuf, Gio, GLib
+        stream = Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(data))
+        pixbuf = GdkPixbuf.Pixbuf.new_from_stream(stream, None)
         return pixbuf.get_width(), pixbuf.get_height()
 
     def test_click_starts_a_download_that_can_be_waited_saved_and_reported(self):
         run_id = "b4-download-%s" % uuid.uuid4().hex
-        vfs = for_run(run_id)
         self.load_url("/downloads")
         click = new_action("Press_Element")
         click.update(locator_strategy="CSS Selector",
                      locator_value="#download")
         wait = new_action("Wait_for_Download")
-        wait.update(timeout="10", folder="downloads/",
-                    save_to="downloaded_file")
+        wait.update(timeout="10", save_to="downloaded_file")
         variables = {}
         try:
             self.run_actions([click, wait], variables, run_id)
-            path = variables["downloaded_file"]
-            self.assertEqual(path, "vfs:///downloads/report.txt")
-            self.assertEqual(
-                vfs.read_text(path), "download payload\n")
+            downloaded = variables["downloaded_file"]
+            self.assertIsInstance(downloaded, FileValue)
+            self.assertEqual(downloaded.name, "report.txt")
+            self.assertEqual(downloaded.read_bytes(), b"download payload\n")
             self.assertEqual(self.driver.downloads(), [])
 
             save = new_action("Save_Download")
-            save.update(source="@downloaded_file", path="saved/report.txt")
+            save.update(source="@downloaded_file", path="saved/renamed.txt")
             self.run_actions([save], variables, run_id)
-            self.assertEqual(variables["downloaded_file"],
-                             "vfs:///saved/report.txt")
-            self.assertEqual(
-                vfs.read_text("vfs:///saved/report.txt"),
-                "download payload\n")
-            self.assertFalse(vfs.exists("vfs:///downloads/report.txt"))
+            renamed = variables["downloaded_file"]
+            self.assertIsInstance(renamed, FileValue)
+            self.assertEqual(renamed.name, "renamed.txt")
+            self.assertEqual(renamed.read_bytes(), b"download payload\n")
+            self.assertEqual(renamed.blob_id, downloaded.blob_id)
         finally:
             cleanup_run(run_id)
 
@@ -275,7 +274,6 @@ class BuiltinBrowserB4LiveTest(unittest.TestCase):
 
     def test_visible_full_page_and_element_screenshots_go_through_vfs(self):
         run_id = "b4-shot-%s" % uuid.uuid4().hex
-        vfs = for_run(run_id)
         self.load_url("/screenshot")
         variables = {}
         try:
@@ -287,9 +285,10 @@ class BuiltinBrowserB4LiveTest(unittest.TestCase):
                 action.update(region=region, target=target,
                               target_by="CSS Selector", path=path)
                 self.run_actions([action], variables, run_id)
-                local = vfs.local("vfs:///" + path)
-                self.assertTrue(os.path.isfile(local), path)
-                width, height = self.png_size(local)
+                value = variables["screenshot"]
+                self.assertIsInstance(value, FileValue)
+                self.assertEqual(value.name, os.path.basename(path))
+                width, height = self.png_size(value.read_bytes())
                 self.assertGreater(width, 0)
                 self.assertGreater(height, 0)
                 if region == "Full Page":
@@ -298,8 +297,7 @@ class BuiltinBrowserB4LiveTest(unittest.TestCase):
                     scale = float(self.view.get_scale_factor() or 1)
                     self.assertAlmostEqual(width, 120 * scale, delta=4)
                     self.assertAlmostEqual(height, 80 * scale, delta=4)
-            self.assertEqual(variables["screenshot_path"],
-                             "vfs:///shots/element.png")
+            self.assertEqual(variables["screenshot"].name, "element.png")
         finally:
             cleanup_run(run_id)
 
