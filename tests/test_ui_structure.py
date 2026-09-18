@@ -63,6 +63,16 @@ class WindowStructureTest(unittest.TestCase):
         self.assertFalse(
             (REPO_ROOT / "webstudio" / "ui" / "shell" / "loading.py").exists())
 
+    def test_application_reset_runs_in_the_background(self):
+        lock = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+                "lock.py").read_text(encoding="utf-8")
+        self.assertIn(
+            "from webstudio.ui.dialog_helpers import _run_bg", lock)
+        self.assertIn(
+            "_run_bg(\n            app_reset.reset_app_data", lock)
+        self.assertIn("def _finish_app_reset", lock)
+        self.assertNotIn("result = app_reset.reset_app_data()", lock)
+
     def test_project_manager_is_a_header_window_not_a_settings_page(self):
         build = (REPO_ROOT / "webstudio" / "ui" / "shell" / "build.py"
                  ).read_text(encoding="utf-8")
