@@ -471,13 +471,11 @@ class ActionPanelMixin:
 
         self.flash_action = item
         try:
-            message = carry_out(command_target(self), line)
+            carry_out(command_target(self), line)
         except CommandError as exc:
             self.flash_action = None
             self.toast_overlay.add_toast(Adw.Toast.new(str(exc)))
             return False
-        if message:
-            self.toast_overlay.add_toast(Adw.Toast.new(message))
         return True
 
     def handle_drop_above(self, target_list, target_obj, value):

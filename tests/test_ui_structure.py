@@ -63,6 +63,50 @@ class WindowStructureTest(unittest.TestCase):
         self.assertFalse(
             (REPO_ROOT / "webstudio" / "ui" / "shell" / "loading.py").exists())
 
+    def test_obvious_edits_do_not_show_toasts(self):
+        files = {
+            "history": REPO_ROOT / "webstudio" / "ui" / "shell" / "history.py",
+            "actions": REPO_ROOT / "webstudio" / "ui" / "panels" / "actions.py",
+            "variables": (REPO_ROOT / "webstudio" / "ui" / "panels" /
+                          "variables.py"),
+            "recorder": (REPO_ROOT / "webstudio" / "browser" / "ui" /
+                         "recorder.py"),
+            "subflows": (REPO_ROOT / "webstudio" / "settings" / "ui" /
+                         "pages" / "subflows.py"),
+            "manager": (REPO_ROOT / "webstudio" / "projects" / "ui" /
+                        "manager.py"),
+            "runner": (REPO_ROOT / "webstudio" / "ui" / "shell" /
+                       "runner.py"),
+            "palette": (REPO_ROOT / "webstudio" / "command_palette" /
+                        "panel.py"),
+        }
+        sources = {name: path.read_text(encoding="utf-8")
+                   for name, path in files.items()}
+        for source in (sources["actions"], sources["variables"]):
+            self.assertNotIn(
+                "if message:\n            self.toast_overlay.add_toast", source)
+        for text in (
+            'Adw.Toast.new("Undo performed.")',
+            'Adw.Toast.new("Redo performed.")',
+            'Adw.Toast.new("Browser recording started")',
+            'Adw.Toast.new("Browser recording stopped")',
+            'Adw.Toast.new("Eyedropper deactivated")',
+            'Added subflow',
+            'Removed subflow',
+            'Opened project:',
+            "Project renamed to",
+            "Created and opened project",
+            "Removed '{proj_name}' from the list",
+        ):
+            for name, source in sources.items():
+                self.assertNotIn(text, source, f"{name} still toasts {text!r}")
+        self.assertIn(
+            'if "clipboard" not in text.lower():', sources["palette"])
+        # Only the failure path keeps a direct run toast; success and return
+        # to edit mode are visible in the status bar and the play button.
+        self.assertEqual(
+            sources["runner"].count("Adw.Toast.new(message)"), 1)
+
     def test_application_reset_runs_in_the_background(self):
         lock = (REPO_ROOT / "webstudio" / "ui" / "shell" /
                 "lock.py").read_text(encoding="utf-8")

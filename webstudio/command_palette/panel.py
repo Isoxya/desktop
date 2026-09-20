@@ -273,9 +273,11 @@ class CommandPaletteMixin(CommandRowsMixin, CommandCompletionsMixin):
             self.save_app_state()
 
     def command_said(self, message):
-        """Tell the user what has been done."""
-        toast = Adw.Toast.new(message)
-        self.toast_overlay.add_toast(toast)
+        """Announce a result that the editor cannot show on its own."""
+        text = str(message or "")
+        if "clipboard" not in text.lower():
+            return
+        self.toast_overlay.add_toast(Adw.Toast.new(text))
 
     def command_failed(self, message):
         """Tell the user that the command could not be carried out."""

@@ -589,7 +589,6 @@ class WindowRunnerMixin:
         first_line = message.splitlines()[0] if message else ""
         self.status_label.set_text(first_line)
         self.refresh_journal_view()
-        self.toast_overlay.add_toast(Adw.Toast.new(message))
         notify = getattr(self, "_notify_run_ui_observer", None)
         if callable(notify):
             notify()
@@ -639,7 +638,6 @@ class WindowRunnerMixin:
         first_line = message.splitlines()[0] if message else ""
         self.status_label.set_text(first_line)
         self.refresh_journal_view()
-        self.toast_overlay.add_toast(Adw.Toast.new(message))
         notify = getattr(self, "_notify_run_ui_observer", None)
         if callable(notify):
             notify()

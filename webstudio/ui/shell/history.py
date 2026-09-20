@@ -110,8 +110,10 @@ class WindowHistoryMixin:
         except CommandError as exc:
             self.toast_overlay.add_toast(Adw.Toast.new(str(exc)))
             return False
-        if message:
-            self.toast_overlay.add_toast(Adw.Toast.new(message))
+        said = getattr(self, "command_said", None)
+        if message and callable(said):
+            # Only non-visual results, such as a clipboard copy, need a toast.
+            said(message)
         return True
 
     def record_command_history(self, command, text, message, undo_before):
@@ -472,9 +474,6 @@ class WindowHistoryMixin:
         self._update_command_status()
         self._refresh_command_history_console()
 
-        if announce:
-            toast = Adw.Toast.new("Undo performed.")
-            self.toast_overlay.add_toast(toast)
         return True
 
     def perform_redo(self, announce=True):
@@ -526,7 +525,4 @@ class WindowHistoryMixin:
         self._update_command_status()
         self._refresh_command_history_console()
 
-        if announce:
-            toast = Adw.Toast.new("Redo performed.")
-            self.toast_overlay.add_toast(toast)
         return True
