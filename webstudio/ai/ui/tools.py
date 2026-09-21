@@ -3,7 +3,7 @@
 
 import json
 
-from gi.repository import Gtk, Adw, GLib, Pango
+from gi.repository import Gtk, Adw, Pango
 
 from webstudio.secrets import redact_text, redact_value
 from webstudio.ui.a11y import describe_icon_controls
@@ -54,17 +54,24 @@ class AIToolsMixin:
         self._ai_scroll_soon()
         return row
 
-    def _ai_tool_body(self, role, message):
+    def _ai_tool_body(self, role, message, display_name=None):
         """The avatar, header, and column shared by a call and a response."""
+        from webstudio.ai.labels import avatar_text, sender_name
+
         avatar = Adw.Avatar(size=28)
+        # A stable text seed keeps the avatar colour the same on every render
+        # even though a tool response draws an icon instead of initials.
+        avatar.set_text(avatar_text(role, message))
         avatar.set_icon_name(self._ai_avatar_icon(role))
+        avatar.set_show_initials(False)
         avatar.set_valign(Gtk.Align.START)
 
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         column.set_hexpand(True)
 
         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        name = Gtk.Label(label=self.AI_NAMES.get(role, "AI"))
+        name = Gtk.Label(
+            label=display_name or sender_name(role, message))
         name.add_css_class("heading")
         name.add_css_class("accent")
         name.set_xalign(0.0)
@@ -87,29 +94,34 @@ class AIToolsMixin:
         body.append(column)
         return body, column
 
-    def _ai_tool_card(self, message, status=None):
+    def _ai_tool_card(self, message, status=None, show_name=True,
+                      with_top=True):
         """The framed heading shared by a tool call and its response."""
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         card.add_css_class("ai-tool-card")
         card.set_hexpand(True)
 
-        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        icon = Gtk.Image.new_from_icon_name(self._ai_avatar_icon("tool"))
-        icon.set_pixel_size(16)
-        icon.add_css_class("ai-tool-icon")
-        tool_name = Gtk.Label(label=str(message.get("name") or "tool"))
-        tool_name.add_css_class("ai-tool-name")
-        tool_name.set_xalign(0.0)
-        tool_name.set_max_width_chars(28)
-        tool_name.set_ellipsize(Pango.EllipsizeMode.END)
-        spacer = Gtk.Box()
-        spacer.set_hexpand(True)
-        top.append(icon)
-        top.append(tool_name)
-        top.append(spacer)
-        if status is not None:
-            top.append(status)
-        card.append(top)
+        if with_top:
+            top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            icon = Gtk.Image.new_from_icon_name(self._ai_avatar_icon("tool"))
+            icon.set_pixel_size(16)
+            icon.add_css_class("ai-tool-icon")
+            top.append(icon)
+            if show_name:
+                # The response header already names the tool, so repeating it
+                # inside the result bubble would be noise.
+                tool_name = Gtk.Label(label=str(message.get("name") or "tool"))
+                tool_name.add_css_class("ai-tool-name")
+                tool_name.set_xalign(0.0)
+                tool_name.set_max_width_chars(28)
+                tool_name.set_ellipsize(Pango.EllipsizeMode.END)
+                top.append(tool_name)
+            spacer = Gtk.Box()
+            spacer.set_hexpand(True)
+            top.append(spacer)
+            if status is not None:
+                top.append(status)
+            card.append(top)
         return card
 
     @staticmethod
@@ -330,7 +342,8 @@ class AIToolsMixin:
         status = Gtk.Label()
         status.add_css_class("ai-tool-status")
         status.set_halign(Gtk.Align.END)
-        card = self._ai_tool_card(message, status)
+        card = self._ai_tool_card(
+            message, show_name=False, with_top=False)
 
         result = Gtk.Label(label=redact_text(str(message.get("content") or "")))
         result.set_xalign(0.0)
@@ -340,8 +353,21 @@ class AIToolsMixin:
         result.set_hexpand(True)
         result.set_selectable(True)
         result.add_css_class("ai-tool-result")
-        result_expander = Gtk.Expander(label="Result")
+
+        result_header = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        result_header.set_hexpand(True)
+        result_title = Gtk.Label(label="Result")
+        result_title.set_xalign(0.0)
+        result_header.append(result_title)
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        result_header.append(spacer)
+        result_header.append(status)
+
+        result_expander = Gtk.Expander()
         result_expander.set_hexpand(True)
+        result_expander.set_label_widget(result_header)
         result_expander.set_child(result)
         result_expander.add_css_class("ai-tool-result-box")
         card.append(result_expander)
@@ -449,7 +475,9 @@ class AIToolsMixin:
         result = parts["result"]
         result.set_label(content)
         expander = parts["result_expander"]
-        expander.set_visible(bool(content.strip()))
+        # The status now lives on the Result row.  Keep that row for a
+        # running or blocked call even before it has produced any output.
+        expander.set_visible(bool(content.strip()) or status != "done")
         if content.strip() and (status in ("error", "denied")
                                 or len(content) <= 700):
             expander.set_expanded(True)
@@ -474,8 +502,7 @@ class AIToolsMixin:
         parts["warning"].set_visible(bool(warning.strip()))
 
     def _ai_make_tool_message(self, call_id, name, arguments, status,
-                              content="", prepared=None,
-                              thought_signature=""):
+                              content="", prepared=None):
         """The saved conversation entry for one tool call."""
         message = {
             "role": "tool",
@@ -488,9 +515,6 @@ class AIToolsMixin:
         }
         if call_id:
             message["id"] = call_id
-        signature = str(thought_signature or "").strip()
-        if signature:
-            message["thought_signature"] = signature
         if isinstance(prepared, dict):
             summary = redact_text(
                 str(prepared.get("summary") or "")).strip()

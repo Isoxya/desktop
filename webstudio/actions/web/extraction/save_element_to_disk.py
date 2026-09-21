@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""The Save_Element_to_Disk action: its catalog entry and settings."""
+"""The Save_Element action: its catalog entry and settings."""
 
 import os
 import time
@@ -19,7 +19,7 @@ from webstudio.actions.runtime.vfs import virtual_join
 from webstudio.variables import FileValue
 
 SPEC = ActionSpec(
-        "Save_Element_to_Disk", "Browser - Extraction & Waits",
+        "Save_Element", "Browser - Extraction & Waits",
         "Download the URL held in an element's src or href attribute and "
         "store it as a file value.",
         (*LOCATOR,

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Phase 7 project library and settings/module layout."""
 
+import copy
 import json
 import os
 import tempfile
@@ -9,11 +10,15 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.support import PACKAGE_ROOT, REPO_ROOT, python_files
+from webstudio.project import load_app_state, save_app_state
 from webstudio.project import subflows as subflow_library
 from webstudio.project.archive import read_archive
+from webstudio.project.bundle import export_bundle
 from webstudio.projects import library, recent
 from webstudio.settings import storage
-from webstudio.settings.defaults import DEFAULT_PROJECT_CONFIG
+from webstudio.settings.defaults import (
+    DEFAULT_PROJECT_CONFIG, DEFAULT_WEBDRIVER_CONFIG,
+)
 
 
 class ProjectsLibraryTest(unittest.TestCase):
@@ -52,6 +57,51 @@ class ProjectsLibraryTest(unittest.TestCase):
 
             library.delete_project(renamed)
             self.assertFalse(os.path.exists(renamed))
+
+    def test_import_project_repoints_the_separate_tab_profile(self):
+        from webstudio.browser import profiles
+
+        with tempfile.TemporaryDirectory() as tmp:
+            old_data = profiles.DATA_ROOT
+            old_library = profiles.LIBRARY_ROOT
+            profiles.DATA_ROOT = os.path.join(tmp, "data")
+            profiles.LIBRARY_ROOT = os.path.join(tmp, "library")
+            os.makedirs(profiles.DATA_ROOT, exist_ok=True)
+            os.makedirs(profiles.LIBRARY_ROOT, exist_ok=True)
+            try:
+                profiles.create_profile("Embedded", profiles.BUILTIN_TOKEN)
+                profiles.create_profile("Installed", profiles.BUILTIN_TOKEN)
+                config = copy.deepcopy(DEFAULT_WEBDRIVER_CONFIG)
+                config.update({
+                    "browser": "Builtin", "browser_type": "builtin",
+                    "builtin_profile": "Embedded",
+                })
+                source = os.path.join(tmp, "source.webstudio")
+                self.assertTrue(save_app_state(
+                    source, [], {}, config,
+                    subflow_tab_mode="separate",
+                    subflow_tab_profile="Embedded"))
+                bundle = os.path.join(tmp, "bundle.webstudio")
+                export_bundle(
+                    source, bundle, (),
+                    ("Embedded", profiles.BUILTIN_TOKEN))
+                profiles.delete_profile(profiles.BUILTIN_TOKEN, "Embedded")
+
+                destination = os.path.join(tmp, "in.webstudio")
+                library.import_project(
+                    bundle, destination, install_profile=False,
+                    profile_name="Installed",
+                    profile_token=profiles.BUILTIN_TOKEN)
+                loaded = load_app_state(
+                    destination, {}, {},
+                    include_project=True, include_subflow_tab=True)
+                config = loaded[2]
+                self.assertEqual(config.get("builtin_profile"), "Installed")
+                self.assertEqual(loaded[-2], "separate")
+                self.assertEqual(loaded[-1], "Installed")
+            finally:
+                profiles.DATA_ROOT = old_data
+                profiles.LIBRARY_ROOT = old_library
 
     def test_create_project_writes_empty_project(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -226,8 +276,11 @@ class SettingsModuleLayoutTest(unittest.TestCase):
         source = (PACKAGE_ROOT / "settings" / "ui" / "pages" /
                   "subflows.py").read_text(encoding="utf-8")
         self.assertIn("def _dialog_parent", source)
-        self.assertIn("dialog.open(self._dialog_parent()", source)
-        self.assertIn("dialog.save(self._dialog_parent()", source)
+        self.assertIn(
+            "file_dialogs.open_file(\n            self._dialog_parent()", source)
+        self.assertIn(
+            "file_dialogs.save_file(\n            self._dialog_parent()",
+            source)
 
     def test_subflow_settings_manages_the_app_library_directly(self):
         source = (PACKAGE_ROOT / "settings" / "ui" / "pages" /
@@ -246,9 +299,11 @@ class SettingsModuleLayoutTest(unittest.TestCase):
                     len(path.read_text(encoding="utf-8").splitlines()), 1000)
 
     def test_settings_window_has_about_destination(self):
+        destinations = (PACKAGE_ROOT / "settings" /
+                        "destinations.py").read_text(encoding="utf-8")
         source = (PACKAGE_ROOT / "settings" / "ui" / "window.py").read_text(
             encoding="utf-8")
-        self.assertIn('("about", "About"', source)
+        self.assertIn('("about", "About"', destinations)
         self.assertIn("def _dest_about", source)
 
     def test_about_page_uses_application_metadata(self):

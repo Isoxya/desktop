@@ -11,6 +11,10 @@ from gi.repository import Gtk, Adw
 from webstudio.browser.ui.profile_manager import ProfileManagerDialog
 from webstudio.settings.ui.forms.ai_provider import AISettingsDialog
 from webstudio.settings.ui.forms.browser_profile import WebDriverConfigDialog
+from webstudio.settings.destinations import (
+    DEFAULT_DESTINATION as _DEFAULT_DESTINATION,
+    DESTINATIONS as _SETTINGS_DESTINATIONS,
+)
 from webstudio.settings.ui.pages.about import AboutPage
 from webstudio.settings.ui.pages.recorder import RecorderPage
 from webstudio.settings.ui.pages.shortcuts import KeyboardShortcutsDialog
@@ -28,25 +32,9 @@ class SettingsWindow(Adw.Window):
     """
 
     # (id, sidebar title, subtitle, icon name)
-    DESTINATIONS = [
-        ("subflows", "Subflows", "Project files reused as subflows by every project",
-         "view-list-symbolic"),
-        ("profile_manager", "Profile Manager", "Built-in browser profiles",
-         "avatar-default-symbolic"),
-        ("preferences", "Preferences",
-         "Execution, variables and debugging defaults",
-         "preferences-system-symbolic"),
-        ("recorder", "Recorder", "Browser recorder action filters",
-         "media-record-symbolic"),
-        ("ai_settings", "AI Settings", "Provider, model and request options",
-         "chat-message-new-symbolic"),
-        ("shortcuts", "Keyboard Shortcuts", "Keys for common actions",
-         "input-keyboard-symbolic"),
-        ("about", "About", "Version and application information",
-         "help-about-symbolic"),
-    ]
+    DESTINATIONS = list(_SETTINGS_DESTINATIONS)
 
-    def __init__(self, parent, initial="preferences"):
+    def __init__(self, parent, initial=_DEFAULT_DESTINATION):
         # Settings belongs to the editor window, exactly like the project
         # manager: it opens attached and blocks the parent until closed.
         super().__init__(transient_for=parent, modal=True)

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """The browser panel: its toolbar, address bar, profile switcher and log."""
 
-from gi.repository import Gtk, Adw, GLib, Gdk, Gio
+from gi.repository import Gtk, Adw
 
 from webstudio.app.timestamps import log_timestamp
 
@@ -317,14 +317,18 @@ class BrowserPanelMixin:
 
         try:
             names = [r["name"] for r in
-                     profiles.list_library_profiles(profiles.BUILTIN_TOKEN)]
+                     profiles.list_profile_choices(profiles.BUILTIN_TOKEN)]
         except Exception as exc:
             print(f"Could not list built-in profiles for the header menu: {exc}")
             names = []
-        if not names:
-            names = [profiles.DEFAULT_PROFILE]
+        if profiles.DEFAULT_PROFILE not in names:
+            # Keep the permanent Incognito entry on top; Default follows it.
+            index = 1 if names and profiles.is_incognito(names[0]) else 0
+            names.insert(index, profiles.DEFAULT_PROFILE)
         if current not in names and current:
-            names.insert(0, current)
+            # An unknown active profile still follows the permanent entry.
+            index = 1 if names and profiles.is_incognito(names[0]) else 0
+            names.insert(index, current)
 
         header = Gtk.Label(label="Built-in Browser Profile")
         header.add_css_class("dim-label")
@@ -490,11 +494,3 @@ class BrowserPanelMixin:
                     self._schedule_profile_autosave()
         except Exception as e:
             print(f"Error handling load-changed: {e}")
-
-    def on_webdriver_config_saved(self):
-        """Persist browser settings; re-home the tabs on a profile change."""
-        self._sync_applied_builtin_profile()
-        if (getattr(self, "is_recording", False)
-                or getattr(self, "eyedropper_active", False)):
-            self._apply_browser_capture_mode()
-        return self.save_app_state()

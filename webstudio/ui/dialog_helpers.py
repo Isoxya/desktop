@@ -1,20 +1,16 @@
 # -*- coding: utf-8 -*-
 """Shared helpers for the small GTK dialogs and settings pages."""
 
-import os
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Gtk, Adw, Gio, GLib
+from gi.repository import Gtk, Adw, GLib
 
 from webstudio.app.workers import start_daemon_thread
-from webstudio.project.naming import (
-    is_safe_project_name as _is_safe_project_name,
-    strip_project_extension as _strip_project_extension,
-)
+from webstudio.ui import file_dialogs
 
 
 def _plain_row(title="", subtitle=""):
@@ -79,56 +75,29 @@ def _run_bg(worker, on_ok, on_err):
 
     start_daemon_thread(target)
 
-def _webstudio_filter():
-    filter_ws = Gtk.FileFilter()
-    filter_ws.set_name("WebStudio Files (*.webstudio)")
-    filter_ws.add_pattern("*.webstudio")
-    filters = Gio.ListStore.new(Gtk.FileFilter)
-    filters.append(filter_ws)
-    return filter_ws, filters
-
 def _open_profile_bundle(parent, on_picked):
     """Ask for a .webstudio profile bundle to import."""
-    dialog = Gtk.FileDialog.new()
-    dialog.set_title("Import Browser Profile")
-    filter_ws, filters = _webstudio_filter()
-    dialog.set_filters(filters)
-    dialog.set_default_filter(filter_ws)
-
-    def on_file_selected(dlg, res):
-        try:
-            file = dlg.open_finish(res)
-        except Exception:
-            return  # cancelled
-        if file and file.get_path():
-            on_picked(file.get_path())
-
-    dialog.open(parent, None, on_file_selected)
-    return dialog
+    return file_dialogs.open_file(
+        parent,
+        "Import Browser Profile",
+        filters=file_dialogs.project_filter(),
+        on_picked=on_picked,
+    )
 
 def _save_profile_bundle(parent, initial_name, on_picked):
     """Ask where to export a profile bundle; ``on_picked(path)`` on success."""
-    dialog = Gtk.FileDialog.new()
-    dialog.set_title("Export Browser Profile")
-    dialog.set_initial_name(initial_name)
-    filter_ws, filters = _webstudio_filter()
-    dialog.set_filters(filters)
-    dialog.set_default_filter(filter_ws)
+    def on_saved(path):
+        if not path.lower().endswith(".webstudio"):
+            path += ".webstudio"
+        on_picked(path)
 
-    def on_file_selected(dlg, res):
-        try:
-            file = dlg.save_finish(res)
-        except Exception:
-            return  # cancelled
-        if not file or not file.get_path():
-            return
-        dest = file.get_path()
-        if not dest.lower().endswith(".webstudio"):
-            dest += ".webstudio"
-        on_picked(dest)
-
-    dialog.save(parent, None, on_file_selected)
-    return dialog
+    return file_dialogs.save_file(
+        parent,
+        "Export Browser Profile",
+        filters=file_dialogs.project_filter(),
+        initial_name=initial_name,
+        on_picked=on_saved,
+    )
 
 def _fmt_size(num):
     try:

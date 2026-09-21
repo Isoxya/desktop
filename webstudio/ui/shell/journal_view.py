@@ -38,8 +38,33 @@ _STATUS_TEXT = {
 }
 
 
+def _entry_path(entry):
+    """The dotted action path of an executed action."""
+    path = entry.get("path")
+    return "" if path in (None, "") else str(path)
+
+
+def _entry_depth(entry):
+    depth = entry.get("depth")
+    try:
+        return max(0, int(depth))
+    except (TypeError, ValueError):
+        return _entry_path(entry).count(".")
+
+
+def _path_order(entry):
+    """Numeric path order so a block's children sit under the block."""
+    parts = []
+    for part in _entry_path(entry).split("."):
+        try:
+            parts.append(int(part))
+        except ValueError:
+            parts.append(-1)
+    return tuple(parts)
+
+
 class JournalActionRow(Gtk.ListBoxRow):
-    """One compact row for a top-level action."""
+    """One compact row for an executed action at any nesting depth."""
 
     def __init__(self):
         super().__init__()
@@ -85,9 +110,18 @@ class JournalActionRow(Gtk.ListBoxRow):
         index = entry.get("index")
         name = entry.get("name") or "Action"
         self.action_name = name
-        title = f"{index + 1}. {name}" if isinstance(index, int) else name
+        depth = _entry_depth(entry)
+        if depth:
+            self.add_css_class("journal-row-nested")
+        else:
+            self.remove_css_class("journal-row-nested")
+        self.set_margin_start(min(depth, 8) * 16)
+        title = (f"{index + 1}. {name}"
+                 if depth == 0 and isinstance(index, int) else name)
         self.title_label.set_text(title)
-        self.title_label.set_tooltip_text(title)
+        path = _entry_path(entry)
+        self.title_label.set_tooltip_text(
+            f"{path}: {name}" if path else title)
         subtitle = _action_subtitle(entry, state)
         self.subtitle_label.set_text(subtitle)
         self.subtitle_label.set_visible(bool(subtitle))
@@ -140,12 +174,14 @@ def _action_subtitle(entry, state):
 
 
 class WindowJournalViewMixin:
-    def clear_journal_view(self):
+    def clear_journal_view(self, clear_snapshot=False):
         """Reset the timeline and its row bookkeeping for a new run."""
         if hasattr(self, "journal_timeline"):
             self._clear_box(self.journal_timeline)
         self.journal_action_rows = {}
         self.journal_status_rows = []
+        if clear_snapshot:
+            self._journal_view_snapshot = {}
         if hasattr(self, "journal_status_label"):
             self.journal_status_label.set_text("No run yet")
             self._set_journal_status_class(None)
@@ -166,38 +202,64 @@ class WindowJournalViewMixin:
         if not hasattr(self, "journal_timeline"):
             return
         journal = getattr(self, "run_journal", None)
-        data = journal.view_snapshot() if journal is not None else {}
+        if journal is not None:
+            data = journal.view_snapshot()
+        else:
+            data = getattr(self, "_journal_view_snapshot", None) or {}
         entries = self._journal_entries(data)
         rows = getattr(self, "journal_action_rows", None)
         if rows is None:
             rows = self.journal_action_rows = {}
         desired = set()
+        ordered = []
+        seen = set()
         for entry in entries:
-            index = entry.get("index")
-            if not isinstance(index, int):
+            key = _entry_path(entry)
+            if not key:
                 continue
-            desired.add(index)
-            row = rows.get(index)
+            desired.add(key)
+            row = rows.get(key)
             if row is None:
                 row = JournalActionRow()
-                rows[index] = row
+                rows[key] = row
                 self.journal_timeline.append(row)
             row.update(entry)
+            if key not in seen:
+                seen.add(key)
+                ordered.append(row)
         # The journal keeps only its newest completed entries; drop rows for
         # actions that have fallen out of that bounded timeline.
-        for index in list(rows):
-            row = rows[index]
-            if index not in desired and row.state != "running":
+        for key in list(rows):
+            row = rows[key]
+            if key not in desired and row.state != "running":
                 self.journal_timeline.remove(row)
-                rows.pop(index, None)
+                rows.pop(key, None)
         # A run stopped mid-action leaves a running row with no journal entry.
-        for index, row in rows.items():
-            if index not in desired and row.state == "running":
+        for key, row in rows.items():
+            if key not in desired and row.state == "running":
+                try:
+                    index = int(key)
+                except ValueError:
+                    index = key
                 row.update({
                     "index": index,
+                    "path": key,
                     "name": row.action_name,
                     "state": "stopped",
                 })
+                ordered.append(row)
+        # Present rows in path order (a block before its children) while the
+        # terminal status row stays at the bottom of the timeline.
+        terminal = [
+            row for row in getattr(self, "journal_status_rows", [])
+            if row.status in ("success", "failed", "stopped")
+        ]
+        for row in ordered:
+            self.journal_timeline.remove(row)
+            self.journal_timeline.append(row)
+        for row in terminal:
+            self.journal_timeline.remove(row)
+            self.journal_timeline.append(row)
         self._set_journal_status(data.get("status") or "")
 
     def _journal_entries(self, data):
@@ -218,29 +280,44 @@ class WindowJournalViewMixin:
                 failed_index = None
         failed_action = data.get("failed_action") or {}
         error = data.get("error") or {}
-        if failed_index is not None:
-            if not any(entry.get("index") == failed_index for entry in entries):
-                entries.append({
-                    "index": failed_index,
-                    "name": failed_action.get("name", ""),
-                    "state": "failed",
-                    "error": error.get("message", ""),
-                })
+        failed_path = str(data.get("failed_path") or "").strip()
+        if not failed_path:
+            failed_path = str(failed_action.get("path") or "").strip()
+        if not failed_path and failed_index is not None:
+            failed_path = str(failed_index)
+        if failed_path:
+            failed_entry = {
+                "index": failed_index,
+                "path": failed_path,
+                "depth": failed_action.get(
+                    "depth", failed_path.count(".")),
+                "name": failed_action.get("name", ""),
+                "state": "failed",
+                "error": error.get("message", ""),
+            }
+            existing = next(
+                (entry for entry in entries
+                 if _entry_path(entry) == failed_path), None)
+            if existing is None:
+                entries.append(failed_entry)
+            else:
+                existing.update(failed_entry)
 
         running = getattr(self, "current_running_action", None)
         running_index = self._running_action_index(running)
         if (running is not None and running_index is not None
-                and running_index != failed_index
-                and not any(entry.get("index") == running_index
+                and str(running_index) != failed_path
+                and not any(_entry_path(entry) == str(running_index)
                             for entry in entries)):
             entries.append({
                 "index": running_index,
+                "path": str(running_index),
+                "depth": 0,
                 "name": running.get("name", ""),
                 "state": "running",
             })
 
-        entries.sort(key=lambda entry: (
-            entry.get("index") is None, entry.get("index", 0)))
+        entries.sort(key=_path_order)
         return entries
 
     def _running_action_index(self, action):

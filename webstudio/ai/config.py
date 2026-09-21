@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
 """Provider identity and the complete AI settings shape.
 
-Provider metadata is loaded from ``webstudio/ai/providers/manifests``.  The
-constants below name the protocols and the long-standing defaults; the actual
-provider list and its ordering come from the JSON manifests.
+Provider metadata is loaded from ``webstudio/ai/providers/manifests`` and the
+user's ``$XDG_CONFIG_HOME/webstudio/ai_providers`` directory.  The constants
+below name the protocols and the long-standing defaults; the actual provider
+list and its ordering come from the JSON manifests.
 """
 
 from webstudio.ai.providers.registry import (
@@ -14,6 +15,13 @@ from webstudio.ai.providers.registry import (
     provider_info,
     provider_label,
     provider_protocol,
+)
+from webstudio.ai.retry import (
+    BASE_RETRY_DELAY,
+    DEFAULT_RETRY_BACKOFF,
+    MAX_AUTO_RETRIES,
+    MAX_RETRY_ATTEMPTS,
+    MAX_RETRY_DELAY,
 )
 
 __all__ = [
@@ -39,10 +47,7 @@ OPTION_SPECS = {
     "temperature": float,
     "top_p": float,
     "top_k": int,
-    "num_ctx": int,
     "num_predict": int,
-    "repeat_penalty": float,
-    "seed": int,
 }
 
 DEFAULT_AI_CONFIG = {
@@ -51,41 +56,35 @@ DEFAULT_AI_CONFIG = {
     "api_key": "",
     "model": "",
     "available_models": [],
+    "model_metadata": {},
+    # The default system prompt for Prompt_AI and Extract_Fields_with_AI.
+    # Build and Agent mode have their own editable prompts below.
     "system_prompt": "",
-    "keep_alive": "",
+    "system_prompt_build": "",
+    "system_prompt_agent": "",
     "temperature": 0.7,
     "top_p": 0.9,
     "top_k": 40,
-    "num_ctx": 8192,
     "num_predict": -1,
-    "repeat_penalty": 1.1,
-    "seed": 0,
     "timeout": 900,
-    # Gemini 3.8 Flash defaults to medium thinking, which is accurate but
-    # noticeably slower.  Low is the fastest level the model supports and is
-    # a better default for interactive automation.
-    "thinking_level": "low",
     # Model/tool rounds for the project agent.  0 means unlimited.
     "max_rounds": 100,
     # Seconds to wait before each new agent round.  Hosted free tiers often
     # reject several model requests in quick succession; this spaces them out
     # without slowing the first request or any tool execution.
     "round_delay": 0.0,
+    # Providers cap the prompt plus answer tokens used per minute.  0 keeps
+    # the app-side limiter off; set this below the provider's cap to make the
+    # agent wait before a round that would cross it.
+    "max_tokens_per_minute": 0,
+    # Optional automatic retries for a model request that failed before it
+    # answered.  These mirror the Retry section of every action.
+    "retry_attempts": MAX_AUTO_RETRIES,
+    "retry_delay": BASE_RETRY_DELAY,
+    "retry_backoff": DEFAULT_RETRY_BACKOFF,
+    "retry_max_delay": MAX_RETRY_DELAY,
+    "retry_on": "",
 }
-
-_OLD_DEFAULT_NUM_CTX = 4096
-
-_OLD_DEFAULT_TIMEOUT = 120
-
-# Older releases used the stable ``v1`` root.  Some newer Gemini models accept
-# that URL but never send a response, while the same model answers (or reports
-# a real error such as quota exhaustion) on ``v1beta``.  The default moved to
-# ``v1beta``; migrate the old saved default as well so an existing install does
-# not keep a request open until the long read timeout expires.
-_GOOGLE_V1_ROOT = "https://generativelanguage.googleapis.com/v1"
-_GOOGLE_V1BETA_ROOT = "https://generativelanguage.googleapis.com/v1beta"
-
-THINKING_LEVELS = ("auto", "low", "medium", "high")
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
 
@@ -102,16 +101,6 @@ def normalize_config(config):
     if isinstance(config, dict):
         merged.update(config)
     try:
-        if int(merged.get("num_ctx") or 0) == _OLD_DEFAULT_NUM_CTX:
-            merged["num_ctx"] = DEFAULT_AI_CONFIG["num_ctx"]
-    except (TypeError, ValueError):
-        pass
-    try:
-        if float(merged.get("timeout") or 0) == _OLD_DEFAULT_TIMEOUT:
-            merged["timeout"] = DEFAULT_AI_CONFIG["timeout"]
-    except (TypeError, ValueError):
-        pass
-    try:
         merged["max_rounds"] = max(
             0, int(merged.get("max_rounds", DEFAULT_AI_CONFIG["max_rounds"])))
     except (TypeError, ValueError):
@@ -122,12 +111,44 @@ def normalize_config(config):
                 merged.get("round_delay", DEFAULT_AI_CONFIG["round_delay"]))))
     except (TypeError, ValueError):
         merged["round_delay"] = DEFAULT_AI_CONFIG["round_delay"]
-    thinking = str(
-        merged.get("thinking_level") or DEFAULT_AI_CONFIG["thinking_level"]
-    ).strip().lower()
-    if thinking not in THINKING_LEVELS:
-        thinking = DEFAULT_AI_CONFIG["thinking_level"]
-    merged["thinking_level"] = thinking
+    try:
+        merged["max_tokens_per_minute"] = max(
+            0, min(10_000_000, int(merged.get(
+                "max_tokens_per_minute",
+                DEFAULT_AI_CONFIG["max_tokens_per_minute"]))))
+    except (TypeError, ValueError):
+        merged["max_tokens_per_minute"] = DEFAULT_AI_CONFIG[
+            "max_tokens_per_minute"]
+    try:
+        merged["retry_attempts"] = max(0, min(
+            MAX_RETRY_ATTEMPTS,
+            int(merged.get("retry_attempts",
+                           DEFAULT_AI_CONFIG["retry_attempts"]))))
+    except (TypeError, ValueError):
+        merged["retry_attempts"] = DEFAULT_AI_CONFIG["retry_attempts"]
+    try:
+        merged["retry_delay"] = max(0.0, min(
+            3600.0,
+            float(merged.get("retry_delay",
+                             DEFAULT_AI_CONFIG["retry_delay"]))))
+    except (TypeError, ValueError):
+        merged["retry_delay"] = DEFAULT_AI_CONFIG["retry_delay"]
+    try:
+        backoff = float(merged.get("retry_backoff",
+                                   DEFAULT_AI_CONFIG["retry_backoff"]))
+        merged["retry_backoff"] = max(1.0, min(60.0, backoff))
+    except (TypeError, ValueError):
+        merged["retry_backoff"] = DEFAULT_AI_CONFIG["retry_backoff"]
+    try:
+        merged["retry_max_delay"] = max(0.0, min(
+            3600.0,
+            float(merged.get("retry_max_delay",
+                             DEFAULT_AI_CONFIG["retry_max_delay"]))))
+    except (TypeError, ValueError):
+        merged["retry_max_delay"] = DEFAULT_AI_CONFIG["retry_max_delay"]
+    merged["retry_on"] = str(merged.get("retry_on") or "").strip()
+    for key in ("system_prompt", "system_prompt_build", "system_prompt_agent"):
+        merged[key] = str(merged.get(key) or "")
     provider = str(merged.get("provider") or DEFAULT_PROVIDER_ID)
     if provider not in PROVIDERS:
         provider = DEFAULT_PROVIDER_ID
@@ -140,11 +161,38 @@ def normalize_config(config):
         str(PROVIDERS[provider].get("default_url") or "").rstrip("/")}
     if not url or url in other_defaults:
         url = PROVIDERS[provider]["default_url"]
-    if provider == PROVIDER_GOOGLE and (
-            url == _GOOGLE_V1_ROOT
-            or url.startswith(_GOOGLE_V1_ROOT + "/")):
-        url = _GOOGLE_V1BETA_ROOT + url[len(_GOOGLE_V1_ROOT):]
     merged["url"] = url
     models = merged.get("available_models")
     merged["available_models"] = [str(m) for m in models] if isinstance(models, list) else []
+    metadata = merged.get("model_metadata")
+    clean_metadata = {}
+    if isinstance(metadata, dict):
+        for name, item in metadata.items():
+            key = str(name or "").strip()
+            if not key or not isinstance(item, dict):
+                continue
+            record = {}
+            for field in ("context_window", "max_output_tokens",
+                          "max_tokens_per_minute", "top_k"):
+                try:
+                    number = int(item.get(field) or 0)
+                except (TypeError, ValueError):
+                    number = 0
+                if number > 0:
+                    record[field] = number
+            for field in ("temperature", "top_p"):
+                try:
+                    number = float(item.get(field))
+                except (TypeError, ValueError):
+                    continue
+                if number >= 0:
+                    record[field] = number
+            for field in ("name", "description", "family", "parameter_size"):
+                value = str(item.get(field) or "").strip()
+                if value:
+                    record[field] = value
+            if isinstance(item.get("active"), bool):
+                record["active"] = item["active"]
+            clean_metadata[key] = record
+    merged["model_metadata"] = clean_metadata
     return merged

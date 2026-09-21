@@ -196,8 +196,8 @@ class WindowStructureTest(unittest.TestCase):
     def test_import_and_export_offer_an_ai_chat_choice(self):
         export = (REPO_ROOT / "webstudio" / "projects" / "ui" /
                   "export_dialog.py").read_text(encoding="utf-8")
-        importer = (REPO_ROOT / "webstudio" / "projects" / "ui" /
-                    "import_project.py").read_text(encoding="utf-8")
+        importer = (REPO_ROOT / "webstudio" / "projects" /
+                    "importing.py").read_text(encoding="utf-8")
         prompt = (REPO_ROOT / "webstudio" / "browser" / "ui" /
                   "profile_prompt.py").read_text(encoding="utf-8")
         self.assertIn("AI chat", export)
@@ -242,12 +242,12 @@ class WindowStructureTest(unittest.TestCase):
                     "browser_profile" / "profiles.py").read_text(
                         encoding="utf-8")
         helpers = (REPO_ROOT / "webstudio" / "ui" /
-                   "dialog_helpers.py").read_text(encoding="utf-8")
+                   "file_dialogs.py").read_text(encoding="utf-8")
         self.assertIn("export_to_bundle", manager)
         self.assertIn("import_from_bundle", manager)
         self.assertIn("import_from_bundle", settings)
-        self.assertIn('add_pattern("*.webstudio")', helpers)
-        self.assertNotIn('add_pattern("*.wsp")', helpers)
+        self.assertIn("*.webstudio", helpers)
+        self.assertNotIn("*.wsp", helpers)
 
     def test_variable_edit_controls_are_not_built_in_run_mode(self):
         editor = (REPO_ROOT / "webstudio" / "ui" / "editor" /

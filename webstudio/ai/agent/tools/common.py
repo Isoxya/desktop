@@ -48,11 +48,26 @@ _BROWSER_TOOL_NAMES = (
     "browser_dom",
     "browser_visible",
     "browser_url",
+    "browser_wait",
     "browser_action",
     "browser_tab_action",
+    "browser_frame_action",
+    "browser_dialog",
+    "browser_screenshot",
+    "browser_download",
 )
 _BROWSER_ACTIONS = ("click", "type", "select", "press_key", "scroll",
-                    "open_url")
+                    "open_url", "hover", "double_click", "right_click",
+                    "drag", "evaluate")
+_BROWSER_SELECTOR_TYPES = (
+    "css", "xpath", "shadow_css", "shadow_text", "id", "name",
+    "class_name", "tag_name", "link_text", "partial_link_text",
+)
+_BROWSER_WAIT_CONDITIONS = (
+    "ready_state", "not_loading", "selector", "text", "url_contains",
+    "title_contains", "time",
+)
+_BROWSER_WAIT_STATES = ("present", "visible", "clickable", "invisible")
 _AGENT_MODE_TOOL_NAMES = frozenset(
     ("ask_user", "thought") + _BROWSER_TOOL_NAMES)
 
@@ -432,7 +447,6 @@ def _spec_parameters(spec):
             "accepts": [_type_name(item) for item in param.accepts],
             "allow_variable": bool(param.allows_variable),
             "ref_prefix": param.ref_prefix,
-            "aliases": list(param.aliases),
         })
     return params
 

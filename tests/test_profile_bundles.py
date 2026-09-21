@@ -85,16 +85,6 @@ class ProfileBundleTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no browser profile"):
             profiles.import_from_bundle(project)
 
-    def test_import_still_accepts_a_legacy_wsp_file(self):
-        self._make_profile(name="Legacy")
-        legacy = os.path.join(self._tmp.name, "Legacy.webstudio.wsp")
-        profiles.export_to_file(
-            "Legacy", profiles.BUILTIN_TOKEN, legacy)
-        profiles.delete_profile(profiles.BUILTIN_TOKEN, "Legacy")
-        record = profiles.import_from_bundle(legacy)
-        self.assertEqual(record["name"], "Legacy")
-        self.assertEqual(record["token"], profiles.BUILTIN_TOKEN)
-
 
 if __name__ == "__main__":
     unittest.main()

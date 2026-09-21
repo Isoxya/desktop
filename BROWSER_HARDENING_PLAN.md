@@ -360,7 +360,7 @@ Implementation notes:
   - `Wait_for_Download`;
   - `Save_Download`;
   - completion, failure, and cancellation handling.
-- Keep `Save_Element_to_Disk` for simple URL downloads.
+- Keep `Save_Element` for simple URL downloads.
 - Make browser-triggered downloads available to expressions and run reports.
 
 #### Cookies

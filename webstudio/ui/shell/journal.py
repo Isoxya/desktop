@@ -175,7 +175,6 @@ class WindowJournalMixin:
         self.run_failed_pending = False
         self._set_recovery_buttons(False)
         self.failed_run_index = None
-        self.failed_run_action = None
         self.failed_run_snapshot = None
         self.failed_run_error = None
         self.current_running_action = None

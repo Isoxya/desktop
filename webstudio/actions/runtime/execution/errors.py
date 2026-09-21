@@ -54,7 +54,8 @@ class ActionError(Exception):
     """One action's failure, with enough detail to catch and report it."""
 
     def __init__(self, message, code="action_error", action_id="",
-                 action_name="", details=None, retryable=False, cause=None):
+                 action_name="", details=None, retryable=False, cause=None,
+                 failed_path="", failed_action=None):
         super().__init__(message)
         self.message = str(message)
         self.code = str(code or "action_error")
@@ -65,6 +66,16 @@ class ActionError(Exception):
         self.cause = cause
         if cause is not None:
             self.__cause__ = cause
+        # Recovery metadata, filled in as the error unwinds.  ``top_index``
+        # and ``pre_snapshot`` stay the top-level Retry/Skip contract; the
+        # nested fields describe the exact action that failed.
+        self.top_index = None
+        self.pre_snapshot = None
+        self.failed_path = str(failed_path or "")
+        self.failed_action = failed_action or {}
+        self.failed_snapshot = None
+        self.frames = []
+        self.retry_continuation = None
 
     def __str__(self):
         return self.message

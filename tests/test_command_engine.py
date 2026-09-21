@@ -48,6 +48,8 @@ class FakeTarget:
         self.subflow_protected = None
         self.subflow_description = ""
         self.subflow_input_descriptions = {}
+        self.subflow_tab_mode = None
+        self.subflow_tab_profile = None
         self.has_unsaved_changes = False
         self.editor_context = "project"
         self._main_project_path = None
@@ -299,6 +301,24 @@ class CommandEngineTest(unittest.TestCase):
             self.assertTrue(self.target.subflow_protected)
             self.assertEqual(self.target.subflow_refreshed, 4)
             self.assertGreaterEqual(self.target.saved, 4)
+
+    def test_subflow_call_tab_settings_require_separate_mode_for_profile(self):
+        library = os.path.join(self._directory.name, "subflows")
+        os.makedirs(library, exist_ok=True)
+        self.target.state_file_path = os.path.join(
+            library, "Add.webstudio")
+        from webstudio.project import subflows as subflow_model
+        with mock.patch.object(
+                subflow_model, "SUBFLOW_LIBRARY_DIR", library):
+            with self.assertRaises(CommandError):
+                self.run_line(r"settings\set\subflow_tab_profile=Default")
+            self.run_line(r"settings\set\subflow_tab_mode=separate")
+            self.assertEqual(self.target.subflow_tab_mode, "separate")
+            self.run_line(r"settings\set\subflow_tab_profile=Default")
+            self.assertEqual(self.target.subflow_tab_profile, "Default")
+            self.run_line(r"settings\set\subflow_tab_mode=same")
+            self.assertEqual(self.target.subflow_tab_mode, "same")
+            self.assertEqual(self.target.subflow_tab_profile, "Default")
 
     def test_editor_context_alone_enables_subflow_settings(self):
         self.target.editor_context = "subflow"

@@ -13,7 +13,6 @@ that holds an equals sign is a key and a value; the others are plain words.
 """
 
 from webstudio import variables as variable_module
-from webstudio.actions.constants import ACTION_NAME_ALIASES
 from webstudio.actions.registry import ACTION_CATALOG
 from webstudio.command_engine.definitions import (
     KINDS, command_steps, find_command,
@@ -143,7 +142,7 @@ def read_action_name(text):
     """
     text = str(text or "").strip()
     lowered = text.lower()
-    known_names = [*ACTION_NAMES, *ACTION_NAME_ALIASES]
+    known_names = list(ACTION_NAMES)
     for name in sorted(known_names, key=len, reverse=True):
         if lowered.startswith(name.lower()):
             return (canonical_action_name(name),
@@ -155,10 +154,6 @@ def read_action_name(text):
 def canonical_action_name(name):
     """The catalog's spelling of an action name."""
     text = str(name or "").strip()
-    for old_name, new_name in ACTION_NAME_ALIASES.items():
-        if old_name.lower() == text.lower():
-            text = new_name
-            break
     if text in ACTION_NAMES:
         return text
     for candidate in ACTION_NAMES:

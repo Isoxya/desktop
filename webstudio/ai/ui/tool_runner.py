@@ -1,11 +1,7 @@
 # -*- coding: utf-8 -*-
 """Running prepared tool calls and recording their results."""
 
-import json
-import threading
-import time
 
-from gi.repository import GLib
 
 from webstudio.ai.agent import loop as agent_module
 from webstudio.ai.agent.tools.browser import (
@@ -42,7 +38,6 @@ class AIToolRunnerMixin:
         if not isinstance(arguments, dict):
             arguments = {}
         call_id = str(call.get("id") or "").strip()
-        signature = str(call.get("thought_signature") or "").strip()
         if message is None:
             message = self._ai_pending_tool_message(call_id)
         if message is None and call_id and any(
@@ -75,14 +70,11 @@ class AIToolRunnerMixin:
                     error = str(exc)
                     if message is None:
                         message = self._ai_make_tool_message(
-                            call_id, name, arguments, "error", error,
-                            thought_signature=signature)
+                            call_id, name, arguments, "error", error)
                         self._ai_add_tool_message_to_chat(message)
                     else:
                         message["name"] = name or "tool"
                         message["arguments"] = arguments
-                        if signature:
-                            message["thought_signature"] = signature
                         message["status"] = "error"
                         message["content"] = error
                         message.pop("gate", None)
@@ -103,15 +95,12 @@ class AIToolRunnerMixin:
                     status = "running"
                 if message is None:
                     message = self._ai_make_tool_message(
-                        call_id, name, arguments, status, "", prepared,
-                        thought_signature=signature)
+                        call_id, name, arguments, status, "", prepared)
                     message["run_id"] = str(run_id) if run_id is not None else ""
                     self._ai_add_tool_message_to_chat(message)
                 else:
                     message["name"] = name or "tool"
                     message["arguments"] = arguments
-                    if signature:
-                        message["thought_signature"] = signature
                     message["status"] = status
                     message["content"] = ""
                     if run_id is not None:

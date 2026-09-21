@@ -28,7 +28,6 @@ class DebugController:
         self.skip_path = None
         self.last_paused_path = ""
         self.last_paused_depth = 0
-        self.last_pause_reason = ""
 
     def set_breakpoints(self, breakpoints):
         self.breakpoints = {
@@ -95,7 +94,6 @@ class DebugController:
             return False
         self.last_paused_path = str(path)
         self.last_paused_depth = int(depth)
-        self.last_pause_reason = reason
         self.step_mode = None
         handler = getattr(parent_window, "on_debug_pause", None)
         if handler is not None:

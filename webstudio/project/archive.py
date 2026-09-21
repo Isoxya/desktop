@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """The zip-based project container and its flat file values.
 
-A current ``.webstudio`` file is a zip archive with ``project.json`` at its
-root.  Legacy project files are still plain JSON and are detected by their
-first bytes, so old work keeps opening while every new save uses the archive.
+A ``.webstudio`` file is a zip archive with ``project.json`` at its root.
+All schema and archive versions start at 1; this release does not read any
+other project layout.
 
 Files are ordinary immutable :class:`FileValue` variables.  Their bytes live
 in flat ``files/<sha256>`` members and ``project.json`` stores a compact
@@ -30,16 +30,14 @@ from webstudio.project.chat_archive import (
 )
 from webstudio.utils.files import clone_file
 from webstudio.variables.file_value import (
-    BLOB_MEMBER_ROOT, ArchiveMemberBlobSource, BlobRef, FileValue, MemoryBlob,
-    PathBlobSource, ProjectBlobStore, encode_file_values,
-    is_file_descriptor,
+    BLOB_MEMBER_ROOT, BlobRef, FileValue, MemoryBlob, ProjectBlobStore,
+    decode_file_values, encode_file_values,
 )
 
 ARCHIVE_FORMAT = "webstudio-project"
-ARCHIVE_VERSION = 2
+ARCHIVE_VERSION = 1
 PROJECT_MEMBER = "project.json"
 MANIFEST_MEMBER = "manifest.json"
-ASSET_KEY = "__webstudio_asset__"
 BACKUP_SUFFIX = ".bak"
 FILE_MEMBER_ROOT = BLOB_MEMBER_ROOT
 
@@ -51,24 +49,6 @@ def is_archive(path):
             return handle.read(4) in (b"PK\x03\x04", b"PK\x05\x06")
     except OSError:
         return False
-
-
-def _is_token(value):
-    return (isinstance(value, dict)
-            and isinstance(value.get(ASSET_KEY), str)
-            and value.get("kind") in ("file", "folder"))
-
-
-def _safe_relative(text):
-    """A zip member name that cannot leave the archive root."""
-    parts = []
-    for part in str(text or "").replace("\\", "/").split("/"):
-        if part in ("", "."):
-            continue
-        if part == "..":
-            raise ValueError("Unsafe path in project archive.")
-        parts.append(part)
-    return "/".join(parts)
 
 
 def _link_backup(path):
@@ -177,113 +157,12 @@ def _cached_existing_members(path):
     return sizes, names, manifest
 
 
-def _path_value(path, source, name=None):
-    """Convert one real path to a FileValue or a dictionary of FileValues.
-
-    This is used only when an old project still stores a filesystem path.  A
-    path that does not exist is left as text; the new model never invents an
-    empty file for a missing source.
-    """
-    expanded = os.path.abspath(os.path.expanduser(str(path or "")))
-    if os.path.isfile(expanded):
-        blob_id = "path:" + hashlib.sha256(
-            expanded.encode("utf-8")).hexdigest()
-        source.add(expanded, blob_id)
-        return FileValue(
-            name or os.path.basename(expanded),
-            BlobRef(blob_id, source), os.path.getsize(expanded))
-    if not os.path.isdir(expanded):
-        return None
-
-    result = {}
-    for root, directories, files in os.walk(expanded):
-        directories.sort()
-        for dirname in directories:
-            full = os.path.join(root, dirname)
-            relative = os.path.relpath(full, expanded).replace(os.sep, "/")
-            parts = [part for part in relative.split("/") if part]
-            node = result
-            for part in parts:
-                node = node.setdefault(part, {})
-        for filename in sorted(files):
-            full = os.path.join(root, filename)
-            relative = os.path.relpath(full, expanded).replace(os.sep, "/")
-            parts = [part for part in relative.split("/") if part]
-            if not parts:
-                continue
-            blob_id = "path:" + hashlib.sha256(
-                full.encode("utf-8")).hexdigest()
-            source.add(full, blob_id)
-            value = FileValue(
-                parts[-1], BlobRef(blob_id, source), os.path.getsize(full))
-            node = result
-            for part in parts[:-1]:
-                node = node.setdefault(part, {})
-            node[parts[-1]] = value
-    return result
-
-
-def _legacy_token_value(token, sizes, names, source):
-    """Turn an old ``__webstudio_asset__`` token into lazy file values."""
-    relative = _safe_relative(token.get(ASSET_KEY))
-    kind = token.get("kind")
-    if kind == "file":
-        if relative not in sizes:
-            raise ValueError(
-                f"The project archive is missing the file asset {relative!r}.")
-        blob_id = "legacy:" + hashlib.sha256(
-            relative.encode("utf-8")).hexdigest()
-        source.add(blob_id, relative)
-        return FileValue(
-            os.path.basename(relative) or "file",
-            BlobRef(blob_id, source),
-            sizes[relative],
-        )
-
-    prefix = relative.rstrip("/") + "/"
-    result = {}
-    for member in names:
-        if not member.startswith(prefix) or member.endswith("/"):
-            continue
-        tail = member[len(prefix):]
-        if not tail or tail.endswith("/.keep"):
-            continue
-        parts = [part for part in tail.split("/") if part and part != ".keep"]
-        if not parts:
-            continue
-        blob_id = "legacy:" + hashlib.sha256(
-            member.encode("utf-8")).hexdigest()
-        source.add(blob_id, member)
-        value = FileValue(parts[-1], BlobRef(blob_id, source),
-                          sizes.get(member, 0))
-        node = result
-        for part in parts[:-1]:
-            node = node.setdefault(part, {})
-        node[parts[-1]] = value
-    return result
-
-
-def _looks_like_path(value):
-    """Whether text is an explicit filesystem path, not an ordinary word.
-
-    Old file pickers stored absolute paths.  A bare text value that happens to
-    match a folder name must stay text; only explicit path spellings are
-    migration candidates.
-    """
-    text = str(value or "").strip()
-    if not text:
-        return False
-    expanded = os.path.expanduser(text)
-    return (os.path.isabs(expanded) or text.startswith("~")
-            or text.startswith("./") or text.startswith("../"))
-
-
-def _prepare_file_values(value, existing_sizes, entries, sizes, path_source):
+def _prepare_file_values(value, existing_sizes, entries, sizes):
     """Normalise file values and collect any bytes a save needs to add.
 
     Unchanged archive members are reused without reading their bytes.  New or
-    edited values, values copied from another project, and legacy path-backed
-    values are read once and given a content-hash blob id.
+    edited values and values copied from another project are read once and
+    given a content-hash blob id.
     """
     if isinstance(value, FileValue):
         blob_id = value.blob_id
@@ -302,34 +181,25 @@ def _prepare_file_values(value, existing_sizes, entries, sizes, path_source):
             {content_id: data})), len(data))
 
     if isinstance(value, dict):
-        if _is_token(value):
-            raise ValueError("An unresolved legacy asset token reached the save.")
         return {key: _prepare_file_values(
-            item, existing_sizes, entries, sizes, path_source)
+            item, existing_sizes, entries, sizes)
             for key, item in value.items()}
 
     if isinstance(value, list):
         return [_prepare_file_values(
-            item, existing_sizes, entries, sizes, path_source)
+            item, existing_sizes, entries, sizes)
             for item in value]
 
-    if isinstance(value, str) and _looks_like_path(value):
-        converted = _path_value(value, path_source)
-        if converted is not None:
-            return _prepare_file_values(
-                converted, existing_sizes, entries, sizes, path_source)
     return value
 
 
 def _prepare_project(data, existing_sizes):
     """Prepare variables and input defaults for the flat file archive."""
-    path_source = PathBlobSource()
     entries = {}
     sizes = {}
     prepared = dict(data)
     prepared["variables"] = _prepare_file_values(
-        data.get("variables") or {}, existing_sizes, entries, sizes,
-        path_source)
+        data.get("variables") or {}, existing_sizes, entries, sizes)
     raw_inputs = data.get("inputs")
     inputs = (
         [dict(item) if isinstance(item, dict) else item
@@ -342,35 +212,13 @@ def _prepare_project(data, existing_sizes):
                 continue
             type_name = str(item.get("type") or "").strip().lower()
             default = item["default"]
-            if type_name == "file" and isinstance(default, str) \
-                    and default.strip():
-                expanded = os.path.abspath(os.path.expanduser(default))
-                if not os.path.isfile(expanded):
+            if type_name in ("file", "folder", "dictionary"):
+                if isinstance(default, str) and default.strip():
                     raise ValueError(
-                        f"The project input '{item.get('name')}' refers to "
-                        f"a missing file: {default}")
-                default = _path_value(default, path_source)
-            elif (type_name in ("folder", "dictionary")
-                    and isinstance(default, str) and default.strip()):
-                expanded = os.path.abspath(os.path.expanduser(default))
-                if os.path.isdir(expanded):
-                    # ``folder`` was normalised to ``dictionary`` before this
-                    # point. A dictionary input never has a path string as its
-                    # valid default, so this can only be the old folder form.
-                    default = _path_value(default, path_source)
-                elif type_name == "folder" or os.path.isabs(
-                        os.path.expanduser(default)) or "/" in default \
-                        or "\\" in default:
-                    raise ValueError(
-                        f"The project input '{item.get('name')}' refers to "
-                        f"a missing folder: {default}")
-            elif (type_name not in ("file", "folder", "dictionary")
-                    and not isinstance(default, (FileValue, dict, list))):
-                # An ordinary input default is data, even when the text
-                # happens to spell an existing path.
-                continue
-            item["default"] = _prepare_file_values(
-                default, existing_sizes, entries, sizes, path_source)
+                        f"The project input '{item.get('name')}' has a path "
+                        "default; choose a file or folder value instead.")
+                item["default"] = _prepare_file_values(
+                    default, existing_sizes, entries, sizes)
         prepared["inputs"] = inputs
     elif inputs is not None:
         prepared["inputs"] = inputs
@@ -515,10 +363,7 @@ def _update_file_archive(path, data, entries, files, existing_names,
 def write_archive(path, data):
     """Write project data using flat ``files/<sha256>`` members."""
     existing_sizes, existing_names, manifest = _cached_existing_members(path)
-    has_legacy_assets = any(
-        name.startswith("assets/") for name in existing_names)
-    prepared, entries, files = _prepare_project(
-        data, {} if has_legacy_assets else existing_sizes)
+    prepared, entries, files = _prepare_project(data, existing_sizes)
 
     # A member with the same content id but a different size means the archive
     # is damaged.  Rebuild it by reading every current value.
@@ -531,7 +376,7 @@ def write_archive(path, data):
         prepared, entries, files = _prepare_project(data, {})
 
     prepared = encode_file_values(prepared)
-    if manifest is None or has_legacy_assets or bad_member:
+    if manifest is None or bad_member:
         _write_file_archive(path, prepared, entries, files)
     else:
         _update_file_archive(
@@ -540,25 +385,24 @@ def write_archive(path, data):
     return path
 
 
-def _decode_archive_values(value, source, legacy_source, sizes, names):
-    if _is_token(value):
-        return _legacy_token_value(value, sizes, names, legacy_source)
-    if is_file_descriptor(value):
-        return FileValue.from_descriptor(value, source)
-    if isinstance(value, dict):
-        return {key: _decode_archive_values(
-            item, source, legacy_source, sizes, names)
-            for key, item in value.items()}
-    if isinstance(value, list):
-        return [_decode_archive_values(
-            item, source, legacy_source, sizes, names) for item in value]
-    return value
-
-
 def read_project_json(path):
-    """Read only ``project.json`` from an archive, without restoring assets."""
+    """Read ``project.json`` after checking the archive manifest."""
     try:
         with zipfile.ZipFile(path) as archive:
+            names = archive.namelist()
+            if MANIFEST_MEMBER not in names:
+                raise ValueError("The project archive has no manifest.json.")
+            manifest = json.loads(
+                archive.read(MANIFEST_MEMBER).decode("utf-8") or "{}")
+            if not isinstance(manifest, dict):
+                raise ValueError("The project archive manifest is not an object.")
+            if manifest.get("format") != ARCHIVE_FORMAT:
+                raise ValueError("Not a WebStudio project archive.")
+            if manifest.get("version") != ARCHIVE_VERSION:
+                raise ValueError(
+                    f"This project uses archive version "
+                    f"{manifest.get('version')!r}, but this app only supports "
+                    f"archive version {ARCHIVE_VERSION}.")
             data = json.loads(archive.read(PROJECT_MEMBER).decode("utf-8"))
     except zipfile.BadZipFile as exc:
         raise ValueError(f"The project archive is damaged: {exc}") from exc
@@ -570,23 +414,25 @@ def read_project_json(path):
 def read_archive(path):
     """Read a zip project and return ``(data, manifest)``.
 
-    New archives decode ``__webstudio_file__`` descriptors into lazy
-    :class:`FileValue` handles and never read the file members.  Archives from
-    the old ``assets/`` layout are converted from their member names only.
+    File descriptors become lazy :class:`FileValue` handles; opening a project
+    never reads the file members themselves.
     """
     try:
         with zipfile.ZipFile(path) as archive:
             names = list(dict.fromkeys(archive.namelist()))
-            sizes = {
-                info.filename: info.file_size
-                for info in archive.infolist()
-            }
-            manifest = {}
-            if MANIFEST_MEMBER in names:
-                manifest = json.loads(
-                    archive.read(MANIFEST_MEMBER).decode("utf-8") or "{}")
-            if manifest.get("format") not in (None, ARCHIVE_FORMAT):
+            if MANIFEST_MEMBER not in names:
+                raise ValueError("The project archive has no manifest.json.")
+            manifest = json.loads(
+                archive.read(MANIFEST_MEMBER).decode("utf-8") or "{}")
+            if not isinstance(manifest, dict):
+                raise ValueError("The project archive manifest is not an object.")
+            if manifest.get("format") != ARCHIVE_FORMAT:
                 raise ValueError("Not a WebStudio project archive.")
+            if manifest.get("version") != ARCHIVE_VERSION:
+                raise ValueError(
+                    f"This project uses archive version "
+                    f"{manifest.get('version')!r}, but this app only supports "
+                    f"archive version {ARCHIVE_VERSION}.")
             if PROJECT_MEMBER not in names:
                 raise ValueError("The project archive has no project.json.")
             data = json.loads(archive.read(PROJECT_MEMBER).decode("utf-8"))
@@ -594,29 +440,17 @@ def read_archive(path):
                 raise ValueError("The project archive does not contain an object.")
             data["chat"] = read_chat_member(archive, data.get("chat", []))
             source = ProjectBlobStore(path)
-            legacy_source = ArchiveMemberBlobSource(path)
-            data["variables"] = _decode_archive_values(
-                data.get("variables") or {}, source, legacy_source, sizes, names)
+            data["variables"] = decode_file_values(
+                data.get("variables") or {}, source)
             if "inputs" in data:
-                data["inputs"] = _decode_archive_values(
-                    data["inputs"], source, legacy_source, sizes, names)
+                data["inputs"] = decode_file_values(data["inputs"], source)
             return data, manifest
     except zipfile.BadZipFile as exc:
         raise ValueError(f"The project archive is damaged: {exc}") from exc
 
 
-def archive_members(path):
-    """The member names in an existing archive, or an empty list."""
-    try:
-        with zipfile.ZipFile(path) as archive:
-            return archive.namelist()
-    except (OSError, zipfile.BadZipFile):
-        return []
-
-
 __all__ = [
-    "ARCHIVE_FORMAT", "ARCHIVE_VERSION", "ASSET_KEY",
+    "ARCHIVE_FORMAT", "ARCHIVE_VERSION",
     "BACKUP_SUFFIX", "MANIFEST_MEMBER", "PROJECT_MEMBER",
-    "archive_members", "is_archive",
-    "read_archive", "read_project_json", "write_archive",
+    "is_archive", "read_archive", "read_project_json", "write_archive",
 ]

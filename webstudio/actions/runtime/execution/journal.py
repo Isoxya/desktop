@@ -155,13 +155,31 @@ def _error_data(error):
         "message": message,
         "details": getattr(error, "details", None) or {},
         "retryable": bool(getattr(error, "retryable", False)),
+        "path": str(getattr(error, "failed_path", "") or ""),
     })
 
 
-def _action_data(index, action, attempt=1, skipped=False):
+def _path_depth(path, depth=None):
+    """The dotted path and its indentation depth."""
+    path = str(path or "")
+    if depth is not None:
+        try:
+            return path, max(0, int(depth))
+        except (TypeError, ValueError):
+            pass
+    return path, path.count(".")
+
+
+def _action_data(index, action, attempt=1, skipped=False, path=None,
+                 depth=None, parent=""):
     action = action if isinstance(action, dict) else {}
+    path, depth = _path_depth(
+        path if path is not None else str(index), depth)
     return {
         "index": int(index),
+        "path": path,
+        "depth": depth,
+        "parent": str(parent or ""),
         "id": str(action.get("id") or ""),
         "name": str(action.get("name") or ""),
         "attempt": int(attempt or 1),
@@ -267,9 +285,16 @@ class RunJournal:
             failed_action = self.data.get("failed_action")
             error = self.data.get("error")
             return {
+                "run_id": self.run_id,
+                "project_path": str(self.data.get("project_path") or ""),
+                "action_count": self.action_count,
+                "next_index": self.next_index,
                 "status": str(self.data.get("status") or ""),
+                "started_at": self.data.get("started_at"),
+                "updated_at": self.data.get("updated_at"),
                 "completed": completed,
                 "failed_index": self.failed_index,
+                "failed_path": str(self.data.get("failed_path") or ""),
                 "failed_action": (
                     dict(failed_action)
                     if isinstance(failed_action, dict) else {}),
@@ -337,8 +362,8 @@ class RunJournal:
                 "skipped_count": 0,
                 "variables": variables or {},
             })
-            for key in ("failed_index", "failed_action", "error",
-                        "pre_snapshot"):
+            for key in ("failed_index", "failed_action", "failed_path",
+                        "error", "pre_snapshot"):
                 self.data.pop(key, None)
             return self._write_locked()
 
@@ -361,9 +386,10 @@ class RunJournal:
             return self._write_locked()
 
     def record_action(self, index, action, variables, attempt=1,
-                      next_index=None):
+                      next_index=None, path=None, depth=None, parent=""):
         with self._lock:
-            entry = _action_data(index, action, attempt)
+            entry = _action_data(index, action, attempt, path=path,
+                                 depth=depth, parent=parent)
             completed = self.data.setdefault("completed", [])
             completed.append(entry)
             trim_completed_entries(completed)
@@ -374,21 +400,40 @@ class RunJournal:
                 "variables": variables or {},
                 "updated_at": time.time(),
             })
-            for key in ("failed_index", "failed_action", "error",
-                        "pre_snapshot"):
+            for key in ("failed_index", "failed_action", "failed_path",
+                        "error", "pre_snapshot"):
                 self.data.pop(key, None)
             force = (len(completed) <= 1
                      or len(completed) % JOURNAL_WRITE_EVERY == 0)
             return self._write_locked(force=force)
 
-    def record_failure(self, index, action, error, pre_snapshot, variables,
-                       attempt=1):
+    def record_nested_action(self, index, action, path, depth=1,
+                             parent="", attempt=1, skipped=False):
+        """Record one action inside a block without advancing resume state."""
         with self._lock:
+            entry = _action_data(
+                index, action, attempt, skipped=skipped, path=path,
+                depth=depth, parent=parent)
+            completed = self.data.setdefault("completed", [])
+            completed.append(entry)
+            trim_completed_entries(completed)
+            self.data["updated_at"] = time.time()
+            force = (len(completed) <= 1
+                     or len(completed) % JOURNAL_WRITE_EVERY == 0)
+            return self._write_locked(force=force)
+
+    def record_failure(self, index, action, error, pre_snapshot, variables,
+                       attempt=1, path=None, depth=None):
+        with self._lock:
+            path, depth = _path_depth(
+                path if path is not None else str(index), depth)
             self.data.update({
                 "status": "failed",
                 "next_index": int(index),
                 "failed_index": int(index),
-                "failed_action": _action_data(index, action, attempt),
+                "failed_path": path,
+                "failed_action": _action_data(
+                    index, action, attempt, path=path, depth=depth),
                 "error": _error_data(error),
                 "pre_snapshot": pre_snapshot or {},
                 "variables": variables or {},
@@ -405,7 +450,8 @@ class RunJournal:
                 "variables": variables or pre_snapshot or {},
                 "updated_at": time.time(),
             })
-            for key in ("failed_index", "failed_action", "error"):
+            for key in ("failed_index", "failed_action", "failed_path",
+                        "error"):
                 self.data.pop(key, None)
             return self._write_locked()
 
@@ -424,7 +470,8 @@ class RunJournal:
                 "variables": variables or pre_snapshot or {},
                 "updated_at": time.time(),
             })
-            for key in ("failed_index", "failed_action", "error"):
+            for key in ("failed_index", "failed_action", "failed_path",
+                        "error"):
                 self.data.pop(key, None)
             return self._write_locked()
 

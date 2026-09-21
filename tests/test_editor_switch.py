@@ -94,9 +94,6 @@ class _Host(WINDOW_SESSION_MIXIN):
     def _close_run_report(self):
         pass
 
-    def _clear_command_history(self):
-        pass
-
     def refresh_project_settings(self):
         pass
 

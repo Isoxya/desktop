@@ -3,7 +3,6 @@
 
 import json
 import os
-import urllib.error
 
 from webstudio import __version__
 from webstudio.ai.config import DEFAULT_AI_CONFIG, OPTION_SPECS
@@ -57,14 +56,18 @@ def _request_headers(config, stream=False):
     elif kind == "header":
         name = str(auth.get("name") or "Authorization").strip()
         headers[name] = _api_key(config)
+    # A manifest can add fixed protocol headers (for example Anthropic's
+    # ``anthropic-version`` or an OpenRouter attribution header).  Never let
+    # them silently replace the authentication header built above.
+    for name, value in (info.get("headers") or {}).items():
+        if not any(existing.lower() == str(name).lower()
+                   for existing in headers):
+            headers[str(name)] = str(value)
+    if (info.get("protocol") == "anthropic"
+            and not any(name.lower() == "anthropic-version"
+                        for name in headers)):
+        headers["anthropic-version"] = "2023-06-01"
     return headers
-
-def _provider_base_url(config):
-    base = _base_url(config)
-    info = _provider_info(config)
-    if info.get("trim_models_suffix"):
-        base = base.removesuffix("/models")
-    return base
 
 def provider_endpoint_url(config, info, endpoint, **values):
     """Build one provider URL from its manifest endpoint description."""
@@ -79,7 +82,7 @@ def provider_endpoint_url(config, info, endpoint, **values):
         raise RuntimeError(
             f"The {endpoint} endpoint for "
             f"{info.get('label') or 'this provider'} needs {exc}.") from exc
-    base = _provider_base_url(config)
+    base = _base_url(config)
     return f"{base}/{path.lstrip('/')}" if path else base
 
 def _response_error(data):
@@ -168,19 +171,12 @@ def normalize_tool_calls(calls):
     for index, call in enumerate(calls or []):
         if not isinstance(call, dict):
             continue
-        if isinstance(call.get("functionCall"), dict):
-            function = call["functionCall"]
-            raw_arguments = function.get("args", function.get("arguments", {}))
-        else:
-            function = call.get("function")
-            if not isinstance(function, dict):
-                function = call
-            raw_arguments = function.get(
-                "arguments", function.get("args", {}))
+        function = call.get("function")
+        if not isinstance(function, dict):
+            function = call
+        raw_arguments = function.get(
+            "arguments", function.get("args", {}))
         name = str(function.get("name") or "").strip()
-        thought_signature = str(
-            call.get("thought_signature")
-            or function.get("thought_signature") or "").strip()
         if isinstance(raw_arguments, str):
             try:
                 parsed = json.loads(raw_arguments)
@@ -196,12 +192,9 @@ def normalize_tool_calls(calls):
         call_id = str(call.get("id") or function.get("id") or "").strip()
         if not call_id:
             call_id = f"call_{index + 1}"
-        item = {
+        normalized.append({
             "id": call_id,
             "name": name,
             "arguments": arguments,
-        }
-        if thought_signature:
-            item["thought_signature"] = thought_signature
-        normalized.append(item)
+        })
     return normalized

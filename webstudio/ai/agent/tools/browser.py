@@ -4,10 +4,25 @@
 import json
 
 from webstudio.ai.agent.tools.common import (
-    ToolError, _BROWSER_ACTIONS, _as_bool, _json_result, _trim_tree_result,
+    ToolError, _BROWSER_ACTIONS, _BROWSER_WAIT_CONDITIONS,
+    _BROWSER_WAIT_STATES, _as_bool, _json_result, _trim_tree_result,
 )
+from webstudio.ai.agent.tools import browser_pass2
 
 _BROWSER_JSON_LIMIT = 12000
+
+_SELECTOR_LABELS = {
+    "css selector": "CSS",
+    "xpath": "XPath",
+    "shadow css": "Shadow CSS",
+    "shadow text": "Shadow text",
+    "id": "ID",
+    "name": "name",
+    "class name": "class name",
+    "tag name": "tag name",
+    "link text": "link text",
+    "partial link text": "partial link text",
+}
 
 def _browser_module():
     from webstudio.browser.ai import interface
@@ -30,6 +45,8 @@ def _element_line(match):
         flags.append("disabled")
     if match.get("checked"):
         flags.append("checked")
+    if match.get("in_viewport") is False:
+        flags.append("outside viewport")
     if flags:
         parts.append("(%s)" % ", ".join(flags))
     return " ".join(parts)
@@ -53,6 +70,10 @@ def _browser_detail(target, extra=""):
 
 def _tab_index_of(target):
     return target.get("index", "?") if isinstance(target, dict) else "?"
+
+def _selector_label(ai_tools, selector_type):
+    by = ai_tools.selector_by(selector_type)
+    return _SELECTOR_LABELS.get(by, by.title())
 
 def _prepare_browser(window, name, arguments, browser_anchor=None):
     ai_tools = _browser_module()
@@ -102,6 +123,25 @@ def _prepare_browser(window, name, arguments, browser_anchor=None):
                         summary="Current browser URL",
                         arguments=arguments)
 
+        if name == "browser_wait":
+            return _prepare_browser_wait(arguments, base, state, ai_tools)
+
+        if name == "browser_frame_action":
+            return browser_pass2.prepare_frame_action(
+                window, arguments, base, state, ai_tools)
+
+        if name == "browser_dialog":
+            return browser_pass2.prepare_dialog(
+                window, arguments, base, state)
+
+        if name == "browser_screenshot":
+            return browser_pass2.prepare_screenshot(
+                window, arguments, base, state, ai_tools)
+
+        if name == "browser_download":
+            return browser_pass2.prepare_download(
+                window, arguments, base, state)
+
         if name == "browser_action":
             return _prepare_browser_action(
                 window, arguments, base, state, ai_tools)
@@ -123,17 +163,90 @@ def _tab_index_for(window, tab_id):
         pass
     return "?"
 
+def _prepare_browser_wait(arguments, base, state, ai_tools):
+    condition = str(arguments.get("condition") or "selector").strip().lower()
+    if condition not in _BROWSER_WAIT_CONDITIONS:
+        raise ToolError(
+            "browser_wait needs condition to be one of: %s."
+            % ", ".join(_BROWSER_WAIT_CONDITIONS))
+    selector = str(arguments.get("selector") or "").strip()
+    selector_type = str(arguments.get("selector_type") or "css").strip()
+    if selector:
+        ai_tools.selector_by(selector_type)
+    wait_state = str(arguments.get("state") or "visible").strip().lower()
+    if wait_state not in _BROWSER_WAIT_STATES:
+        raise ToolError(
+            "browser_wait state must be one of: %s."
+            % ", ".join(_BROWSER_WAIT_STATES))
+    if condition == "selector" and not selector:
+        raise ToolError(
+            "browser_wait with condition=\"selector\" needs a selector.")
+    text = str(arguments.get("text") or "")
+    if condition in ("text", "url_contains", "title_contains") and not text:
+        raise ToolError(
+            "browser_wait with condition=\"%s\" needs text." % condition)
+    value = str(arguments.get("value") or "complete").strip()
+    try:
+        timeout = float(arguments.get("timeout", 10))
+    except (TypeError, ValueError):
+        raise ToolError("browser_wait timeout must be a number of seconds.")
+    timeout = max(0.1, min(60.0, timeout))
+    try:
+        seconds = float(arguments.get("seconds", 1))
+    except (TypeError, ValueError):
+        raise ToolError("browser_wait seconds must be a number.")
+    seconds = max(0.0, min(60.0, seconds))
+
+    if condition == "time":
+        summary = "Wait %s seconds on %s" % (
+            ("%g" % seconds), _tab_line(state))
+    elif condition == "selector":
+        summary = 'Wait for %s selector "%s" on %s' % (
+            wait_state, selector, _tab_line(state))
+    elif condition in ("text", "url_contains", "title_contains"):
+        summary = 'Wait for %s to contain "%s" on %s' % (
+            condition.replace("_", " "), text[:80], _tab_line(state))
+    elif condition == "not_loading":
+        summary = "Wait for %s to finish loading" % _tab_line(state)
+    else:
+        summary = 'Wait for ready state "%s" on %s' % (
+            value, _tab_line(state))
+
+    spec = {
+        "condition": condition,
+        "selector": selector,
+        "selector_type": selector_type,
+        "state": wait_state,
+        "text": text,
+        "value": value,
+        "timeout": timeout,
+        "seconds": seconds,
+    }
+    return dict(
+        base,
+        tool="browser_wait",
+        kind="browser_read",
+        summary=summary,
+        arguments=arguments,
+        wait=spec,
+    )
+
 def _prepare_browser_action(window, arguments, base, state, ai_tools):
     op = str(arguments.get("op") or "").strip().lower()
     if op not in _BROWSER_ACTIONS:
         raise ToolError(
             "browser_action needs op to be one of: %s."
             % ", ".join(_BROWSER_ACTIONS))
+    if op == "evaluate":
+        return browser_pass2.prepare_evaluate_action(
+            window, arguments, base, state)
     selector = str(arguments.get("selector") or "").strip()
     selector_type = str(arguments.get("selector_type") or "css").strip()
     if selector:
         ai_tools.selector_by(selector_type)
-    if op in ("click", "type", "select") and not selector:
+    selector_ops = ("click", "type", "select", "hover", "double_click",
+                    "right_click", "drag")
+    if op in selector_ops and not selector:
         raise ToolError(
             "browser_action with op=\"%s\" needs a selector." % op)
 
@@ -146,6 +259,7 @@ def _prepare_browser_action(window, arguments, base, state, ai_tools):
         "key": "",
         "amount": 600,
         "clear": _as_bool(arguments.get("clear")),
+        "modifiers": browser_pass2.prepare_modifiers(arguments),
         "url": "",
     }
 
@@ -161,11 +275,14 @@ def _prepare_browser_action(window, arguments, base, state, ai_tools):
                 "browser_action with op=\"select\" needs the option value.")
         action["value"] = str(value)
     elif op == "press_key":
-        key, key_code, key_code_string = ai_tools.key_info(
+        key, key_code, key_code_string, key_modifiers = ai_tools.key_info(
             arguments.get("key"))
         action["key"] = key
         action["key_code"] = key_code
         action["key_code_string"] = key_code_string
+        for name in key_modifiers:
+            if name not in action["modifiers"]:
+                action["modifiers"].append(name)
     elif op == "scroll":
         amount = arguments.get("amount", 600)
         try:
@@ -208,14 +325,15 @@ def _prepare_browser_action(window, arguments, base, state, ai_tools):
             raise ToolError(
                 "The element matched by \"%s\" is not visible on the page."
                 % selector)
-        if op in ("click", "type", "select") and match.get("disabled"):
+        if (op in ("click", "type", "select", "double_click",
+                   "right_click") and match.get("disabled")):
             raise ToolError(
                 "The element matched by \"%s\" is disabled." % selector)
         if op == "select" and str(match.get("tag") or "") != "select":
             raise ToolError(
                 "The selector \"%s\" matches <%s>, not a select control."
                 % (selector, match.get("tag") or "element"))
-        if (op in ("click", "press_key")
+        if (op in ("click", "press_key", "double_click", "right_click")
                 and str(match.get("type") or "") == "file"):
             raise ToolError(
                 "The selector \"%s\" matches a file input, which the "
@@ -224,10 +342,20 @@ def _prepare_browser_action(window, arguments, base, state, ai_tools):
             raise ToolError(
                 "The element matched by \"%s\" cannot take text." % selector)
 
+    if op == "drag":
+        return browser_pass2.prepare_drag_action(
+            window, arguments, base, state, ai_tools, match)
+
     if op == "open_url":
         summary = "Open %s in the visible tab" % action["url"]
     elif op == "click":
         summary = "Click %s" % _element_line(match)
+    elif op == "hover":
+        summary = "Hover over %s" % _element_line(match)
+    elif op == "double_click":
+        summary = "Double-click %s" % _element_line(match)
+    elif op == "right_click":
+        summary = "Right-click %s" % _element_line(match)
     elif op == "type":
         summary = "Type into %s" % _element_line(match)
     elif op == "select":
@@ -246,8 +374,7 @@ def _prepare_browser_action(window, arguments, base, state, ai_tools):
     extra = []
     if selector:
         extra.append("Selector (%s): %s" % (
-            "CSS" if ai_tools.selector_by(selector_type) == "css selector"
-            else "XPath", selector))
+            _selector_label(ai_tools, selector_type), selector))
         extra.append("Element: %s" % _element_line(match))
     if op == "type":
         if str((match or {}).get("type") or "") == "password":
@@ -264,8 +391,12 @@ def _prepare_browser_action(window, arguments, base, state, ai_tools):
     if op == "open_url":
         warning = ("This navigates the visible tab away from its current "
                    "page.")
-    elif op == "click":
+    elif op in ("click", "double_click"):
         warning = "The page may navigate or change after the click."
+    elif op == "right_click":
+        warning = "A context menu or page change may appear."
+    elif op == "hover":
+        warning = "Hovering may reveal a menu or change the page."
 
     return dict(
         base,
@@ -503,6 +634,27 @@ def _execute_browser(window, prepared):
             result = ai_tools.page_url(window, prepared=prepared)
             return _browser_anchor_result(
                 result, (result.get("tab") or {}).get("id"))
+
+        if name == "browser_wait":
+            spec = prepared.get("wait")
+            if not isinstance(spec, dict):
+                raise ai_tools.BrowserToolError(
+                    "The wait was not prepared correctly.")
+            result = ai_tools.wait_for(window, spec, prepared)
+            return _browser_anchor_result(
+                result, (result.get("tab") or {}).get("id"))
+
+        if name == "browser_frame_action":
+            return browser_pass2.execute_frame(window, prepared)
+
+        if name == "browser_dialog":
+            return browser_pass2.execute_dialog(window, prepared)
+
+        if name == "browser_screenshot":
+            return browser_pass2.execute_screenshot(window, prepared)
+
+        if name == "browser_download":
+            return browser_pass2.execute_download(window, prepared)
 
         if name == "browser_action":
             action = prepared.get("action")

@@ -1,17 +1,10 @@
 # -*- coding: utf-8 -*-
 """The AI chat panel and its build helpers."""
 
-import json
 import threading
-import time
-from urllib.parse import urlparse
 
-from gi.repository import Gtk, Adw, Gdk, GLib, Gio, Pango
+from gi.repository import Gtk, Adw
 
-from webstudio.ai.agent.prompts import build_system_prompt
-from webstudio.ai.agent.tools.specs import tool_specs
-from webstudio.app.workers import start_daemon_thread
-from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ai.ui.approvals import AIApprovalsMixin
 from webstudio.ai.ui.chat_view import AIChatViewMixin
 from webstudio.ai.ui.common import AICommonMixin
@@ -116,7 +109,10 @@ class AIPanelMixin(AICommonMixin, AIChatViewMixin, AIEditingMixin, AIToolsMixin,
         # The status line belongs to the view that is being built.
         self.ai_status_row = None
         self.ai_status_label = None
+        self._ai_status_text = ""
         self._ai_status_phase = None
+        self._ai_retry_pending = False
+        self._ai_stopped_kind = None
         self._ai_status_wait_started = None
         self._ai_status_timer_id = None
         self.ai_clear_dialog = None
@@ -185,7 +181,44 @@ class AIPanelMixin(AICommonMixin, AIChatViewMixin, AIEditingMixin, AIToolsMixin,
         scrolled.set_vexpand(True)
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.ai_log_scrolled = scrolled
+        # Build the Retry/Continue row with the log.  It is appended and
+        # removed as the run state changes, so it scrolls with the messages.
+        self._build_ai_resume_bar()
         return scrolled
+
+    def _build_ai_resume_bar(self):
+        """The Retry/Continue row at the bottom of the conversation."""
+        row = Gtk.ListBoxRow()
+        row.set_selectable(False)
+        row.add_css_class("ai-row")
+        row.add_css_class("ai-resume-row")
+        row.set_visible(False)
+
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        bar.set_margin_start(10)
+        bar.set_margin_end(10)
+        bar.set_margin_top(8)
+        bar.set_margin_bottom(10)
+        bar.set_halign(Gtk.Align.CENTER)
+
+        self.ai_resume_btn = Gtk.Button()
+        self.ai_resume_icon = Gtk.Image.new_from_icon_name(
+            "view-refresh-symbolic")
+        self.ai_resume_icon.set_pixel_size(16)
+        self.ai_resume_label = Gtk.Label(label="Retry")
+        inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        inner.append(self.ai_resume_icon)
+        inner.append(self.ai_resume_label)
+        self.ai_resume_btn.set_child(inner)
+        self.ai_resume_btn.set_tooltip_text("Retry the AI after a failure")
+        self.ai_resume_btn.add_css_class("pill")
+        self.ai_resume_btn.add_css_class("suggested-action")
+        self.ai_resume_btn.connect("clicked", self.on_ai_resume_clicked)
+        bar.append(self.ai_resume_btn)
+        row.set_child(bar)
+        self.ai_resume_bar = bar
+        self.ai_resume_row = row
+        return row
 
     def _build_ai_composer(self):
         """The bar at the bottom: what is typed and sent."""

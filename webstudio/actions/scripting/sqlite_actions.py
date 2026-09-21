@@ -113,25 +113,17 @@ def _safe_name(value):
 
 
 def _source_value(ctx):
-    """The file value and the hidden key used for a legacy literal name."""
+    """The file value named by Database Variable, if any."""
     raw = str(ctx.action.get("database") or "").strip()
-    legacy_key = None
-    if raw and not raw.startswith("@"):
-        # Old projects stored a bare run name such as ``data.db``.  Keep that
-        # workflow in run-scoped state, never in the project's variables.
-        legacy_key = raw
-        value = ctx.flow.legacy_databases.get(legacy_key)
-    else:
-        value = resolve_path(raw, ctx.runtime_vars, ctx.pw) if raw else None
+    value = resolve_path(raw, ctx.runtime_vars, ctx.pw) if raw else None
     if value is not None and not isinstance(value, FileValue):
-        raise TypeError(
-            "SQLite Database must be a file value or a legacy database name.")
-    return value, legacy_key
+        raise TypeError("SQLite Database must be a file value.")
+    return value
 
 
 @contextmanager
 def _staged_database(ctx):
-    value, legacy_key = _source_value(ctx)
+    value = _source_value(ctx)
     name = _safe_name(value.name if value is not None
                       else ctx.action.get("database_name") or "database.db")
     directory = tempfile.mkdtemp(prefix="webstudio-sqlite-")
@@ -142,14 +134,12 @@ def _staged_database(ctx):
                 shutil.copyfileobj(source, target)
         connection = sqlite3.connect(path)
         try:
-            yield connection, name, legacy_key
+            yield connection, name
         finally:
             connection.close()
             with open(path, "rb") as handle:
                 data = handle.read()
         updated = FileValue.from_bytes(name, data)
-        if legacy_key is not None:
-            ctx.flow.legacy_databases[legacy_key] = updated
         destination = str(ctx.action.get("save_database_to") or "").strip()
         if destination:
             from webstudio.actions.runtime.values import set_variable_target
@@ -161,7 +151,7 @@ def _staged_database(ctx):
 
 
 def _query(ctx):
-    with _staged_database(ctx) as (connection, _name, _legacy):
+    with _staged_database(ctx) as (connection, _name):
         cursor = connection.execute(
             str(ctx.action.get("sql") or ""), _params(ctx))
         columns = [item[0] for item in cursor.description or ()]
@@ -174,7 +164,7 @@ def _query(ctx):
 
 
 def _execute(ctx):
-    with _staged_database(ctx) as (connection, _name, _legacy):
+    with _staged_database(ctx) as (connection, _name):
         cursor = connection.execute(
             str(ctx.action.get("sql") or ""), _params(ctx))
         connection.commit()

@@ -6,7 +6,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Gtk, Gdk, GObject
 
-from webstudio.command_engine.language import SEPARATOR, escape_piece
+from webstudio.command_engine.language import SEPARATOR
 from webstudio.actions.constants import CHIP_COLORS
 from webstudio.actions.registry import (
     SINGLE_ELEMENT_ACTIONS, action_parameters,
@@ -16,17 +16,18 @@ from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui.animation import enable_revealer_animation
 from webstudio.ui.dnd import attach_drag_handle, attach_row_drop_target
 
-# Rows that share the oversized-chip look.  Comment_Note is the old name of
-# Action_Group, kept here so a project that has not been migrated still looks
-# right while it is open.
-ORGANIZATION_ACTIONS = ("Action_Group", "Comment", "Comment_Note")
+# Rows that share the oversized-chip look.
+ORGANIZATION_ACTIONS = ("Action_Group", "Comment")
 
 
 def create_chip(text, val_type):
+    # Action values are not always strings: Wait.seconds and Repeat.count
+    # arrive as numbers, and switch/condition widgets pass their raw value.
+    text = "" if text is None else str(text)
     label = Gtk.Label(label=text)
     label.set_ellipsize(3)
     label.set_max_width_chars(25)
-    
+
     if val_type == "variable":
         label.add_css_class("chip-blue")
         label.set_tooltip_text(f"Variable: {text}")
@@ -59,12 +60,15 @@ def get_val_type(val_str):
         pass
     return "string"
 
-def populate_action_level(window_self, action_list, container, level):
+def populate_action_level(window_self, action_list, container, level,
+                          only=None):
     single_element_actions = SINGLE_ELEMENT_ACTIONS
 
     for index, action_obj in enumerate(action_list):
+        if only is not None and action_obj is not only:
+            continue
         item_wrapper = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        
+
         if level > 0:
             margin_left = level * 16
             item_wrapper.set_margin_start(margin_left)
@@ -206,12 +210,15 @@ def populate_action_level(window_self, action_list, container, level):
             dest = action_obj.get("save_to", "shell_output")
             chips_box.append(create_chip(cmd, "string"))
             chips_box.append(create_chip(f"Save: @{dest}", "variable"))
-        elif name == "RegEx_Match_Extract":
+        elif name == "RegEx":
+            operation = action_obj.get("operation", "Extract group")
             pat = action_obj.get("pattern", "")
-            dest = action_obj.get("save_to", "regex_match")
-            chips_box.append(create_chip(f"Pattern: {pat}", "string"))
+            dest = action_obj.get("save_to", "regex_result")
+            chips_box.append(create_chip(operation, "string"))
+            if operation != "Escape":
+                chips_box.append(create_chip(f"Pattern: {pat}", "string"))
             chips_box.append(create_chip(f"Save: @{dest}", "variable"))
-        elif name == "User_Prompt_Ask_for_User_Input":
+        elif name == "Ask_User":
             prompt_q = action_obj.get("question", "")
             dest = action_obj.get("save_to", "user_input")
             chips_box.append(create_chip(f"Prompt: {prompt_q}", "string"))
@@ -275,29 +282,12 @@ def populate_action_level(window_self, action_list, container, level):
         elif name == "Set_Variable":
             param = action_obj.get("assignment", "")
             chips_box.append(create_chip(param, "string"))
-        elif name in (
-                "Save_Variable", "Save_Dictionary_as_JSON",
-                "Save_as_JSON", "Save_as_CSV"):
-            variable = action_obj.get("variable") or action_obj.get("dictionary", "")
-            if name == "Save_as_CSV":
-                file_format = "CSV"
-            elif name == "Save_as_JSON":
-                file_format = "JSON"
-            else:
-                file_format = action_obj.get("format", "JSON")
-            file_path = action_obj.get("path", "")
+        elif name in ("Save_as_JSON", "Save_as_CSV"):
+            variable = action_obj.get("variable") or ""
+            file_format = "CSV" if name == "Save_as_CSV" else "JSON"
             chips_box.append(create_chip(
                 f"Variable: {variable}", get_val_type(variable)))
             chips_box.append(create_chip(file_format, "string"))
-            chips_box.append(create_chip(
-                f"File: {file_path}", get_val_type(file_path)))
-        elif name == "Open_File":
-            file_path = action_obj.get("path", "")
-            dest_var = action_obj.get("save_to", "file_content")
-            chips_box.append(create_chip(
-                f"File: {file_path}", get_val_type(file_path)))
-            chips_box.append(create_chip(
-                f"Save: @{str(dest_var).lstrip('@')}", "variable"))
         elif name == "Delete_Variable":
             var_name = action_obj.get("variable", "")
             chips_box.append(create_chip(f"Delete: @{var_name.lstrip('@')}", "variable"))
@@ -338,7 +328,7 @@ def populate_action_level(window_self, action_list, container, level):
         elif name in single_element_actions:
             sel = action_obj.get("locator_value", "")
             chips_box.append(create_chip(f"{action_obj.get('locator_strategy', 'XPath')}: {sel}", get_val_type(sel)))
-            
+
             if name in ["Type_Text", "Press_Key", "Select_Dropdown_Option", "Upload_File"]:
                 ext = action_obj.get("text", "")
                 chips_box.append(create_chip(ext, get_val_type(ext)))
@@ -350,7 +340,7 @@ def populate_action_level(window_self, action_list, container, level):
                 ext = action_obj.get("save_to", "scraped_attr")
                 chips_box.append(create_chip(f"Attr: {attr}", "string"))
                 chips_box.append(create_chip(f"Save: @{ext}", "variable"))
-            elif name == "Save_Element_to_Disk":
+            elif name == "Save_Element":
                 attr = action_obj.get("attribute", "src")
                 filename = action_obj.get("folder", "file.jpg")
                 chips_box.append(create_chip(f"Attr: {attr}", "string"))
@@ -418,46 +408,19 @@ def populate_action_level(window_self, action_list, container, level):
                 add_child_btn.connect("clicked", make_add_child_handler(action_obj))
                 btn_box.append(add_child_btn)
 
-            # Copy, paste and delete only appear while the row is hovered.
-            # The revealer collapses them to zero width so the row does not
-            # reserve space for them when the pointer is elsewhere.
-            hover_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            # Hover controls are one full-size Delete button and a three-dot
+            # menu. The menu owns Add Above, Add Below, Copy and Paste, and
+            # every item closes over this row's action and action list, so a
+            # click cannot fall through to a previously hovered row. Delete
+            # stays outside the menu and also captures its own row directly.
+            hover_btns = Gtk.Box(
+                orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
             hover_btns.set_valign(Gtk.Align.CENTER)
 
-            copy_btn = Gtk.Button(icon_name="edit-copy-symbolic")
-            copy_btn.add_css_class("flat")
-            copy_btn.set_tooltip_text("Copy Action")
-            def copy_action(button, obj=action_obj):
+            def delete_row_action(_button=None, obj=action_obj,
+                                  lst=action_list):
                 window_self.last_focused_action = obj
-                action_id = str(obj.get("id") or "")
-                if not action_id:
-                    return
-                line = SEPARATOR.join(
-                    ("edit", "copy_to_clipboard", action_id))
-                window_self.run_edit_command(line)
-            copy_btn.connect("clicked", copy_action)
-            hover_btns.append(copy_btn)
-
-            paste_btn = Gtk.Button(icon_name="edit-paste-symbolic")
-            paste_btn.add_css_class("flat")
-            paste_btn.set_tooltip_text("Paste Action")
-            def make_paste_handler(obj, lst):
-                def _paste(b):
-                    window_self.last_focused_action = obj
-                    target_list = obj.get("children")
-                    if not isinstance(target_list, list):
-                        target_list = lst
-                    context = {"target_list": target_list}
-                    if obj.get("children") is not None:
-                        context["expand"] = obj
-                    window_self.run_edit_command(
-                        "edit\\paste", context=context)
-                return _paste
-            paste_btn.connect("clicked", make_paste_handler(action_obj, action_list))
-            if locked:
-                paste_btn.set_sensitive(False)
-                paste_btn.set_tooltip_text("Unlock the project to paste")
-            hover_btns.append(paste_btn)
+                window_self.delete_action(lst, obj)
 
             del_btn = Gtk.Button(icon_name="user-trash-symbolic")
             del_btn.add_css_class("flat")
@@ -465,8 +428,92 @@ def populate_action_level(window_self, action_list, container, level):
             del_btn.set_tooltip_text("Delete Action")
             if locked:
                 del_btn.set_sensitive(False)
-            del_btn.connect("clicked", lambda b, lst=action_list, obj=action_obj: window_self.delete_action(lst, obj))
+            del_btn.connect("clicked", delete_row_action)
             hover_btns.append(del_btn)
+
+            more_btn = Gtk.MenuButton(icon_name="view-more-symbolic")
+            more_btn.add_css_class("flat")
+            more_btn.set_tooltip_text("More Action Controls")
+            more_btn.set_valign(Gtk.Align.CENTER)
+
+            menu = Gtk.Popover()
+            menu_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            menu_box.set_margin_top(6)
+            menu_box.set_margin_bottom(6)
+            menu_box.set_margin_start(6)
+            menu_box.set_margin_end(6)
+            menu.set_child(menu_box)
+            more_btn.set_popover(menu)
+
+            def add_menu_item(icon, text, callback, sensitive=True):
+                item = Gtk.Button()
+                item.add_css_class("flat")
+                item.add_css_class("action-menu-item")
+                item.set_halign(Gtk.Align.FILL)
+                item.set_sensitive(sensitive)
+                content = Gtk.Box(
+                    orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                content.append(Gtk.Image.new_from_icon_name(icon))
+                label = Gtk.Label(label=text)
+                label.set_xalign(0)
+                label.set_hexpand(True)
+                content.append(label)
+                item.set_child(content)
+
+                def activate(_button, popover=menu):
+                    popover.popdown()
+                    callback()
+
+                item.connect("clicked", activate)
+                menu_box.append(item)
+                return item
+
+            def add_above_row_action(obj=action_obj, lst=action_list):
+                window_self.last_focused_action = obj
+                window_self.add_action_above(lst, obj)
+
+            def add_below_row_action(obj=action_obj, lst=action_list):
+                window_self.last_focused_action = obj
+                window_self.add_action_below(lst, obj)
+
+            def copy_row_action(obj=action_obj):
+                window_self.last_focused_action = obj
+                # Rows normally have ids, but a hand-built project may not.
+                # Reassign missing or duplicate ids before resolving the copy
+                # target so the command can never copy a different action.
+                from webstudio.actions.tree import ensure_action_ids
+                ensure_action_ids(getattr(window_self, "actions", []))
+                action_id = str(obj.get("id") or "")
+                if not action_id:
+                    return
+                line = SEPARATOR.join(
+                    ("edit", "copy_to_clipboard", action_id))
+                window_self.run_edit_command(line)
+
+            def paste_row_action(obj=action_obj, lst=action_list):
+                window_self.last_focused_action = obj
+                target_list = obj.get("children")
+                if not isinstance(target_list, list):
+                    target_list = lst
+                context = {"target_list": target_list}
+                if obj.get("children") is not None:
+                    context["expand"] = obj
+                window_self.run_edit_command("edit\\paste", context=context)
+
+            add_menu_item(
+                "orientation-landscape-symbolic", "Add Action Above",
+                add_above_row_action, sensitive=not locked)
+            add_menu_item(
+                "orientation-landscape-inverse-symbolic", "Add Action Below",
+                add_below_row_action, sensitive=not locked)
+            add_menu_item("edit-copy-symbolic", "Copy Action",
+                          copy_row_action)
+            paste_item = add_menu_item(
+                "edit-paste-symbolic", "Paste Action",
+                paste_row_action, sensitive=not locked)
+            if locked:
+                paste_item.set_tooltip_text("Unlock the project to paste")
+            hover_btns.append(more_btn)
 
             hover_revealer = Gtk.Revealer()
             hover_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_LEFT)
@@ -476,14 +523,39 @@ def populate_action_level(window_self, action_list, container, level):
             hover_revealer.set_child(hover_btns)
             btn_box.append(hover_revealer)
 
+            hovered = {"value": False}
+
+            def update_hover_reveal(state=hovered, revealer=hover_revealer,
+                                    popover=menu):
+                reveal = (state["value"] or popover.get_visible())
+                revealer.set_reveal_child(reveal)
+
             hover = Gtk.EventControllerMotion()
-            hover.connect("enter", lambda *_, r=hover_revealer: r.set_reveal_child(True))
-            hover.connect("leave", lambda *_, r=hover_revealer: r.set_reveal_child(False))
+
+            def on_hover_enter(*_args, state=hovered, revealer=hover_revealer):
+                state["value"] = True
+                revealer.set_reveal_child(True)
+
+            def on_hover_leave(*_args, state=hovered, revealer=hover_revealer,
+                               popover=menu):
+                state["value"] = False
+                revealer.set_reveal_child(
+                    state["value"] or popover.get_visible())
+
+            hover.connect("enter", on_hover_enter)
+            hover.connect("leave", on_hover_leave)
             row_box.add_controller(hover)
+
+            # Keep the button visible while its menu is open, even though
+            # the pointer has left the row to click a menu item.
+            menu.connect("map", lambda *_args, update=update_hover_reveal:
+                         update())
+            menu.connect("closed", lambda *_args, update=update_hover_reveal:
+                         update())
 
         if action_obj is window_self.current_running_action:
             row_box.add_css_class("running-action")
-            window_self.current_running_widget = item_wrapper
+            window_self.current_running_widget = row_box
 
         if getattr(window_self, "flash_action", None) is action_obj:
             row_box.add_css_class("ws-flash")
@@ -504,6 +576,9 @@ def populate_action_level(window_self, action_list, container, level):
             children_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             reveal_holder["children_container"] = children_container
             reveal_holder["level"] = level + 1
+            containers = getattr(window_self, "action_children_widgets", None)
+            if containers is not None:
+                containers[id(action_obj)] = children_container
 
             revealer = Gtk.Revealer()
             revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)

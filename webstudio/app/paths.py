@@ -93,19 +93,9 @@ state_dir = app_state_dir
 runtime_dir = app_runtime_dir
 
 
-def legacy_config_dir():
-    """The pre-XDG directory used by older releases.
-
-    Older versions deliberately used the literal ``~/.config`` path instead of
-    ``$XDG_CONFIG_HOME``.  Migration reads from that exact location.
-    """
-    return os.path.abspath(os.path.expanduser("~/.config/webstudio"))
-
-
 __all__ = [
     "APP_DIRNAME", "app_cache_dir", "app_config_dir", "app_data_dir",
     "app_runtime_dir", "app_state_dir", "cache_dir", "cache_home",
     "config_dir", "config_home", "data_dir", "data_home",
-    "legacy_config_dir", "runtime_dir", "runtime_home", "state_dir",
-    "state_home",
+    "runtime_dir", "runtime_home", "state_dir", "state_home",
 ]

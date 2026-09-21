@@ -9,7 +9,7 @@ from webstudio.command_engine.definitions import (
 from webstudio.command_engine.engine import is_complete
 from webstudio.command_engine.language import (
     SEPARATOR, CommandError, advance, escape_piece, options_for, parse_command,
-    split_line, without_trailing_separator,
+    split_line,
 )
 from webstudio.command_palette.sources import (
     actions, project_settings, subflows, variables,

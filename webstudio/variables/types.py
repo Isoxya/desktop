@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """Variable kinds: what a variable holds and how text becomes that value."""
 
-import ast
 import json
 import os
 from dataclasses import dataclass

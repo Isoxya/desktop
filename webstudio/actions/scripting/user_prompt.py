@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""The User_Prompt_Ask_for_User_Input action: its catalog entry and settings."""
+"""The Ask_User action: its catalog entry and settings."""
 
 from webstudio.actions.spec import (
     ActionSpec, Param, ParamType, save_to,
@@ -8,7 +8,7 @@ from webstudio.actions.registry import action
 from webstudio.app.events import UserPrompt
 
 SPEC = ActionSpec(
-        "User_Prompt_Ask_for_User_Input", "User Interaction",
+        "Ask_User", "User Interaction",
         "Pause the workflow and show a modal dialog that asks the user to "
         "enter one line of text. The submitted text is saved to a variable; "
         "closing the dialog without submitting saves an empty string.",

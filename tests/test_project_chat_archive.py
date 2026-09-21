@@ -15,6 +15,7 @@ from webstudio.project.chat_archive import (
     CHAT_MEMBER, project_has_chat, read_project_chat,
 )
 from webstudio.projects import library
+from webstudio.variables import folder_from_path
 from webstudio.settings.defaults import (
     DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
 )
@@ -114,26 +115,6 @@ class ChatArchiveTest(unittest.TestCase):
         self.assertFalse(manifest["has_chat"])
         self.assertEqual(self._chat(excluded), [])
 
-    def test_export_moves_a_legacy_project_chat_to_the_separate_member(self):
-        legacy = os.path.join(self.directory.name, "legacy.webstudio")
-        with zipfile.ZipFile(legacy, "w") as archive:
-            archive.writestr("project.json", json.dumps({
-                "actions": [], "variables": {},
-                "webdriver_config": {}, "chat": CHAT,
-            }))
-            archive.writestr("manifest.json", json.dumps({
-                "format": "webstudio-project", "version": 1,
-            }))
-
-        exported = os.path.join(self.directory.name, "exported.webstudio")
-        export_bundle(legacy, exported, include_chat=True)
-        with zipfile.ZipFile(exported) as archive:
-            project = json.loads(archive.read("project.json"))
-            chat = json.loads(archive.read(CHAT_MEMBER))
-        self.assertNotIn("chat", project)
-        self.assertEqual(chat, CHAT)
-        self.assertEqual(self._chat(exported), CHAT)
-
     def test_import_can_drop_or_keep_the_chat(self):
         self.assertTrue(self._save())
         dropped = os.path.join(self.directory.name, "dropped.webstudio")
@@ -155,7 +136,7 @@ class ChatArchiveTest(unittest.TestCase):
         source.mkdir()
         (source / "item.txt").write_text("asset", encoding="utf-8")
         self.assertTrue(save_app_state(
-            self.path, [], {"folder": str(source)},
+            self.path, [], {"folder": folder_from_path(source)},
             DEFAULT_WEBDRIVER_CONFIG, chat=CHAT))
 
         dropped = os.path.join(self.directory.name, "dropped.webstudio")
@@ -166,45 +147,6 @@ class ChatArchiveTest(unittest.TestCase):
         self.assertEqual(restored["item.txt"].text(), "asset")
         self.assertEqual(loaded[4], [])
 
-    def test_import_normalizes_legacy_chat_and_can_still_drop_it(self):
-        legacy = os.path.join(self.directory.name, "legacy.webstudio")
-        with zipfile.ZipFile(legacy, "w") as archive:
-            archive.writestr("project.json", json.dumps({
-                "actions": [], "variables": {},
-                "webdriver_config": {}, "chat": CHAT,
-            }))
-            archive.writestr("manifest.json", json.dumps({
-                "format": "webstudio-project", "version": 1,
-            }))
-
-        kept = os.path.join(self.directory.name, "kept.webstudio")
-        library.import_project(legacy, kept, include_chat=True)
-        with zipfile.ZipFile(kept) as archive:
-            project = json.loads(archive.read("project.json"))
-            chat = json.loads(archive.read(CHAT_MEMBER))
-        self.assertNotIn("chat", project)
-        self.assertEqual(chat, CHAT)
-
-        dropped = os.path.join(self.directory.name, "dropped.webstudio")
-        library.import_project(legacy, dropped, include_chat=False)
-        with zipfile.ZipFile(dropped) as archive:
-            names = archive.namelist()
-            project = json.loads(archive.read("project.json"))
-        self.assertNotIn(CHAT_MEMBER, names)
-        self.assertNotIn("chat", project)
-        self.assertEqual(self._chat(dropped), [])
-
-    def test_import_can_drop_chat_from_a_legacy_plain_json_file(self):
-        legacy = os.path.join(self.directory.name, "plain.webstudio")
-        Path(legacy).write_text(json.dumps({
-            "actions": [], "variables": {}, "webdriver_config": {},
-            "chat": CHAT,
-        }), encoding="utf-8")
-        dropped = os.path.join(self.directory.name, "dropped.webstudio")
-        library.import_project(legacy, dropped, include_chat=False)
-        data = json.loads(Path(dropped).read_text(encoding="utf-8"))
-        self.assertNotIn("chat", data)
-        self.assertEqual(self._chat(dropped), [])
 
 
 if __name__ == "__main__":

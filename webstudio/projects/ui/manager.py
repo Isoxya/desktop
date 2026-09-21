@@ -9,7 +9,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Gtk, Adw, Gio
+from gi.repository import Gtk, Adw
 
 from webstudio.project import backup_state_file, load_app_state
 from webstudio.project.subflows import import_subflow_file, load_library
@@ -23,6 +23,7 @@ from webstudio.settings.defaults import (
     DEFAULT_PROJECT_CONFIG, DEFAULT_VARIABLES,
 )
 from webstudio.ui.a11y import describe_icon_controls
+from webstudio.ui import file_dialogs
 from webstudio.ui.dialog_helpers import (
     _is_safe_project_name, _plain_row, _scroll_boxed_list,
     _strip_project_extension,
@@ -55,11 +56,13 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
         self._failed_index = None
         self._failed_snapshot = None
         self._failed_error = None
-        self._failed_action = None
         self._run_deadline = None
         self._headless_window = None
         self._current_project_path = None
         self._run_poll_id = None
+        # A successful run leaves a marker on its project row until the list
+        # is refreshed or that project starts another run.
+        self._last_run_outcomes = {}
         self.set_default_size(720, 720)
         # At launch this window represents the application itself, so it shows
         # the app name.  Reopening it from the headerbar is a project action,
@@ -100,6 +103,14 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
         self.connect("close-request", self._on_run_close_request)
 
         self.refresh_projects_list()
+
+        # Another program (or the app's own import) can add a project while
+        # this window is open.  Refresh when the window is shown again and
+        # whenever the managed directory changes.
+        self.connect("map", lambda *_args: self.refresh_projects_list())
+        from webstudio.ui.library_monitor import DirectoryWatcher
+        self._project_watcher = DirectoryWatcher(
+            project_library.projects_dir(), self.refresh_projects_list)
 
     def build_page(self):
         """Return the manager's content for callers that embed it.
@@ -207,6 +218,11 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
         self.refresh_projects_list()
 
     def refresh_projects_list(self):
+        # A refresh discards transient run markers; the stored outcome is
+        # only meant to survive the switch back from the run surface.
+        outcomes = getattr(self, "_last_run_outcomes", None)
+        if outcomes is not None:
+            outcomes.clear()
         while child := self.list_box.get_first_child():
             self.list_box.remove(child)
 
@@ -249,6 +265,7 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
                 "media-playback-start-symbolic",
                 "Run this project in the browser panel",
                 lambda _b, path=filepath: self.on_play_project(path))
+            row._ws_play_button = play_btn
             row.add_suffix(play_btn)
 
             edit_btn = self._icon_button(
@@ -305,6 +322,8 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
 
             describe_icon_controls(row)
             self.list_box.append(row)
+            self._apply_project_run_badge(
+                filepath, self._last_run_outcomes.get(filepath))
 
     @staticmethod
     def _icon_button(icon, tooltip, callback):
@@ -409,35 +428,22 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
             loaded_state=(actions, project_vars, config, _chat))
 
     def on_open_file_clicked(self, button):
-        dialog = Gtk.FileDialog.new()
-        dialog.set_title("Open or Import WebStudio Project")
-
-        filter_webstudio = Gtk.FileFilter()
-        filter_webstudio.set_name("WebStudio Projects (*.webstudio)")
-        filter_webstudio.add_pattern("*.webstudio")
-
-        filters = Gio.ListStore.new(Gtk.FileFilter)
-        filters.append(filter_webstudio)
-        dialog.set_filters(filters)
-        dialog.set_default_filter(filter_webstudio)
-
-        def on_file_selected(dlg, res):
-            try:
-                file = dlg.open_finish(res)
-            except Exception:
+        def on_picked(path):
+            parent = self._host()
+            if parent is None:
+                self._toast(
+                    "The editor is still starting. Try again in a moment.")
                 return
-            path = file.get_path() if file is not None else None
-            if path:
-                parent = self._host()
-                if parent is None:
-                    self._toast(
-                        "The editor is still starting. Try again in a moment.")
-                    return
-                open_or_import_project(
-                    parent, self._dialog_parent(), path,
-                    on_open=self.on_edit_project, on_error=self._show_error)
+            open_or_import_project(
+                parent, self._dialog_parent(), path,
+                on_open=self.on_edit_project, on_error=self._show_error)
 
-        dialog.open(self._dialog_parent(), None, on_file_selected)
+        file_dialogs.open_file(
+            self._dialog_parent(),
+            "Open or Import WebStudio Project",
+            filters=file_dialogs.project_filter(),
+            on_picked=on_picked,
+        )
 
     def on_export_project(self, filepath, proj_name):
         def exported(path):

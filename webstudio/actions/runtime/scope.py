@@ -22,8 +22,6 @@ class RunMetaScope(MutableMapping):
     letting any expression use them.
     """
 
-    META_KEYS = ("run_id", "attempt")
-
     def __init__(self, base, run_id, attempt):
         self.base = base
         self.meta = {"run_id": run_id, "attempt": attempt}
@@ -120,10 +118,6 @@ class RuntimeScope(MutableMapping):
         for key, value in self.local.items():
             merged[key] = copy.deepcopy(value)
         return merged
-
-    def local_snapshot(self):
-        """A plain, deep-copied dictionary of only the local variables."""
-        return copy.deepcopy(self.local)
 
     def project_snapshot(self):
         """A deep copy of the root project variables, without subflow locals.

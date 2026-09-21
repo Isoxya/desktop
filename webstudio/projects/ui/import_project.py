@@ -11,74 +11,51 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk
 
 from webstudio.browser.ui.profile_prompt import prompt_bundle_extras
-from webstudio.project.bundle import bundle_extras
-from webstudio.project.chat_archive import project_has_chat
 from webstudio.projects import library as project_library
+from webstudio.projects.importing import (
+    ProjectImporter as _HeadlessProjectImporter,
+)
 from webstudio.projects.ui.confirm_replace import confirm_replace
 from webstudio.ui.dialog_helpers import _run_bg
 
 
-class ProjectImporter:
-    """Copy a chosen project file into the project library."""
+class ProjectImporter(_HeadlessProjectImporter):
+    """Copy a chosen project file into the project library.
+
+    The decision making lives in :mod:`webstudio.projects.importing`; this
+    subclass supplies the GTK dialogs, toasts and progress window.
+    """
 
     def __init__(self, parent_window, dialog_parent, on_done, on_error):
         self.parent_window = parent_window
         self.dialog_parent = dialog_parent
-        self.on_done = on_done
-        self.on_error = on_error
+        super().__init__(
+            parent_window,
+            dialog_parent,
+            on_done,
+            on_error,
+            toast=self._toast,
+            confirm=self._confirm,
+            prompt_extras=prompt_bundle_extras,
+            run_background=self._run_background,
+            show_progress=self._show_progress,
+            close_progress=self._close_progress,
+            active_path=getattr(parent_window, "state_file_path", None),
+        )
 
-    def start_with_path(self, path):
-        """Import a file that another dialog already chose."""
-        self._copy(path)
+    def _run_background(self, worker, on_ok, on_err):
+        """Copy the archive and extras without blocking the UI thread."""
+        return _run_bg(worker, on_ok, on_err)
 
-    def _copy(self, source):
-        name = project_library.project_name(source)
-        destination = project_library.project_path(name)
-        if os.path.abspath(source) == os.path.abspath(destination):
-            self.on_done(destination, True)
-            return
-        active = getattr(self.parent_window, "state_file_path", None)
-        if active and os.path.abspath(destination) == os.path.abspath(active):
-            self.on_error(
-                "Project Is Open",
-                "That project is currently open. Switch to another project "
-                "before importing over it.")
-            return
+    def _toast(self, message):
+        overlay = getattr(self.parent_window, "toast_overlay", None)
+        if overlay is not None:
+            overlay.add_toast(Adw.Toast.new(message))
 
+    def _confirm(self, destination, proceed, message):
         confirm_replace(
-            self.parent_window, destination,
-            lambda: self._ask_extras(source, destination),
-            f"'{name}' already exists in the project library.\n\n"
-            "Replacing it will permanently overwrite that project file.",
+            self.parent_window, destination, proceed, message,
             transient_for=self.dialog_parent, on_error=self.on_error)
-
-    def _ask_extras(self, source, destination):
-        subflows, profile = bundle_extras(source)
-        has_chat = project_has_chat(source)
-        if not subflows and profile is None and not has_chat:
-            self._write(source, destination, _empty_choice())
-            return
-
-        def on_choice(choice):
-            if choice is not None:
-                self._write(source, destination, choice)
-
-        prompt_bundle_extras(
-            self.dialog_parent, profile, subflows, on_choice,
-            has_chat=has_chat)
-
-    def _write(self, source, destination, choice):
-        self._show_progress()
-        _run_bg(
-            lambda: project_library.import_project(
-                source, destination,
-                install_subflows=choice["install_subflows"],
-                install_profile=choice["install_profile"],
-                profile_name=choice["profile_name"],
-                profile_token=choice["profile_token"],
-                include_chat=choice.get("include_chat", True)),
-            self._write_finished,
-            self._write_failed)
 
     def _show_progress(self):
         self._progress = Adw.Window(
@@ -110,14 +87,6 @@ class ProjectImporter:
         if progress is not None:
             progress.destroy()
             self._progress = None
-
-    def _write_finished(self, destination):
-        self._close_progress()
-        self.on_done(destination, False)
-
-    def _write_failed(self, exc):
-        self._close_progress()
-        self.on_error("Import Failed", f"Could not import:\n\n{exc}")
 
 
 def open_or_import_project(parent_window, dialog_parent, path,
@@ -154,13 +123,3 @@ def open_or_import_project(parent_window, dialog_parent, path,
 
     dialog.connect("response", on_response)
     dialog.present()
-
-
-def _empty_choice():
-    return {
-        "install_profile": False,
-        "install_subflows": False,
-        "profile_name": None,
-        "profile_token": None,
-        "include_chat": True,
-    }

@@ -1,33 +1,18 @@
 # -*- coding: utf-8 -*-
 """Browser and WebDriver settings form."""
 
-import copy
-import os
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Gtk, Adw, Gdk, Gio, GLib
+from gi.repository import Gtk, Adw
 
-from webstudio.browser.config import BROWSER_TYPE as BUILTIN_BROWSER_TYPE
-from webstudio.command_engine.builders import settings_command
-from webstudio.project import (
-    backup_state_file,
-    is_safe_project_name,
-    save_app_state as write_state_file,
-    strip_project_extension,
-)
-from webstudio.settings.defaults import DEFAULT_SELECTORS
-from webstudio.settings.encoding import canonical_selector
-from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui.dialog_helpers import (
-    _call_on_saved, _is_safe_project_name, _open_profile_bundle, _run_bg,
-    _strip_project_extension, _toast,
+    _open_profile_bundle, _run_bg,
+    _toast,
 )
-from webstudio.utils.files import atomic_copy_file
-from webstudio import variables as variable_module
 
 
 class BrowserProfileProfilesMixin:
@@ -43,12 +28,6 @@ class BrowserProfileProfilesMixin:
         if 0 <= idx < len(names) and names[idx] in self.SENTINEL_ITEMS:
             return
         self._on_setting_changed()
-
-    def _selected_browser(self):
-        idx = self.browser_dropdown.get_selected()
-        if 0 <= idx < len(self.available_browsers):
-            return self.available_browsers[idx]
-        return None
 
     def _selected_profile_name(self):
         names = getattr(self, "_profile_names", [])
@@ -91,16 +70,22 @@ class BrowserProfileProfilesMixin:
         self.populate_profile_list()
 
     def populate_profile_list(self):
-        """Fill the profile selector from the imported profile library.
+        """Fill the profile selector from the profile choices.
 
-        The selector only shows imported profiles of the current browser plus
-        sentinel entries for the import/management flows — it never lists a
-        browser's own live profile directories.
+        The selector shows imported profiles of the current browser, the
+        permanent Incognito profile, and sentinel entries for the
+        import/management flows.  It never lists a browser's own live profile
+        directories.
         """
         from webstudio.browser import profiles as browser_profiles
         token = self.current_browser_token()
-        records = browser_profiles.list_library_profiles(token)
+        records = browser_profiles.list_profile_choices(token)
         names = [r["name"] for r in records]
+        if browser_profiles.DEFAULT_PROFILE not in names:
+            # Incognito stays on top; Default is the next entry.
+            index = (1 if names and browser_profiles.is_incognito(names[0])
+                     else 0)
+            names.insert(index, browser_profiles.DEFAULT_PROFILE)
         sentinels = [self.NEW_PROFILE_ITEM, self.IMPORT_FILE_ITEM]
         all_names = names + sentinels
         # Replacing the model destroys the dropdown's internal list view.
@@ -120,14 +105,16 @@ class BrowserProfileProfilesMixin:
             try:
                 self.profile_dropdown.set_tooltip_text(
                     "Built-in browser profiles. Each profile keeps separate "
-                    "cookies and site data:\n"
+                    "cookies and site data. Incognito is temporary and is "
+                    "never saved:\n"
                     + browser_profiles.library_root())
             except Exception:
                 pass
             if curr in names:
                 self.profile_dropdown.set_selected(names.index(curr))
-            elif names:
-                self.profile_dropdown.set_selected(0)
+            elif browser_profiles.DEFAULT_PROFILE in names:
+                self.profile_dropdown.set_selected(
+                    names.index(browser_profiles.DEFAULT_PROFILE))
             else:
                 self.profile_dropdown.set_selected(0)
         finally:
@@ -136,14 +123,78 @@ class BrowserProfileProfilesMixin:
         self.profile_dropdown.set_visible(True)
 
     def select_profile_by_name(self, name):
-        """Select ``name`` (or the first entry) without firing the handler."""
+        """Select ``name`` (or Default) without firing the handler."""
+        from webstudio.browser import profiles as browser_profiles
         names = getattr(self, "_profile_names", [])
-        idx = names.index(name) if name in names else 0
+        if name in names:
+            idx = names.index(name)
+        elif browser_profiles.DEFAULT_PROFILE in names:
+            idx = names.index(browser_profiles.DEFAULT_PROFILE)
+        else:
+            idx = 0
         self._ignore_profile_select = True
         try:
             self.profile_dropdown.set_selected(idx)
         finally:
             self._ignore_profile_select = False
+
+    def populate_subflow_profile_list(self):
+        """Fill the separate-tab profile selector for the open subflow.
+
+        Unlike the project profile selector, this one has no New/Import
+        sentinel rows: a subflow's tab profile is only a saved choice, and
+        managing profiles belongs to a normal project's Configure page.
+        """
+        from webstudio.browser import profiles as browser_profiles
+        row = getattr(self, "subflow_tab_profile_row", None)
+        if row is None:
+            return
+        names = [record["name"]
+                 for record in browser_profiles.list_profile_choices(
+                     browser_profiles.BUILTIN_TOKEN)]
+        if browser_profiles.DEFAULT_PROFILE not in names:
+            index = (1 if names and browser_profiles.is_incognito(names[0])
+                     else 0)
+            names.insert(index, browser_profiles.DEFAULT_PROFILE)
+        model_changed = getattr(self, "_subflow_profile_names", None) != names
+        self._subflow_profile_names = names
+        current = str(getattr(self, "subflow_tab_profile", "") or
+                      browser_profiles.DEFAULT_PROFILE)
+        was_loading = getattr(self, "_loading", False)
+        self._loading = True
+        try:
+            if model_changed:
+                row.set_model(Gtk.StringList.new(names))
+            if current in names:
+                row.set_selected(names.index(current))
+            elif browser_profiles.DEFAULT_PROFILE in names:
+                row.set_selected(
+                    names.index(browser_profiles.DEFAULT_PROFILE))
+            else:
+                row.set_selected(0)
+        finally:
+            self._loading = was_loading
+        self._sync_subflow_tab_profile_sensitivity()
+
+    def select_subflow_profile_by_name(self, name):
+        """Select a separate-tab profile without firing the handler."""
+        from webstudio.browser import profiles as browser_profiles
+        row = getattr(self, "subflow_tab_profile_row", None)
+        if row is None:
+            return
+        names = getattr(self, "_subflow_profile_names", [])
+        if name in names:
+            idx = names.index(name)
+        elif browser_profiles.DEFAULT_PROFILE in names:
+            idx = names.index(browser_profiles.DEFAULT_PROFILE)
+        else:
+            idx = 0
+        was_loading = getattr(self, "_loading", False)
+        self._loading = True
+        try:
+            row.set_selected(idx)
+        finally:
+            self._loading = was_loading
 
     def _select_profile_and_apply(self, name):
         """Select a just-created/imported profile and save that choice."""
@@ -166,15 +217,6 @@ class BrowserProfileProfilesMixin:
         """
         from webstudio.browser import profiles as browser_profiles
         return browser_profiles.BUILTIN_TOKEN
-
-    def scan_installed_browsers(self):
-        return [{
-            "label": "Built-in Browser",
-            "name": "Builtin",
-            "type": "builtin",
-            "app_id": "",
-            "exec": "",
-        }]
 
     def import_profile_from_file(self):
         """Pick a .webstudio profile bundle and add it to the library."""
@@ -248,7 +290,12 @@ class BrowserProfileProfilesMixin:
         def on_response(dlg, response_id):
             created = None
             if response_id == "create":
-                created = browser_profiles.create_profile(entry.get_text())
+                try:
+                    created = browser_profiles.create_profile(entry.get_text())
+                except ValueError as exc:
+                    self._show_profile_error(
+                        "Could Not Create Profile", str(exc))
+                    return
             self.populate_profile_list()
             target = created or (self.config_dict.get("builtin_profile")
                                  if self.current_browser_token()

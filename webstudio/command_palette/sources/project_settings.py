@@ -6,7 +6,10 @@ from webstudio.command_engine.definitions import (
 )
 from webstudio.command_engine.language import SEPARATOR, escape_piece
 from webstudio.command_palette.sources import browser
-from webstudio.project.subflows import input_names
+from webstudio.project.subflows import (
+    SUBFLOW_TAB_MODE_LABELS, SUBFLOW_TAB_MODES, SUBFLOW_TAB_SAME,
+    input_names, normalize_subflow_tab_mode,
+)
 from webstudio.settings.defaults import DEFAULT_SELECTORS
 
 
@@ -47,6 +50,17 @@ def current_project_setting(palette, key, choices=None):
             "variables": getattr(palette, "variables", None) or {},
             "subflow_inputs": getattr(palette, "subflow_inputs", None),
         }))
+    if key == "subflow_tab_mode":
+        try:
+            mode = normalize_subflow_tab_mode(getattr(
+                palette, "subflow_tab_mode", None))
+        except Exception:
+            mode = None
+        return mode or SUBFLOW_TAB_SAME
+    if key == "subflow_tab_profile":
+        from webstudio.browser import profiles as browser_profiles
+        return str(getattr(palette, "subflow_tab_profile", None)
+                   or browser_profiles.DEFAULT_PROFILE)
     return ""
 
 
@@ -125,5 +139,41 @@ def project_setting_value_entries(palette, provided, key, value, more):
         return [(str(name), "Describe this input",
                  f"{key}={escape_piece(str(name))}=")
                 for name in variables if needle in str(name).lower()]
+
+    if key == "subflow_tab_mode":
+        current = current_project_setting(palette, key)
+        entries = []
+        for mode in SUBFLOW_TAB_MODES:
+            label = SUBFLOW_TAB_MODE_LABELS[mode]
+            if needle and (needle not in mode.lower()
+                           and needle not in label.lower()):
+                continue
+            detail = f"Call tab: {label}"
+            if mode == current:
+                detail += " · now"
+            entries.append((mode, detail,
+                            f"{key}={escape_piece(mode)}{SEPARATOR}"))
+        return entries
+
+    if key == "subflow_tab_profile":
+        from webstudio.browser import profiles as browser_profiles
+        names = [record["name"]
+                 for record in browser_profiles.list_profile_choices(
+                     browser_profiles.BUILTIN_TOKEN)]
+        if browser_profiles.DEFAULT_PROFILE not in names:
+            index = (1 if names and browser_profiles.is_incognito(names[0])
+                     else 0)
+            names.insert(index, browser_profiles.DEFAULT_PROFILE)
+        current = current_project_setting(palette, key)
+        entries = []
+        for name in names:
+            if needle and needle not in name.lower():
+                continue
+            detail = f"Separate tab profile: {name}"
+            if name == current:
+                detail += " · now"
+            entries.append((name, detail,
+                            f"{key}={escape_piece(name)}{SEPARATOR}"))
+        return entries
 
     return []

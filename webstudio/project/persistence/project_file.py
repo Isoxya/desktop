@@ -7,7 +7,6 @@ decoded is reported instead of being silently replaced by an empty one.
 """
 
 import copy
-import json
 import os
 import time
 
@@ -15,12 +14,11 @@ from webstudio import variables as variable_module
 from webstudio.actions.tree import ensure_action_ids
 from webstudio.browser.config import normalize_project_config
 from webstudio.project.archive import (
-    is_archive, read_archive, read_project_json, write_archive,
+    read_archive, read_project_json, write_archive,
 )
 from webstudio.project.chat import _validate_ai_run, _validate_chat
 from webstudio.project.errors import StateLoadError
-from webstudio.project.migrations import _ensure_block_children
-from webstudio.project.schema import SCHEMA_VERSION, migrate_project_data
+from webstudio.project.schema import SCHEMA_VERSION, validate_project_data
 from webstudio.secrets import (
     contains_secret, decode_secret_values, encode_secret_values,
     redact_value,
@@ -29,6 +27,7 @@ from webstudio.project.subflows import (
     normalize_project_inputs, normalize_project_outputs,
     normalize_subflow_description, normalize_subflow_input_descriptions,
     normalize_subflow_inputs, normalize_subflow_protected,
+    normalize_subflow_tab_mode, normalize_subflow_tab_profile,
     validate_project_inputs, validate_project_outputs,
 )
 from webstudio.settings.execution import strip_execution_settings
@@ -82,7 +81,8 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
                    project_inputs=None, project_outputs=None,
                    subflow_inputs=None, subflow_protected=None,
                    subflow_description=None,
-                   subflow_input_descriptions=None):
+                   subflow_input_descriptions=None,
+                   subflow_tab_mode=None, subflow_tab_profile=None):
     """Write the project archive atomically.  Returns ``True`` on success.
 
     Serialization happens *before* the destination is touched, so a variable
@@ -105,6 +105,9 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
     top-level variable.  ``subflow_protected`` is a reserved subflow flag;
     ``None`` leaves it unset and therefore false.  ``subflow_description`` and
     ``subflow_input_descriptions`` document a subflow for people and AI tools.
+    ``subflow_tab_mode`` and ``subflow_tab_profile`` choose whether a called
+    subflow runs in the caller's tab or a temporary separate tab, and which
+    profile that separate tab uses.
     """
     if not state_file_path:
         print("Error saving app state: no project file path is set")
@@ -163,6 +166,20 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
         except StateLoadError as exc:
             print(f"Error saving app state: {exc}")
             return False
+    if subflow_tab_mode is not None:
+        try:
+            state_data["subflow_tab_mode"] = normalize_subflow_tab_mode(
+                subflow_tab_mode)
+        except StateLoadError as exc:
+            print(f"Error saving app state: {exc}")
+            return False
+    if subflow_tab_profile is not None:
+        try:
+            state_data["subflow_tab_profile"] = (
+                normalize_subflow_tab_profile(subflow_tab_profile))
+        except StateLoadError as exc:
+            print(f"Error saving app state: {exc}")
+            return False
     if isinstance(ai_run, dict) and ai_run:
         state_data["ai_run"] = redact_value(ai_run)
     if ai_mode in ("build", "agent"):
@@ -209,12 +226,7 @@ def load_project_config(state_file_path, default_webdriver_config):
     if not state_file_path or not os.path.exists(state_file_path):
         return fallback
     try:
-        if is_archive(state_file_path):
-            from webstudio.project.archive import read_project_json
-            data = read_project_json(state_file_path)
-        else:
-            with open(state_file_path, "r", encoding="utf-8") as handle:
-                data = json.load(handle)
+        data = read_project_json(state_file_path)
     except Exception:
         return fallback
     if not isinstance(data, dict):
@@ -229,11 +241,7 @@ def load_project_actions(state_file_path):
     if not state_file_path or not os.path.exists(state_file_path):
         return []
     try:
-        if is_archive(state_file_path):
-            data = read_project_json(state_file_path)
-        else:
-            with open(state_file_path, "r", encoding="utf-8") as handle:
-                data = json.load(handle)
+        data = read_project_json(state_file_path)
     except Exception:
         return []
     actions = data.get("actions") if isinstance(data, dict) else None
@@ -245,7 +253,8 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
                    include_project=False, include_subflow_inputs=False,
                    include_subflow_protected=False,
                    include_subflow_description=False,
-                   include_subflow_input_descriptions=False):
+                   include_subflow_input_descriptions=False,
+                   include_subflow_tab=False):
     """Read a project file.
 
     Raises :class:`StateLoadError` when the file exists but cannot be decoded.
@@ -260,6 +269,8 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
     reserved protection flag, also ``None`` when it predates the flag.
     ``include_subflow_description`` and
     ``include_subflow_input_descriptions`` append the optional descriptions.
+    ``include_subflow_tab`` appends the saved tab mode and separate-tab
+    profile, each ``None`` when the project predates them.
     """
     if not state_file_path or not os.path.exists(state_file_path):
         variables = variable_module.as_variable_lists(
@@ -281,26 +292,27 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
             result += (None,)
         if include_subflow_input_descriptions:
             result += (None,)
+        if include_subflow_tab:
+            result += (None, None)
         return result
 
     try:
-        if is_archive(state_file_path):
-            data, _manifest = read_archive(state_file_path)
-        else:
-            with open(state_file_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
+        data, _manifest = read_archive(state_file_path)
     except OSError as exc:
         raise StateLoadError(f"The file could not be read: {exc}") from exc
     except Exception as exc:
         raise StateLoadError(f"The project file could not be decoded: {exc}") from exc
 
-    data = migrate_project_data(data)
+    data = validate_project_data(data)
 
-    actions = data.get("actions", [])
-    if actions is None:
-        actions = []
+    # Every WebStudio project stores its action list.  A JSON document that
+    # merely happens to be an object is not a project; treating it as an empty
+    # one would silently replace the user's file with a blank editor.
+    if "actions" not in data:
+        raise StateLoadError(
+            "The file does not contain a project: it has no 'actions' list.")
+    actions = data["actions"]
     _validate_actions(actions)
-    _ensure_block_children(actions)
     ensure_action_ids(actions)
 
     variables = data.get("variables", copy.deepcopy(default_variables))
@@ -338,6 +350,10 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
         data.get("subflow_description"))
     subflow_input_descriptions = normalize_subflow_input_descriptions(
         data.get("subflow_input_descriptions"), variables)
+    subflow_tab_mode = normalize_subflow_tab_mode(
+        data.get("subflow_tab_mode"))
+    subflow_tab_profile = normalize_subflow_tab_profile(
+        data.get("subflow_tab_profile"))
 
     locked = bool(data.get("locked"))
 
@@ -366,4 +382,6 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
         result += (subflow_description,)
     if include_subflow_input_descriptions:
         result += (subflow_input_descriptions,)
+    if include_subflow_tab:
+        result += (subflow_tab_mode, subflow_tab_profile)
     return result

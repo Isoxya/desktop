@@ -10,7 +10,6 @@ from webstudio.command_engine.language import SEPARATOR, escape_piece
 
 
 def selectable_browsers():
-    from webstudio.browser import profiles as browser_profiles
     return [{
         "label": "Built-in Browser",
         "name": "Builtin",
@@ -87,9 +86,12 @@ def profile_value_entries(palette, key, value, more, provided=None):
     needle = str(value or "").strip().lower()
     token = profile_token(palette, provided or {})
     names = [record["name"]
-             for record in browser_profiles.list_library_profiles(token)]
+             for record in browser_profiles.list_profile_choices(token)]
     if browser_profiles.DEFAULT_PROFILE not in names:
-        names.insert(0, browser_profiles.DEFAULT_PROFILE)
+        # Keep the permanent Incognito entry on top; Default follows it.
+        index = (1 if names and browser_profiles.is_incognito(names[0])
+                 else 0)
+        names.insert(index, browser_profiles.DEFAULT_PROFILE)
     config = getattr(palette, "webdriver_config", None)
     if not isinstance(config, dict):
         config = {}

@@ -143,10 +143,24 @@ INFO_SPEC = ActionSpec(
         save_to("Save details into variable name", default="file_info"),
     ),
     catalog_summary="Describe a file value",
-    notes="Saves a dictionary to the output variable, default file_info. It "
-          "contains name, size in bytes, mime_type, blob_id, and "
-          "type: file. The file bytes are not read, so this is cheap even for "
-          "large files. Use Save_to_Disk to write the value to the computer.",
+    notes=(
+        "Saves a dictionary to the output variable, default file_info. "
+        "The dictionary always has these keys and types:\n"
+        "- name (string): the file name without a folder path.\n"
+        "- size (integer): the size in bytes.\n"
+        "- mime_type (string): the MIME type guessed from the file name, "
+        "or application/octet-stream when guessing fails.\n"
+        "- blob_id (string): the run-local identifier for the stored file "
+        "contents. It is not a path and is not stable outside the current "
+        "run; use Save_to_Disk to write the file to the computer.\n"
+        "- type (string): always the literal file.\n\n"
+        "Example dictionary: {\"name\": \"report.pdf\", \"size\": 2048, "
+        "\"mime_type\": \"application/pdf\", \"blob_id\": "
+        "\"blob_abc123\", \"type\": \"file\"}.\n\n"
+        "Folders are dictionary variables, not file values, so File_Info "
+        "does not describe them. The file bytes are not read, which makes "
+        "this action cheap even for large files."
+    ),
 )
 
 

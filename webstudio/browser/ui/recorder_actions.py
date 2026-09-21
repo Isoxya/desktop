@@ -16,27 +16,24 @@ _NUMERIC = re.compile(r"-?\d+")
 
 
 def decode_json_object(raw):
-    """Return ``(dict_or_None, text)`` from a script-message string.
+    """Return a dictionary from a script-message string, or ``None``.
 
     A WebKit script message is normally JSON text.  A few WebKit versions hand
-    back the JSON text as a quoted string, so decode one extra layer.  Anything
-    that is not an object is left as text for the legacy raw-locator path.
+    back the JSON text as a quoted string, so decode one extra layer.
     """
     text = str(raw or "")
     if not text:
-        return None, text
+        return None
     try:
         data = json.loads(text)
     except (TypeError, ValueError):
-        return None, text
+        return None
     if isinstance(data, str):
         try:
             data = json.loads(data)
         except (TypeError, ValueError):
-            return None, data
-    if isinstance(data, dict):
-        return data, text
-    return None, text
+            return None
+    return data if isinstance(data, dict) else None
 
 
 def normalize_frame_path(value):
@@ -110,21 +107,16 @@ def wrap_action_with_frame(action, frame_path):
 
 def parse_recorded_event(raw):
     """Decode one recorder message, or ``None`` when it is not an object."""
-    data, _text = decode_json_object(raw)
-    return data
+    return decode_json_object(raw)
 
 
 def parse_eyedropper_payload(raw, default_method=DEFAULT_SELECTOR):
-    """Return ``(locator, method, frame_path)`` from new or legacy messages."""
-    data, text = decode_json_object(raw)
+    """Return ``(locator, method, frame_path)`` from an eyedropper message."""
+    data = decode_json_object(raw)
     if data is None:
-        return text, default_method, []
-    locator = data.get("locator")
-    if locator is None:
-        locator = data.get("selector", "")
-    method = data.get("by") or data.get("method") or default_method
+        return "", default_method, []
     return (
-        str(locator or ""),
-        str(method or default_method),
+        str(data.get("locator") or ""),
+        str(data.get("by") or default_method),
         normalize_frame_path(data.get("frame_path")),
     )

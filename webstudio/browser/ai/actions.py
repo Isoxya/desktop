@@ -4,17 +4,19 @@
 import json
 import time
 
-from webstudio.browser.builtin import _CLICK_SEQ
+from webstudio.browser.builtin import _CLICK_SEQ, _CONTEXT_SEQ, _HOVER_SEQ
 from webstudio.browser.ai.bridge import evaluate, pump
 from webstudio.browser.ai.common import (
-    BrowserToolError, _assert_prepared_target,
+    BrowserToolError, DialogOpen, _assert_prepared_target,
 )
-from webstudio.browser.ai.page import _AI_HELPERS, _selector_body, _selector_by
+from webstudio.browser.ai import dialog as dialog_tools
+from webstudio.browser.ai import downloads as download_tools
+from webstudio.browser.ai.page import _AI_HELPERS, _selector_by
 from webstudio.browser.ai.target import (
-    _page_loading, _page_url, _tab_label, page_state, selected_target,
-    target_state,
+    _page_loading, frame_path, page_state,
+    reset_frame_path, selected_target, target_state,
 )
-from webstudio.browser.ai.urls import _clean_url, clean_url
+from webstudio.browser.ai.urls import _clean_url
 
 
 _KEYS = {
@@ -34,12 +36,57 @@ _KEYS = {
     "PageDown": (34, "PageDown"),
 }
 
+_MODIFIER_KEYS = {
+    "ctrl": ("Control", "ControlLeft", 17),
+    "control": ("Control", "ControlLeft", 17),
+    "shift": ("Shift", "ShiftLeft", 16),
+    "alt": ("Alt", "AltLeft", 18),
+    "option": ("Alt", "AltLeft", 18),
+    "meta": ("Meta", "MetaLeft", 91),
+    "cmd": ("Meta", "MetaLeft", 91),
+    "command": ("Meta", "MetaLeft", 91),
+    "super": ("Meta", "MetaLeft", 91),
+    "win": ("Meta", "MetaLeft", 91),
+}
+
+_MODIFIER_CANONICAL = {
+    "control": "ctrl", "option": "alt", "cmd": "meta",
+    "command": "meta", "super": "meta", "win": "meta",
+}
+
+def parse_key_combo(value):
+    """Split ``Ctrl+Shift+Enter`` into normalized modifier names and a key."""
+    text = str(value or "").strip()
+    if not text:
+        raise BrowserToolError("A key name is required.")
+    parts = text.split("+")
+    if len(parts) > 1:
+        key = parts[-1].strip()
+        if not key:
+            raise BrowserToolError(
+                "The key combination must end with a key, for example Ctrl+A.")
+        modifiers = []
+        for part in parts[:-1]:
+            name = part.strip().lower()
+            if not name:
+                continue
+            if name not in _MODIFIER_KEYS:
+                raise BrowserToolError(
+                    "Unsupported modifier \"%s\". Use Ctrl, Shift, Alt, or "
+                    "Meta." % part)
+            canonical = _MODIFIER_CANONICAL.get(name, name)
+            if canonical not in modifiers:
+                modifiers.append(canonical)
+        return modifiers, key
+    return [], text
+
 def _key_info(key):
     value = str(key or "").strip()
+    modifiers, value = parse_key_combo(value)
     if not value:
         raise BrowserToolError("A key name is required.")
     if value in _KEYS:
-        return value, _KEYS[value][0], _KEYS[value][1]
+        return value, _KEYS[value][0], _KEYS[value][1], modifiers
     if len(value) == 1:
         code = ""
         if value.isascii() and value.isalpha():
@@ -50,16 +97,33 @@ def _key_info(key):
             key_code = ord(value.upper()[0])
         except Exception:
             key_code = ord(value[0])
-        return value, key_code, code
+        return value, key_code, code, modifiers
     raise BrowserToolError(
         "Unsupported key \"%s\". Use Enter, Tab, Escape, Space, Backspace, "
         "Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, "
         "PageUp, PageDown, or a single character." % value)
 
+def modifier_steps(modifiers, down=True):
+    steps = []
+    for name in modifiers or []:
+        info = _MODIFIER_KEYS.get(str(name).lower())
+        if info is None:
+            continue
+        steps.append({
+            "op": "mod",
+            "down": bool(down),
+            "name": info[0],
+            "keyCode": info[2],
+            "code": info[1],
+        })
+    return steps
+
 def _action_body(action):
     args = {
         "by": _selector_by(action.get("selector_type")),
         "sel": str(action.get("selector") or ""),
+        "target_by": _selector_by(action.get("target_selector_type")),
+        "target_sel": str(action.get("target_selector") or ""),
         "text": str(action.get("text") or ""),
         "value": str(action.get("value") or ""),
         "key": str(action.get("key") or ""),
@@ -67,8 +131,10 @@ def _action_body(action):
         "key_code_string": str(action.get("key_code_string") or ""),
         "amount": int(action.get("amount") or 0),
         "clear": bool(action.get("clear")),
+        "mods": list(action.get("modifiers") or []),
         "op": str(action.get("op") or ""),
     }
+    mods = {name: True for name in args["mods"]}
     resolve = (
         _AI_HELPERS + "\n"
         + "var A = " + json.dumps(args) + ";\n"
@@ -89,8 +155,48 @@ def _action_body(action):
             "if (!wsEnabled(el)) wsErr('notInteractable', "
             "'The element is disabled.');\n"
             "wsFocus(el);\n"
-            "wsMouse(el, " + json.dumps(_CLICK_SEQ) + ", {button: 0});\n"
-            "return {ok: {element: wsDescribe(el, true), clicked: true}};\n"
+            "wsMouse(el, " + json.dumps(_CLICK_SEQ)
+            + ", {button: 0, mods: " + json.dumps(mods) + "});\n"
+            "return {ok: {element: wsDescribe(el, true, true), "
+            "clicked: true}};\n"
+        )
+    elif action["op"] == "hover":
+        body = (
+            "if (!wsVisible(el)) wsErr('notInteractable', "
+            "'The element is not visible.');\n"
+            "wsMouse(el, " + json.dumps(_HOVER_SEQ)
+            + ", {button: 0, mods: " + json.dumps(mods) + "});\n"
+            "return {ok: {element: wsDescribe(el, true, true), "
+            "hovered: true}};\n"
+        )
+    elif action["op"] == "double_click":
+        sequence = _CLICK_SEQ + _CLICK_SEQ + ["dblclick"]
+        body = (
+            "if (wsIsFile(el)) wsErr('fileUpload', 'File inputs cannot be "
+            "used by the built-in browser.');\n"
+            "if (!wsVisible(el)) wsErr('notInteractable', "
+            "'The element is not visible.');\n"
+            "if (!wsEnabled(el)) wsErr('notInteractable', "
+            "'The element is disabled.');\n"
+            "wsFocus(el);\n"
+            "wsMouse(el, " + json.dumps(sequence)
+            + ", {button: 0, detail: 2, mods: " + json.dumps(mods) + "});\n"
+            "return {ok: {element: wsDescribe(el, true, true), "
+            "double_clicked: true}};\n"
+        )
+    elif action["op"] == "right_click":
+        body = (
+            "if (wsIsFile(el)) wsErr('fileUpload', 'File inputs cannot be "
+            "used by the built-in browser.');\n"
+            "if (!wsVisible(el)) wsErr('notInteractable', "
+            "'The element is not visible.');\n"
+            "if (!wsEnabled(el)) wsErr('notInteractable', "
+            "'The element is disabled.');\n"
+            "wsFocus(el);\n"
+            "wsMouse(el, " + json.dumps(_CONTEXT_SEQ)
+            + ", {button: 2, mods: " + json.dumps(mods) + "});\n"
+            "return {ok: {element: wsDescribe(el, true, true), "
+            "right_clicked: true}};\n"
         )
     elif action["op"] == "type":
         body = (
@@ -145,38 +251,97 @@ def _action_body(action):
             "return {ok: {element: wsDescribe(el, true),\n"
             "             value: String(el.value)}};\n"
         )
+    elif action["op"] == "drag":
+        body = (
+            "var ts = wsAll(document, document, A.target_by, A.target_sel);\n"
+            "if (ts.length !== 1) wsErr('invalidSelector',\n"
+            "    'The target selector matches ' + ts.length\n"
+            "    + ' elements; it must match exactly one.');\n"
+            "var t = ts[0];\n"
+            "if (!wsVisible(el)) wsErr('notInteractable', "
+            "'The drag source is not visible.');\n"
+            "if (!wsVisible(t)) wsErr('notInteractable', "
+            "'The drop target is not visible.');\n"
+            "wsFocus(el);\n"
+            "wsMouse(el, " + json.dumps(_HOVER_SEQ) + ", {button: 0});\n"
+            "wsMouse(el, ['pointerdown', 'mousedown'], {button: 0});\n"
+            "var ps = wsPoint(el), pt = wsPoint(t);\n"
+            "var dt = null;\n"
+            "try { dt = new DataTransfer(); } catch (e) {}\n"
+            "function wsStep(node, frac) {\n"
+            "  var at = {x: ps.x + (pt.x - ps.x) * frac,\n"
+            "            y: ps.y + (pt.y - ps.y) * frac};\n"
+            "  wsMouse(node, ['pointermove', 'mousemove'],\n"
+            "          {button: 0, hold: true, at: at});\n"
+            "}\n"
+            "wsStep(el, 0.4);\n"
+            "wsStep(el, 0.75);\n"
+            "wsStep(t, 1.0);\n"
+            "function wsDrag(node, type) {\n"
+            "  if (!dt) return;\n"
+            "  var view = node.ownerDocument.defaultView;\n"
+            "  var init = {bubbles: true, cancelable: true, view: view,\n"
+            "              clientX: pt.x, clientY: pt.y, screenX: pt.x,\n"
+            "              screenY: pt.y, dataTransfer: dt};\n"
+            "  try { node.dispatchEvent(new DragEvent(type, init)); }\n"
+            "  catch (e) { try { node.dispatchEvent(new MouseEvent(type, init)); }"
+            " catch (e2) {} }\n"
+            "}\n"
+            "wsDrag(el, 'dragstart');\n"
+            "wsDrag(t, 'dragenter');\n"
+            "wsDrag(t, 'dragover');\n"
+            "wsDrag(t, 'drop');\n"
+            "wsDrag(el, 'dragend');\n"
+            "wsMouse(t, ['pointerup', 'mouseup'], {button: 0});\n"
+            "return {ok: {source: wsDescribe(el, true, true),\n"
+            "             target: wsDescribe(t, true, true), dragged: true}};\n"
+        )
     elif action["op"] == "press_key":
         if args["key"] == "Space":
-            step = ("{op: 'char', ch: ' ', keyCode: 32, "
-                    "code: 'Space'}")
+            key_step = {"op": "char", "ch": " ", "keyCode": 32,
+                        "code": "Space"}
         elif len(args["key"]) == 1:
-            step = ("{op: 'char', ch: A.key, keyCode: A.key_code, "
-                    "code: A.key_code_string}")
+            key_step = {"op": "char", "ch": args["key"],
+                        "keyCode": args["key_code"],
+                        "code": args["key_code_string"]}
         else:
-            step = ("{op: 'key', name: A.key, keyCode: A.key_code, "
-                    "code: A.key_code_string}")
+            key_step = {"op": "key", "name": args["key"],
+                        "keyCode": args["key_code"],
+                        "code": args["key_code_string"]}
+        key_step["mods"] = mods
+        steps = modifier_steps(args["mods"], down=True)
+        for step in steps:
+            step["mods"] = mods
+        steps.append(key_step)
+        up_steps = modifier_steps(list(reversed(args["mods"])), down=False)
+        for step in up_steps:
+            step["mods"] = mods
+        steps.extend(up_steps)
         body = (
             "if (wsIsFile(el)) wsErr('fileUpload', 'File inputs cannot be "
             "used by the built-in browser.');\n"
             "wsFocus(el);\n"
-            "wsPerform(el, [" + step + "]);\n"
+            "wsPerform(el, " + json.dumps(steps) + ");\n"
         )
         if args["key"] in ("PageUp", "PageDown"):
             body += (
-                "window.scrollBy(0, A.key === 'PageDown'\n"
-                "    ? window.innerHeight * 0.9\n"
-                "    : -window.innerHeight * 0.9);\n"
+                "var __w = document.defaultView || window;\n"
+                "__w.scrollBy(0, A.key === 'PageDown'\n"
+                "    ? __w.innerHeight * 0.9\n"
+                "    : -__w.innerHeight * 0.9);\n"
             )
         body += (
+            "var __pw = document.defaultView || window;\n"
             "return {ok: {element: wsDescribe(el, true), key: A.key,\n"
-            "             scroll_y: window.scrollY}};\n"
+            "             scroll_y: __pw.scrollY}};\n"
         )
     elif action["op"] == "scroll":
         body = (
+            "var __w = document.defaultView || window;\n"
             "if (A.sel) { wsScroll(el); }\n"
-            "else { window.scrollBy(0, A.amount || 600); }\n"
+            "else { __w.scrollBy(0, A.amount || 600); }\n"
             "return {ok: {element: A.sel ? wsDescribe(el, true) : null,\n"
-            "             scroll_x: window.scrollX, scroll_y: window.scrollY}};\n"
+            "             scroll_x: __w.scrollX, scroll_y: __w.scrollY}};\n"
         )
     else:  # pragma: no cover - validated before this point
         raise BrowserToolError("Unknown browser action \"%s\"." % action["op"])
@@ -187,12 +352,17 @@ def run_action(window, action, prepared):
     target = selected_target(window)
     _assert_prepared_target(target, prepared)
     op = str(action.get("op") or "")
+    dialog = None
     if op == "open_url":
         url = _clean_url(action.get("url"))
+        reset_frame_path(target)
+        dialog_tools.arm(window, target.view)
         try:
             target.view.load_uri(url)
         except Exception as exc:
             raise BrowserToolError("Could not open that URL: %s" % exc)
+        finally:
+            dialog = dialog_tools.disarm(window)
         deadline = time.monotonic() + 3.0
         pump(0.25)
         while target.view.is_loading() and time.monotonic() < deadline:
@@ -202,16 +372,62 @@ def run_action(window, action, prepared):
             "opened": url,
             "loading": _page_loading(target.view),
         }
+    elif op == "evaluate":
+        script = str(action.get("script") or "")
+        if not script.strip():
+            raise BrowserToolError(
+                "browser_action with op=\"evaluate\" needs a script.")
+        try:
+            timeout = float(action.get("timeout") or 12.0)
+        except (TypeError, ValueError):
+            timeout = 12.0
+        timeout = max(0.1, min(60.0, timeout))
+        download_tools.track(window, target.view)
+        dialog_tools.arm(window, target.view)
+        try:
+            value = evaluate(
+                target.view,
+                "return {ok: (function() {\n%s\n})()};" % script,
+                timeout=timeout,
+                label="the JavaScript expression",
+                frame_path=frame_path(target))
+        except DialogOpen:
+            value = None
+            dialog = dialog_tools.pending(window)
+        finally:
+            dialog_tools.disarm(window)
+        result = {"value": value}
+        if dialog is not None:
+            result["dialog"] = dialog_tools.describe_record(dialog)
+            result["blocked"] = True
     else:
-        result = evaluate(
-            target.view,
-            _action_body(action),
-            timeout=12.0,
-            label="the page action")
-        result = result if isinstance(result, dict) else {}
-        pump(0.15)
+        download_tools.track(window, target.view)
+        dialog_tools.arm(window, target.view)
+        try:
+            result = evaluate(
+                target.view,
+                _action_body(action),
+                timeout=12.0,
+                label="the page action",
+                frame_path=frame_path(target))
+            result = result if isinstance(result, dict) else {}
+            pump(0.15)
+        except DialogOpen:
+            result = {"op": op, "blocked": True}
+            dialog = dialog_tools.pending(window)
+        finally:
+            dialog_tools.disarm(window)
+        if dialog is not None:
+            result["dialog"] = dialog_tools.describe_record(dialog)
     result["tab"] = target_state(target)
-    result["page"] = page_state(target)
+    if not result.get("blocked"):
+        try:
+            result["page"] = page_state(target)
+        except DialogOpen:
+            dialog = dialog_tools.pending(window)
+            if dialog is not None:
+                result["dialog"] = dialog_tools.describe_record(dialog)
+                result["blocked"] = True
     return result
 
 def selector_by(selector_type):

@@ -4,17 +4,27 @@
 import os
 
 from webstudio.browser.config import (
-    BROWSER_LABEL, BROWSER_NAME, BROWSER_TYPE, BUILTIN_TOKEN,
+    BROWSER_LABEL, BUILTIN_TOKEN,
 )
 
 
 DEFAULT_PROFILE = "Default"
+
+# A permanent selector entry whose data lives in a throwaway directory.  It is
+# never written to the profile library, never renamed, and never deleted.
+INCOGNITO_PROFILE = "Incognito"
 
 KNOWN_TOKENS = {BUILTIN_TOKEN}
 
 
 class ProfileSessionError(RuntimeError):
     """A built-in profile could not be opened without risking the wrong data."""
+
+
+def is_incognito(name):
+    """True for the built-in temporary profile (case-insensitive)."""
+    return (sanitize_profile_name(name).casefold()
+            == INCOGNITO_PROFILE.casefold())
 
 
 def sanitize_profile_name(name):
@@ -28,7 +38,7 @@ def sanitize_profile_name(name):
     return name[:80]
 
 
-def browser_token(browser_name, browser_type=None):
+def browser_token(_browser_name, _browser_type=None):
     """Archive token of a browser.
 
     The built-in browser is the only browser backend, so every browser name

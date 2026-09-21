@@ -147,11 +147,6 @@ def _safe_name(key):
     return text
 
 
-def _generated_name(key, suffix):
-    name = _safe_name(key)
-    return name if os.path.splitext(name)[1] else name + suffix
-
-
 def _json_bytes(value):
     return json.dumps(value, ensure_ascii=False, indent=2).encode("utf-8")
 

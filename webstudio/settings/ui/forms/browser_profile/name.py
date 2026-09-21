@@ -1,33 +1,17 @@
 # -*- coding: utf-8 -*-
 """Browser and WebDriver settings form."""
 
-import copy
-import os
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Gtk, Adw, Gdk, Gio, GLib
+from gi.repository import Adw, GLib
 
-from webstudio.browser.config import BROWSER_TYPE as BUILTIN_BROWSER_TYPE
-from webstudio.command_engine.builders import settings_command
-from webstudio.project import (
-    backup_state_file,
-    is_safe_project_name,
-    save_app_state as write_state_file,
-    strip_project_extension,
-)
-from webstudio.settings.defaults import DEFAULT_SELECTORS
-from webstudio.settings.encoding import canonical_selector
-from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui.dialog_helpers import (
-    _call_on_saved, _is_safe_project_name, _run_bg,
-    _strip_project_extension, _toast,
+    _is_safe_project_name, _strip_project_extension,
 )
-from webstudio.utils.files import atomic_copy_file
-from webstudio import variables as variable_module
 
 
 class BrowserProfileNameMixin:

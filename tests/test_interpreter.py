@@ -197,7 +197,7 @@ class InterpreterTest(unittest.TestCase):
         self.variables = {"items": []}
         self.run_actions([
             make("Try_Catch", save_to="problem", children=[
-                make("Get_List_Item_by_Index", list="@items", index="0"),
+                make("List_Operation", list="@items", operation="Remove At", index="0"),
             ]),
             make("Catch_Block", children=[
                 make("Set_Variable", assignment="caught = yes"),
@@ -219,7 +219,7 @@ class InterpreterTest(unittest.TestCase):
             make("Try_Catch", save_to="problem",
                  save_error_code="problem_code",
                  save_error_details="problem_details", children=[
-                     make("Get_List_Item_by_Index", list="@items", index="0"),
+                     make("List_Operation", list="@items", operation="Remove At", index="0"),
                  ]),
             make("Catch_Block", children=[
                 make("Set_Variable", assignment="caught = yes"),
@@ -228,14 +228,14 @@ class InterpreterTest(unittest.TestCase):
         self.assertEqual(self.variables["problem_code"],
                          "index_out_of_range")
         details = self.variables["problem_details"]
-        self.assertEqual(details["action"], "Get_List_Item_by_Index")
+        self.assertEqual(details["action"], "List_Operation")
         self.assertEqual(details["index"], 0)
 
     def test_catch_filter_by_error_code(self):
         self.variables = {"items": []}
         self.run_actions([
             make("Try_Catch", children=[
-                make("Get_List_Item_by_Index", list="@items", index="0"),
+                make("List_Operation", list="@items", operation="Remove At", index="0"),
             ]),
             make("Catch_Block", error_code="index_out_of_range", children=[
                 make("Set_Variable", assignment="caught = yes"),
@@ -252,7 +252,7 @@ class InterpreterTest(unittest.TestCase):
         with self.assertRaises(ActionError) as raised:
             self.run_actions([
                 make("Try_Catch", children=[
-                    make("Get_List_Item_by_Index", list="@items", index="0"),
+                    make("List_Operation", list="@items", operation="Remove At", index="0"),
                 ]),
                 make("Catch_Block", error_code="timeout", children=[
                     make("Set_Variable", assignment="caught = yes"),
@@ -269,7 +269,7 @@ class InterpreterTest(unittest.TestCase):
         self.variables = {"items": []}
         self.run_actions([
             make("Try_Catch", children=[
-                make("Get_List_Item_by_Index", list="@items", index="0"),
+                make("List_Operation", list="@items", operation="Remove At", index="0"),
             ]),
             make("Catch_Block", message_pattern="out of range", children=[
                 make("Set_Variable", assignment="caught = yes"),
@@ -335,7 +335,7 @@ class InterpreterTest(unittest.TestCase):
         self.run_actions([
             make("Try_Catch", children=[
                 make("Try_Catch", children=[
-                    make("Get_List_Item_by_Index", list="@items", index="0"),
+                    make("List_Operation", list="@items", operation="Remove At", index="0"),
                 ]),
                 make("Catch_Block", children=[make("Rethrow")]),
                 make("Finally_Block", children=[
@@ -378,7 +378,7 @@ class InterpreterTest(unittest.TestCase):
         self.variables = {"items": []}
         self.run_actions([
             make("Try_Catch", children=[
-                make("Get_List_Item_by_Index", list="@items", index="0"),
+                make("List_Operation", list="@items", operation="Remove At", index="0"),
             ]),
             make("Action_Group", children=[
                 make("Set_Variable", assignment="between = yes"),
@@ -485,12 +485,12 @@ class InterpreterTest(unittest.TestCase):
         self.assertNotIn("caught", self.variables)
         self.assertEqual(self.variables["finished"], "yes")
 
-    def test_legacy_dictionary_actions_still_run(self):
+    def test_dictionary_actions_still_run(self):
         self.variables["data"] = {}
         self.run_actions([
-            make("Update_Dictionary_Item", dictionary="@data", key="a", value="1"),
-            make("Get_Dictionary_Item", dictionary="@data", key="a",
-                 save_to="item"),
+            make("Set_Variable", assignment='@data["a"] = 1'),
+            make("Dictionary_Operation", dictionary="@data", operation="Get",
+                 key="a", save_to="item"),
         ])
         self.assertEqual(self.variables["data"], {"a": 1})
         self.assertEqual(self.variables["item"], 1)
@@ -498,8 +498,8 @@ class InterpreterTest(unittest.TestCase):
     def test_scripting_and_file_actions(self):
         self.run_actions([
             make("Run_Python_Code", code="variables['made'] = 41 + 1"),
-            make("RegEx_Match_Extract", pattern=r"(\d+)", text="item 42",
-                 group="1", save_to="number"),
+            make("RegEx", operation="Extract group", pattern=r"(\d+)",
+                 text="item 42", group="1", save_to="number"),
         ])
         self.assertEqual(self.variables["made"], 42)
         self.assertEqual(self.variables["number"], "42")
@@ -509,7 +509,7 @@ class InterpreterTest(unittest.TestCase):
             with open(source, "w", encoding="utf-8") as handle:
                 handle.write("hello")
             self.run_actions([
-                make("Open_File", path=source, save_to="text"),
+                make("Load_from_Disk", path=source, save_to="text"),
             ])
             self.assertEqual(self.variables["text"], "hello")
 

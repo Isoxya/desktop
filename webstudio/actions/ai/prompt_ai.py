@@ -31,7 +31,8 @@ SPEC = ActionSpec(
                        "Leave empty to use the provider in AI Settings; the "
                        "options come from the installed provider manifests "
                        "(Ollama, Google Gemini, and OpenAI-compatible "
-                       "services such as Groq).",
+                       "services such as Groq, plus user-added OpenAI- or "
+                       "Anthropic-compatible services).",
                   section="AI", empty_label="Use AI Settings"),
             Param("model", "Model", ParamType.SELECT,
                   options_from="ai.models", required=False,
@@ -66,7 +67,6 @@ SPEC = ActionSpec(
               "trusted.",
     )
 
-import re
 
 from webstudio.actions.runtime.process import run_interruptibly
 from webstudio.actions.runtime.values import resolve_val

@@ -253,7 +253,11 @@ class CommandPaletteMixin(CommandRowsMixin, CommandCompletionsMixin):
             self._apply_command_changed(variables)
 
     def _apply_command_changed(self, variables=False):
-        self.rebuild_list_box()
+        refresh = getattr(self, "refresh_action_tree", None)
+        if callable(refresh):
+            refresh()
+        else:
+            self.rebuild_list_box()
         # The workflow is what the command was about.  When the last action
         # is gone, show its empty page instead of leaving a blank list.
         page = "list" if self.actions else "empty"

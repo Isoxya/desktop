@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
 """Browser profile snapshots, switching and cleanup for the panel."""
 
-import threading
 import time
 
-from gi.repository import Gtk, Adw, GLib
+from gi.repository import GLib
 
 from webstudio.app.workers import start_daemon_thread
 
@@ -29,6 +28,8 @@ class BrowserProfilesMixin:
             from webstudio.browser import profiles
             name = (self.active_browser_profile_name()
                     or self.builtin_profile_name())
+            if profiles.is_incognito(name):
+                return False
             profiles.mark_dirty(name, profiles.BUILTIN_TOKEN)
         except Exception as exc:
             print(f"Could not mark the browser profile dirty: {exc}")
@@ -132,6 +133,69 @@ class BrowserProfilesMixin:
         view = page.get_child() if page is not None else None
         return getattr(view, "_ws_profile_name", None)
 
+    def _reset_incognito_profile(self, recreate=True):
+        """Discard the temporary profile and start a fresh browser session.
+
+        The temporary profile is never saved, so its data has to be gone at
+        session, run-start and run-end boundaries.  Live WebViews keep their
+        old NetworkSession alive, so they are closed before the directory is
+        removed; the next tab gets a brand-new session.
+        """
+        from webstudio.browser import profiles
+
+        if not profiles.is_incognito(self.builtin_profile_name()):
+            return False
+
+        tab_view = getattr(self, "browser_tab_view", None)
+        if tab_view is not None:
+            pages = [tab_view.get_nth_page(i)
+                     for i in range(tab_view.get_n_pages())]
+            if pages:
+                self._switching_builtin_profile = True
+                self._recreating_browser_tabs = True
+                try:
+                    for page in pages:
+                        try:
+                            tab_view.close_page(page)
+                        except Exception as exc:
+                            print("Could not close an Incognito tab: "
+                                  f"{exc}")
+                finally:
+                    self._recreating_browser_tabs = False
+                    self._switching_builtin_profile = False
+                remaining = [page for page in pages
+                             if self._tab_index(page) >= 0]
+                if remaining:
+                    self._show_error_dialog(
+                        "Could Not Reset Incognito Profile",
+                        "Some browser tabs could not be closed. Close them "
+                        "and try again.")
+                    return False
+                self.sync_browser_active_view()
+
+        try:
+            profiles.reset_incognito()
+        except Exception as exc:
+            self._show_error_dialog(
+                "Could Not Reset Incognito Profile",
+                f"The temporary browser session could not be reset:\n{exc}")
+            return False
+
+        self._applied_builtin_profile = None
+        if recreate and not getattr(self, "_shutting_down", False):
+            page = self.create_browser_tab(
+                "https://duckduckgo.com", select=True,
+                profile_name=profiles.INCOGNITO_PROFILE)
+            if (page is not None
+                    and self.active_browser_profile_name()
+                    == profiles.INCOGNITO_PROFILE):
+                self._applied_builtin_profile = profiles.INCOGNITO_PROFILE
+            try:
+                self.refresh_browser_profile_button()
+            except Exception as exc:
+                print(f"Could not refresh the profile header button: {exc}")
+        return True
+
     def apply_builtin_profile_change(self, profile_name=None):
         """Rebuild every tab on ``profile_name``, preserving URLs and order.
 
@@ -217,9 +281,14 @@ class BrowserProfilesMixin:
                       f"active profile is {actual!r}, expected {target!r}.")
 
             self._applied_builtin_profile = target
-            self.log_browser_message(
-                f"Browser profile: {target} "
-                f"(data: {profiles.profile_dirs(target)[0]})")
+            if profiles.is_incognito(target):
+                self.log_browser_message(
+                    f"Browser profile: {target} "
+                    "(temporary session; data is not saved)")
+            else:
+                self.log_browser_message(
+                    f"Browser profile: {target} "
+                    f"(data: {profiles.profile_dirs(target)[0]})")
             self.refresh_browser_profile_button()
             return True
         except Exception as exc:
@@ -405,7 +474,9 @@ class BrowserProfilesMixin:
             cfg[key] = new_name
             changed = True
         else:
-            names = [r["name"] for r in profiles.list_library_profiles(token, adopt=False)]
+            names = [r["name"] for r in
+                     profiles.list_library_profiles(token, adopt=False)
+                     if not profiles.is_incognito(r["name"])]
             fallback = None
             if profiles.DEFAULT_PROFILE in names:
                 fallback = profiles.DEFAULT_PROFILE

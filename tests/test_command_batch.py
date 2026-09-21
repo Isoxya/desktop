@@ -3,9 +3,7 @@
 
 import unittest
 
-from webstudio.command_engine.batch import (
-    command_batch, supports_command_batch,
-)
+from webstudio.command_engine.batch import command_batch
 
 
 class BatchTarget:
@@ -47,12 +45,8 @@ class CommandBatchTests(unittest.TestCase):
 
     def test_targets_without_batch_support_are_untouched(self):
         target = PlainTarget()
-        self.assertFalse(supports_command_batch(target))
         with command_batch(target):
             pass
-
-    def test_adapter_shape_reports_support(self):
-        self.assertTrue(supports_command_batch(BatchTarget()))
 
 
 if __name__ == "__main__":

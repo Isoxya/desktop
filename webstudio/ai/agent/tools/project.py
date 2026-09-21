@@ -6,11 +6,10 @@ import json
 
 from webstudio.actions.tree import walk_actions
 from webstudio.command_engine.language import CommandError
+from webstudio.secrets import redact_value
 from webstudio.utils.text import natural_sort_key
 from webstudio import variables as variable_module
-from webstudio.variables.tree import (
-    VariablePathError, find_variable, walk_path,
-)
+from webstudio.variables.tree import VariablePathError, find_variable
 from webstudio.ai.agent.tools.common import (
     ToolError, _JSON_LIMIT, _child_count, _project_locked, _project_name,
     _value_kind,
@@ -19,6 +18,7 @@ from webstudio.ai.agent.tools.common import (
 _FOLDER_ENTRY_LIMIT = 100
 _FILE_TEXT_LIMIT = 5000
 _FILE_BINARY_LIMIT = 5000
+
 
 def _project_overview(window):
     actions = []
@@ -106,6 +106,7 @@ def _project_overview(window):
         "subflows": subflows,
     }
 
+
 def _get_action(window, arguments):
     action_id = str(arguments.get("id") or "").strip()
     if not action_id:
@@ -182,7 +183,9 @@ def _get_subflow(window, arguments):
 
 def _list_subflows(window):
     """List every installed subflow with its inputs and protection state."""
-    from webstudio.project.subflows import input_rows, subflow_output_names
+    from webstudio.project.subflows import (
+        input_rows, subflow_call_settings, subflow_output_names,
+    )
 
     result = []
     for subflow in getattr(window, "subflows", None) or []:
@@ -198,6 +201,7 @@ def _list_subflows(window):
             "path": str(subflow.get("path") or ""),
             "description": str(subflow.get("subflow_description") or ""),
             "protected": bool(subflow.get("subflow_protected")),
+            "call": subflow_call_settings(subflow),
             "inputs": inputs,
             "input_count": len(inputs),
             "outputs": outputs,
@@ -247,31 +251,6 @@ def _get_subflow_documentation(window, arguments):
     )
     return documentation
 
-
-def _walk_value(variables, value, parts):
-    """Follow parsed path parts from an existing variable value."""
-    for key in parts:
-        if isinstance(key, variable_module.VariableRef):
-            key = _resolve_variable_value(variables, key.expression)
-        if isinstance(key, str) and isinstance(value, list):
-            try:
-                key = int(key.strip())
-            except ValueError:
-                pass
-        value = walk_path(value, [key])
-    return value
-
-def _walk_path_from_variables(variables, parts):
-    """Resolve the first part as a variable, then follow the rest."""
-    base = str(parts[0]) if parts else ""
-    if not base:
-        raise KeyError("No variable was named.")
-    value = _resolve_variable_value(variables, base)
-    return _walk_value(variables, value, parts[1:])
-
-def _walk_reference_value(variables, parts):
-    """Follow a parsed variable path, resolving ``@name`` subscripts."""
-    return _walk_path_from_variables(variables, parts)
 
 def _resolve_variable_value(variables, path):
     """Read a normal variable path such as ``documents[2026][file]``."""
@@ -483,3 +462,142 @@ def _trim_folder_result(result, limit=_JSON_LIMIT):
         else:
             high = middle - 1
     return best
+
+
+def _search_text(value):
+    """A searchable string without exposing secrets or file bytes."""
+    if isinstance(value, variable_module.FileValue):
+        return value.name
+    if variable_module.is_secret(value):
+        return "***"
+    if isinstance(value, (dict, list)):
+        try:
+            return json.dumps(
+                redact_value(_json_value(value)),
+                ensure_ascii=False, default=str)
+        except Exception:
+            return str(value)
+    return str(value)
+
+
+def _shorten(text, limit=200):
+    text = str(text or "").replace("\n", " ").strip()
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def _search_project(window, arguments):
+    """Search actions, variables, settings and subflows by name or value."""
+    query = str(arguments.get("query") or arguments.get("text")
+                or arguments.get("term") or "").strip()
+    if not query:
+        raise ToolError("The search query is required.")
+    kind = str(arguments.get("kind") or "all").strip().lower()
+    kind = kind.replace("_", " ").replace("-", " ")
+    kind = {"actions": "action", "variables": "variable",
+            "settings": "setting", "subflows": "subflow"}.get(kind, kind)
+    if kind not in ("all", "action", "variable", "setting", "subflow"):
+        raise ToolError(
+            "kind must be all, action, variable, setting, or subflow.")
+    try:
+        limit = int(arguments.get("limit", 50))
+    except (TypeError, ValueError):
+        limit = 50
+    limit = max(1, min(200, limit))
+    needle = query.casefold()
+    matches = []
+
+    def add(kind_name, entry):
+        if kind in ("all", kind_name):
+            matches.append(entry)
+
+    if kind in ("all", "action"):
+        for action, parent, depth in walk_actions(
+                getattr(window, "actions", []) or []):
+            action_id = str(action.get("id") or "")
+            action_type = str(action.get("name") or "")
+            fields = []
+            for key, value in action.items():
+                if key in ("id", "name", "children", "collapsed"):
+                    continue
+                text = _search_text(value)
+                if needle in text.casefold():
+                    fields.append("%s=%s" % (key, _shorten(text, 160)))
+            if (needle not in action_id.casefold()
+                    and needle not in action_type.casefold()
+                    and not fields):
+                continue
+            add("action", {
+                "kind": "action",
+                "id": action_id,
+                "type": action_type,
+                "parent": (str(parent.get("id") or "")
+                           if parent is not None else None),
+                "depth": depth,
+                "snippet": fields[0] if fields else action_type,
+                "matched_fields": fields[:5],
+            })
+
+    if kind in ("all", "variable"):
+        for path, value in variable_module.walk(
+                getattr(window, "variables", {}) or {}):
+            text = _search_text(value)
+            if (needle not in path.casefold()
+                    and needle not in text.casefold()):
+                continue
+            add("variable", {
+                "kind": "variable",
+                "path": path,
+                "type": _value_kind(value),
+                "snippet": _shorten(text),
+            })
+
+    if kind in ("all", "setting"):
+        config = getattr(window, "webdriver_config", {}) or {}
+        if isinstance(config, dict):
+            for key, value in config.items():
+                text = _search_text(value)
+                if (needle not in str(key).casefold()
+                        and needle not in text.casefold()):
+                    continue
+                add("setting", {
+                    "kind": "setting",
+                    "key": str(key),
+                    "value": _shorten(text),
+                })
+
+    if kind in ("all", "subflow"):
+        from webstudio.project.subflows import input_rows
+
+        for subflow in getattr(window, "subflows", None) or []:
+            name = str(subflow.get("name") or "")
+            path = str(subflow.get("path") or "")
+            description = str(subflow.get("subflow_description") or "")
+            inputs = input_rows(subflow)
+            input_text = " ".join(
+                "%s %s" % (item.get("name", ""),
+                           item.get("description", ""))
+                for item in inputs)
+            haystack = " ".join((name, path, description, input_text))
+            if needle not in haystack.casefold():
+                continue
+            add("subflow", {
+                "kind": "subflow",
+                "id": str(subflow.get("id") or ""),
+                "name": name,
+                "path": path,
+                "protected": bool(subflow.get("subflow_protected")),
+                "description": _shorten(description),
+                "inputs": [item.get("name", "") for item in inputs],
+            })
+
+    return {
+        "query": query,
+        "kind": kind,
+        "matches": matches[:limit],
+        "returned": min(len(matches), limit),
+        "total_matches": len(matches),
+        "truncated": len(matches) > limit,
+        "hint": (
+            "Use get_action with an id, get_variable with a path, or "
+            "get_subflow with a subflow id for the full entry."),
+    }

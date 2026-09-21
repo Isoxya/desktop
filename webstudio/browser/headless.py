@@ -27,7 +27,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("WebKit", "6.0")
 
-from gi.repository import Gtk, Adw, WebKit, GLib
+from gi.repository import Gtk, Adw, WebKit
 
 from webstudio.browser.ui.session import network_session
 
@@ -78,7 +78,6 @@ class HeadlessWindow:
         self.detached_browser_window = None
         self.overlay_split_view = None
         self._shutting_down = False
-        self._close_requested = False
 
         # Application-wide execution config (defaults only; headless has no
         # Preferences window).  The interpreter reads this through
@@ -97,12 +96,47 @@ class HeadlessWindow:
         }
 
         self._profile_name = "Default"
-        self._views_created = 0
 
     # -- GTK surface ------------------------------------------------------- #
+    def selected_profile_name(self):
+        """Profile named by the project config, falling back to Default."""
+        cfg = getattr(self, "webdriver_config", None)
+        if isinstance(cfg, dict):
+            name = str(cfg.get("builtin_profile") or "").strip()
+            if name:
+                return name
+        return self._profile_name or "Default"
+
+    def reset_incognito_session(self):
+        """Close Incognito tabs and discard their throwaway data.
+
+        Call on the GTK main thread.  ``stop()`` may run on a worker thread,
+        so it only deletes the directory; this closes the live views that
+        could otherwise keep writing into it.
+        """
+        return self._reset_incognito_session()
+
+    def _reset_incognito_session(self):
+        """Close Incognito tabs and discard their throwaway data."""
+        from webstudio.browser import profiles
+        if not profiles.is_incognito(self.selected_profile_name()):
+            return False
+        tab_view = getattr(self, "browser_tab_view", None)
+        if tab_view is not None:
+            for i in range(tab_view.get_n_pages() - 1, -1, -1):
+                page = tab_view.get_nth_page(i)
+                if page is not None:
+                    try:
+                        tab_view.close_page(page)
+                    except Exception as exc:
+                        print(f"Could not close an Incognito tab: {exc}")
+        profiles.reset_incognito()
+        self.sync_browser_active_view()
+        return True
+
     def create_browser_webview(self, profile_name=None):
         """Create a WebKit view bound to one built-in profile's session."""
-        name = profile_name or self._profile_name or "Default"
+        name = profile_name or self.selected_profile_name()
         session = network_session(name)
         view = WebKit.WebView(network_session=session)
 
@@ -199,6 +233,7 @@ class HeadlessWindow:
         """Create the first headless tab and attach the driver protocol."""
         if self.active_driver is not None:
             return self.active_driver
+        self._reset_incognito_session()
         self.create_browser_tab("about:blank", select=True)
         return self
 
@@ -215,6 +250,12 @@ class HeadlessWindow:
                 driver.quit()
             except Exception:
                 pass
+        try:
+            from webstudio.browser import profiles
+            if profiles.is_incognito(self.selected_profile_name()):
+                profiles.reset_incognito()
+        except Exception as exc:
+            print(f"Could not reset the Incognito browser session: {exc}")
 
     # -- signal handling --------------------------------------------------- #
     def install_signal_handlers(self):

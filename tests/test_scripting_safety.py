@@ -13,7 +13,6 @@ from webstudio.actions.registry import new_action
 from webstudio.actions.runtime.execution.errors import ActionError
 from webstudio.actions.runtime.interpreter import execute_actions
 from webstudio.actions.runtime.python_safety import needs_trusted
-from webstudio.actions.runtime.shell_safety import looks_like_shell
 
 
 class FakeWindow:
@@ -35,17 +34,11 @@ def make(name, **settings):
     return item
 
 
-class MigrationDetectionTest(unittest.TestCase):
+class SafetyDetectionTest(unittest.TestCase):
     def test_driver_is_detected_through_an_ast_not_a_substring(self):
         self.assertTrue(needs_trusted("variables['x'] = driver is None"))
         self.assertFalse(needs_trusted("variables['x'] = 'a driver'"))
         self.assertFalse(needs_trusted("this is not valid Python"))
-
-    def test_old_shell_syntax_is_detected(self):
-        self.assertTrue(looks_like_shell("echo one | grep one"))
-        self.assertTrue(looks_like_shell("cd /tmp && pwd"))
-        self.assertTrue(looks_like_shell("export NAME=value"))
-        self.assertFalse(looks_like_shell("python3 script.py --flag value"))
 
 
 class ShellSafetyTest(unittest.TestCase):

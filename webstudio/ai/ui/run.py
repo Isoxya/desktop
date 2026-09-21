@@ -4,7 +4,6 @@
 import threading
 import time
 
-from gi.repository import Gtk, GLib
 from webstudio.ai.checkpoint import checkpoint_due, checkpoint_mode
 from webstudio.secrets import redact_text, redact_value
 
