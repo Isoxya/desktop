@@ -81,6 +81,46 @@ class WebStudioApp(Adw.Application):
     def _show_main_window(self):
         self.ensure_main_window().present()
 
+    def return_to_project_manager(self, editor):
+        """Replace a closing editor with the project manager.
+
+        Closing the editor must not end the application: the manager is the
+        root window, and only closing it quits.  Hide the editor before
+        creating the manager so the manager is standalone rather than a
+        transient child of the window that is about to disappear.
+        """
+        if getattr(self, "_main_window", None) is not editor:
+            return
+        try:
+            editor.set_visible(False)
+        except Exception:
+            pass
+
+        manager = getattr(self, "_project_manager_window", None)
+        if manager is not None:
+            try:
+                manager.set_transient_for(None)
+                manager.set_modal(False)
+            except Exception:
+                pass
+        else:
+            manager = self.open_project_manager()
+        if manager is not None:
+            # The editor is going away; the next project builds a fresh one.
+            manager.attach_parent_window(None)
+            try:
+                manager.present()
+            except Exception:
+                pass
+        editor.destroy()
+        # Release the application reference now instead of relying on signal
+        # order: the idle callback below must build a fresh editor rather than
+        # reuse this one.
+        self._on_window_destroyed(editor)
+        # Pre-warm a fresh hidden editor so the next project opens quickly,
+        # matching the startup path.
+        GLib.idle_add(self._build_editor_in_background)
+
     def open_project_manager(self):
         """Open or raise the project manager as its own window."""
         existing = getattr(self, "_project_manager_window", None)
