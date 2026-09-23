@@ -6,6 +6,7 @@ The rules are in REFACTOR_PLAN.md §2.1.  They are checked from the source tree
 the headless domain in a subprocess where ``gi`` is unavailable.
 """
 
+import ast
 import os
 import subprocess
 import sys
@@ -57,6 +58,40 @@ class ImportBoundaryTest(unittest.TestCase):
                 if imports_prefix(names, root):
                     violations.append(f"{source} imports {root}")
         self.assertEqual(violations, [], "\n".join(violations))
+
+
+class HelperImportTest(unittest.TestCase):
+    def test_dialog_helpers_imports_name_real_helpers(self):
+        helper = REPO_ROOT / "webstudio" / "ui" / "dialog_helpers.py"
+        tree = ast.parse(helper.read_text(encoding="utf-8"))
+        defined = set()
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                 ast.ClassDef)):
+                defined.add(node.name)
+            elif isinstance(node, ast.Assign):
+                defined.update(
+                    target.id for target in node.targets
+                    if isinstance(target, ast.Name))
+            elif isinstance(node, ast.AnnAssign) \
+                    and isinstance(node.target, ast.Name):
+                defined.add(node.target.id)
+
+        missing = []
+        for path in python_files():
+            if path == helper:
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.ImportFrom) \
+                        or node.module != "webstudio.ui.dialog_helpers":
+                    continue
+                for alias in node.names:
+                    if alias.name != "*" and alias.name not in defined:
+                        missing.append(
+                            f"{relative_path(path)}:{node.lineno} imports "
+                            f"missing helper {alias.name}")
+        self.assertEqual(missing, [], "\n".join(missing))
 
 
 class HeadlessImportTest(unittest.TestCase):
