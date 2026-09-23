@@ -44,6 +44,7 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
             super().__init__(transient_for=parent, modal=True)
         self.parent_window = parent
         self.on_project_opened = on_project_opened
+        self._standalone = bool(standalone)
         # Live run state.  Projects run headlessly, so the manager owns the
         # run lifecycle instead of borrowing the editor's browser panel.
         self._run_active = False
@@ -77,6 +78,8 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
 
         header_bar = Adw.HeaderBar()
         self._build_run_header(header_bar)
+        if self._standalone:
+            self._build_settings_button(header_bar)
         self.project_toolbar.add_top_bar(header_bar)
 
         # Create/Open live in a bottom bar, matching the Profile Manager.
@@ -109,6 +112,27 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
         from webstudio.ui.library_monitor import DirectoryWatcher
         self._project_watcher = DirectoryWatcher(
             project_library.projects_dir(), self.refresh_projects_list)
+
+    def _build_settings_button(self, header_bar):
+        """Open Settings from the manager when it is the root window."""
+        self.settings_btn = Gtk.Button(
+            icon_name="preferences-other-symbolic")
+        self.settings_btn.set_tooltip_text("Settings")
+        self.settings_btn.add_css_class("flat")
+        self.settings_btn.set_accessible_role(Gtk.AccessibleRole.BUTTON)
+        self.settings_btn.update_property(
+            [Gtk.AccessibleProperty.LABEL], ["Settings"])
+        self.settings_btn.connect("clicked", lambda _button: self.open_settings())
+        header_bar.pack_end(self.settings_btn)
+
+    def open_settings(self):
+        """Show the application settings without requiring a visible editor."""
+        editor = self._host()
+        opener = getattr(editor, "open_settings_window", None)
+        if callable(opener):
+            return opener(transient_for=self)
+        self._toast("Settings are not available yet. Try again in a moment.")
+        return None
 
     def build_page(self):
         """Return the manager's content for callers that embed it.

@@ -160,12 +160,23 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("def attach_parent_window", manager)
         self.assertIn("def _host", manager)
         self.assertIn("projects_btn", lock)
+        # A standalone manager has no visible editor to reach Settings from,
+        # so it carries its own Settings button and opens the window over it.
+        self.assertIn("self._standalone = bool(standalone)", manager)
+        self.assertIn("if self._standalone:", manager)
+        self.assertIn("def _build_settings_button", manager)
+        self.assertIn('icon_name="preferences-other-symbolic"', manager)
+        self.assertIn("opener(transient_for=self)", manager)
+        self.assertIn("def open_settings_window", session)
+        self.assertIn("transient_for=None", settings)
+        self.assertIn("transient_for=transient_for", session)
 
     def test_settings_window_attaches_to_the_main_window(self):
         settings = (REPO_ROOT / "webstudio" / "settings" / "ui" /
                     "window.py").read_text(encoding="utf-8")
         self.assertIn(
-            "super().__init__(transient_for=parent, modal=True)", settings)
+            "super().__init__(transient_for=transient_for or parent, modal=True)",
+            settings)
         self.assertIn("self.parent_window = parent", settings)
 
     def test_new_projects_start_without_actions_or_variables(self):

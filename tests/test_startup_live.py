@@ -100,6 +100,18 @@ class StartupLiveTest(unittest.TestCase):
         self.assertTrue(manager.get_visible())
         self.assertIsNotNone(app._main_window)
         self.assertFalse(app._main_window.get_visible())
+
+        # The standalone manager can reach Settings on its own.
+        self.assertTrue(manager.settings_btn.get_visible())
+        manager.settings_btn.emit("clicked")
+        self.assertTrue(_pump_until(
+            lambda: getattr(app._main_window, "_settings_window", None)
+            is not None))
+        settings = app._main_window._settings_window
+        self.assertTrue(settings.get_visible())
+        self.assertIs(settings.get_transient_for(), manager)
+        settings.destroy()
+
         for window in (app._main_window, manager, editor):
             if window is not None:
                 try:
