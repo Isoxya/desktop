@@ -166,6 +166,8 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("if self._standalone:", manager)
         self.assertIn("def _build_settings_button", manager)
         self.assertIn('icon_name="preferences-other-symbolic"', manager)
+        self.assertIn("header_bar.pack_start(self.settings_btn)", manager)
+        self.assertNotIn("header_bar.pack_end(self.settings_btn)", manager)
         self.assertIn("opener(transient_for=self)", manager)
         self.assertIn("def open_settings_window", session)
         self.assertIn("transient_for=None", settings)

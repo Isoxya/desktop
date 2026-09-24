@@ -123,7 +123,7 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
         self.settings_btn.update_property(
             [Gtk.AccessibleProperty.LABEL], ["Settings"])
         self.settings_btn.connect("clicked", lambda _button: self.open_settings())
-        header_bar.pack_end(self.settings_btn)
+        header_bar.pack_start(self.settings_btn)
 
     def open_settings(self):
         """Show the application settings without requiring a visible editor."""
