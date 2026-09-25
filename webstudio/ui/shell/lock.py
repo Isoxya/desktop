@@ -6,6 +6,7 @@ from gi.repository import Adw
 from webstudio.app import reset as app_reset
 from webstudio.app.application_state import ApplicationState
 from webstudio.command_engine.builders import settings_command
+from webstudio.ui.dialog_helpers import _run_bg
 
 
 class WindowLockMixin:
@@ -160,6 +161,8 @@ class WindowLockMixin:
             self.toast_overlay.add_toast(Adw.Toast.new(
                 "Stop the automation before resetting the application."))
             return
+        if getattr(self, "_reset_in_progress", False):
+            return
 
         # Cancel pending writes before deleting their targets.  Holding the
         # save lock briefly lets an in-flight worker finish, and bumping the
@@ -187,15 +190,24 @@ class WindowLockMixin:
             self._quit_driver_once(driver)
             self.active_driver = None
 
-        try:
-            result = app_reset.reset_app_data()
-        except Exception as exc:
-            self._show_error_dialog(
-                "Could Not Back Up Application Data",
-                "The application was not reset because its data could not be "
-                f"backed up first:\n\n{exc}",
-            )
-            return
+        # Backing up and deleting hundreds of files can take seconds.  Keep it
+        # off the GTK main loop so the window keeps painting and responding.
+        self._reset_in_progress = True
+        toast = Adw.Toast.new(
+            "Backing up application data before resetting…")
+        toast.set_timeout(0)
+        self._reset_toast = toast
+        self.toast_overlay.add_toast(toast)
+        _run_bg(
+            app_reset.reset_app_data,
+            self._finish_app_reset,
+            self._fail_app_reset,
+        )
+
+    def _finish_app_reset(self, result):
+        """Rebuild the live window after the background reset finishes."""
+        self._reset_in_progress = False
+        self._dismiss_reset_toast()
 
         # The files are gone, so rebuild the live application-wide settings
         # from the defaults instead of keeping the deleted values in memory.
@@ -250,6 +262,25 @@ class WindowLockMixin:
                     print(f"Could not refresh the project manager: {exc}")
 
         self._show_reset_result(result)
+
+    def _fail_app_reset(self, exc):
+        self._reset_in_progress = False
+        self._dismiss_reset_toast()
+        self._show_error_dialog(
+            "Could Not Back Up Application Data",
+            "The application was not reset because its data could not be "
+            f"backed up first:\n\n{exc}",
+        )
+
+    def _dismiss_reset_toast(self):
+        toast = getattr(self, "_reset_toast", None)
+        self._reset_toast = None
+        if toast is None:
+            return
+        try:
+            toast.dismiss()
+        except Exception:
+            pass
 
     def _show_reset_result(self, result):
         """Tell the user what was deleted and where the backup is."""
