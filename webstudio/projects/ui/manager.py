@@ -392,9 +392,6 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
 
         def loaded():
             self.refresh_projects_list()
-            toast = Adw.Toast.new(
-                f"Opened project: {project_library.project_name(filepath)}")
-            parent.toast_overlay.add_toast(toast)
             self._finish_project_switch()
 
         parent.request_open_project(
@@ -539,8 +536,6 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
             if response_id == "keep":
                 recent_projects.forget_project(filepath)
                 self.refresh_projects_list()
-                self._toast(
-                    f"Removed '{proj_name}' from the list. The file was kept.")
                 return
             if response_id != "delete":
                 return
@@ -645,7 +640,6 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
                 recent_projects.remember_project(new_filepath)
                 self.refresh_projects_list()
                 dialog.close()
-                self._toast(f"Project renamed to '{new_name}'.")
 
             parent = self._host()
             if parent is None:
@@ -745,9 +739,6 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
                 parent._adopt_project(new_filepath, [], variables, config)
                 dialog.close()
                 self.refresh_projects_list()
-                parent.toast_overlay.add_toast(
-                    Adw.Toast.new(f"Created and opened project: {name}")
-                )
                 self._finish_project_switch()
 
             def after_unsaved_guard():

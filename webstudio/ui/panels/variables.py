@@ -163,12 +163,10 @@ class VariablePanelMixin:
     def run_variable_command(self, line):
         """Carry out a variable change through the command engine."""
         try:
-            message = carry_out(command_target(self), line)
+            carry_out(command_target(self), line)
         except CommandError as exc:
             self.toast_overlay.add_toast(Adw.Toast.new(str(exc)))
             return False
-        if message:
-            self.toast_overlay.add_toast(Adw.Toast.new(message))
         return True
 
     def run_variable_insert(self, name, type_name, value, parent_ref=None):
@@ -177,13 +175,11 @@ class VariablePanelMixin:
             add_variable_value,
         )
         try:
-            message = add_variable_value(
+            add_variable_value(
                 command_target(self), name, type_name, value, parent_ref)
         except (CommandError, variable_module.VariableError) as exc:
             self.toast_overlay.add_toast(Adw.Toast.new(str(exc)))
             return False
-        if message:
-            self.toast_overlay.add_toast(Adw.Toast.new(message))
         return True
 
     def on_add_variable_clicked(self, button):
@@ -294,13 +290,11 @@ class VariablePanelMixin:
                     replace_variable_value,
                 )
                 try:
-                    message = replace_variable_value(
+                    replace_variable_value(
                         command_target(self), reference, new_val, rename)
                 except (CommandError, variable_module.VariableError) as exc:
                     self.toast_overlay.add_toast(Adw.Toast.new(str(exc)))
                     return
-                if message:
-                    self.toast_overlay.add_toast(Adw.Toast.new(message))
                 return
             self.run_variable_command(
                 variable_edit_command(reference, new_val, rename))

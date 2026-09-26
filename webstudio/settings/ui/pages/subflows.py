@@ -227,21 +227,18 @@ class SubflowsPage:
             self._show_error("Could Not Create Subflow", str(exc))
             return False
         self._reload_library()
-        self._toast(f'Added subflow "{name}".')
         return True
 
     def _delete(self, subflow):
         path = str(subflow.get("path") or "")
         if not path:
             return False
-        name = str(subflow.get("name") or "subflow")
         try:
             delete_subflow(path)
         except Exception as exc:
             self._show_error("Could Not Remove Subflow", str(exc))
             return False
         self._reload_library()
-        self._toast(f'Removed subflow "{name}".')
         return True
 
     def _on_add(self, _button):

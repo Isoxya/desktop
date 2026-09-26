@@ -91,15 +91,11 @@ class BrowserRecorderMixin:
             button.add_css_class("destructive-action")
             button.set_label("Stop Recording")
             self.log_browser_message("Browser recording started")
-            toast = Adw.Toast.new("Browser recording started")
-            self.toast_overlay.add_toast(toast)
         else:
             self._flush_recorded_events()
             button.remove_css_class("destructive-action")
             button.set_label("Record Actions")
             self.log_browser_message("Browser recording stopped")
-            toast = Adw.Toast.new("Browser recording stopped")
-            self.toast_overlay.add_toast(toast)
         self._drag_source = None
         self.inject_recorder_script(enable=self.is_recording)
 
@@ -410,8 +406,6 @@ class BrowserRecorderMixin:
             self.log_browser_message("Eyedropper active: Click any element in the browser")
         else:
             button.remove_css_class("suggested-action")
-            toast = Adw.Toast.new("Eyedropper deactivated")
-            self.toast_overlay.add_toast(toast)
             self.log_browser_message("Eyedropper deactivated")
         self.inject_eyedropper_script(enable=self.eyedropper_active)
 
