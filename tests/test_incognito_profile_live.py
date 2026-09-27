@@ -107,6 +107,16 @@ class IncognitoProfileManagerLiveTest(unittest.TestCase):
         data_dir, _cache_dir = profiles.profile_dirs("Incognito")
         self.assertTrue(os.path.isdir(data_dir))
 
+    def test_profile_manager_creates_a_new_profile(self):
+        dialog = ProfileManagerDialog(None)
+        self.addCleanup(dialog.destroy)
+
+        dialog._create_profile("Buyer")
+        rows = self._rows(dialog)
+        names = [getattr(row, "_ws_name", None) for row in rows]
+        self.assertIn("Buyer", names)
+        self.assertEqual(dialog.selected_record()["name"], "Buyer")
+
     def test_real_profiles_keep_their_menu_next_to_incognito(self):
         profiles.create_profile("Seller", profiles.BUILTIN_TOKEN)
         dialog = ProfileManagerDialog(None)
