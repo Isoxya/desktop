@@ -328,9 +328,18 @@ class WindowSessionMixin:
         self._close_after_profiles = False
         self._set_profile_saving_status(False)
         if not self.has_unsaved_changes:
-            self.destroy()
+            self._return_to_project_manager()
             return
         self._ask_to_save_on_close()
+
+    def _return_to_project_manager(self):
+        """Close the editor and let the project manager take over again."""
+        application = self.get_application()
+        opener = getattr(application, "return_to_project_manager", None)
+        if callable(opener):
+            opener(self)
+            return
+        self.destroy()
 
     def _ask_to_save_on_close(self):
         """Offer to save unsaved editor changes before the window closes."""
@@ -342,7 +351,7 @@ class WindowSessionMixin:
             transient_for=self,
             heading="Unsaved Changes",
             body=f"You have unsaved changes in '{self._project_name()}'. "
-                 "Do you want to save before quitting?",
+                 "Do you want to save before closing this project?",
         )
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("discard", "Discard")
@@ -356,12 +365,12 @@ class WindowSessionMixin:
             self._close_dialog_open = False
             if response_id == "save":
                 if self.save_app_state():
-                    self.destroy()
+                    self._return_to_project_manager()
                 else:
                     self._shutting_down = False
             elif response_id == "discard":
                 self.has_unsaved_changes = False
-                self.destroy()
+                self._return_to_project_manager()
             else:
                 self._shutting_down = False
 

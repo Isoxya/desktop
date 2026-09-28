@@ -146,6 +146,17 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("application=self", app)
         self.assertIn("_on_project_manager_close_request", app)
         self.assertIn("standalone=False", manager)
+        # The manager is the root window: closing the editor returns to it,
+        # and only closing the manager ends the application.
+        self.assertIn("def return_to_project_manager", app)
+        self.assertIn("editor.set_visible(False)", app)
+        self.assertIn("manager.attach_parent_window(None)", app)
+        self.assertIn("self._on_window_destroyed(editor)", app)
+        self.assertIn("if not self._main_window_is_visible():", app)
+        self.assertIn("GLib.idle_add(self.quit)", app)
+        self.assertIn("def _return_to_project_manager", session)
+        self.assertIn("self._return_to_project_manager()", session)
+        self.assertIn("return_to_project_manager", session)
         self.assertIn("def attach_parent_window", manager)
         self.assertIn("def _host", manager)
         self.assertIn("projects_btn", lock)

@@ -21,13 +21,25 @@ from webstudio.main import WebStudioApp  # noqa: E402
 class _StartupApp(WebStudioApp):
     """The real application with a test-only D-Bus id."""
 
-    def __init__(self):
-        Adw.Application.__init__(
-            self,
-            application_id="com.github.allaeddineomc.webstudio.startuptest")
+    def __init__(self, application_id=(
+            "com.github.allaeddineomc.webstudio.startuptest")):
+        Adw.Application.__init__(self, application_id=application_id)
         self._main_window = None
         self._project_manager_window = None
         self.connect("window-added", self._on_window_added)
+
+
+def _pump_until(predicate, timeout=30.0):
+    """Run the default main context until ``predicate`` is true."""
+    context = GLib.MainContext.default()
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        while context.pending():
+            context.iteration(False)
+        if predicate():
+            return True
+        time.sleep(0.005)
+    return bool(predicate())
 
 
 @unittest.skipUnless(
@@ -59,6 +71,36 @@ class StartupLiveTest(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 30.0)
 
         for window in (editor, manager):
+            if window is not None:
+                try:
+                    window.destroy()
+                except Exception:
+                    pass
+
+    def test_closing_the_editor_returns_to_the_project_manager(self):
+        app = _StartupApp(
+            "com.github.allaeddineomc.webstudio.lifecycletest")
+        app.register(None)
+        self.addCleanup(app.quit)
+
+        app.do_activate()
+        self.assertTrue(_pump_until(lambda: app._main_window is not None))
+        editor = app._main_window
+        editor.present()
+        self.assertTrue(_pump_until(editor.get_visible))
+        editor.has_unsaved_changes = False
+
+        self.assertTrue(editor.on_close_request(editor))
+        self.assertTrue(_pump_until(
+            lambda: app._project_manager_window is not None
+            and app._project_manager_window.get_visible()
+            and app._main_window is not editor))
+
+        manager = app._project_manager_window
+        self.assertTrue(manager.get_visible())
+        self.assertIsNotNone(app._main_window)
+        self.assertFalse(app._main_window.get_visible())
+        for window in (app._main_window, manager, editor):
             if window is not None:
                 try:
                     window.destroy()
