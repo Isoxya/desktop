@@ -32,7 +32,7 @@ URLs, labels and optional headers to match the service.
   "api_key": true,
   "api_key_env": ["OPENROUTER_API_KEY"],
   "api_key_label": "OpenRouter API Key",
-  "api_key_tooltip": "Stored in the application settings.",
+  "api_key_tooltip": "Stored securely in the system keyring.",
   "auth": {"type": "bearer"},
   "url_label": "API Base URL",
   "url_tooltip": "Usually https://openrouter.ai/api/v1",
@@ -69,7 +69,7 @@ results to Anthropic content blocks.
   "api_key": true,
   "api_key_env": ["ANTHROPIC_API_KEY"],
   "api_key_label": "Anthropic API Key",
-  "api_key_tooltip": "Stored in the application settings.",
+  "api_key_tooltip": "Stored securely in the system keyring.",
   "auth": {"type": "header", "name": "x-api-key"},
   "headers": {"anthropic-version": "2023-06-01"},
   "url_label": "API Base URL",
@@ -96,7 +96,7 @@ results to Anthropic content blocks.
 | `protocol` | `openai` or `anthropic` for the two compatible API shapes. Every built-in uses `openai`. |
 | `default_url` | Base URL used until the user edits the Server URL. |
 | `api_key` | `true` when the service needs a key. |
-| `api_key_env` | Optional environment variables checked when the settings field is empty. |
+| `api_key_env` | Optional environment variables checked when no key is saved in the keyring. |
 | `auth` | `{"type": "bearer"}`, `{"type": "header", "name": "x-api-key"}`, or `{"type": "none"}`. |
 | `headers` | Optional fixed HTTP headers. |
 | `models` | Endpoint returning the model list. |
@@ -110,3 +110,7 @@ A service that needs no authentication can use `"api_key": false` and
 `"auth": {"type": "none"}`.  Its model endpoint must return a list in the
 provider's native shape (`{"data": [...]}` for OpenAI/Anthropic compatibles,
 or a plain list).
+
+Each provider's API key is stored in the desktop keyring under its own
+provider id. Switching providers loads only that provider's key; the key is
+never written to the application settings file.

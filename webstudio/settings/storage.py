@@ -46,8 +46,8 @@ def write_app_settings(data):
     try:
         os.makedirs(os.path.dirname(APP_SETTINGS_PATH), exist_ok=True)
         atomic_write_text(APP_SETTINGS_PATH, payload)
-        # The settings file can contain an API key.  Keep it private even when
-        # an older version created it with a broader mode.
+        # Keep the settings file private; it holds provider configuration and
+        # project paths even though API keys live in the keyring.
         try:
             os.chmod(APP_SETTINGS_PATH, 0o600)
         except OSError as exc:

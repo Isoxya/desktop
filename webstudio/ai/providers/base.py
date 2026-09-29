@@ -28,9 +28,17 @@ def _provider_info(config):
     return provider_info((config or {}).get("provider"))
 
 def _api_key(config):
-    """The key for a hosted provider, from the settings or the environment."""
+    """The key for a hosted provider, from the keyring or the environment."""
     info = _provider_info(config)
     key = str(config.get("api_key") or "").strip()
+    if not key:
+        try:
+            from webstudio.ai.provider_keys import get_provider_api_key
+            key = get_provider_api_key((config or {}).get("provider"))
+        except Exception:
+            # A missing keyring must not turn into a missing-key message for
+            # an environment-backed setup, so fall through to the variables.
+            key = ""
     if not key:
         for name in info.get("api_key_env") or []:
             key = str(os.environ.get(name) or "").strip()

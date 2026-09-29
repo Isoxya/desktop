@@ -8,7 +8,7 @@
   "api_key": true,
   "api_key_env": ["GROQ_API_KEY"],
   "api_key_label": "Groq API Key",
-  "api_key_tooltip": "The GroqCloud API key. Stored in the application settings.",
+  "api_key_tooltip": "The GroqCloud API key. Stored securely in the system keyring.",
   "auth": {"type": "bearer"},
   "url_label": "API Base URL",
   "url_tooltip": "The Groq OpenAI-compatible API base URL, usually https://api.groq.com/openai/v1",

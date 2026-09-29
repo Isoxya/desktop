@@ -8,7 +8,7 @@
   "api_key": true,
   "api_key_env": ["GOOGLE_API_KEY", "GEMINI_API_KEY"],
   "api_key_label": "Google API Key",
-  "api_key_tooltip": "The Google AI Studio API key. Stored in the application settings.",
+  "api_key_tooltip": "The Google AI Studio API key. Stored securely in the system keyring.",
   "auth": {"type": "bearer"},
   "url_label": "API Base URL",
   "url_tooltip": "The Gemini OpenAI-compatible API base URL, usually https://generativelanguage.googleapis.com/v1beta/openai",
