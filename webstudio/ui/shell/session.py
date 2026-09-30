@@ -623,7 +623,7 @@ class WindowSessionMixin:
         remember_project(new_path)
         return True
 
-    def open_settings_window(self, initial="preferences"):
+    def open_settings_window(self, initial="preferences", *, transient_for=None):
         """Open (or raise) the Settings window with its sidebar of pages."""
         # Project settings moved into the main window's Configure view.  Keep
         # the old destination name working for saved shortcuts.
@@ -643,7 +643,8 @@ class WindowSessionMixin:
             except Exception:
                 # The window was closed/destroyed; fall through and rebuild.
                 self._settings_window = None
-        window = SettingsWindow(self, initial=initial)
+        window = SettingsWindow(
+            self, initial=initial, transient_for=transient_for)
         self._settings_window = window
         window.connect("close-request",
                        lambda _w: (setattr(self, "_settings_window", None), False)[1])

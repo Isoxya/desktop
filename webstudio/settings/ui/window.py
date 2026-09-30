@@ -34,10 +34,13 @@ class SettingsWindow(Adw.Window):
     # (id, sidebar title, subtitle, icon name)
     DESTINATIONS = list(_SETTINGS_DESTINATIONS)
 
-    def __init__(self, parent, initial=_DEFAULT_DESTINATION):
+    def __init__(self, parent, initial=_DEFAULT_DESTINATION, *,
+                 transient_for=None):
         # Settings belongs to the editor window, exactly like the project
-        # manager: it opens attached and blocks the parent until closed.
-        super().__init__(transient_for=parent, modal=True)
+        # manager: it opens attached and blocks the parent until closed.  A
+        # standalone manager can supply itself as the visible parent while the
+        # hidden editor remains the settings host.
+        super().__init__(transient_for=transient_for or parent, modal=True)
         self.parent_window = parent
         self.set_default_size(940, 680)
         self.set_title("Settings")
