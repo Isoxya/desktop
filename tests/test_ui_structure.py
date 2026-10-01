@@ -452,6 +452,18 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("host.pause_btn.set_visible(False)", status_bar)
         self.assertIn("self.pause_btn.set_visible(False)", runner)
 
+    def test_status_bar_click_copies_its_visible_text(self):
+        status_bar = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+                      "status_bar.py").read_text(encoding="utf-8")
+        self.assertIn("def current_status_text(bar):", status_bar)
+        self.assertIn("def copy_status_text(bar, display=None):", status_bar)
+        self.assertIn("Gtk.GestureClick()", status_bar)
+        self.assertIn('copy_gesture.set_button(1)', status_bar)
+        self.assertIn("scrolled.add_controller(copy_gesture)", status_bar)
+        self.assertIn("Click to copy the status text", status_bar)
+        self.assertIn('"status_label", "command_status_label"', status_bar)
+        self.assertIn('Adw.Toast.new("Copied status to clipboard")', status_bar)
+
     def test_execution_settings_live_only_in_preferences(self):
         layout = (REPO_ROOT / "webstudio" / "settings" / "ui" / "forms" /
                   "browser_profile" / "layout.py").read_text(
