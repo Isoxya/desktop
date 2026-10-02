@@ -8,6 +8,7 @@ from gi.repository import GLib
 from webstudio.ai.agent.prompts import build_system_prompt
 from webstudio.ai.agent.tools.specs import tool_specs
 from webstudio.ai import retry as ai_retry
+from webstudio.ai.config import tool_calls_require_signatures
 from webstudio.app.workers import start_daemon_thread
 from webstudio.secrets import redact_text
 
@@ -261,6 +262,9 @@ class AIResumeMixin:
                         "arguments": message.get("arguments")
                         if isinstance(message.get("arguments"), dict) else {},
                     }
+                    extra_content = message.get("extra_content")
+                    if isinstance(extra_content, dict) and extra_content:
+                        call["extra_content"] = extra_content
                     try:
                         self._ai_run_tool(
                             call, run_id, cancel, message=message)
@@ -268,7 +272,9 @@ class AIResumeMixin:
                         raise
                 provider_messages = ai_module.build_agent_messages(
                     self.ai_chat,
-                    build_system_prompt(self, self._ai_mode()))
+                    build_system_prompt(self, self._ai_mode()),
+                    unsigned_tool_results_as_text=(
+                        tool_calls_require_signatures(self.ai_config)))
                 tools = tool_specs(self._ai_mode())
                 config = dict(getattr(self, "ai_config", None) or {})
                 result = agent_module.run_agent(

@@ -11,6 +11,7 @@ from webstudio.ai import rate_limit
 from webstudio.ai import retry as ai_retry
 from webstudio.ai.agent.prompts import build_system_prompt
 from webstudio.ai.agent.tools.specs import tool_specs
+from webstudio.ai.config import tool_calls_require_signatures
 from webstudio.app.workers import start_daemon_thread
 from webstudio.secrets import redact_value
 
@@ -227,6 +228,7 @@ class AIModelMixin:
             if not isinstance(arguments, dict):
                 arguments = {}
             arguments = redact_value(arguments)
+            extra_content = call.get("extra_content")
             call_id = str(call.get("id") or "").strip()
             message = self._ai_pending_tool_message(call_id)
             if message is None:
@@ -237,7 +239,8 @@ class AIModelMixin:
                     call_id = self._ai_new_tool_call_id(run_id)
                 call["id"] = call_id
                 message = self._ai_make_tool_message(
-                    call_id, name, arguments, "pending", "", None)
+                    call_id, name, arguments, "pending", "", None,
+                    extra_content=extra_content)
                 message["run_id"] = str(run_id)
                 message["summary"] = self._ai_tool_summary(message)
                 self.ai_chat.append(message)
@@ -245,6 +248,9 @@ class AIModelMixin:
             else:
                 message["name"] = name
                 message["arguments"] = redact_value(arguments)
+                if (isinstance(extra_content, dict) and extra_content
+                        and not message.get("extra_content")):
+                    message["extra_content"] = extra_content
                 message["run_id"] = str(run_id)
                 message["summary"] = self._ai_tool_summary(message)
                 self._ai_update_tool_message(message)
@@ -434,7 +440,9 @@ class AIModelMixin:
         try:
             provider_messages = ai_module.build_agent_messages(
                 self.ai_chat,
-                build_system_prompt(self, self._ai_mode()))
+                build_system_prompt(self, self._ai_mode()),
+                unsigned_tool_results_as_text=tool_calls_require_signatures(
+                    self.ai_config))
             if continue_turn:
                 provider_messages.append({
                     "role": "user",

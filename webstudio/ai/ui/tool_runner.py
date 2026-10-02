@@ -37,6 +37,7 @@ class AIToolRunnerMixin:
         arguments = call.get("arguments")
         if not isinstance(arguments, dict):
             arguments = {}
+        extra_content = call.get("extra_content")
         call_id = str(call.get("id") or "").strip()
         if message is None:
             message = self._ai_pending_tool_message(call_id)
@@ -70,11 +71,15 @@ class AIToolRunnerMixin:
                     error = str(exc)
                     if message is None:
                         message = self._ai_make_tool_message(
-                            call_id, name, arguments, "error", error)
+                            call_id, name, arguments, "error", error,
+                            extra_content=extra_content)
                         self._ai_add_tool_message_to_chat(message)
                     else:
                         message["name"] = name or "tool"
                         message["arguments"] = arguments
+                        if (isinstance(extra_content, dict) and extra_content
+                                and not message.get("extra_content")):
+                            message["extra_content"] = extra_content
                         message["status"] = "error"
                         message["content"] = error
                         message.pop("gate", None)
@@ -95,12 +100,16 @@ class AIToolRunnerMixin:
                     status = "running"
                 if message is None:
                     message = self._ai_make_tool_message(
-                        call_id, name, arguments, status, "", prepared)
+                        call_id, name, arguments, status, "", prepared,
+                        extra_content=extra_content)
                     message["run_id"] = str(run_id) if run_id is not None else ""
                     self._ai_add_tool_message_to_chat(message)
                 else:
                     message["name"] = name or "tool"
                     message["arguments"] = arguments
+                    if (isinstance(extra_content, dict) and extra_content
+                            and not message.get("extra_content")):
+                        message["extra_content"] = extra_content
                     message["status"] = status
                     message["content"] = ""
                     if run_id is not None:

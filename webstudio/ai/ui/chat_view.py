@@ -7,6 +7,7 @@ from gi.repository import Gtk, Adw, Gdk, GLib, Gio
 from webstudio.ai import labels as ai_labels
 from webstudio.secrets import redact_text
 from webstudio.ui.a11y import describe_icon_controls
+from webstudio.ui.shell.errors import clear_status_error
 
 
 
@@ -238,6 +239,7 @@ class AIChatViewMixin:
         doing belongs where every other activity message lives, and the
         status bar can also scroll text that is too wide for the window.
         """
+        clear_status_error(self, sync=False)
         text = str(text or "").strip()
         self._ai_status_text = text
         self._ai_sync_status_bar()
