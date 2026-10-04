@@ -28,7 +28,9 @@ BROWSER_SETTING_KEYS = (
 
 # Settings from older releases that no longer have a meaning.  They are
 # removed when a project or the application settings are loaded or saved.
-RETIRED_SETTING_KEYS = ("verbose_logging",)
+# ``recorder_ignore_actions`` now lives in the application-wide recorder
+# preferences instead of a project's WebDriver config.
+RETIRED_SETTING_KEYS = ("verbose_logging", "recorder_ignore_actions")
 
 
 def strip_retired_settings(config):

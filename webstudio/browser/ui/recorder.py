@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """Recording page events into actions, and the eyedropper selectors."""
 
-import json
 import time
 
 from gi.repository import Adw, GLib, Gdk
@@ -11,7 +10,11 @@ from webstudio.browser.locator_probe import (
 )
 from webstudio.browser.ui import frame_scripts
 from webstudio.app.session import command_target
+from webstudio.settings.recorder_preferences import (
+    load_recorder_ignore_actions,
+)
 from webstudio.browser.ui.recorder_actions import (
+    drop_empty_frame_switches, flatten_actions,
     format_frame_path, parse_eyedropper_payload, parse_recorded_event,
     wrap_action_with_frame,
 )
@@ -134,27 +137,24 @@ class BrowserRecorderMixin:
 
         Each action is added via ``actions\\add`` so the command engine handles
         validation, undo state, and change notification.  Action types listed
-        in ``recorder_ignore_actions`` are skipped.
+        in the application-wide recorder preferences are skipped.
         """
-        action_objs = [action for action in action_objs if action]
+        # A frame-wrapped recording arrives as a list of actions, and batching
+        # can queue several of those lists.  Flatten before reading action ids.
+        action_objs = flatten_actions(action_objs)
         if not action_objs:
             return False
 
-        # Filter out ignored action types.
-        ignored = set()
-        config = getattr(self, "webdriver_config", None) or {}
-        raw = config.get("recorder_ignore_actions")
-        if raw:
-            try:
-                ignored = set(json.loads(str(raw)))
-            except (TypeError, ValueError):
-                ignored = set(
-                    item.strip()
-                    for item in str(raw).split(",") if item.strip())
+        # Recorder filters are application preferences, never project data.
+        ignored = set(load_recorder_ignore_actions())
 
         filtered = [
             action for action in action_objs
             if str(action.get("name", "")) not in ignored]
+        # Ignoring an event inside an iframe leaves its frame switches empty.
+        # Drop those wrappers, but keep the path when a recorded action sits
+        # between the enter and exit switches.
+        filtered = drop_empty_frame_switches(filtered)
         if not filtered:
             return False
 

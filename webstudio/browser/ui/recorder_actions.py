@@ -105,6 +105,50 @@ def wrap_action_with_frame(action, frame_path):
     )
 
 
+def flatten_actions(items):
+    """Flatten recorded actions, including frame-wrapped action lists."""
+    flat = []
+    for item in items or []:
+        if isinstance(item, (list, tuple)):
+            flat.extend(flatten_actions(item))
+        elif isinstance(item, dict):
+            flat.append(item)
+    return flat
+
+
+def drop_empty_frame_switches(actions):
+    """Remove frame switches that no recorded action remains between.
+
+    Every recorded event is wrapped in ``Switch_to_Frame`` and
+    ``Switch_to_Parent_Frame`` actions.  If the event itself is filtered out by
+    a recorder preference, such as an ignored hover, the wrapper is left with
+    nothing to do.  Collapse adjacent enter/exit pairs repeatedly so nested
+    empty frames disappear too, while a recorded action between them keeps the
+    whole path.
+    """
+    remaining = list(actions or [])
+    while True:
+        cleaned = []
+        index = 0
+        removed = False
+        while index < len(remaining):
+            current = remaining[index]
+            following = (
+                remaining[index + 1] if index + 1 < len(remaining) else None)
+            if (isinstance(current, dict)
+                    and current.get("name") == "Switch_to_Frame"
+                    and isinstance(following, dict)
+                    and following.get("name") == "Switch_to_Parent_Frame"):
+                index += 2
+                removed = True
+                continue
+            cleaned.append(current)
+            index += 1
+        if not removed:
+            return cleaned
+        remaining = cleaned
+
+
 def parse_recorded_event(raw):
     """Decode one recorder message, or ``None`` when it is not an object."""
     return decode_json_object(raw)

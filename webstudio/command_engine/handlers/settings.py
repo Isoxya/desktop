@@ -2,7 +2,6 @@
 """What ``settings\\set`` does to the open project."""
 
 import copy
-import json
 import os
 
 from webstudio import variables as variable_module
@@ -173,21 +172,6 @@ def set_project_settings(target, tail, context=None):
                 + "\" is not a default selector. Use one of: "
                 + ", ".join(DEFAULT_SELECTORS) + ".")
         new_config["default_selector"] = selector
-
-    if "recorder_ignore_actions" in values:
-        text = str(values["recorder_ignore_actions"] or "").strip()
-        if text:
-            try:
-                ignored = json.loads(text)
-            except (TypeError, ValueError):
-                ignored = [item.strip()
-                           for item in text.split(",") if item.strip()]
-            if not isinstance(ignored, list):
-                raise CommandError(
-                    "recorder_ignore_actions must be a list of action names.")
-            new_config["recorder_ignore_actions"] = ignored
-        else:
-            new_config["recorder_ignore_actions"] = []
 
     subflow_changes = {}
     subflow_previous = {}
