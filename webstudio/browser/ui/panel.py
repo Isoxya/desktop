@@ -6,6 +6,7 @@ from gi.repository import Gtk, Adw
 from webstudio.app.timestamps import log_timestamp
 
 from webstudio.browser.ui.embedded import create_browser_sidebar_widget
+from webstudio.ui.shell.errors import report_status_error
 
 
 class BrowserPanelMixin:
@@ -395,11 +396,13 @@ class BrowserPanelMixin:
 
     def _show_browser_profile_busy(self):
         """Tell the user a profile cannot be swapped mid-run."""
+        body = ("Stop the running automation before switching the browser "
+                "profile, so a run is never split across two profiles.")
+        report_status_error(self, body, heading="Automation Running")
         dialog = Adw.MessageDialog(
             transient_for=self,
             heading="Automation Running",
-            body="Stop the running automation before switching the browser "
-                 "profile, so a run is never split across two profiles.",
+            body=body,
         )
         dialog.add_response("ok", "OK")
         dialog.set_default_response("ok")

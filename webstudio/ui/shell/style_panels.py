@@ -126,8 +126,9 @@ WINDOW_CSS_PANELS = """
                 font-size: 12px;
             }
             .status-bar.run-running {
-                background-color: alpha(@accent_color, 0.12);
-                border-top-color: alpha(@accent_color, 0.45);
+                /* Running is ordinary activity, not a warning or a result. */
+                background-color: rgba(0, 0, 0, 0.06);
+                border-top-color: rgba(0, 0, 0, 0.12);
             }
             .status-bar.run-success {
                 background-color: alpha(@success_color, 0.16);

@@ -17,6 +17,7 @@ from gi.repository import Gtk, Adw, GLib
 from webstudio import variables as variable_module
 from webstudio.actions.ui.variable_dialog import AddOrEditVariableDialog
 from webstudio.ui.panels.variables import VariablePanelMixin
+from webstudio.ui.shell.errors import report_status_error, show_error_toast
 
 
 def _accepts_value(value, allowed_types):
@@ -222,8 +223,7 @@ class VariableSelectorPopup(VariablePanelMixin, Adw.Window):
                             command_target(main_win), old_name, val,
                             new_name if new_name != old_name else None)
                     except Exception as exc:
-                        main_win.toast_overlay.add_toast(
-                            Adw.Toast.new(str(exc)))
+                        show_error_toast(main_win, str(exc))
                         return
                 elif not main_win.run_variable_insert(
                         new_name, type_name, val):
@@ -231,12 +231,15 @@ class VariableSelectorPopup(VariablePanelMixin, Adw.Window):
 
             if not _accepts_value(val, self.allowed_types):
                 self.rebuild_var_list(animate=True)
+                body = (f"Created variable '@{new_name}' has type "
+                        f"'{variable_module.type_label(val)}', which is not "
+                        "allowed for this field.")
+                report_status_error(
+                    self, body, heading="Incompatible Variable Type")
                 dialog = Adw.MessageDialog(
                     transient_for=self,
                     heading="Incompatible Variable Type",
-                    body=(f"Created variable '@{new_name}' has type "
-                          f"'{variable_module.type_label(val)}', which is not "
-                          "allowed for this field."),
+                    body=body,
                 )
                 dialog.add_response("ok", "OK")
                 dialog.present()

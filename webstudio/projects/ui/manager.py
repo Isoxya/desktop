@@ -26,6 +26,7 @@ from webstudio.settings.defaults import (
 from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui import file_dialogs
 from webstudio.ui.dialog_helpers import _plain_row, _scroll_boxed_list
+from webstudio.ui.shell.errors import report_status_error, show_error_toast
 
 
 class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
@@ -131,7 +132,8 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
         opener = getattr(editor, "open_settings_window", None)
         if callable(opener):
             return opener(transient_for=self)
-        self._toast("Settings are not available yet. Try again in a moment.")
+        show_error_toast(
+            self, "Settings are not available yet. Try again in a moment.")
         return None
 
     def build_page(self):
@@ -359,6 +361,7 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
         return button
 
     def _show_error(self, heading, body, transient_for=None):
+        report_status_error(self, body, heading=heading)
         parent = self._host()
         if parent is not None:
             parent._show_error_dialog(
@@ -402,7 +405,8 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
     def _blocked_by_run(self):
         """True when a headless run must finish before switching projects."""
         if getattr(self, "_run_active", False):
-            self._toast("Stop the current run before switching projects.")
+            show_error_toast(
+                self, "Stop the current run before switching projects.")
             return True
         return False
 
@@ -411,7 +415,8 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
             return
         parent = self._host()
         if parent is None:
-            self._toast("The editor is still starting. Try again in a moment.")
+            show_error_toast(
+                self, "The editor is still starting. Try again in a moment.")
             return
 
         def loaded():
@@ -424,7 +429,8 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
 
     def on_play_project(self, filepath):
         if getattr(self, "_run_active", False):
-            self._toast("Stop the current run before starting another project.")
+            show_error_toast(
+                self, "Stop the current run before starting another project.")
             return
         # Load the project to get its actions, then run headlessly.
         try:
@@ -439,7 +445,7 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
             return
         if not actions:
             name = project_library.project_name(filepath)
-            self._toast(f"'{name}' has no actions to run.")
+            show_error_toast(self, f"'{name}' has no actions to run.")
             return
         self._current_project_path = filepath
         self._enter_run_mode(
@@ -450,8 +456,8 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
         def on_picked(path):
             parent = self._host()
             if parent is None:
-                self._toast(
-                    "The editor is still starting. Try again in a moment.")
+                show_error_toast(
+                    self, "The editor is still starting. Try again in a moment.")
                 return
             open_or_import_project(
                 parent, self._dialog_parent(), path,
@@ -501,7 +507,8 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
                           profile_name=None, profile_token=None):
         parent = self._host()
         if parent is None:
-            self._toast("The editor is still starting. Try again in a moment.")
+            show_error_toast(
+                self, "The editor is still starting. Try again in a moment.")
             return
         active = getattr(parent, "state_file_path", None)
         if active and os.path.abspath(active) == os.path.abspath(filepath):
@@ -667,8 +674,8 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
 
             parent = self._host()
             if parent is None:
-                self._toast(
-                    "The editor is still starting. Try again in a moment.")
+                show_error_toast(
+                    self, "The editor is still starting. Try again in a moment.")
                 return
             confirm_replace(
                 parent, new_filepath, do_rename,
@@ -726,8 +733,8 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
 
             parent = self._host()
             if parent is None:
-                self._toast(
-                    "The editor is still starting. Try again in a moment.")
+                show_error_toast(
+                    self, "The editor is still starting. Try again in a moment.")
                 return
             if parent.is_running:
                 self._show_error(

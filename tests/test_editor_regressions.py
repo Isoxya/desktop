@@ -94,6 +94,78 @@ class NumericChipTest(unittest.TestCase):
 
 
 @require_gtk
+class ListBoxRowRemovalTest(unittest.TestCase):
+    def _build(self):
+        from gi.repository import Gtk
+        from webstudio.ui.editor.actions import populate_action_level
+
+        window = _make_window()
+        window.actions = [
+            {"name": "Wait", "seconds": 1, "id": "first"},
+            {"name": "Wait", "seconds": 2, "id": "second"},
+        ]
+        window.action_row_widgets = {}
+        window.action_row_labels = {}
+        container = Gtk.ListBox()
+        populate_action_level(window, window.actions, container, level=0)
+        return window, container
+
+    def test_delete_top_level_row_removes_wrapped_list_box_row(self):
+        from gi.repository import Gtk
+
+        window, container = self._build()
+        first = window.actions[0]
+        wrapper = window.action_row_widgets[id(first)][0]
+        self.assertIsInstance(wrapper.get_parent().get_parent(), Gtk.ListBox)
+
+        self.assertTrue(window._remove_action_row(first))
+
+        remaining = container.get_first_child()
+        self.assertIsNotNone(remaining)
+        self.assertIsNone(remaining.get_next_sibling())
+        self.assertNotIn(id(first), window.action_row_widgets)
+
+    def test_refresh_top_level_row_replaces_its_wrapper(self):
+        window, container = self._build()
+        first = window.actions[0]
+        old_wrapper = window.action_row_widgets[id(first)][0]
+        window.actions[0]["seconds"] = 9
+
+        self.assertTrue(window._refresh_action_row(first))
+
+        self.assertIsNone(old_wrapper.get_parent())
+        self.assertIsNot(window.action_row_widgets[id(first)][0], old_wrapper)
+        self.assertIsNotNone(container.get_first_child())
+        self.assertIsNotNone(container.get_first_child().get_next_sibling())
+
+    def test_delete_action_restores_the_scroll_anchor(self):
+        window, container = self._build()
+
+        class Stack:
+            def set_visible_child_name(self, _name):
+                pass
+
+        calls = []
+        window.list_box = container
+        window.main_stack = Stack()
+        window.undo_stack = []
+        window.push_undo_state = lambda: None
+        window.save_app_state = lambda: None
+        window.refuse_edit = lambda: False
+        window._capture_action_scroll_anchor = (
+            lambda: calls.append("capture") or "anchor")
+        window._restore_action_scroll_anchor = (
+            lambda anchor: calls.append(anchor))
+
+        from webstudio.ui.panels.actions import ActionPanelMixin
+
+        ActionPanelMixin.delete_action(
+            window, window.actions, window.actions[0])
+
+        self.assertEqual(calls, ["capture", "anchor"])
+
+
+@require_gtk
 class RunningHighlightTest(unittest.TestCase):
     def _build(self):
         from gi.repository import Gtk

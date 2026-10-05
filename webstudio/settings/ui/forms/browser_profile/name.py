@@ -10,6 +10,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib
 
 from webstudio.project.naming import is_safe_project_name, strip_project_extension
+from webstudio.ui.shell.errors import report_status_error
 
 
 class BrowserProfileNameMixin:
@@ -43,10 +44,12 @@ class BrowserProfileNameMixin:
             return
         if not is_safe_project_name(candidate):
             self._set_name_text(self.project_name or "")
+            body = "Use a single file name without '/' or '\\' characters."
+            report_status_error(self, body, heading="Invalid Project Name")
             error = Adw.MessageDialog(
                 transient_for=self,
                 heading="Invalid Project Name",
-                body="Use a single file name without '/' or '\\' characters.",
+                body=body,
             )
             error.add_response("ok", "OK")
             error.set_default_response("ok")

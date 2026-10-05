@@ -15,6 +15,7 @@ from webstudio.app.workers import start_daemon_thread
 from webstudio.settings.ui.forms.ai_prompt import PromptEditorDialog
 from webstudio.settings.ui.forms.ai_provider_keys import AIProviderKeyMixin
 from webstudio.ui.dialog_helpers import _call_on_saved
+from webstudio.ui.shell.errors import report_status_error
 
 
 class AISettingsDialog(AIProviderKeyMixin, Adw.Window):
@@ -950,6 +951,8 @@ class AISettingsDialog(AIProviderKeyMixin, Adw.Window):
         return False
 
     def _show_error(self, heading, body):
+        report_status_error(
+            getattr(self, "parent_window", None) or self, body, heading=heading)
         dialog = Adw.MessageDialog(transient_for=self._transient_for(),
                                    heading=heading, body=body)
         dialog.add_response("ok", "OK")

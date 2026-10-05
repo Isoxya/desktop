@@ -99,9 +99,9 @@ class StatusBarCopyLiveTest(unittest.TestCase):
         self.host.status_label.set_visible(True)
         self.host.command_status_label.set_visible(False)
         display = self._display()
-        for attribute in ("status_marquee", "command_status_marquee"):
-            scrolled = getattr(self.host, attribute)
-            model = scrolled.observe_controllers()
+        for widget in (self.host.status_marquee,
+                       self.host.command_status_marquee, self.bar):
+            model = widget.observe_controllers()
             click_gestures = [
                 model.get_item(index)
                 for index in range(model.get_n_items())
@@ -110,6 +110,102 @@ class StatusBarCopyLiveTest(unittest.TestCase):
             self.assertTrue(click_gestures)
 
         _copy_status_clicked(self.host, display=display)
+
+        self.assertEqual(display.clipboard.value, "Ready")
+        self.assertIn(
+            "Copied status to clipboard", self.host.toast_overlay.messages)
+
+    def test_a_user_facing_error_uses_the_failed_outcome(self):
+        from webstudio.ui.shell.errors import report_status_error
+
+        report_status_error(
+            self.host, "Could not save the project", heading="Save Failed")
+
+        self.assertEqual(
+            self.host.status_label.get_text(),
+            "Save Failed: Could not save the project")
+        self.assertTrue(self.host.status_bar_box.has_css_class("run-failed"))
+        self.assertTrue(self.host.status_label.get_visible())
+        self.assertFalse(self.host.command_status_label.get_visible())
+
+    def test_error_toast_reports_and_shows_the_message(self):
+        from webstudio.ui.shell.errors import show_error_toast
+
+        show_error_toast(self.host, "Could not delete the variable")
+
+        self.assertTrue(self.host.status_bar_box.has_css_class("run-failed"))
+        self.assertIn(
+            "Could not delete the variable", self.host.toast_overlay.messages)
+
+    def test_idle_error_keeps_the_status_row_on_screen(self):
+        from gi.repository import Gtk
+        from webstudio.ui.shell.runner import WindowRunnerMixin
+
+        class Host:
+            is_running = False
+            _ai_status_text = ""
+            _status_error_text = "Could not open the project"
+            status_label = Gtk.Label()
+            status_marquee = Gtk.ScrolledWindow()
+            command_status_label = Gtk.Label()
+            command_status_marquee = Gtk.ScrolledWindow()
+
+        host = Host()
+        host.status_label.set_visible(False)
+        host.status_marquee.set_visible(False)
+        host.command_status_label.set_visible(True)
+        host.command_status_marquee.set_visible(True)
+
+        WindowRunnerMixin._sync_status_bar_mode(host)
+
+        self.assertTrue(host.status_label.get_visible())
+        self.assertTrue(host.status_marquee.get_visible())
+        self.assertFalse(host.command_status_label.get_visible())
+        self.assertFalse(host.command_status_marquee.get_visible())
+
+    def test_buttons_are_not_treated_as_copy_background(self):
+        from webstudio.ui.shell.status_bar import _status_bar_target_is_control
+
+        self.assertTrue(
+            _status_bar_target_is_control(self.bar, self.host.play_btn))
+        self.assertTrue(
+            _status_bar_target_is_control(self.bar, self.host.status_marquee))
+        self.assertFalse(
+            _status_bar_target_is_control(self.bar, self.bar))
+
+    def test_the_bars_padding_and_gaps_also_copy(self):
+        from gi.repository import GLib, Gtk
+        from webstudio.ui.shell.status_bar import (
+            _status_bar_clicked, _status_bar_target_is_control,
+        )
+
+        window = Gtk.Window()
+        window.set_default_size(800, 120)
+        window.set_child(self.bar)
+        window.present()
+        context = GLib.MainContext.default()
+        for _index in range(20):
+            context.iteration(False)
+
+        self.host.status_label.set_text("Ready")
+        self.host.status_label.set_visible(True)
+        self.host.command_status_label.set_visible(False)
+        display = self._display()
+        point = None
+        for x in range(0, self.bar.get_width(), 8):
+            for y in range(0, self.bar.get_height(), 8):
+                target = self.bar.pick(x, y, Gtk.PickFlags.DEFAULT)
+                if not _status_bar_target_is_control(self.bar, target):
+                    point = (x, y)
+                    break
+            if point is not None:
+                break
+        self.assertIsNotNone(point)
+
+        try:
+            _status_bar_clicked(self.host, *point, display=display)
+        finally:
+            window.destroy()
 
         self.assertEqual(display.clipboard.value, "Ready")
         self.assertIn(

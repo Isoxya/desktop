@@ -17,6 +17,28 @@ from webstudio.command_engine.language import (
 )
 from webstudio.ui.editor.actions import populate_action_level
 from webstudio.ui.animation import scroll_child_into_view
+from webstudio.ui.shell.errors import show_error_toast
+
+
+def _detach_widget(widget):
+    """Remove a widget from a list box row or a plain container."""
+    parent = widget.get_parent()
+    if parent is None:
+        return False
+    if isinstance(parent, Gtk.ListBoxRow):
+        list_box = parent.get_parent()
+        if isinstance(list_box, Gtk.ListBox):
+            list_box.remove(parent)
+            return True
+        if hasattr(parent, "set_child"):
+            parent.set_child(None)
+            return True
+        return False
+    remover = getattr(parent, "remove", None)
+    if callable(remover):
+        remover(widget)
+        return True
+    return False
 
 
 class ActionPanelMixin:
@@ -99,13 +121,18 @@ class ActionPanelMixin:
     def delete_action(self, target_list, action_obj):
         if self.is_running or self.refuse_edit():
             return
+        anchor = self._capture_action_scroll_anchor()
         self.push_undo_state()
         trim_undo_stack(self.undo_stack)
         try:
             target_list.remove(action_obj)
         except ValueError:
             pass
-        if not self._remove_action_row(action_obj):
+        if self._remove_action_row(action_obj):
+            # Removing a row above the viewport shifts every later row up.
+            # Put the row that owned the top edge back where it was.
+            self._restore_action_scroll_anchor(anchor)
+        else:
             self.rebuild_list_box()
         self._remember_rendered_state()
         self.save_app_state()
@@ -233,9 +260,17 @@ class ActionPanelMixin:
         if container is None:
             return False
         if isinstance(container, Gtk.ListBox):
+            # Gtk.ListBox wraps plain children in Gtk.ListBoxRow, so the
+            # widget stored in action_row_widgets is the row's child rather
+            # than the row itself.
+            anchor_row = anchor
+            parent = anchor.get_parent() if anchor is not None else None
+            if (isinstance(parent, Gtk.ListBoxRow)
+                    and parent.get_parent() is container):
+                anchor_row = parent
             position = 0
             child = container.get_first_child()
-            while child is not None and child is not anchor:
+            while child is not None and child is not anchor_row:
                 position += 1
                 child = child.get_next_sibling()
             container.insert(widget, position)
@@ -263,11 +298,9 @@ class ActionPanelMixin:
         if entry is None:
             return False
         wrapper = entry[0]
-        parent = wrapper.get_parent()
-        if parent is None:
+        if not _detach_widget(wrapper):
             return False
         self._forget_action_rows(action_obj)
-        parent.remove(wrapper)
         return True
 
     def _build_action_row(self, action_obj, action_list, level):
@@ -288,6 +321,11 @@ class ActionPanelMixin:
         parent = old_wrapper.get_parent()
         if parent is None:
             return False
+        container = parent
+        if isinstance(parent, Gtk.ListBoxRow):
+            list_box = parent.get_parent()
+            if isinstance(list_box, Gtk.ListBox):
+                container = list_box
         location = self._find_action_location(action_obj)
         if location is None:
             return False
@@ -296,8 +334,8 @@ class ActionPanelMixin:
         new_wrapper = self._build_action_row(action_obj, action_list, level)
         if new_wrapper is None:
             return False
-        self._insert_widget_before(parent, old_wrapper, new_wrapper)
-        parent.remove(old_wrapper)
+        self._insert_widget_before(container, old_wrapper, new_wrapper)
+        _detach_widget(old_wrapper)
         return True
 
     def _insert_action_row(self, action_obj):
@@ -349,21 +387,25 @@ class ActionPanelMixin:
                 or len(diff.removed) > 1 or len(diff.edited) > 1):
             self.rebuild_list_box()
             return
+        anchor = self._capture_action_scroll_anchor()
         if diff.added and not diff.removed and not diff.edited:
             action_obj = self._action_by_id(diff.added[0])
             if action_obj is not None and self._insert_action_row(action_obj):
                 self._remember_rendered_state()
+                self._restore_action_scroll_anchor(anchor)
                 return
         elif diff.removed and not diff.added and not diff.edited:
             old_objects = getattr(self, "_rendered_action_objects", None) or {}
             action_obj = old_objects.get(diff.removed[0])
             if action_obj is not None and self._remove_action_row(action_obj):
                 self._remember_rendered_state()
+                self._restore_action_scroll_anchor(anchor)
                 return
         elif not diff.added and not diff.removed and len(diff.edited) == 1:
             action_obj = self._action_by_id(diff.edited[0])
             if action_obj is not None and self._refresh_action_row(action_obj):
                 self._remember_rendered_state()
+                self._restore_action_scroll_anchor(anchor)
                 return
         self.rebuild_list_box()
 
@@ -474,7 +516,7 @@ class ActionPanelMixin:
             carry_out(command_target(self), line)
         except CommandError as exc:
             self.flash_action = None
-            self.toast_overlay.add_toast(Adw.Toast.new(str(exc)))
+            show_error_toast(self, str(exc))
             return False
         return True
 

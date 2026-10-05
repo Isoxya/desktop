@@ -47,6 +47,7 @@ from webstudio.settings.defaults import (
 )
 from webstudio.settings.execution import strip_execution_settings
 from webstudio.settings.storage import load_app_settings
+from webstudio.ui.shell.errors import show_error_toast
 from webstudio.ui.shell.status_bar import (
     build_run_status_bar, clear_status_bar_outcome, set_status_bar_outcome,
 )
@@ -218,7 +219,8 @@ class ProjectRunHostMixin:
             return False
         main = self.parent_window
         if main is None:
-            self._toast("The editor is still starting. Try again in a moment.")
+            show_error_toast(
+                self, "The editor is still starting. Try again in a moment.")
             return False
 
         if loaded_state is None:
@@ -227,12 +229,12 @@ class ProjectRunHostMixin:
                     self._current_project_path,
                     DEFAULT_VARIABLES, DEFAULT_PROJECT_CONFIG)
             except Exception as exc:
-                self._toast(f"Could not read the project: {exc}")
+                show_error_toast(self, f"Could not read the project: {exc}")
                 return False
         else:
             actions, project_vars, config, _chat = loaded_state
         if not actions:
-            self._toast(f"'{project_name}' has no actions to run.")
+            show_error_toast(self, f"'{project_name}' has no actions to run.")
             return False
 
         if not getattr(self, "_run_bottom_built", False):

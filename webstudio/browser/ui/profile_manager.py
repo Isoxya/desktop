@@ -13,6 +13,7 @@ from webstudio.ui.dialog_helpers import (
     _fmt_mtime, _fmt_size, _open_profile_bundle, _run_bg,
     _save_profile_bundle, _scroll_boxed_list, _toast,
 )
+from webstudio.ui.shell.errors import report_status_error
 
 
 # The flat menu button Adwaita renders at 34x34.  The locked Incognito row
@@ -354,6 +355,7 @@ class ProfileManagerDialog(Adw.Window):
             _toast(self, message)
 
     def _error(self, heading, body):
+        report_status_error(self, body, heading=heading)
         dialog = Adw.MessageDialog(transient_for=self, heading=heading, body=body)
         dialog.add_response("ok", "OK")
         dialog.set_default_response("ok")

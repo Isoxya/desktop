@@ -23,6 +23,7 @@ from webstudio.projects.recent import forget_project, remember_project
 from webstudio.settings.defaults import DEFAULT_PROJECT_CONFIG
 from webstudio.settings.execution import strip_execution_settings
 from webstudio.settings.ui.window import SettingsWindow
+from webstudio.ui.shell.errors import report_status_error
 from webstudio.ui.shell.status_bar import clear_status_bar_outcome
 
 
@@ -53,6 +54,7 @@ class WindowSessionMixin:
         return os.path.basename(self.state_file_path).removesuffix(".webstudio")
 
     def _show_error_dialog(self, heading, body, transient_for=None):
+        report_status_error(self, body, heading=heading)
         dialog = Adw.MessageDialog(
             transient_for=transient_for or self,
             heading=heading,
@@ -746,6 +748,7 @@ class WindowSessionMixin:
         self.flash_action = None
         self.last_focused_action = None
         self.active_parent_list = None
+        self._status_error_text = ""
         clear_status_bar_outcome(getattr(self, "status_bar_box", None))
         status_label = getattr(self, "status_label", None)
         if status_label is not None:

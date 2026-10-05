@@ -17,6 +17,7 @@ from webstudio.project.subflow_usage import used_subflows
 from webstudio.projects import library as project_library
 from webstudio.ui import file_dialogs
 from webstudio.ui.dialog_helpers import _run_bg
+from webstudio.ui.shell.errors import report_status_error
 
 
 class ProjectExportDialog(Adw.Window):
@@ -277,6 +278,7 @@ class ProjectExportDialog(Adw.Window):
         return bool(getattr(self, "_exporting", False))
 
     def _show_error(self, heading, body):
+        report_status_error(self, body, heading=heading)
         dialog = Adw.MessageDialog(
             transient_for=self, heading=heading, body=body)
         dialog.add_response("close", "Close")
