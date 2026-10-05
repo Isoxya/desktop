@@ -21,11 +21,11 @@ _ACTION_SLOT_SIZE = 34
 
 
 class ProfileManagerDialog(Adw.Window):
-    """Manage imported profiles: import, rename, duplicate, export, delete.
+    """Manage browser profiles: create, import, rename, duplicate, export, delete.
 
-    Deleting a profile removes only the imported archive and its working
-    copy; a browser the profile came from keeps its own directory untouched,
-    ready to be imported again.
+    A created profile starts empty.  Deleting one removes only its archive and
+    working copy; a browser the profile came from keeps its own directory
+    untouched, ready to be imported again.
     """
 
     def __init__(self, parent, on_changed=None):
@@ -44,7 +44,7 @@ class ProfileManagerDialog(Adw.Window):
         header_bar = Adw.HeaderBar()
         header_bar.set_title_widget(Adw.WindowTitle(
             title="Profile Manager",
-            subtitle="Imported copies and Incognito"))
+            subtitle="Profiles and Incognito"))
         toolbar_view.add_top_bar(header_bar)
 
         # Hidden, never shown: the row menus reuse the same handlers, and the
@@ -62,8 +62,17 @@ class ProfileManagerDialog(Adw.Window):
         self.btn_clear = Gtk.Button(label="Clear Cookies and Site Data")
         self.btn_clear.connect("clicked", self.on_clear_clicked)
 
-        # The two import actions sit in a quiet bar at the bottom, big and
-        # centred so they read as the one obvious thing to do next.
+        # The bottom bar holds the two ways to add a profile: start a new
+        # empty one, or import a bundle.
+        self.btn_create_profile = Gtk.Button(label="Create New Profile")
+        self.btn_create_profile.add_css_class("pill")
+        self.btn_create_profile.add_css_class("suggested-action")
+        self.btn_create_profile.add_css_class("large-pill-btn")
+        self.btn_create_profile.set_tooltip_text(
+            "Create an empty profile with its own cookies and logins")
+        self.btn_create_profile.connect(
+            "clicked", self.on_create_profile_clicked)
+
         self.btn_import_file = Gtk.Button(label="Import from File…")
         self.btn_import_file.add_css_class("pill")
         self.btn_import_file.add_css_class("large-pill-btn")
@@ -96,10 +105,10 @@ class ProfileManagerDialog(Adw.Window):
         self.profiles_group = Adw.PreferencesGroup()
         self.profiles_group.set_title("Profiles")
         self.profiles_group.set_description(
-            "Each entry is an imported copy with its own cookies and logins. "
-            "Removing one leaves the browser it came from untouched. "
-            "Incognito is always available, cannot be changed, and never "
-            "saves its data.")
+            "Each profile keeps its own cookies and logins on disk. Create an "
+            "empty profile, or import a copy from a browser. Removing one "
+            "leaves the browser it came from untouched. Incognito is always "
+            "available, cannot be changed, and never saves its data.")
         page.add(self.profiles_group)
 
         self.profile_list = Gtk.ListBox()
@@ -113,7 +122,7 @@ class ProfileManagerDialog(Adw.Window):
         return page
 
     def build_bottom_bar(self):
-        """The import action bar, reusable by the Settings window.
+        """The create/import action bar, reusable by the Settings window.
 
         Built once and cached: the buttons can only live in one place, so a
         second call hands back the same bar instead of re-parenting them.
@@ -124,6 +133,7 @@ class ProfileManagerDialog(Adw.Window):
 
         import_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         import_bar.set_halign(Gtk.Align.CENTER)
+        import_bar.append(self.btn_create_profile)
         import_bar.append(self.btn_import_file)
 
         # `set_center_widget` ignores the widget's own margins, so the padding
@@ -274,8 +284,9 @@ class ProfileManagerDialog(Adw.Window):
         if not records:
             empty = Adw.ActionRow(
                 title="No Profiles Yet",
-                subtitle="Import a profile from a browser, or open a "
-                         ".webstudio profile bundle someone shared with you.")
+                subtitle="Create a new empty profile, import a profile from a "
+                         "browser, or open a .webstudio bundle someone shared "
+                         "with you.")
             empty.set_activatable(False)
             empty.set_selectable(False)
             empty.add_prefix(Gtk.Image.new_from_icon_name(
@@ -314,6 +325,7 @@ class ProfileManagerDialog(Adw.Window):
         for widget in (self.btn_rename, self.btn_duplicate,
                        self.btn_export, self.btn_delete, self.btn_clear):
             widget.set_sensitive(editable)
+        self.btn_create_profile.set_sensitive(not self._busy)
         self.btn_import_file.set_sensitive(not self._busy)
         child = self.profile_list.get_first_child()
         while child is not None:
@@ -354,6 +366,7 @@ class ProfileManagerDialog(Adw.Window):
         dialog = Adw.MessageDialog(transient_for=self, heading=heading, body=body)
         entry = Gtk.Entry()
         entry.set_text(initial or "")
+        entry.set_placeholder_text("Profile name")
         entry.set_margin_top(8)
         dialog.set_extra_child(entry)
         dialog.add_response("cancel", "Cancel")
@@ -379,6 +392,37 @@ class ProfileManagerDialog(Adw.Window):
             hook(token, old_name, new_name)
         except Exception as exc:
             print(f"Could not update the active profile selection: {exc}")
+
+    # -- create --------------------------------------------------------------- #
+    def on_create_profile_clicked(self, button):
+        self._prompt_name(
+            "Create New Profile",
+            "A new empty profile keeps its own cookies, logins and site data "
+            "on disk for the next time WebStudio starts.",
+            "",
+            self._create_profile)
+
+    def _create_profile(self, name):
+        from webstudio.browser import profiles as browser_profiles
+        if not str(name or "").strip():
+            self._error("Could Not Create Profile", "Enter a profile name.")
+            return
+        cleaned = browser_profiles.sanitize_profile_name(name)
+        existing = {
+            record["name"]
+            for record in browser_profiles.list_profile_choices()
+        }
+        if cleaned in existing:
+            self._error(
+                "Could Not Create Profile",
+                f"A profile named '{cleaned}' already exists.")
+            return
+        try:
+            created = browser_profiles.create_profile(cleaned)
+        except ValueError as exc:
+            self._error("Could Not Create Profile", str(exc))
+            return
+        self._finish(created, "Created profile '%s'" % created)
 
     # -- import --------------------------------------------------------------- #
     def on_import_file_clicked(self, button):

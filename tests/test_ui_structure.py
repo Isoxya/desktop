@@ -313,6 +313,15 @@ class WindowStructureTest(unittest.TestCase):
         self.assertNotIn("content_box.set_margin_start(18)", manager)
         self.assertNotIn("content_box.set_margin_end(18)", manager)
 
+    def test_profile_manager_can_create_a_new_profile(self):
+        manager = (REPO_ROOT / "webstudio" / "browser" / "ui" /
+                   "profile_manager.py").read_text(encoding="utf-8")
+        self.assertIn("self.btn_create_profile", manager)
+        self.assertIn('label="Create New Profile"', manager)
+        self.assertIn("on_create_profile_clicked", manager)
+        self.assertIn("browser_profiles.create_profile(cleaned)", manager)
+        self.assertIn("import_bar.append(self.btn_create_profile)", manager)
+
     def test_profile_exchange_uses_webstudio_bundles(self):
         manager = (REPO_ROOT / "webstudio" / "browser" / "ui" /
                    "profile_manager.py").read_text(encoding="utf-8")
