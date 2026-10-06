@@ -27,6 +27,7 @@ from webstudio.ai.providers.base import (
 from webstudio.ai.providers.openai import (
     openai_chat_request, openai_generate_request, openai_response_text,
 )
+from webstudio.secrets import MemorySecretStore, set_secret_store
 
 
 class AIStructureTest(unittest.TestCase):
@@ -285,6 +286,12 @@ class BrowserToolTest(unittest.TestCase):
 
 
 class AIProviderTest(unittest.TestCase):
+    def setUp(self):
+        # Requests now consult the keyring before the environment; isolate
+        # these provider tests from anything the developer has saved.
+        previous = set_secret_store(MemorySecretStore())
+        self.addCleanup(set_secret_store, previous)
+
     def test_provider_defaults_replace_the_other_providers_url(self):
         config = normalize_config({
             "provider": PROVIDER_GOOGLE,

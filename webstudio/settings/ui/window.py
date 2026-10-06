@@ -27,8 +27,8 @@ class SettingsWindow(Adw.Window):
 
     Each sidebar entry is an application settings area and reuses that
     dialog's page builder rather than duplicating the widgets.  Pages are built
-    on first use and the settings window does not keep a registry of dialog
-    instances alive.
+    on first use; the AI page keeps its builder alive only so a key typed just
+    before closing can be flushed to the keyring.
     """
 
     # (id, sidebar title, subtitle, icon name)
@@ -363,6 +363,10 @@ class SettingsWindow(Adw.Window):
             on_saved=win.on_ai_settings_saved,
             host=self,
         )
+        # Keep the builder alive so a key typed just before closing is flushed
+        # even when the entry never emitted its "apply" signal.
+        self._ai_settings_dialog = dlg
+        self.connect("destroy", lambda *_: dlg._flush_api_key())
         return self._wrap(dlg.build_page())
 
     def _dest_subflows(self):

@@ -51,10 +51,17 @@ class ApplicationState:
         return save_app_settings(self.webdriver_config)
 
     def save_ai_config(self, config=None):
-        """Replace the AI configuration and persist it."""
+        """Replace the AI configuration and persist it.
+
+        A key supplied by an older caller is moved into the keyring by
+        :func:`save_ai_settings`; the live configuration then keeps only the
+        provider metadata.
+        """
         target = self.ai_config if config is None else config
         _replace_mapping(self.ai_config, target)
-        return save_ai_settings(self.ai_config)
+        saved = save_ai_settings(self.ai_config)
+        self.ai_config.pop("api_key", None)
+        return saved
 
     def set_ui_preferences(self, preferences=None):
         """Replace the live interface preferences without writing them.

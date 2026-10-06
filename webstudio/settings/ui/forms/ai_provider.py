@@ -13,10 +13,11 @@ from gi.repository import Gtk, Adw, GLib
 
 from webstudio.app.workers import start_daemon_thread
 from webstudio.settings.ui.forms.ai_prompt import PromptEditorDialog
+from webstudio.settings.ui.forms.ai_provider_keys import AIProviderKeyMixin
 from webstudio.ui.dialog_helpers import _call_on_saved
 
 
-class AISettingsDialog(Adw.Window):
+class AISettingsDialog(AIProviderKeyMixin, Adw.Window):
     """Provider, model and request options for the AI actions.
 
     The settings are application-wide: every project uses the provider that
@@ -44,6 +45,7 @@ class AISettingsDialog(Adw.Window):
         self._model_generation = 0
         self._last_provider = ""
         self._prompt_overrides = {"build": "", "agent": ""}
+        self._init_api_key_state()
 
         self.set_default_size(560, 680)
         self.set_title("AI Settings")
@@ -107,9 +109,14 @@ class AISettingsDialog(Adw.Window):
         self.api_key_row = Adw.PasswordEntryRow()
         self.api_key_row.set_title("API Key")
         self.api_key_row.set_tooltip_text(
-            "The API key for the selected hosted provider. Stored in the "
-            "application settings.")
-        self.api_key_row.connect("changed", lambda *_: self._on_setting_changed())
+            "The API key for the selected hosted provider. Stored securely "
+            "in the operating-system keyring.")
+        self.api_key_row.connect("changed", self._on_api_key_changed)
+        # Adw.EntryRow emits "apply" when editing finishes, before a focused
+        # window closes.  Flush then so a key typed just before closing is
+        # not lost while the debounce is still pending.
+        self.api_key_row.connect("apply", self._flush_api_key)
+        self.connect("destroy", self._flush_api_key)
         group.add(self.api_key_row)
 
         self.model_row = Adw.ComboRow()
@@ -251,6 +258,8 @@ class AISettingsDialog(Adw.Window):
         target = str(select or previous)
         if target not in ids:
             target = ids[0]
+        if target != previous:
+            self._flush_api_key()
         was_loading = self._loading
         self._loading = True
         try:
@@ -262,9 +271,10 @@ class AISettingsDialog(Adw.Window):
             self._last_provider = target
             if target != previous:
                 # Switching to a newly added or fallback provider must not
-                # keep the old service's URL or API key.
+                # keep the old service's URL, but it should show the key that
+                # already belongs to the target provider.
                 self.url_row.set_text("")
-                self.api_key_row.set_text("")
+                self.api_key_row.set_text(self._api_key_for(target))
             self._sync_provider_widgets()
             self._clear_model_choices()
         finally:
@@ -507,7 +517,10 @@ class AISettingsDialog(Adw.Window):
             if provider in self.provider_ids:
                 self.provider_row.set_selected(self.provider_ids.index(provider))
             self.url_row.set_text(str(cfg.get("url") or ""))
-            self.api_key_row.set_text(str(cfg.get("api_key") or ""))
+            active = self._current_provider()
+            self._last_provider = active
+            self.api_key_row.set_text(self._api_key_for(
+                active, str(cfg.get("api_key") or "")))
             self.system_prompt_row.set_text(str(cfg.get("system_prompt") or ""))
             self._sync_prompt_overrides()
             for row, key in ((self.temperature_row, "temperature"),
@@ -597,8 +610,8 @@ class AISettingsDialog(Adw.Window):
             str(info.get("api_key_label") or "API Key"))
         self.api_key_row.set_tooltip_text(str(
             info.get("api_key_tooltip")
-            or "The API key for the selected provider. Stored in the "
-               "application settings."))
+            or "The API key for the selected provider. Stored securely in "
+               "the operating-system keyring."))
         self.top_k_row.set_visible(bool(options.get("top_k", False)))
         self.num_predict_row.set_visible(
             bool(options.get("max_tokens", True)))
@@ -625,10 +638,20 @@ class AISettingsDialog(Adw.Window):
         if getattr(self, "_loading", False):
             return
         provider = self._current_provider()
-        self._sync_provider_widgets()
-        if provider != getattr(self, "_last_provider", ""):
+        previous = getattr(self, "_last_provider", "")
+        if provider != previous:
+            # The row still shows the previous provider's key until it is
+            # loaded below, so flush it under that provider first.
+            self._flush_api_key()
             self._clear_model_choices()
             self._last_provider = provider
+            was_loading = self._loading
+            self._loading = True
+            try:
+                self.api_key_row.set_text(self._api_key_for(provider))
+            finally:
+                self._loading = was_loading
+        self._sync_provider_widgets()
         self._on_setting_changed()
 
     def _set_model_choices(self, models, selected="", metadata=None):
@@ -752,7 +775,7 @@ class AISettingsDialog(Adw.Window):
                 or model in self._model_details_missing):
             return
         generation = self._model_generation
-        config = self._collect_config()
+        config = self._collect_config(include_api_key=True)
         self._model_details_pending.add(model)
 
         def work():
@@ -793,15 +816,20 @@ class AISettingsDialog(Adw.Window):
             return True
         return not metadata.get("max_output_tokens")
 
-    def _collect_config(self):
-        """Write the widget choices back into the config dict and return it."""
+    def _collect_config(self, include_api_key=False):
+        """Write the widget choices back into the config dict and return it.
+
+        The saved configuration never carries the API key; it belongs in the
+        keyring.  Requests made directly from the dialog (Fetch Models and
+        model details) can ask for a snapshot that includes the current field.
+        """
         cfg = self.config_dict
         if self.provider_ids:
             idx = self.provider_row.get_selected()
             if 0 <= idx < len(self.provider_ids):
                 cfg["provider"] = self.provider_ids[idx]
         cfg["url"] = self.url_row.get_text().strip()
-        cfg["api_key"] = self.api_key_row.get_text().strip()
+        cfg["api_key"] = ""
         cfg["model"] = self._selected_model()
         cfg["available_models"] = list(self._model_names)
         cfg["model_metadata"] = copy.deepcopy(self._model_metadata)
@@ -829,7 +857,10 @@ class AISettingsDialog(Adw.Window):
         cfg["retry_on"] = self.retry_on_row.get_text().strip()
         # Return a snapshot, never the live dict: the save handler owns the
         # live one and must not have it mutated out from under it mid-write.
-        return copy.deepcopy(cfg)
+        snapshot = copy.deepcopy(cfg)
+        if include_api_key:
+            snapshot["api_key"] = self.api_key_row.get_text().strip()
+        return snapshot
 
     # -- saving ---------------------------------------------------------------- #
     def _live_config(self):
@@ -865,7 +896,10 @@ class AISettingsDialog(Adw.Window):
                              "Enter the address of the AI server first.")
             return
 
-        config = self._collect_config()
+        # A key typed just before this click may still be waiting for the
+        # debounce; write it now so the request can use the keyring.
+        self._flush_api_key()
+        config = self._collect_config(include_api_key=True)
         info = provider_info(config.get("provider"))
         if (info.get("api_key") and not config.get("api_key")
                 and not any(os.environ.get(name)
