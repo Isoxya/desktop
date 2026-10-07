@@ -53,9 +53,19 @@ DEFAULT_UI_PREFERENCES = {
     "show_variable_thumbnails": True,
     # Debug options add breakpoint toggles, the paused-run step toolbar, and
     # the run-report button.  They are application-wide because they are
-    # presentation choices, not part of a project's automation.
-    "debug_options": True,
+    # presentation choices, not part of a project's automation.  A fresh
+    # install starts with the cleaner non-debug interface; users can turn
+    # them on in Preferences.
+    "debug_options": False,
 }
+
+# Browser recording starts with the two action types that are most often
+# produced by ordinary navigation rather than an intentional step.  An
+# explicitly saved empty list still means "record every supported action".
+DEFAULT_RECORDER_IGNORE_ACTIONS = (
+    "Hover_Over_Element",
+    "Scroll_by_Pixels",
+)
 
 # The selectors a project may use by default.  The action catalog offers more
 # locator strategies, but the project setting deliberately keeps this short.

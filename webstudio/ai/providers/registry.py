@@ -210,7 +210,12 @@ def _load_builtin_providers():
 
 _load_builtin_providers()
 
-DEFAULT_PROVIDER_ID = next(iter(PROVIDERS))
+# A fresh install starts with the local provider.  Keep this explicit so a
+# future built-in manifest or a user manifest cannot silently change the
+# default just by sorting earlier.
+DEFAULT_PROVIDER_ID = "ollama"
+if DEFAULT_PROVIDER_ID not in PROVIDERS:
+    DEFAULT_PROVIDER_ID = next(iter(PROVIDERS))
 
 
 def reload_providers():

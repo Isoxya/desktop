@@ -11,7 +11,9 @@ the live values; the file format and defaults stay in
 import copy
 
 from webstudio.settings.ai_settings import load_ai_settings, save_ai_settings
-from webstudio.settings.defaults import DEFAULT_EXECUTION_CONFIG
+from webstudio.settings.defaults import (
+    DEFAULT_EXECUTION_CONFIG, DEFAULT_UI_PREFERENCES,
+)
 from webstudio.settings.execution import strip_app_settings
 from webstudio.settings.storage import load_app_settings, save_app_settings
 from webstudio.settings.ui_preferences import (
@@ -37,6 +39,21 @@ class ApplicationState:
             copy.deepcopy(webdriver_config))
         self.ai_config = copy.deepcopy(ai_config)
         self.ui_preferences = copy.deepcopy(ui_preferences)
+
+    def reset_to_defaults(self):
+        """Restore every live application setting to its factory default.
+
+        The dicts are updated in place because windows, settings dialogs and
+        the AI panel keep references to them.  The caller owns the file write.
+        """
+        from webstudio.ai.config import DEFAULT_AI_CONFIG, normalize_config
+
+        _replace_mapping(self.webdriver_config, DEFAULT_EXECUTION_CONFIG)
+        ai_config = normalize_config(DEFAULT_AI_CONFIG)
+        # A key belongs in the keyring, never in the live settings mapping.
+        ai_config.pop("api_key", None)
+        _replace_mapping(self.ai_config, ai_config)
+        _replace_mapping(self.ui_preferences, DEFAULT_UI_PREFERENCES)
 
     def save_webdriver_config(self, config=None):
         """Replace the application-wide execution settings and persist them.

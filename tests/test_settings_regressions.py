@@ -29,6 +29,42 @@ class DestinationOrderTest(unittest.TestCase):
 
 
 @require_gtk
+class SettingsResetRowsTest(unittest.TestCase):
+    def test_preferences_offers_safe_and_full_reset(self):
+        from webstudio.settings.ui.forms.browser_profile import (
+            WebDriverConfigDialog,
+        )
+
+        def reset_settings():
+            pass
+
+        dialog = WebDriverConfigDialog(
+            parent=None,
+            config_dict={},
+            on_saved=lambda *_args: True,
+            on_reset=lambda: None,
+            on_reset_settings=reset_settings,
+            mode=WebDriverConfigDialog.MODE_APP,
+            title="Preferences",
+            ui_config={
+                "show_variable_thumbnails": True,
+                "debug_options": False,
+            },
+            on_ui_saved=lambda *_args: True,
+        )
+        self.addCleanup(dialog.destroy)
+        dialog.build_page()
+
+        self.assertEqual(
+            dialog.reset_settings_row.get_title(), "Restore Default Settings")
+        self.assertEqual(dialog.reset_settings_button.get_label(), "Restore")
+        self.assertIs(dialog.on_reset_settings, reset_settings)
+        self.assertEqual(
+            dialog.full_reset_row.get_title(),
+            "Reset Application to Defaults")
+
+
+@require_gtk
 class DestinationSearchTest(unittest.TestCase):
     def test_search_still_filters(self):
         from webstudio.settings.ui.window import SettingsWindow

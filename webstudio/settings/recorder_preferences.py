@@ -8,6 +8,7 @@ directly, without going through the project command engine.
 
 import json
 
+from webstudio.settings.defaults import DEFAULT_RECORDER_IGNORE_ACTIONS
 from webstudio.settings.storage import read_app_settings, write_app_settings
 
 
@@ -35,10 +36,17 @@ def _normalize_ignore_actions(value):
 
 
 def load_recorder_ignore_actions():
-    """Read the action types the browser recorder should not write."""
+    """Read the action types the browser recorder should not write.
+
+    A missing section or missing key means the user has never changed the
+    filters, so the installation defaults apply.  An explicitly saved empty
+    list is different: it means the user chose to record everything.
+    """
     stored = read_app_settings().get(RECORDER_PREFERENCES_KEY)
     if not isinstance(stored, dict):
-        return []
+        return list(DEFAULT_RECORDER_IGNORE_ACTIONS)
+    if "ignore_actions" not in stored:
+        return list(DEFAULT_RECORDER_IGNORE_ACTIONS)
     return _normalize_ignore_actions(stored.get("ignore_actions"))
 
 

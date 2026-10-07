@@ -9,8 +9,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from webstudio.app.application_state import ApplicationState
+from webstudio.ai.config import DEFAULT_AI_CONFIG
 from webstudio.settings import storage
-from webstudio.settings.defaults import DEFAULT_EXECUTION_CONFIG
+from webstudio.settings.defaults import (
+    DEFAULT_EXECUTION_CONFIG, DEFAULT_UI_PREFERENCES,
+)
 
 
 class ApplicationStateTest(unittest.TestCase):
@@ -29,6 +32,36 @@ class ApplicationStateTest(unittest.TestCase):
         self.assertIn("provider", state.ai_config)
         self.assertTrue(
             state.ui_preferences["show_variable_thumbnails"])
+        self.assertFalse(state.ui_preferences["debug_options"])
+
+    def test_reset_to_defaults_keeps_live_dict_identity(self):
+        state = ApplicationState()
+        state.save_webdriver_config({"run_timeout": 30})
+        state.save_ai_config({"provider": "google", "temperature": 1.5})
+        state.save_ui_preferences({
+            "show_variable_thumbnails": False,
+            "debug_options": True,
+        })
+        refs = (
+            state.webdriver_config,
+            state.ai_config,
+            state.ui_preferences,
+        )
+
+        state.reset_to_defaults()
+
+        self.assertIs(state.webdriver_config, refs[0])
+        self.assertIs(state.ai_config, refs[1])
+        self.assertIs(state.ui_preferences, refs[2])
+        self.assertEqual(state.webdriver_config, DEFAULT_EXECUTION_CONFIG)
+        self.assertEqual(
+            state.ai_config["provider"], DEFAULT_AI_CONFIG["provider"])
+        self.assertEqual(
+            state.ai_config["temperature"], DEFAULT_AI_CONFIG["temperature"])
+        self.assertNotIn("api_key", state.ai_config)
+        self.assertEqual(
+            state.ui_preferences, DEFAULT_UI_PREFERENCES)
+        self.assertFalse(state.ui_preferences["debug_options"])
 
     def test_execution_changes_are_saved_and_keep_dict_identity(self):
         state = ApplicationState()

@@ -46,6 +46,7 @@ class SettingsWindow(Adw.Window):
         self.set_title("Settings")
         self._pages = {}
         self._rows = {}
+        self._current_dest = initial
 
         # GNOME Settings has no title bar: just a sidebar on the left and the
         # selected pane on the right, each with its own inline heading.
@@ -261,6 +262,7 @@ class SettingsWindow(Adw.Window):
             # Pages are built on first use, after the window was shown.
             describe_icon_controls(page)
 
+        self._current_dest = dest_id
         row = self._rows[dest_id]
         self.sidebar_list.select_row(row)
         self.window_title.set_title(row.get_title())
@@ -282,12 +284,40 @@ class SettingsWindow(Adw.Window):
         if page is None:
             self.select(dest_id)
             return
+        self._current_dest = dest_id
         self.window_title.set_title(row.get_title())
         self.window_title.set_subtitle("")
         self.content_stack.set_visible_child_name(dest_id)
         # Collapsed, selecting a row on the overlay list should reveal the pane.
         if self.split_view.get_collapsed():
             self.split_view.set_show_content(True)
+
+    def discard_pending_api_key(self):
+        """Drop an unflushed AI key before settings are reset."""
+        dialog = getattr(self, "_ai_settings_dialog", None)
+        if dialog is None:
+            return
+        discard = getattr(dialog, "_discard_api_key_changes", None)
+        if callable(discard):
+            discard()
+
+    def reload_pages(self):
+        """Rebuild every page after application settings changed beneath it."""
+        current = getattr(self, "_current_dest", self.DESTINATIONS[0][0])
+        self.discard_pending_api_key()
+        dialog = getattr(self, "_ai_settings_dialog", None)
+        self._ai_settings_dialog = None
+        if dialog is not None:
+            try:
+                dialog.destroy()
+            except Exception as exc:
+                print(f"Could not close the AI settings page: {exc}")
+        for page in list(self._pages.values()):
+            self.content_stack.remove(page)
+        self._pages.clear()
+        self._subflows_page = None
+        self.select(current)
+        return False
 
     # -- destination builders --------------------------------------------------- #
     def _build_destination(self, dest_id):
@@ -348,6 +378,7 @@ class SettingsWindow(Adw.Window):
             config_dict=win.default_webdriver_config,
             on_saved=win.on_app_settings_saved,
             on_reset=win.reset_app_data,
+            on_reset_settings=win.reset_app_settings,
             mode=WebDriverConfigDialog.MODE_APP,
             title="Preferences",
             ui_config=win.ui_preferences,

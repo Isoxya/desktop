@@ -17,14 +17,14 @@ from webstudio.project.subflows import (
     SUBFLOW_TAB_MODE_LABELS, SUBFLOW_TAB_MODES, SUBFLOW_TAB_SAME,
     SUBFLOW_TAB_SEPARATE, normalize_subflow_tab_mode,
 )
-from webstudio.settings.defaults import DEFAULT_SELECTORS
+from webstudio.settings.defaults import DEFAULT_SELECTORS, DEFAULT_UI_PREFERENCES
 
 
 class BrowserProfileLayoutMixin:
     def __init__(self, parent, config_dict, on_saved, on_reset=None, title=None,
                  mode="app", project_name=None, project_locked=False,
                  on_rename=None, on_lock_toggle=None, ui_config=None,
-                 on_ui_saved=None, is_subflow=False,
+                 on_ui_saved=None, on_reset_settings=None, is_subflow=False,
                  subflow_variables=None, subflow_inputs=None,
                  subflow_protected=False,
                  subflow_description="",
@@ -41,6 +41,7 @@ class BrowserProfileLayoutMixin:
         self.config_dict = config_dict
         self.on_saved = on_saved
         self.on_reset = on_reset
+        self.on_reset_settings = on_reset_settings
         self.mode = mode
         self.is_subflow = bool(is_subflow and mode == self.MODE_PROJECT)
         self.project_name = project_name
@@ -312,8 +313,9 @@ class BrowserProfileLayoutMixin:
             thumbnail_row.set_subtitle(
                 "Show preview images and file-type icons beside file and "
                 "folder variables in the variables sidebar.")
-            thumbnail_row.set_active(bool(
-                self.ui_config.get("show_variable_thumbnails", True)))
+            thumbnail_row.set_active(bool(self.ui_config.get(
+                "show_variable_thumbnails",
+                DEFAULT_UI_PREFERENCES["show_variable_thumbnails"])))
             thumbnail_row.connect(
                 "notify::active", self._on_thumbnail_toggled)
             self.thumbnail_switch = thumbnail_row
@@ -332,8 +334,8 @@ class BrowserProfileLayoutMixin:
                 "Show breakpoint toggles, the paused-run step toolbar, and "
                 "run reports. Turning this off hides them and stops writing "
                 "run reports.")
-            debug_row.set_active(bool(
-                self.ui_config.get("debug_options", True)))
+            debug_row.set_active(bool(self.ui_config.get(
+                "debug_options", DEFAULT_UI_PREFERENCES["debug_options"])))
             debug_row.connect(
                 "notify::active", self._on_debug_options_toggled)
             self.debug_options_row = debug_row
@@ -345,6 +347,22 @@ class BrowserProfileLayoutMixin:
             # has no "reset" that would not also wipe the user's work.
             reset_group = Adw.PreferencesGroup()
             reset_group.set_title("Reset")
+            self.reset_group = reset_group
+
+            settings_row = Adw.ActionRow()
+            settings_row.set_title("Restore Default Settings")
+            settings_row.set_subtitle(
+                "Resets AI, execution, recorder, and interface settings and "
+                "removes saved AI keys. Projects and profiles are kept.")
+            settings_btn = Gtk.Button(label="Restore")
+            settings_btn.add_css_class("destructive-action")
+            settings_btn.set_valign(Gtk.Align.CENTER)
+            settings_btn.connect("clicked", self.on_reset_settings_clicked)
+            settings_row.add_suffix(settings_btn)
+            reset_group.add(settings_row)
+            self.reset_settings_row = settings_row
+            self.reset_settings_button = settings_btn
+
             reset_row = Adw.ActionRow()
             reset_row.set_title("Reset Application to Defaults")
             reset_row.set_subtitle(
@@ -355,6 +373,8 @@ class BrowserProfileLayoutMixin:
             reset_btn.connect("clicked", self.on_reset_clicked)
             reset_row.add_suffix(reset_btn)
             reset_group.add(reset_row)
+            self.full_reset_row = reset_row
+            self.full_reset_button = reset_btn
             page.add(reset_group)
 
         self.populate_profile_list()
