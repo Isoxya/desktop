@@ -8,7 +8,7 @@ builder here means pause/stop/recovery cannot drift between the two surfaces.
 
 import time
 
-from gi.repository import Gtk
+from gi.repository import Adw, Gdk, Gtk
 
 from webstudio.app.run_outcome import (
     FAILED, RUNNING, RUN_CLASSES, STOPPED, SUCCESS, class_for_outcome,
@@ -70,6 +70,40 @@ def _marquee_frame(scrolled, _clock, label):
     return True
 
 
+def current_status_text(bar):
+    """The text the shared bar is showing: a run/AI status or a command."""
+    for attribute in ("status_label", "command_status_label"):
+        label = getattr(bar, attribute, None)
+        if label is None or not label.get_visible():
+            continue
+        text = label.get_text()
+        if str(text or "").strip():
+            return text
+    return ""
+
+
+def copy_status_text(bar, display=None):
+    """Copy the visible status-bar text and return what was copied."""
+    text = current_status_text(bar)
+    if not text:
+        return ""
+    if display is None:
+        display = Gdk.Display.get_default()
+    if display is not None:
+        display.get_clipboard().set(text)
+    return text
+
+
+def _copy_status_clicked(host, display=None):
+    """Handle a click on the status text or its surrounding free space."""
+    bar = getattr(host, "status_bar_box", None)
+    if bar is None or not copy_status_text(bar, display=display):
+        return
+    overlay = getattr(host, "toast_overlay", None)
+    if overlay is not None:
+        overlay.add_toast(Adw.Toast.new("Copied status to clipboard"))
+
+
 def _build_status_marquee(host, label, attribute):
     """Put ``label`` in a no-chrome viewport that can tick sideways."""
     scrolled = Gtk.ScrolledWindow()
@@ -85,6 +119,13 @@ def _build_status_marquee(host, label, attribute):
         lambda _label, _pspec: _sync_marquee_text(scrolled, label))
     scrolled.connect("map", lambda _widget: _reset_marquee(scrolled))
     scrolled.add_tick_callback(_marquee_frame, label)
+    scrolled.set_tooltip_text("Click to copy the status text")
+    scrolled.set_cursor_from_name("pointer")
+    copy_gesture = Gtk.GestureClick()
+    copy_gesture.set_button(1)
+    copy_gesture.connect(
+        "released", lambda *_args: _copy_status_clicked(host))
+    scrolled.add_controller(copy_gesture)
     setattr(host, attribute, scrolled)
     return scrolled
 
@@ -261,6 +302,7 @@ def build_run_status_bar(host, *, include_commands=True, include_report=True,
         host.status_bar_box.append(
             _build_status_marquee(
                 host, host.command_status_label, "command_status_marquee"))
+        host.status_bar_box.command_status_label = host.command_status_label
 
     # The AI's retry/continue control belongs to the conversation, not to
     # the automation status bar.  It is built by the AI panel itself.
@@ -294,6 +336,6 @@ def build_run_status_bar(host, *, include_commands=True, include_report=True,
 
 
 __all__ = [
-    "build_run_status_bar", "clear_status_bar_outcome",
-    "set_status_bar_outcome",
+    "build_run_status_bar", "clear_status_bar_outcome", "copy_status_text",
+    "current_status_text", "set_status_bar_outcome",
 ]
