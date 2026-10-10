@@ -1,0 +1,23 @@
+{
+  "id": "openai",
+  "label": "OpenAI",
+  "order": 20,
+  "protocol": "openai",
+  "default_url": "https://api.openai.com/v1",
+  "description": "OpenAI's GPT models, using the reference Chat Completions API.",
+  "api_key": true,
+  "api_key_env": ["OPENAI_API_KEY"],
+  "api_key_label": "OpenAI API Key",
+  "api_key_tooltip": "The OpenAI API key. Stored securely in the system keyring.",
+  "auth": {"type": "bearer"},
+  "url_label": "API Base URL",
+  "url_tooltip": "The OpenAI API base URL, usually https://api.openai.com/v1",
+  "models": {"path": "/models"},
+  "model": {"path": "/models/{model}"},
+  "chat": {"path": "/chat/completions"},
+  "generate": {"path": "/chat/completions"},
+  "options": {
+    "top_k": false,
+    "max_tokens": true
+  }
+}

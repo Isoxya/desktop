@@ -1,0 +1,22 @@
+{
+  "id": "deepseek",
+  "label": "DeepSeek",
+  "order": 80,
+  "protocol": "openai",
+  "default_url": "https://api.deepseek.com/v1",
+  "description": "DeepSeek's chat and reasoning models, using the OpenAI-compatible API.",
+  "api_key": true,
+  "api_key_env": ["DEEPSEEK_API_KEY"],
+  "api_key_label": "DeepSeek API Key",
+  "api_key_tooltip": "The DeepSeek API key. Stored securely in the system keyring.",
+  "auth": {"type": "bearer"},
+  "url_label": "API Base URL",
+  "url_tooltip": "The DeepSeek API base URL, usually https://api.deepseek.com/v1",
+  "models": {"path": "/models"},
+  "chat": {"path": "/chat/completions"},
+  "generate": {"path": "/chat/completions"},
+  "options": {
+    "top_k": false,
+    "max_tokens": true
+  }
+}

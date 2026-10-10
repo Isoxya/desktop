@@ -14,7 +14,9 @@ from webstudio.browser.profiles import paths as profile_paths
 from webstudio.browser.profiles import sync as sync_module
 
 
-class IncognitoProfileTest(unittest.TestCase):
+class IncognitoCase(unittest.TestCase):
+    """A temporary profile library for each test."""
+
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
@@ -44,6 +46,8 @@ class IncognitoProfileTest(unittest.TestCase):
         with sync_module._FINGERPRINT_LOCK:
             sync_module._LAST_FINGERPRINTS.clear()
 
+
+class IncognitoProfileTest(IncognitoCase):
     def test_incognito_is_always_a_choice_but_never_an_archive(self):
         self.assertEqual(profiles.list_library_profiles(), [])
         choices = profiles.list_profile_choices()
@@ -220,7 +224,7 @@ class IncognitoLifecycleHooksTest(unittest.TestCase):
     def test_project_manager_closes_headless_tabs_at_run_end(self):
         self.assertIn(
             "reset_incognito_session",
-            self._method_source("projects/ui/run_view.py", "_teardown_run"))
+            self._method_source("runs/session.py", "teardown"))
 
     def test_closing_the_editor_ends_the_incognito_session(self):
         self.assertIn(
@@ -233,6 +237,146 @@ class IncognitoLifecycleHooksTest(unittest.TestCase):
             source.index("window.webdriver_config = config"),
             source.index("window.start()"))
         self.assertIn("window.reset_incognito_session()", source)
+
+
+class ScopedIncognitoTest(IncognitoCase):
+    """A run can have an Incognito session of its own."""
+
+    def test_a_scoped_name_is_still_incognito(self):
+        scoped = profiles.scoped_incognito("run1")
+        self.assertEqual(scoped, "Incognito:run1")
+        self.assertTrue(profiles.is_incognito(scoped))
+        self.assertTrue(profiles.is_incognito("incognito:RUN1"))
+        self.assertEqual(profiles.incognito_scope(scoped), "run1")
+        self.assertEqual(profiles.incognito_scope("Incognito"), "")
+        self.assertEqual(profiles.incognito_scope("Work"), "")
+        self.assertEqual(profiles.scoped_incognito(""), "Incognito")
+        self.assertFalse(profiles.is_incognito("Incognitos"))
+
+    def test_every_scope_has_its_own_throwaway_directory(self):
+        shared = profiles.profile_dirs(profiles.INCOGNITO_PROFILE)[0]
+        first = profiles.profile_dirs(profiles.scoped_incognito("a"))[0]
+        second = profiles.profile_dirs(profiles.scoped_incognito("b"))[0]
+        self.assertEqual(len({shared, first, second}), 3)
+        for path in (shared, first, second):
+            self.assertTrue(os.path.isdir(path))
+            self.assertFalse(path.startswith(profiles.DATA_ROOT))
+        self.assertEqual(
+            profiles.profile_dirs(profiles.scoped_incognito("a"))[0], first)
+
+    def test_working_copies_are_per_scope_and_never_archived(self):
+        one = profiles.prepare_working_dir(profiles.scoped_incognito("a"))
+        two = profiles.prepare_working_dir(profiles.scoped_incognito("b"))
+        self.assertNotEqual(one, two)
+        self.assertEqual(profiles.wsp_path(profiles.scoped_incognito("a")), "")
+
+    def test_resetting_one_run_does_not_wipe_another(self):
+        first = profiles.prepare_working_dir(profiles.scoped_incognito("a"))
+        second = profiles.prepare_working_dir(profiles.scoped_incognito("b"))
+        shared = profiles.prepare_working_dir(profiles.INCOGNITO_PROFILE)
+        for root in (first, second, shared):
+            with open(os.path.join(root, "cookie"), "w",
+                      encoding="utf-8") as handle:
+                handle.write("mine")
+        profiles.reset_incognito("a")
+        self.assertFalse(os.path.exists(first))
+        self.assertTrue(os.path.exists(os.path.join(second, "cookie")))
+        self.assertTrue(os.path.exists(os.path.join(shared, "cookie")))
+        profiles.reset_incognito()
+        self.assertFalse(os.path.exists(shared))
+        self.assertTrue(os.path.exists(os.path.join(second, "cookie")))
+
+    def test_a_reset_starts_that_scope_afresh(self):
+        before = profiles.profile_dirs(profiles.scoped_incognito("a"))[0]
+        profiles.reset_incognito("a")
+        after = profiles.profile_dirs(profiles.scoped_incognito("a"))[0]
+        self.assertNotEqual(before, after)
+
+    def test_forgetting_one_scope_keeps_the_others_sessions(self):
+        keys = {}
+        for scope in ("a", "b", ""):
+            name = profiles.scoped_incognito(scope)
+            key = (name, profiles.profile_dirs(name)[0])
+            keys[scope] = key
+            profile_paths._SESSIONS[key] = object()
+        self.addCleanup(lambda: [profile_paths._SESSIONS.pop(k, None)
+                                 for k in keys.values()])
+        profiles.forget_profile(profiles.scoped_incognito("a"))
+        self.assertNotIn(keys["a"], profile_paths._SESSIONS)
+        self.assertIn(keys["b"], profile_paths._SESSIONS)
+        self.assertIn(keys[""], profile_paths._SESSIONS)
+
+    def test_clearing_a_scoped_profile_resets_only_that_session(self):
+        first = profiles.prepare_working_dir(profiles.scoped_incognito("a"))
+        shared = profiles.prepare_working_dir(profiles.INCOGNITO_PROFILE)
+        profiles.clear_profile_data(profiles.scoped_incognito("a"))
+        self.assertFalse(os.path.exists(first))
+        self.assertTrue(os.path.isdir(shared))
+
+    def test_cleanup_removes_every_scope(self):
+        roots = [profiles.incognito_root(scope=s) for s in ("", "a", "b")]
+        profiles.cleanup_incognito()
+        self.assertFalse(any(os.path.exists(r) for r in roots))
+
+    def test_a_live_scope_is_not_swept_as_stale(self):
+        roots = [profiles.incognito_root(scope=s) for s in ("a", "b")]
+        profiles.cleanup_stale_incognito_roots()
+        self.assertTrue(all(os.path.isdir(r) for r in roots))
+
+    def test_scoped_names_are_never_listed_as_profiles(self):
+        profiles.profile_dirs(profiles.scoped_incognito("a"))
+        names = [r["name"] for r in profiles.list_profile_choices()]
+        self.assertEqual(names, [profiles.INCOGNITO_PROFILE])
+        self.assertEqual(profiles.list_library_profiles(), [])
+
+
+class HeadlessScopeTest(unittest.TestCase):
+    """The hidden browser uses its own Incognito session when given a scope."""
+
+    def window(self, scope="", profile="Incognito"):
+        from types import SimpleNamespace
+        from webstudio.browser.headless import HeadlessWindow
+
+        fake = SimpleNamespace(
+            incognito_scope=scope,
+            webdriver_config={"builtin_profile": profile},
+            _profile_name="Default")
+        fake.scoped_profile_name = (
+            lambda name: HeadlessWindow.scoped_profile_name(fake, name))
+        fake.selected_profile_name = (
+            lambda: HeadlessWindow.selected_profile_name(fake))
+        return fake
+
+    def test_incognito_becomes_the_runs_own(self):
+        window = self.window("run42")
+        self.assertEqual(window.selected_profile_name(), "Incognito:run42")
+
+    def test_a_request_from_an_action_gets_the_runs_session_too(self):
+        window = self.window("run42", profile="Work")
+        self.assertEqual(
+            window.scoped_profile_name("incognito"), "Incognito:run42")
+
+    def test_named_profiles_are_never_scoped(self):
+        window = self.window("run42", profile="Work")
+        self.assertEqual(window.selected_profile_name(), "Work")
+        self.assertEqual(window.scoped_profile_name("Default"), "Default")
+
+    def test_without_a_scope_the_shared_session_is_used(self):
+        window = self.window("")
+        self.assertEqual(window.selected_profile_name(), "Incognito")
+
+    def test_an_already_scoped_name_is_left_alone(self):
+        window = self.window("run42")
+        self.assertEqual(
+            window.scoped_profile_name("Incognito:other"), "Incognito:other")
+
+    def test_a_session_gives_its_run_id_as_the_scope(self):
+        from tests.test_run_session import FakeHeadless, make
+
+        run = make()
+        headless = run.prepare()
+        self.assertEqual(headless.incognito_scope, run.run_id)
+        self.assertIsInstance(headless, FakeHeadless)
 
 
 if __name__ == "__main__":

@@ -3,8 +3,8 @@
 
 from webstudio.actions.registry import get_spec, validate_action
 from webstudio.actions.tree import (
-    ActionTreeError, action_path, action_placement_target, holds,
-    is_block_action, split_action_placement,
+    STRUCTURAL_KEYS, ActionTreeError, action_path, action_placement_target,
+    holds, is_block_action, split_action_placement,
 )
 from webstudio.command_engine.builders import (
     action_with_settings, setting_keys,
@@ -25,7 +25,7 @@ def check_action_settings(name, settings):
     allowed = {param.key for param in spec.params_with_retry}
     items = settings.items() if hasattr(settings, "items") else settings
     for key, _value in items:
-        if key in ("id", "name", "children", "collapsed"):
+        if key in STRUCTURAL_KEYS:
             raise CommandError(f"\"{key}\" cannot be set by hand.")
         if key not in allowed:
             raise CommandError(

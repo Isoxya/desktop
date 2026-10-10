@@ -8,7 +8,7 @@ import threading
 
 from webstudio.app.paths import app_cache_dir, app_data_dir
 from webstudio.browser.profiles.names import (
-    BUILTIN_TOKEN, is_incognito, sanitize_profile_name,
+    BUILTIN_TOKEN, incognito_scope, is_incognito, sanitize_profile_name,
     wsp_filename,
 )
 
@@ -42,10 +42,11 @@ _DIRTY_LOCK = threading.Lock()    # guards _DIRTY
 
 _SYNC_LOCK = threading.Lock()     # serializes zip/unpack/delete file work
 
-# The temporary profile gets one throwaway root per process/reset.  Keeping the
-# path here (rather than in DATA_ROOT) is what makes "not saved" true even when
-# WebKit writes cookies and local storage to disk while the app is running.
-_INCOGNITO_ROOT = None
+# The temporary profile gets one throwaway root per scope and reset (the shared
+# session has the empty scope; a run can have its own).  Keeping the path here
+# (rather than in DATA_ROOT) is what makes "not saved" true even when WebKit
+# writes cookies and local storage to disk while the app is running.
+_INCOGNITO_ROOTS = {}
 _INCOGNITO_LOCK = threading.Lock()
 _INCOGNITO_PREFIX = "webstudio-incognito-"
 
@@ -75,7 +76,7 @@ def _cleanup_stale_incognito_roots_locked():
         if not entry.startswith(_INCOGNITO_PREFIX):
             continue
         root = os.path.join(tempfile.gettempdir(), entry)
-        if root == _INCOGNITO_ROOT or not os.path.isdir(root):
+        if root in _INCOGNITO_ROOTS.values() or not os.path.isdir(root):
             continue
         try:
             pid = int(entry[len(_INCOGNITO_PREFIX):].split("-", 1)[0])
@@ -99,12 +100,12 @@ def cleanup_stale_incognito_roots():
         _cleanup_stale_incognito_roots_locked()
 
 
-def incognito_root(create=True):
-    """Current throwaway root of the Incognito profile, or None."""
-    global _INCOGNITO_ROOT
+def incognito_root(create=True, scope=""):
+    """Current throwaway root of an Incognito session, or None."""
     with _INCOGNITO_LOCK:
-        if _INCOGNITO_ROOT and os.path.isdir(_INCOGNITO_ROOT):
-            return _INCOGNITO_ROOT
+        current = _INCOGNITO_ROOTS.get(scope)
+        if current and os.path.isdir(current):
+            return current
         if not create:
             return None
         _cleanup_stale_incognito_roots_locked()
@@ -112,31 +113,32 @@ def incognito_root(create=True):
             prefix=f"{_INCOGNITO_PREFIX}{os.getpid()}-")
         os.makedirs(os.path.join(root, "data"), exist_ok=True)
         os.makedirs(os.path.join(root, "cache"), exist_ok=True)
-        _INCOGNITO_ROOT = root
+        _INCOGNITO_ROOTS[scope] = root
         return root
 
 
-def incognito_dirs(create=True):
-    """``(data_dir, cache_dir)`` of the current temporary profile."""
-    root = incognito_root(create=create)
+def incognito_dirs(create=True, scope=""):
+    """``(data_dir, cache_dir)`` of an Incognito session's temporary files."""
+    root = incognito_root(create=create, scope=scope)
     if root is None:
         return None, None
     return os.path.join(root, "data"), os.path.join(root, "cache")
 
 
-def reset_incognito_paths():
-    """Discard the temporary root so the next use starts a new session."""
-    global _INCOGNITO_ROOT
+def reset_incognito_paths(scope=""):
+    """Discard one session's temporary root so its next use starts afresh."""
     with _INCOGNITO_LOCK:
-        root = _INCOGNITO_ROOT
-        _INCOGNITO_ROOT = None
+        root = _INCOGNITO_ROOTS.pop(scope, None)
     if root:
         shutil.rmtree(root, ignore_errors=True)
 
 
 def cleanup_incognito_paths():
-    """Delete the current root and any roots left by dead processes."""
-    reset_incognito_paths()
+    """Delete every current root and any roots left by dead processes."""
+    with _INCOGNITO_LOCK:
+        scopes = list(_INCOGNITO_ROOTS)
+    for scope in scopes:
+        reset_incognito_paths(scope)
     cleanup_stale_incognito_roots()
 
 
@@ -159,14 +161,14 @@ def profile_dirs(name):
     """
     name = sanitize_profile_name(name)
     if is_incognito(name):
-        return incognito_dirs()
+        return incognito_dirs(scope=incognito_scope(name))
     return os.path.join(DATA_ROOT, name), os.path.join(CACHE_ROOT, name)
 
 def working_root(name, token=BUILTIN_TOKEN):
     """Working copy directory a profile's archive is unpacked into."""
     name = sanitize_profile_name(name)
     if is_incognito(name):
-        return incognito_dirs()[0]
+        return incognito_dirs(scope=incognito_scope(name))[0]
     if token and token != BUILTIN_TOKEN:
         base = os.path.join(DATA_ROOT, COPIES_DIRNAME, token)
         try:

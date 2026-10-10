@@ -16,6 +16,8 @@ class AIEditingMixin:
         if parts is None:
             return
         parts["shown"] = bool(shown)
+        # The send button re-applies the per-message buttons on its next pass.
+        self._ai_more_state = None
         button = parts.get("more")
         if button is None:
             return
@@ -113,6 +115,10 @@ class AIEditingMixin:
         Editing or deleting a turn invalidates whatever the old run was doing.
         Bumping the run id makes late worker callbacks harmless.
         """
+        cancel_compaction = getattr(
+            self, "_ai_cancel_context_compaction", None)
+        if callable(cancel_compaction):
+            cancel_compaction(quiet=True)
         self._ai_run_id = getattr(self, "_ai_run_id", 0) + 1
         if getattr(self, "ai_busy", False):
             cancel = getattr(self, "ai_cancel", None)
@@ -204,7 +210,7 @@ class AIEditingMixin:
             bubble.append(label)
         message = parts.get("message") or {}
         content = str(message.get("content") or "")
-        label.set_text(content)
+        label.set_markdown(content)
         # The text of a message that can be picked does not come back picked.
         label.select_region(0, 0)
         if content.strip():
@@ -216,6 +222,10 @@ class AIEditingMixin:
         composer = getattr(self, "ai_input", None)
         if composer is not None:
             composer.grab_focus()
+        # Closing an edit can reveal a context that is now ready to compact.
+        schedule = getattr(self, "_ai_schedule_context_meter", None)
+        if callable(schedule):
+            schedule()
 
     def _on_ai_edit_key_pressed(self, controller, keyval, _keycode, state):
         """Escape leaves the edit, Ctrl+Enter keeps what was written."""
@@ -255,6 +265,7 @@ class AIEditingMixin:
         if not self.ai_chat:
             # An empty conversation has no edits to allow.
             self.ai_auto_approve_edits = False
+            self.ai_auto_approve_runs = False
             self._ai_browser_anchor = None
         self.render_ai_chat()
         self._ai_sync_status_bar()

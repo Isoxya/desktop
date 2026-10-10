@@ -9,6 +9,12 @@ from webstudio.secrets import redact_text, redact_value
 from webstudio.ui.a11y import describe_icon_controls
 
 
+# A result this short opens by itself.  A longer one stays closed: laying out
+# a long wrapped label for every tool call made a long conversation slow to
+# open, resize and scroll.
+AUTO_EXPAND_CHARS = 240
+
+
 class AIToolsMixin:
     """Builds tool result cards and their status labels."""
 
@@ -42,7 +48,7 @@ class AIToolsMixin:
         row.set_child(group)
 
         describe_icon_controls(row)
-        log.append(row)
+        self._ai_append_row(row)
         self._ai_keep_status_last()
         self.ai_rows[row] = {
             "kind": "tool",
@@ -174,8 +180,15 @@ class AIToolsMixin:
         detail.set_hexpand(True)
         detail.set_selectable(True)
         detail.add_css_class("ai-tool-detail")
-        detail.set_visible(bool(detail_text))
-        card.append(detail)
+        # The exact request is long JSON and a wrapped label of that size costs
+        # milliseconds to lay out, for every call in the conversation.  Behind
+        # a closed expander it is only laid out for the calls that are opened.
+        detail_box = Gtk.Expander(label="Request")
+        detail_box.set_hexpand(True)
+        detail_box.add_css_class("ai-tool-result-box")
+        detail_box.set_child(detail)
+        detail_box.set_visible(bool(detail_text))
+        card.append(detail_box)
 
         warning_text = redact_text(str(message.get("warning") or ""))
         warning = Gtk.Label(label=warning_text)
@@ -192,6 +205,7 @@ class AIToolsMixin:
         parts.update({
             "summary": summary,
             "detail": detail,
+            "detail_box": detail_box,
             "warning": warning,
             "card": card,
         })
@@ -253,9 +267,15 @@ class AIToolsMixin:
                 "clicked", lambda *_: self._ai_choose_approval(message, "allow"))
             always = Gtk.Button(label="Always allow")
             always.add_css_class("flat")
-            always.set_tooltip_text(
-                "Always allow project changes and browser actions in this "
-                "conversation. This is not saved with the project.")
+            if str(message.get("name") or "") == "test_run":
+                always.set_label("Always allow runs")
+                always.set_tooltip_text(
+                    "Always allow AI test runs in this conversation. This "
+                    "is not saved with the project.")
+            else:
+                always.set_tooltip_text(
+                    "Always allow project changes and browser actions in this "
+                    "conversation. This is not saved with the project.")
             always.connect(
                 "clicked", lambda *_: self._ai_choose_approval(message, "always"))
             actions.append(deny)
@@ -479,7 +499,7 @@ class AIToolsMixin:
         # running or blocked call even before it has produced any output.
         expander.set_visible(bool(content.strip()) or status != "done")
         if content.strip() and (status in ("error", "denied")
-                                or len(content) <= 700):
+                                or len(content) <= AUTO_EXPAND_CHARS):
             expander.set_expanded(True)
         kind = self._ai_interaction_kind(message)
         signature = self._ai_gate_signature(message)
@@ -496,10 +516,13 @@ class AIToolsMixin:
         parts["summary"].set_label(redact_text(self._ai_tool_summary(message)))
         detail = redact_text(self._ai_tool_detail(message))
         parts["detail"].set_label(detail)
-        parts["detail"].set_visible(bool(detail))
+        parts["detail_box"].set_visible(bool(detail))
         warning = redact_text(str(message.get("warning") or ""))
         parts["warning"].set_label(warning)
         parts["warning"].set_visible(bool(warning.strip()))
+        schedule = getattr(self, "_ai_schedule_context_meter", None)
+        if callable(schedule):
+            schedule()
 
     def _ai_make_tool_message(self, call_id, name, arguments, status,
                               content="", prepared=None, extra_content=None):

@@ -19,6 +19,7 @@ recompressed.
 import hashlib
 import json
 import os
+import shutil
 import tempfile
 import threading
 import time
@@ -360,9 +361,113 @@ def _update_file_archive(path, data, entries, files, existing_names,
                 pass
 
 
+# Saving appends fresh copies of project.json, manifest.json and chat.json and
+# leaves the old ones in the file, which keeps a save cheap for a project with
+# large file members.  The old copies are dead weight, so once they outweigh a
+# few megabytes and a quarter of the file the archive is rewritten once.
+COMPACT_MIN_BYTES = 4 * 1024 * 1024
+COMPACT_RATIO = 0.25
+
+
+def _dead_bytes(path, existing_sizes):
+    """How much of the archive is shadowed copies of its members."""
+    try:
+        total = os.path.getsize(path)
+    except OSError:
+        return 0, 0
+    live = sum(existing_sizes.values())
+    return max(0, total - live), total
+
+
+def needs_compaction(path, existing_sizes):
+    dead, total = _dead_bytes(path, existing_sizes)
+    return dead > max(COMPACT_MIN_BYTES, total * COMPACT_RATIO)
+
+
+def _copy_member(source, info, target):
+    """Copy one stored member between archives without holding it in memory."""
+    member = zipfile.ZipInfo(info.filename, date_time=info.date_time)
+    member.compress_type = info.compress_type
+    with source.open(info) as reader:
+        with target.open(
+                member, "w", force_zip64=info.file_size > (1 << 30)) as writer:
+            shutil.copyfileobj(reader, writer, 1024 * 1024)
+
+
+def _compact_file_archive(path, data, entries, files, existing_sizes,
+                          manifest_extra=None):
+    """Rewrite the archive with one copy of every member.
+
+    Every live file member is copied as it is, so a value that only an undo
+    step still refers to stays readable.  Only the shadowed copies of the
+    three metadata members are dropped.
+    """
+    directory = os.path.dirname(os.path.abspath(path)) or "."
+    fd, temporary = tempfile.mkstemp(
+        prefix=".webstudio-", suffix=".tmp", dir=directory)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            with zipfile.ZipFile(handle, "w", zipfile.ZIP_DEFLATED) as target:
+                data = dict(data)
+                chat = data.pop("chat", [])
+                target.writestr(
+                    PROJECT_MEMBER,
+                    json.dumps(data, indent=4).encode("utf-8"),
+                    compress_type=zipfile.ZIP_DEFLATED)
+                chat_digest = write_chat_member(target, chat)
+                manifest = _file_manifest(data, files, manifest_extra)
+                manifest["has_chat"] = bool(chat)
+                manifest["chat_sha256"] = chat_digest
+                target.writestr(
+                    MANIFEST_MEMBER,
+                    json.dumps(manifest, indent=2).encode("utf-8"),
+                    compress_type=zipfile.ZIP_DEFLATED)
+                written = set()
+                with zipfile.ZipFile(path) as source:
+                    live = {}
+                    for info in source.infolist():
+                        if info.filename.startswith(FILE_MEMBER_ROOT + "/"):
+                            live[info.filename] = info
+                    for name in sorted(live):
+                        _copy_member(source, live[name], target)
+                        written.add(name)
+                for blob_id in sorted(entries):
+                    member = f"{FILE_MEMBER_ROOT}/{blob_id}"
+                    if member not in written:
+                        target.writestr(
+                            member, entries[blob_id],
+                            compress_type=zipfile.ZIP_STORED)
+                        written.add(member)
+            handle.flush()
+            os.fsync(handle.fileno())
+        _link_backup(path)
+        os.replace(temporary, path)
+        temporary = None
+        names = [PROJECT_MEMBER, CHAT_MEMBER, MANIFEST_MEMBER]
+        names += sorted(written)
+        sizes = {name: size for name, size in existing_sizes.items()
+                 if name in written}
+        sizes.update({
+            f"{FILE_MEMBER_ROOT}/{item['blob']}": item["size"]
+            for item in files
+        })
+        _remember_archive_index(path, sizes, names, manifest)
+    finally:
+        if temporary is not None:
+            try:
+                os.remove(temporary)
+            except OSError:
+                pass
+
+
 def write_archive(path, data):
     """Write project data using flat ``files/<sha256>`` members."""
     existing_sizes, existing_names, manifest = _cached_existing_members(path)
+    # The transcript can be megabytes and holds no file values, so it is kept
+    # out of the passes that walk the project for them.
+    chat = data.get("chat") if isinstance(data, dict) else None
+    if chat is not None:
+        data = {key: value for key, value in data.items() if key != "chat"}
     prepared, entries, files = _prepare_project(data, existing_sizes)
 
     # A member with the same content id but a different size means the archive
@@ -376,8 +481,13 @@ def write_archive(path, data):
         prepared, entries, files = _prepare_project(data, {})
 
     prepared = encode_file_values(prepared)
+    if chat is not None:
+        prepared["chat"] = chat
     if manifest is None or bad_member:
         _write_file_archive(path, prepared, entries, files)
+    elif needs_compaction(path, existing_sizes):
+        _compact_file_archive(
+            path, prepared, entries, files, existing_sizes)
     else:
         _update_file_archive(
             path, prepared, entries, files, existing_names,

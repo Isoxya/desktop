@@ -1,0 +1,23 @@
+{
+  "id": "cohere",
+  "label": "Cohere",
+  "order": 90,
+  "protocol": "openai",
+  "default_url": "https://api.cohere.ai/compatibility/v1",
+  "description": "Cohere's Command models, using the OpenAI-compatible Compatibility API.",
+  "api_key": true,
+  "api_key_env": ["COHERE_API_KEY", "CO_API_KEY"],
+  "api_key_label": "Cohere API Key",
+  "api_key_tooltip": "The Cohere API key. Stored securely in the system keyring.",
+  "auth": {"type": "bearer"},
+  "url_label": "API Base URL",
+  "url_tooltip": "The Cohere Compatibility API base URL, usually https://api.cohere.ai/compatibility/v1",
+  "system_role": "developer",
+  "models": {"path": "/models"},
+  "chat": {"path": "/chat/completions"},
+  "generate": {"path": "/chat/completions"},
+  "options": {
+    "top_k": false,
+    "max_tokens": true
+  }
+}

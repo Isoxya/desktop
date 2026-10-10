@@ -15,6 +15,21 @@ def _notes():
     return get_spec("File_Info").notes
 
 
+def _parent(**extra):
+    """A real window to be the dialog's parent, with the attributes it reads."""
+    from gi.repository import Gtk
+
+    class Parent(Gtk.Window):
+        pass
+
+    parent = Parent()
+    parent.active_parent_list = None
+    parent.webdriver_config = {}
+    for key, value in extra.items():
+        setattr(parent, key, value)
+    return parent
+
+
 def _descendants(widget):
     child = widget.get_first_child()
     while child is not None:
@@ -81,8 +96,7 @@ class ActionDialogDocumentationTest(unittest.TestCase):
 
         from webstudio.actions.ui.action_dialog import ActionDialog
 
-        parent = types.SimpleNamespace(
-            active_parent_list=None, webdriver_config={})
+        parent = _parent()
         dialog = ActionDialog(parent, {"name": "File_Info"})
         self.addCleanup(dialog.destroy)
 
@@ -108,8 +122,7 @@ class ActionDialogDocumentationTest(unittest.TestCase):
 
         from webstudio.actions.ui.action_dialog import ActionDialog
 
-        parent = types.SimpleNamespace(
-            active_parent_list=None, webdriver_config={})
+        parent = _parent()
         dialog = ActionDialog(parent, {"name": "Copy_Variable"})
         self.addCleanup(dialog.destroy)
 
@@ -133,13 +146,12 @@ class ActionDialogDocumentationTest(unittest.TestCase):
         self.assertIn("Variable path to copy", text)
         self.assertIn("Variable path to write", text)
 
-    def test_blue_description_stays_outside_documentation(self):
+    def test_description_stays_outside_documentation(self):
         from gi.repository import Gtk
 
         from webstudio.actions.ui.action_dialog import ActionDialog
 
-        parent = types.SimpleNamespace(
-            active_parent_list=None, webdriver_config={})
+        parent = _parent()
         dialog = ActionDialog(parent, {"name": "Copy_Variable"})
         self.addCleanup(dialog.destroy)
 
@@ -160,8 +172,7 @@ class ActionDialogDocumentationTest(unittest.TestCase):
 
         from webstudio.actions.ui.action_dialog import ActionDialog
 
-        parent = types.SimpleNamespace(
-            active_parent_list=None, webdriver_config={})
+        parent = _parent()
         dialog = ActionDialog(parent, {"name": "Copy_Variable"})
         self.addCleanup(dialog.destroy)
 
@@ -181,8 +192,7 @@ class ActionDialogDocumentationTest(unittest.TestCase):
 
         from webstudio.actions.ui.action_dialog import ActionDialog
 
-        parent = types.SimpleNamespace(
-            active_parent_list=None, webdriver_config={})
+        parent = _parent()
         dialog = ActionDialog(parent, {"name": "Copy_Variable"})
         self.addCleanup(dialog.destroy)
 
@@ -208,8 +218,7 @@ class ActionDialogDocumentationTest(unittest.TestCase):
     def test_subflow_documentation_is_below_selection(self):
         from webstudio.actions.ui.action_dialog import ActionDialog
 
-        parent = types.SimpleNamespace(
-            active_parent_list=None, webdriver_config={}, subflows=[])
+        parent = _parent(subflows=[])
         dialog = ActionDialog(parent, {"name": "Call_Subflow"})
         self.addCleanup(dialog.destroy)
 

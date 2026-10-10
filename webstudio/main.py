@@ -11,7 +11,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, GLib
+from gi.repository import Adw, Gio, GLib
 from webstudio.ui.a11y import describe_icon_controls
 
 class WebStudioApp(Adw.Application):
@@ -19,9 +19,187 @@ class WebStudioApp(Adw.Application):
         super().__init__(application_id="com.github.allaeddineomc.webstudio")
         self._main_window = None
         self._project_manager_window = None
+        # Running with no window, so the application can be brought back at
+        # once; ``_held`` is the hold that keeps the process alive meanwhile.
+        self._background = False
+        self._held = False
+        self._quitting = False
+        self._notified_background = False
+        # What the "still running" notice last said, and the registry
+        # subscription that keeps it true while there is no window.
+        self._background_notice = None
+        self._unfollow_runs = None
+        self._add_background_actions()
+        # Flows announce themselves when no window is in front.
+        from webstudio.ui.run_notifier import RunNotifier
+        from webstudio.ui.run_scheduler import shared_registry
+        self.run_notifier = RunNotifier(self, shared_registry())
         # Dialogs are normal windows, so this covers them too: every icon-only
         # control gets its tooltip as its accessible name when it is shown.
         self.connect("window-added", self._on_window_added)
+
+    # -- running in the background -------------------------------------------- #
+    def _add_background_actions(self):
+        """The two things the "still running" notification can do."""
+        show = Gio.SimpleAction.new("show", None)
+        show.connect("activate", lambda *_a: self.activate())
+        self.add_action(show)
+        quit_action = Gio.SimpleAction.new("quit-completely", None)
+        quit_action.connect("activate", lambda *_a: self.quit_completely())
+        self.add_action(quit_action)
+        # Ctrl+Q for the windows that do not carry the editor's own shortcuts.
+        self.set_accels_for_action("app.quit-completely", ["<Control>q"])
+
+    def _background_enabled(self):
+        """Whether closing the last window should leave the app running.
+
+        A preference toggled a moment ago may still be waiting to be written,
+        so it is written first.
+        """
+        from webstudio.settings.ui_preferences import (
+            background_mode_enabled, load_ui_preferences,
+        )
+
+        window = getattr(self, "_main_window", None)
+        flush = getattr(window, "_flush_ui_preferences_now", None)
+        if callable(flush):
+            try:
+                flush()
+            except Exception as exc:
+                print(f"Could not save the preferences first: {exc}")
+        try:
+            return background_mode_enabled(load_ui_preferences())
+        except Exception as exc:
+            print(f"Could not read the background preference: {exc}")
+            return False
+
+    def background_mode_changed(self, enabled):
+        """The preference was switched: ask the desktop while the user is
+        looking, so a permission question appears in context."""
+        if enabled:
+            from webstudio.ui import background_portal
+            background_portal.request_background()
+
+    def _leave_application(self):
+        """Nothing is left to show: end, or keep running without a window."""
+        if self._quitting or not self._background_enabled():
+            self.quit()
+        else:
+            self._enter_background()
+        return False
+
+    def _enter_background(self):
+        """Keep the process alive with no window open."""
+        if self._background:
+            return
+        # A hidden editor (the pre-built one) holds a whole browser engine;
+        # nothing needs it until the next project is opened.
+        editor = getattr(self, "_main_window", None)
+        if editor is not None and not editor.get_visible():
+            editor.destroy()
+            self._on_window_destroyed(editor)
+        if not self._held:
+            self.hold()
+            self._held = True
+        self._background = True
+        try:
+            from webstudio.ui import background_portal
+            background_portal.request_background()
+            background_portal.set_status("Running in the background")
+        except Exception as exc:
+            print(f"Could not tell the desktop about the background: {exc}")
+        self._notify_background()
+        self._follow_runs_in_background()
+
+    def _follow_runs_in_background(self):
+        """Keep the notice and the desktop status true as flows run, finish
+        or need attention while no window is open."""
+        from webstudio.ui.run_scheduler import shared_registry
+
+        if self._unfollow_runs is not None:
+            return
+        self._unfollow_runs = shared_registry().subscribe(
+            lambda _path, _session: self._notify_background())
+
+    def _leave_background(self):
+        """A window is wanted again: stop being a windowless process."""
+        if not self._background:
+            return
+        self._background = False
+        self._background_notice = None
+        if self._unfollow_runs is not None:
+            self._unfollow_runs()
+            self._unfollow_runs = None
+        if self._held:
+            self.release()
+            self._held = False
+        try:
+            self.withdraw_notification("background")
+            from webstudio.ui import background_portal
+            background_portal.set_status("")
+        except Exception as exc:
+            print(f"Could not clear the background status: {exc}")
+
+    def _runs_summary(self):
+        from webstudio.runs.summary import summarize
+        from webstudio.ui.run_scheduler import shared_registry
+
+        return summarize(shared_registry().all())
+
+    def _notify_background(self):
+        """Say that the application is still running, how to get it back or
+        end it, and what its flows are doing.  Said again only when that
+        changes."""
+        summary = self._runs_summary()
+        body = ("It stays in the background after you closed it. Open it "
+                "again from your apps, or quit it here.")
+        if summary.total:
+            body = f"{summary.text().capitalize()}. {body}"
+        key = (body, bool(summary.attention))
+        if key == self._background_notice:
+            return
+        self._background_notice = key
+        self._notified_background = True
+        note = Gio.Notification.new("WebStudio is still running")
+        note.set_body(body)
+        note.set_priority(
+            Gio.NotificationPriority.NORMAL if summary.attention
+            else Gio.NotificationPriority.LOW)
+        note.set_default_action("app.show")
+        note.add_button("Open", "app.show")
+        note.add_button("Quit", "app.quit-completely")
+        try:
+            self.send_notification("background", note)
+        except Exception as exc:
+            print(f"Could not show the background notice: {exc}")
+        try:
+            from webstudio.ui import background_portal
+            background_portal.set_status(
+                summary.text().capitalize() if summary.total
+                else "Running in the background")
+        except Exception as exc:
+            print(f"Could not update the background status: {exc}")
+
+    def quit_completely(self):
+        """End the application whatever the background preference says.
+
+        An open editor is closed through its own flow, so a project with
+        unsaved changes is asked about first.
+        """
+        self._quitting = True
+        editor = getattr(self, "_main_window", None)
+        if editor is not None and editor.get_visible():
+            editor.close()
+            return
+        # No editor to ask through: ask here, over the project manager.
+        manager = getattr(self, "_project_manager_window", None)
+        if self.confirm_closing(manager, self.quit):
+            return
+        self.quit()
+
+    def cancel_quit(self):
+        """The user changed their mind while the editor asked about saving."""
+        self._quitting = False
 
     def _on_window_added(self, _app, window):
         window.connect("map", self._on_window_mapped)
@@ -79,13 +257,130 @@ class WebStudioApp(Adw.Application):
         return window
 
     def _show_main_window(self):
-        self.ensure_main_window().present()
+        editor = self.ensure_main_window()
+        editor.present()
+        from webstudio.settings.onboarding import EDITOR, onboarding_stage
+        from webstudio.ui.view_tutorials import show_view_tutorial
+
+        if onboarding_stage() == EDITOR:
+            GLib.idle_add(self._maybe_show_editor_onboarding, editor)
+        else:
+            GLib.idle_add(show_view_tutorial, editor, "actions")
+
+    def _other_windows_open(self, editor):
+        """Whether a window of its own is open besides the editor.
+
+        The project manager counts, and so does any other window that is not
+        just a part of the editor.  A dialog, the settings or a detached panel
+        that belongs to the editor goes away with it, so it does not.
+        """
+        manager = getattr(self, "_project_manager_window", None)
+        if (manager is not None and manager is not editor
+                and manager.get_visible()):
+            return True
+        for window in self.get_windows():
+            if window is editor or window is manager:
+                continue
+            if not window.get_visible():
+                continue
+            if window.get_transient_for() is editor:
+                continue
+            return True
+        return False
+
+    def closing_would_end_runs(self, window):
+        """Whether closing ``window`` would end the application while flows
+        are still running.  With the background preference on they carry on,
+        so closing is fine; otherwise the user is asked first."""
+        from webstudio.ui.run_scheduler import shared_registry
+
+        if not shared_registry().active():
+            return False
+        if self._other_windows_open(window):
+            return False
+        return not self._background_enabled()
+
+    @staticmethod
+    def _window_run_in_progress(window):
+        """Whether ``window`` (the editor) is hosting a run right now."""
+        checker = getattr(window, "_run_in_progress", None)
+        if not callable(checker):
+            return False
+        try:
+            return bool(checker())
+        except Exception:
+            return False
+
+    def confirm_closing(self, window, proceed):
+        """Ask before a close that would stop flows that are still running.
+
+        Returns ``True`` when a question was put to the user: ``proceed`` is
+        then called, after the flows are stopped, if they agree.  Returns
+        ``False`` when nothing needs asking and the close can go ahead.
+
+        Quitting stops the flows whatever the background preference says.
+        Closing the last window stops them only when the application would
+        end; with the preference on, they carry on.
+        """
+        from webstudio.ui.run_confirm import ask_stop_runs
+        from webstudio.ui.run_scheduler import shared_registry
+
+        registry = shared_registry()
+        running = registry.active()
+        editor_run = self._window_run_in_progress(window)
+        count = len(running) + (1 if editor_run else 0)
+        if not count:
+            return False
+        if not self._quitting and not self.closing_would_end_runs(window):
+            return False
+
+        def stop_and_go():
+            registry.stop_all()
+            if editor_run:
+                # The editor's run ends on its own thread; close only once it
+                # has let go of the browser.
+                window.stop_run_then(proceed)
+            else:
+                proceed()
+
+        ask_stop_runs(
+            window, count,
+            "Stop and Quit" if self._quitting else "Stop and Close",
+            stop_and_go, self.cancel_quit)
+        return True
+
+    def do_shutdown(self):
+        """Release the hidden browsers of any runs still going."""
+        from webstudio.ui.run_scheduler import shared_registry
+
+        try:
+            shared_registry().stop_all()
+        except Exception as exc:
+            print(f"Could not stop the running flows: {exc}")
+        Adw.Application.do_shutdown(self)
+
+    def close_editor(self, editor):
+        """Close the editor.
+
+        With no other window open there is nothing left to show, so the
+        application ends.  With one open (the project manager, for example)
+        the editor is replaced by it instead.
+        """
+        if getattr(self, "_main_window", None) is not editor:
+            return
+        if self._other_windows_open(editor) and not self._quitting:
+            self.return_to_project_manager(editor)
+            return
+        editor.destroy()
+        # Closing the editor ends its browser session, like the other path.
+        self._on_window_destroyed(editor)
+        GLib.idle_add(self._leave_application)
 
     def return_to_project_manager(self, editor):
         """Replace a closing editor with the project manager.
 
-        Closing the editor must not end the application: the manager is the
-        root window, and only closing it quits.  Hide the editor before
+        Used when other windows are still open, so the application carries on
+        with the manager as its root window.  Hide the editor before
         creating the manager so the manager is standalone rather than a
         transient child of the window that is about to disappear.
         """
@@ -152,21 +447,15 @@ class WebStudioApp(Adw.Application):
         return manager
 
     def _on_project_manager_close_request(self, manager):
-        # The manager borrows the editor's browser and run controls while a
-        # project is playing.  Its own close handler has already refused this
-        # close in that case; keep the reference intact even if another signal
-        # handler is reached.
-        pending = getattr(manager, "run_close_is_pending", None)
-        if callable(pending) and pending():
-            return True
         if getattr(self, "_project_manager_window", None) is manager:
             self._project_manager_window = None
         if getattr(self, "_editor_build_scheduled_for", None) is manager:
             self._editor_build_scheduled_for = None
-        # Closing the startup manager without choosing a project exits the
-        # application instead of leaving an empty hidden editor alive.
+        # Closing the startup manager without choosing a project ends the
+        # application (or sends it to the background) instead of leaving an
+        # empty hidden editor alive.
         if not self._main_window_is_visible():
-            GLib.idle_add(self.quit)
+            GLib.idle_add(self._leave_application)
         return False
 
     def _on_project_manager_destroyed(self, manager):
@@ -176,14 +465,16 @@ class WebStudioApp(Adw.Application):
             self._editor_build_scheduled_for = None
         # Destroying a manager without going through close-request is rare, but
         # must not leave an empty startup application running.
-        if not self._main_window_is_visible():
-            GLib.idle_add(self.quit)
+        if not self._main_window_is_visible() and not self._background:
+            GLib.idle_add(self._leave_application)
 
     def do_activate(self):
         # Install the stylesheet before the manager is built.  The editor also
         # installs it, but the manager is now the first window on screen.
         from webstudio.ui.shell.styles import install_window_css
         install_window_css()
+        # Opened again while running in the background.
+        self._leave_background()
 
         # Reuse the existing window.  Two windows would edit the same project
         # file and silently overwrite each other's work.
@@ -193,6 +484,9 @@ class WebStudioApp(Adw.Application):
             return
         # Show the project manager immediately so the app opens quickly.
         self.open_project_manager()
+        # A first run starts the tour over the manager, the app's first real
+        # screen.  It is scheduled on idle so the manager is mapped.
+        GLib.idle_add(self._show_onboarding_on_manager)
         # Start building the editor in the background so it is ready when the
         # user opens a project, without freezing the manager.  GLib.idle_add
         # runs once the main loop can process events, keeping the manager
@@ -208,11 +502,116 @@ class WebStudioApp(Adw.Application):
         self.ensure_main_window()
         return False
 
+    def _show_onboarding_on_manager(self):
+        """Show the welcome and project tour over the project manager."""
+        from webstudio.settings.onboarding import (
+            MANAGER, WELCOME, onboarding_stage,
+        )
+
+        stage = onboarding_stage()
+        if stage not in (WELCOME, MANAGER):
+            return False
+        manager = getattr(self, "_project_manager_window", None)
+        if manager is None:
+            return False
+        manager.start_interface_tour(
+            include_welcome=(stage == WELCOME),
+            on_finish=self._on_manager_tour_finished,
+            on_skip=self._skip_onboarding,
+        )
+        return False
+
+    def _on_manager_tour_finished(self):
+        """Carry on to the editor: now if it is open, else when it opens."""
+        from webstudio.settings.onboarding import EDITOR, set_onboarding_stage
+
+        set_onboarding_stage(EDITOR)
+        editor = getattr(self, "_main_window", None)
+        if editor is not None and editor.get_visible():
+            editor.present()
+            GLib.idle_add(self._maybe_show_editor_onboarding, editor)
+
+    def _maybe_show_editor_onboarding(self, editor):
+        """Show the editor button tour when the editor is first opened."""
+        from webstudio.settings.onboarding import EDITOR, onboarding_stage
+
+        if onboarding_stage() != EDITOR:
+            return False
+        editor.start_interface_tour(
+            on_finish=lambda: self._on_editor_tour_finished(editor),
+            on_skip=self._skip_onboarding,
+        )
+        return False
+
+    def _on_editor_tour_finished(self, editor):
+        """End the tour; the views explain themselves as they are opened."""
+        from webstudio.settings.onboarding import DONE, set_onboarding_stage
+        from webstudio.ui.view_tutorials import show_view_tutorial
+
+        set_onboarding_stage(DONE)
+        # The editor is already showing Edit, so its tutorial comes first.
+        GLib.idle_add(show_view_tutorial, editor, "actions")
+
+    @staticmethod
+    def _skip_onboarding():
+        """Skipping ends the tour and every view tutorial with it."""
+        from webstudio.settings.onboarding import (
+            DONE, mark_all_views_seen, set_onboarding_stage,
+        )
+
+        set_onboarding_stage(DONE)
+        mark_all_views_seen()
+
+    def start_onboarding(self):
+        """Turn the tour on: restart it from the welcome over the manager."""
+        from webstudio.settings.onboarding import (
+            WELCOME, reset_views, set_onboarding_stage,
+        )
+
+        self._dismiss_tours()
+        reset_views()
+        set_onboarding_stage(WELCOME)
+        manager = self.open_project_manager()
+        GLib.idle_add(self._show_onboarding_on_manager)
+        return manager
+
+    def stop_onboarding(self):
+        """Turn the tour off and take down any tour that is showing."""
+        self._skip_onboarding()
+        self._dismiss_tours()
+
+    def _dismiss_tours(self):
+        """Close every tour overlay without recording a stage."""
+        windows = [
+            getattr(self, "_project_manager_window", None),
+            getattr(self, "_main_window", None),
+        ]
+        windows.append(getattr(windows[1], "_settings_window", None))
+        for window in windows:
+            tour = getattr(window, "_interface_tour", None)
+            if tour is not None and not tour._closed:
+                tour._close(None)
+
+
+def _load_extensions():
+    """Register the actions of the installed extensions.
+
+    A problem with one must not stop the application from starting; the
+    Extensions page reports it.
+    """
+    try:
+        from webstudio.extensions.store import load_installed
+        load_installed()
+    except Exception as exc:
+        print(f"Could not load the installed extensions: {exc}")
+
+
 def main():
     # User provider manifests are runtime data.  Load them once here so the
     # importable provider registry stays deterministic for tests and tools.
     from webstudio.ai.providers import registry
     registry.reload_providers()
+    _load_extensions()
     app = WebStudioApp()
     return app.run(sys.argv)
 

@@ -86,18 +86,13 @@ class ActionRowButtonsTest(unittest.TestCase):
         container = Gtk.Box()
         populate_action_level(window, [action], container, level=0)
 
-        buttons = []
-        stack = [container]
-        while stack:
-            widget = stack.pop()
-            if isinstance(widget, Gtk.Button):
-                buttons.append(widget.get_tooltip_text())
-            child = widget.get_first_child()
-            while child is not None:
-                stack.append(child)
-                child = child.get_next_sibling()
-        self.assertIn("Add Action Above", buttons)
-        self.assertIn("Add Action Below", buttons)
+        # The row's controls live in its "More Action Controls" menu, which
+        # is filled when it is about to show.
+        menu_btn = self._find_menu_button(container)
+        self.assertIsInstance(menu_btn, Gtk.MenuButton)
+        labels = self._menu_item_labels(menu_btn.get_popover())
+        self.assertIn("Add Action Above", labels)
+        self.assertIn("Add Action Below", labels)
 
     def test_hover_controls_use_action_menu(self):
         from gi.repository import Gtk
@@ -121,12 +116,33 @@ class ActionRowButtonsTest(unittest.TestCase):
         labels = self._menu_item_labels(menu_btn.get_popover())
         self.assertEqual(labels, [
             "Add Action Above", "Add Action Below",
-            "Copy Action", "Paste Action",
+            "Copy Action", "Paste Action", "Extract to Subflow\u2026",
         ])
 
         delete_btn = self._find_button(container, "Delete Action")
         self.assertIsInstance(delete_btn, Gtk.Button)
         self.assertNotIn(delete_btn, self._menu_buttons(menu_btn.get_popover()))
+
+    def test_row_menus_are_built_only_when_opened(self):
+        from gi.repository import Gtk
+
+        from tests.test_editor_regressions import _make_window
+        from webstudio.ui.editor.actions import populate_action_level
+
+        window = _make_window()
+        window.action_row_widgets = {}
+        window.action_row_labels = {}
+        actions = [{"name": "Wait", "seconds": 1, "id": "row-1"}]
+        window.actions = actions
+        container = Gtk.Box()
+        populate_action_level(window, actions, container, level=0)
+
+        menu_btn = self._find_menu_button(container)
+        popover = menu_btn.get_popover()
+        self.assertIsNone(popover.get_child().get_first_child())
+        menu_btn.fill_menu()
+        menu_btn.fill_menu()
+        self.assertEqual(len(self._menu_buttons(popover)), 5)
 
     def test_menu_actions_target_their_own_row(self):
         from gi.repository import Gtk
@@ -183,6 +199,36 @@ class ActionRowButtonsTest(unittest.TestCase):
         self.assertEqual(calls[-1][0], "delete")
         self.assertIs(calls[-1][1], actions)
         self.assertIs(calls[-1][2], second)
+
+    def test_every_row_of_a_list_has_its_own_full_menu(self):
+        """A row's menu is built when opened, from that row's own values:
+        the first rows of a list must not come up empty or act on the last
+        row."""
+        from gi.repository import Gtk
+
+        from tests.test_editor_regressions import _make_window
+        from webstudio.ui.editor.actions import populate_action_level
+
+        window = _make_window()
+        window.action_row_widgets = {}
+        window.action_row_labels = {}
+        actions = [{"name": "Wait", "seconds": n, "id": f"row-{n}"}
+                   for n in range(1, 4)]
+        window.actions = actions
+        container = Gtk.Box()
+        populate_action_level(window, actions, container, level=0)
+        calls = []
+        window.run_edit_command = (
+            lambda line, context=None: calls.append(line))
+        for action in actions:
+            wrapper = window.action_row_widgets[id(action)][0]
+            menu_btn = self._find_menu_button(wrapper)
+            labels = self._menu_item_labels(menu_btn.get_popover())
+            self.assertEqual(len(labels), 5, action["id"])
+            self._menu_button(menu_btn.get_popover(),
+                              "Copy Action").emit("clicked")
+            self.assertEqual(
+                calls[-1], "edit\\copy_to_clipboard\\" + action["id"])
 
     def test_add_below_remembers_scroll_before_opening_chooser(self):
         from unittest.mock import patch
@@ -250,7 +296,7 @@ class ActionRowButtonsTest(unittest.TestCase):
         self.assertTrue(first_revealer.get_reveal_child())
         self.assertFalse(second_revealer.get_reveal_child())
 
-        motion.emit("leave", 0.0, 0.0)
+        motion.emit("leave")
         self.assertFalse(first_revealer.get_reveal_child())
 
     @classmethod
@@ -303,6 +349,10 @@ class ActionRowButtonsTest(unittest.TestCase):
         from gi.repository import Gtk
 
         buttons = []
+        # The menu is filled the first time it is about to show.
+        fill = getattr(popover.get_parent(), "fill_menu", None)
+        if fill is not None:
+            fill()
         child = popover.get_child().get_first_child()
         while child is not None:
             if isinstance(child, Gtk.Button):

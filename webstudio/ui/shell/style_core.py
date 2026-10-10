@@ -107,6 +107,9 @@ WINDOW_CSS_CORE = """
                 background-color: transparent;
                 padding: 8px 0;
             }
+            .ai-chat-chunk {
+                background-color: transparent;
+            }
             .ai-row {
                 background-color: transparent;
                 border: none;
@@ -120,6 +123,28 @@ WINDOW_CSS_CORE = """
             }
             .ai-text {
                 font-size: 13px;
+            }
+            /* Markdown tables are real grids, not monospace text, so columns
+               stay readable and a wide table scrolls inside the bubble. */
+            .ai-table-scroll {
+                background-color: transparent;
+                border: none;
+            }
+            .ai-table {
+                background-color: alpha(currentColor, 0.045);
+                border: 1px solid alpha(currentColor, 0.10);
+                border-radius: 8px;
+                padding: 4px;
+            }
+            .ai-table-cell {
+                padding: 2px 6px;
+            }
+            .ai-table-header {
+                font-weight: bold;
+            }
+            .ai-table-rule {
+                background-color: alpha(currentColor, 0.16);
+                min-height: 1px;
             }
             .ai-bubble {
                 border-radius: 10px;

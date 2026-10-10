@@ -79,6 +79,37 @@ class WindowCommandTarget:
         self._window.project_locked = bool(value)
 
     @property
+    def local_subflows(self):
+        """The subflows stored in the project, as the live list."""
+        records = getattr(self._window, "local_subflows", None)
+        if records is None:
+            records = self._window.local_subflows = []
+        return records
+
+    @property
+    def document_actions(self):
+        """The project's own workflow, even while a subflow is open."""
+        main = getattr(self._window, "main_document", None)
+        if callable(main):
+            return [main()["actions"]]
+        return [self._window.actions]
+
+    @property
+    def active_local_subflow(self):
+        return str(getattr(self._window, "active_local_subflow", "") or "")
+
+    @property
+    def active_subflow_id(self):
+        return getattr(self._window, "active_subflow_id", None)
+
+    @active_subflow_id.setter
+    def active_subflow_id(self, value):
+        self._window.active_subflow_id = value
+
+    def rename_active_local(self, name):
+        self._window._active_local = name
+
+    @property
     def undo_stack(self):
         return self._window.undo_stack
 

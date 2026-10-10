@@ -22,7 +22,10 @@ class AIApprovalsMixin:
             return
         waiter["choice"] = choice
         if choice == "always":
-            self.ai_auto_approve_edits = True
+            if str(message.get("name") or "") == "test_run":
+                self.ai_auto_approve_runs = True
+            else:
+                self.ai_auto_approve_edits = True
         if choice == "deny":
             self._ai_set_tool_status(message, "denied", "Denied by user.")
             self._ai_start_model_wait_status(reset=True)
@@ -349,7 +352,11 @@ class AIApprovalsMixin:
             body=body or "The AI wants to run an action.",
         )
         dialog.add_response("deny", "Deny")
-        dialog.add_response("always", "Always allow")
+        dialog.add_response(
+            "always",
+            "Always allow runs"
+            if str(message.get("name") or "") == "test_run"
+            else "Always allow")
         dialog.add_response("allow", "Allow once")
         dialog.set_response_appearance(
             "allow", Adw.ResponseAppearance.SUGGESTED)

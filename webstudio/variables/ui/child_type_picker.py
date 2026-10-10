@@ -8,12 +8,14 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Gtk, Adw
 
+from webstudio.ui.key_handling import close_on_escape
 from webstudio import variables as variable_module
 
 
 class ChildTypePickerDialog(Adw.Window):
     def __init__(self, parent, container, on_type_chosen):
         super().__init__(transient_for=parent, modal=True)
+        close_on_escape(self)
         self.set_default_size(360, 260)
         self.set_title("Select Child Variable Type")
 

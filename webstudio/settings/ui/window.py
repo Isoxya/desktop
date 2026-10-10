@@ -18,7 +18,8 @@ from webstudio.settings.destinations import (
 from webstudio.settings.ui.pages.about import AboutPage
 from webstudio.settings.ui.pages.recorder import RecorderPage
 from webstudio.settings.ui.pages.shortcuts import KeyboardShortcutsDialog
-from webstudio.settings.ui.pages.subflows import SubflowsPage
+from webstudio.ui.key_handling import ShortcutController, close_on_escape
+from webstudio.settings.ui.pages.extensions import ExtensionsPage
 from webstudio.ui.a11y import describe_icon_controls
 
 
@@ -61,10 +62,23 @@ class SettingsWindow(Adw.Window):
 
         split.set_sidebar(self._build_sidebar())
         split.set_content(self._build_content())
-        self.set_content(split)
+        # The tour dims the sidebar and content together.
+        self.root_overlay = Gtk.Overlay()
+        self.root_overlay.set_child(split)
+        self.set_content(self.root_overlay)
 
         self._setup_convergence()
         self.select(initial)
+
+        # Esc leaves Settings, unless a tutorial is showing: that Esc skips it.
+        close_on_escape(
+            self, guard=lambda: getattr(self, "_interface_tour", None) is None)
+        # The key that opens Settings closes it again, and F1 goes to the
+        # page where the shortcuts can be changed.
+        self.shortcut_controller = ShortcutController(self, {
+            "open_settings": lambda window: window.close(),
+            "show_shortcuts": lambda window: window.select("shortcuts"),
+        })
 
     # -- convergence ----------------------------------------------------------- #
     # Width (px) below which the two panes stop sharing the window.  Sized from
@@ -315,7 +329,7 @@ class SettingsWindow(Adw.Window):
         for page in list(self._pages.values()):
             self.content_stack.remove(page)
         self._pages.clear()
-        self._subflows_page = None
+        self._extensions_page = None
         self.select(current)
         return False
 
@@ -400,13 +414,10 @@ class SettingsWindow(Adw.Window):
         self.connect("destroy", lambda *_: dlg._flush_api_key())
         return self._wrap(dlg.build_page())
 
-    def _dest_subflows(self):
-        page = SubflowsPage(self.parent_window, self)
-        self._subflows_page = page
+    def _dest_extensions(self):
+        page = ExtensionsPage(self.parent_window, self)
+        self._extensions_page = page
         return self._wrap(page.build_page(), page.build_bottom_bar())
 
     def refresh_subflows(self):
-        """Redraw the subflow page after the library changed."""
-        page = getattr(self, "_subflows_page", None)
-        if page is not None:
-            page.refresh()
+        """Kept for callers that still announce a changed subflow list."""

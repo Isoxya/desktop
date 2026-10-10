@@ -2,6 +2,7 @@
 """The action loop: dispatch each action to its own module."""
 
 import copy
+import threading
 import time
 import uuid
 
@@ -24,10 +25,28 @@ from webstudio.actions.runtime.variable_paths import resolve_variable_params
 from webstudio.app.events import ActionFailed, ActionFinished, ActionStarted
 from webstudio.settings.execution import execution_config
 
-_EXEC_DEPTH = 0
+# How deep the outermost run of *this thread* is inside ``execute_actions``.
+# It has to be per thread: two projects can run side by side, and a run that
+# started while another was mid-action must still count as top level (that is
+# what makes its failure recoverable).  A plain module counter made the second
+# run think it was nested, so its failures could not be retried or skipped.
+_EXEC_STATE = threading.local()
 
 # Actions that may sit between Try_Catch and its Catch/Finally siblings.
 _TRY_ORGANIZATION = ("Action_Group", "Comment", "Comment_Note")
+
+
+def _exec_depth():
+    return getattr(_EXEC_STATE, "depth", 0)
+
+
+def _enter_exec():
+    _EXEC_STATE.depth = _exec_depth() + 1
+
+
+def _leave_exec():
+    _EXEC_STATE.depth = max(0, _exec_depth() - 1)
+    return _EXEC_STATE.depth
 
 
 def execute_actions(parent_window, actions_list, runtime_vars, driver=None,
@@ -51,11 +70,10 @@ def execute_actions(parent_window, actions_list, runtime_vars, driver=None,
     ``journal``, when given, records each completed top-level action so an
     opt-in run can be resumed after a crash.
     """
-    global _EXEC_DEPTH
-    top_level = _EXEC_DEPTH == 0
+    top_level = _exec_depth() == 0
     if not run_id:
         run_id = uuid.uuid4().hex
-    _EXEC_DEPTH += 1
+    _enter_exec()
     try:
         return _execute_actions_impl(
             parent_window, actions_list, runtime_vars, driver,
@@ -68,8 +86,7 @@ def execute_actions(parent_window, actions_list, runtime_vars, driver=None,
             journal=journal, run_report=run_report, debug=debug,
             depth=depth, path_prefix=path_prefix)
     finally:
-        _EXEC_DEPTH -= 1
-        if _EXEC_DEPTH == 0:
+        if _leave_exec() == 0:
             try:
                 from webstudio.actions.runtime.vfs import cleanup_run
                 # A normal application run keeps its scratch tree so Retry
@@ -90,16 +107,14 @@ def resume_actions(continuation, driver=None):
     run's scratch folder is deliberately kept, exactly like a normal run that
     may still be retried.
     """
-    global _EXEC_DEPTH
     if not callable(continuation):
         raise ActionError(
             "This failure cannot be resumed inside its block.")
-    _EXEC_DEPTH += 1
+    _enter_exec()
     try:
         return continuation(driver, None)
     finally:
-        _EXEC_DEPTH -= 1
-        if _EXEC_DEPTH == 0:
+        if _leave_exec() == 0:
             _sync_profiles()
 
 

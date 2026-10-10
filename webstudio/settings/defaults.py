@@ -4,6 +4,7 @@
 import os
 
 from webstudio.app.paths import app_config_dir
+from webstudio.settings.failure import FAILURE_ASK
 
 DEFAULT_VARIABLES = {
     "status": "active",
@@ -22,6 +23,12 @@ DEFAULT_PROJECT_CONFIG = {
     "browser_type": "builtin",
     "builtin_profile": "Default",
     "default_selector": "XPath",
+    # What a failed action does.  ``ask`` is the historical behavior: keep
+    # the run paused with Retry/Skip.  See ``webstudio.settings.failure``.
+    "on_run_end_fail": FAILURE_ASK,
+    # Seconds a run started from the project manager waits for Retry or Skip
+    # before it ends as failed.  0 waits until the user decides.
+    "failure_wait": 0,
 }
 
 # Application-wide execution safety and recovery settings.  They live in the
@@ -57,6 +64,9 @@ DEFAULT_UI_PREFERENCES = {
     # install starts with the cleaner non-debug interface; users can turn
     # them on in Preferences.
     "debug_options": False,
+    # Closing the last window leaves WebStudio running without one, so it can
+    # be brought back at once.  Off by default: closing the window quits.
+    "run_in_background": False,
 }
 
 # Browser recording starts with the two action types that are most often

@@ -815,7 +815,8 @@ class AISettingsDialog(AIProviderKeyMixin, Adw.Window):
         """Whether the list entry lacks a limit the provider may know."""
         if not isinstance(metadata, dict):
             return True
-        return not metadata.get("max_output_tokens")
+        # The context ring needs the window even when other limits are known.
+        return not metadata.get("context_window")
 
     def _collect_config(self, include_api_key=False):
         """Write the widget choices back into the config dict and return it.

@@ -27,7 +27,7 @@ SUPPORTED_PROTOCOLS = {"anthropic", "openai"}
 _REQUIRED_KEYS = ("id", "label", "protocol", "default_url")
 _PROVIDER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _AUTH_TYPES = {"bearer", "header", "none"}
-_ENDPOINTS = ("models", "model", "chat", "generate")
+_ENDPOINTS = ("models", "model", "details", "chat", "generate")
 
 
 def _builtin_manifest_paths():

@@ -15,10 +15,7 @@ from webstudio.actions.spec import ParamType
 SECTION_HINTS = {
     "AI": "The provider and model for this action. Empty uses AI Settings.",
     "Prompt": "Write @variable to insert a variable's value.",
-    "Content": "What the model should read.",
     "Fields": "One field per line; a colon adds a description.",
-    "Attachments": "Files sent to the model with the request.",
-    "Output": "The variable the result is written to.",
 }
 
 

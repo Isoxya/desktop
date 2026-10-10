@@ -36,6 +36,9 @@ def load_ui_preferences(default_config=None):
     if not isinstance(merged.get("debug_options"), bool):
         merged["debug_options"] = base.get(
             "debug_options", DEFAULT_UI_PREFERENCES["debug_options"])
+    if not isinstance(merged.get("run_in_background"), bool):
+        merged["run_in_background"] = base.get(
+            "run_in_background", DEFAULT_UI_PREFERENCES["run_in_background"])
     return merged
 
 
@@ -57,6 +60,11 @@ def save_ui_preferences(ui_preferences):
     clean["debug_options"] = (
         debug_options if isinstance(debug_options, bool)
         else DEFAULT_UI_PREFERENCES["debug_options"])
+    background = clean.get(
+        "run_in_background", DEFAULT_UI_PREFERENCES["run_in_background"])
+    clean["run_in_background"] = (
+        background if isinstance(background, bool)
+        else DEFAULT_UI_PREFERENCES["run_in_background"])
     data = read_app_settings()
     data["ui_preferences"] = clean
     return write_app_settings(data)
@@ -80,3 +88,11 @@ def debug_options_enabled(preferences=None):
         "debug_options",
         DEFAULT_UI_PREFERENCES["debug_options"],
     ))
+
+
+def background_mode_enabled(preferences=None):
+    """Whether closing the last window leaves the application running."""
+    if not isinstance(preferences, dict):
+        return bool(DEFAULT_UI_PREFERENCES["run_in_background"])
+    return bool(preferences.get(
+        "run_in_background", DEFAULT_UI_PREFERENCES["run_in_background"]))

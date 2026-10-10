@@ -91,6 +91,9 @@ def provider_endpoint_url(config, info, endpoint, **values):
             f"The {endpoint} endpoint for "
             f"{info.get('label') or 'this provider'} needs {exc}.") from exc
     base = _base_url(config)
+    suffix = str(spec.get("base_suffix") or "").strip()
+    if suffix and base.endswith(suffix):
+        base = base[:-len(suffix)].rstrip("/")
     return f"{base}/{path.lstrip('/')}" if path else base
 
 def _response_error(data):

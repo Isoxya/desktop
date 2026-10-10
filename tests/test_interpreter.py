@@ -521,6 +521,56 @@ class InterpreterTest(unittest.TestCase):
         self.assertIn("not implemented", output.getvalue())
 
 
+class ConcurrentTopLevelTest(unittest.TestCase):
+    """Two runs in two threads each count as the top level of their own run."""
+
+    def test_a_run_started_mid_action_is_still_top_level(self):
+        import threading
+
+        seen = {}
+        entered = threading.Event()
+        release = threading.Event()
+
+        def fake(parent, actions, runtime_vars, *args, **kwargs):
+            name = threading.current_thread().name
+            seen[name] = kwargs.get("top_level")
+            if name == "run-a":
+                entered.set()
+                release.wait(5)
+            return (None, None)
+
+        with mock.patch.object(
+                interpreter_module, "_execute_actions_impl", fake), \
+                mock.patch.object(interpreter_module, "_sync_profiles"):
+            thread = threading.Thread(
+                target=execute_actions, args=(None, [], {}), name="run-a")
+            thread.start()
+            self.assertTrue(entered.wait(5))
+            execute_actions(None, [], {})
+            release.set()
+            thread.join(5)
+
+        self.assertTrue(seen["run-a"])
+        self.assertTrue(seen["MainThread"])
+        self.assertEqual(interpreter_module._exec_depth(), 0)
+
+    def test_a_resumed_continuation_is_still_top_level_for_its_thread(self):
+        import threading
+
+        seen = {}
+
+        def continuation(driver, caught):
+            seen["depth"] = interpreter_module._exec_depth()
+            return "done"
+
+        with mock.patch.object(interpreter_module, "_sync_profiles"):
+            from webstudio.actions.runtime.interpreter import resume_actions
+
+            resume_actions(continuation)
+        self.assertEqual(seen["depth"], 1)
+        self.assertEqual(interpreter_module._exec_depth(), 0)
+
+
 class BrowserTimeoutTest(unittest.TestCase):
     def test_wait_timeout_comes_from_the_project_config(self):
         window = FakeWindow()

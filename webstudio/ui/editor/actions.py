@@ -13,6 +13,7 @@ from webstudio.actions.registry import (
 )
 from webstudio.settings.ui_preferences import debug_options_enabled
 from webstudio.ui.a11y import describe_icon_controls
+from webstudio.ui.editor.action_pages import build_action_list
 from webstudio.ui.animation import enable_revealer_animation
 from webstudio.ui.dnd import attach_drag_handle, attach_row_drop_target
 
@@ -61,10 +62,21 @@ def get_val_type(val_str):
     return "string"
 
 def populate_action_level(window_self, action_list, container, level,
-                          only=None):
+                          only=None, indices=None, owner_id=""):
+    """Build rows of ``action_list`` into ``container``.
+
+    ``only`` builds that one action; ``indices`` builds just those positions
+    (the paged lists in :mod:`action_pages` use it); by default every action
+    is built.  ``owner_id`` is the id of the block the list belongs to, which
+    is how a paged list remembers how far it was revealed.
+    """
     single_element_actions = SINGLE_ELEMENT_ACTIONS
 
-    for index, action_obj in enumerate(action_list):
+    if indices is None:
+        positions = enumerate(action_list)
+    else:
+        positions = ((index, action_list[index]) for index in indices)
+    for index, action_obj in positions:
         if only is not None and action_obj is not only:
             continue
         item_wrapper = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -445,7 +457,11 @@ def populate_action_level(window_self, action_list, container, level,
             menu.set_child(menu_box)
             more_btn.set_popover(menu)
 
-            def add_menu_item(icon, text, callback, sensitive=True):
+            # Everything a row's menu uses is bound here, as its own default
+            # argument: this function is defined once per row inside a loop,
+            # and a name looked up later would find the last row's.
+            def add_menu_item(icon, text, callback, sensitive=True,
+                              box=menu_box, popover=menu):
                 item = Gtk.Button()
                 item.add_css_class("flat")
                 item.add_css_class("action-menu-item")
@@ -460,12 +476,12 @@ def populate_action_level(window_self, action_list, container, level,
                 content.append(label)
                 item.set_child(content)
 
-                def activate(_button, popover=menu):
+                def activate(_button):
                     popover.popdown()
                     callback()
 
                 item.connect("clicked", activate)
-                menu_box.append(item)
+                box.append(item)
                 return item
 
             def add_above_row_action(obj=action_obj, lst=action_list):
@@ -490,6 +506,20 @@ def populate_action_level(window_self, action_list, container, level,
                     ("edit", "copy_to_clipboard", action_id))
                 window_self.run_edit_command(line)
 
+            def extract_row_action(obj=action_obj):
+                window_self.last_focused_action = obj
+                from webstudio.actions.tree import ensure_action_ids
+                ensure_action_ids(getattr(window_self, "actions", []))
+                action_id = str(obj.get("id") or "")
+                if action_id:
+                    window_self.extract_to_subflow([action_id])
+
+            def open_subflow_row_action(obj=action_obj):
+                name = str(obj.get("subflow") or "")
+                if not window_self.open_subflow(name):
+                    window_self._subflow_toast(
+                        f"There is no subflow called \u201c{name}\u201d.")
+
             def paste_row_action(obj=action_obj, lst=action_list):
                 window_self.last_focused_action = obj
                 target_list = obj.get("children")
@@ -500,19 +530,35 @@ def populate_action_level(window_self, action_list, container, level,
                     context["expand"] = obj
                 window_self.run_edit_command("edit\\paste", context=context)
 
-            add_menu_item(
-                "orientation-landscape-symbolic", "Add Action Above",
-                add_above_row_action, sensitive=not locked)
-            add_menu_item(
-                "orientation-landscape-inverse-symbolic", "Add Action Below",
-                add_below_row_action, sensitive=not locked)
-            add_menu_item("edit-copy-symbolic", "Copy Action",
-                          copy_row_action)
-            paste_item = add_menu_item(
-                "edit-paste-symbolic", "Paste Action",
-                paste_row_action, sensitive=not locked)
-            if locked:
-                paste_item.set_tooltip_text("Unlock the project to paste")
+            def fill_menu(*_args, box=menu_box, add=add_menu_item,
+                          is_locked=locked, row_action=action_obj,
+                          above=add_above_row_action,
+                          below=add_below_row_action,
+                          copy_row=copy_row_action,
+                          paste_row=paste_row_action,
+                          extract_row=extract_row_action,
+                          open_row=open_subflow_row_action):
+                # Four buttons per row are the single largest cost of building
+                # a long list, and almost no row's menu is ever opened, so the
+                # items are built the first time the menu is about to show.
+                if box.get_first_child() is not None:
+                    return
+                add("orientation-landscape-symbolic", "Add Action Above",
+                    above, sensitive=not is_locked)
+                add("orientation-landscape-inverse-symbolic",
+                    "Add Action Below", below, sensitive=not is_locked)
+                add("edit-copy-symbolic", "Copy Action", copy_row)
+                paste_item = add("edit-paste-symbolic", "Paste Action",
+                                 paste_row, sensitive=not is_locked)
+                if is_locked:
+                    paste_item.set_tooltip_text("Unlock the project to paste")
+                if row_action.get("name") == "Call_Subflow":
+                    add("go-next-symbolic", "Open Subflow", open_row)
+                add("view-list-symbolic", "Extract to Subflow\u2026",
+                    extract_row, sensitive=not is_locked)
+
+            more_btn.set_create_popup_func(fill_menu)
+            more_btn.fill_menu = fill_menu
             hover_btns.append(more_btn)
 
             hover_revealer = Gtk.Revealer()
@@ -592,9 +638,9 @@ def populate_action_level(window_self, action_list, container, level,
             # Large workflows can keep thousands of hidden actions without
             # creating thousands of widgets during an ordinary rebuild.
             if not collapsed:
-                populate_action_level(
+                build_action_list(
                     window_self, action_obj["children"], children_container,
-                    level + 1)
+                    level + 1, owner_id=str(action_obj.get("id") or ""))
                 reveal_holder["built"] = True
             else:
                 reveal_holder["built"] = False

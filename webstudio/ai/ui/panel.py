@@ -8,6 +8,7 @@ from gi.repository import Gtk, Adw
 from webstudio.ai.ui.approvals import AIApprovalsMixin
 from webstudio.ai.ui.chat_view import AIChatViewMixin
 from webstudio.ai.ui.common import AICommonMixin
+from webstudio.ai.ui.context import AIContextMixin, ContextMeter
 from webstudio.ai.ui.editing import AIEditingMixin
 from webstudio.ai.ui.model import AIModelMixin
 from webstudio.ai.ui.resume import AIResumeMixin
@@ -19,7 +20,7 @@ from webstudio.ai.ui.transcript import AITranscriptMixin
 
 
 
-class AIPanelMixin(AICommonMixin, AIChatViewMixin, AIEditingMixin, AIToolsMixin, AIApprovalsMixin, AIRunMixin, AIModelMixin, AIResumeMixin, AIToolRunnerMixin, AITranscriptMixin):
+class AIPanelMixin(AICommonMixin, AIChatViewMixin, AIContextMixin, AIEditingMixin, AIToolsMixin, AIApprovalsMixin, AIRunMixin, AIModelMixin, AIResumeMixin, AIToolRunnerMixin, AITranscriptMixin):
     """Builds the AI view and composes the chat mixins."""
 
     def _ai_chat_ready(self):
@@ -39,7 +40,7 @@ class AIPanelMixin(AICommonMixin, AIChatViewMixin, AIEditingMixin, AIToolsMixin,
         stack = getattr(self, "center_view_stack", None)
         if stack is None:
             return
-        if name not in ("configure", "actions", "ai"):
+        if name not in ("configure", "actions", "graph", "ai"):
             name = "actions"
         if name == "configure":
             ensure = getattr(self, "_ensure_configure_view", None)
@@ -52,6 +53,7 @@ class AIPanelMixin(AICommonMixin, AIChatViewMixin, AIEditingMixin, AIToolsMixin,
 
     def _on_center_view_changed(self, stack, pspec):
         self._sync_center_view_controls()
+        self._schedule_view_tutorial(stack.get_visible_child_name())
 
     def _on_view_switcher_toggled(self, button, name):
         if getattr(self, "_syncing_view_switcher", False):
@@ -68,11 +70,14 @@ class AIPanelMixin(AICommonMixin, AIChatViewMixin, AIEditingMixin, AIToolsMixin,
         configure = getattr(self, "view_configure_btn", None)
         edit = getattr(self, "view_edit_btn", None)
         prompt = getattr(self, "view_prompt_btn", None)
+        graph = getattr(self, "view_graph_btn", None)
         if configure is not None or edit is not None or prompt is not None:
             self._syncing_view_switcher = True
             try:
                 if configure is not None:
                     configure.set_active(view == "configure")
+                if graph is not None:
+                    graph.set_active(view == "graph")
                 if edit is not None:
                     edit.set_active(view == "actions")
                 if prompt is not None:
@@ -95,6 +100,21 @@ class AIPanelMixin(AICommonMixin, AIChatViewMixin, AIEditingMixin, AIToolsMixin,
             self.ai_busy = False
         if not hasattr(self, "ai_cancel"):
             self.ai_cancel = threading.Event()
+        if not hasattr(self, "ai_auto_approve_runs"):
+            self.ai_auto_approve_runs = False
+        # A context summary runs independently of the agent loop, so it gets
+        # its own cancellation token and never looks like a model answer.
+        self._ai_cancel_context_compaction(quiet=True)
+        self._ai_compact_in_progress = False
+        self._ai_compact_cancel = None
+        self._ai_compact_generation = getattr(
+            self, "_ai_compact_generation", 0) + 1
+        self._ai_context_timer_id = None
+        self._ai_context_stats = {}
+        self._ai_context_cache = None
+        self._ai_more_state = None
+        self._ai_auto_compact_signature = None
+        self._ai_auto_compact_id = None
         if not hasattr(self, "_ai_browser_anchor"):
             # The tab the AI is anchored to for the current user turn.  It is
             # deliberately not persisted: tab ids do not survive a restart.
@@ -176,8 +196,23 @@ class AIPanelMixin(AICommonMixin, AIChatViewMixin, AIEditingMixin, AIToolsMixin,
         self.ai_log.set_margin_top(4)
         self.ai_log.set_margin_bottom(4)
 
+        # Older messages are built on demand into small lists above the log,
+        # so adding them moves a few rows instead of every row of the chat.
+        self.ai_history = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.ai_history.set_margin_start(8)
+        self.ai_history.set_margin_end(8)
+        self.ai_history.set_margin_top(4)
+        self.ai_earlier_list = Gtk.ListBox()
+        self.ai_earlier_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.ai_earlier_list.add_css_class("ai-chat-chunk")
+        self.ai_earlier_list.set_visible(False)
+        self.ai_history.append(self.ai_earlier_list)
+        transcript = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        transcript.append(self.ai_history)
+        transcript.append(self.ai_log)
+
         scrolled = Gtk.ScrolledWindow()
-        scrolled.set_child(self.ai_log)
+        scrolled.set_child(transcript)
         scrolled.set_vexpand(True)
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.ai_log_scrolled = scrolled
@@ -279,15 +314,19 @@ class AIPanelMixin(AICommonMixin, AIChatViewMixin, AIEditingMixin, AIToolsMixin,
         bar.append(self._build_ai_mode_button())
         bar.append(overlay)
 
-        # The button that sends the message, outside of the field.
+        # The send button carries the context ring around it.  The ring is
+        # painted in the margin kept free around the button.
         self.ai_send_btn = Gtk.Button(icon_name=self._ai_send_icon())
         self.ai_send_btn.set_tooltip_text("Send")
         self.ai_send_btn.add_css_class("suggested-action")
         self.ai_send_btn.add_css_class("circular")
-        self.ai_send_btn.set_valign(Gtk.Align.END)
-        self.ai_send_btn.set_margin_bottom(2)
+        self.ai_send_btn.add_css_class("ai-send-button")
+        self.ai_send_btn.set_valign(Gtk.Align.CENTER)
         self.ai_send_btn.connect("clicked", self.on_ai_send_clicked)
-        bar.append(self.ai_send_btn)
+        self._ai_context_meter = ContextMeter(self.ai_send_btn)
+        self._ai_context_meter.set_valign(Gtk.Align.END)
+        self._ai_context_meter.set_margin_bottom(2)
+        bar.append(self._ai_context_meter)
 
         return bar
 
@@ -409,3 +448,6 @@ class AIPanelMixin(AICommonMixin, AIChatViewMixin, AIEditingMixin, AIToolsMixin,
                 popover.popdown()
         if changed and save and getattr(self, "state_file_path", None):
             self.save_ai_chat()
+        schedule = getattr(self, "_ai_schedule_context_meter", None)
+        if callable(schedule):
+            schedule()

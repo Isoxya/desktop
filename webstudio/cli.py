@@ -88,13 +88,19 @@ def _load_project(path):
         include_project=True)
 
 
-def _load_subflows(directory=None):
-    """Load the application subflow library, or an explicit override."""
+def _load_subflows(directory=None, project_path=None):
+    """The subflows a run can call: the project's own, then the library's
+    (or an explicit override of it)."""
+    from webstudio.project.local_subflows import (
+        read_local_subflows, visible_subflows,
+    )
     from webstudio.project.subflows import load_library
     # A corrupt subflow is reported on stderr so ``--json`` stdout stays
     # machine-readable.
     with contextlib.redirect_stdout(sys.stderr):
-        return load_library(directory)
+        library = load_library(directory)
+    local = read_local_subflows(project_path) if project_path else []
+    return visible_subflows(local, library)
 
 
 def _prepare_variables(project_vars, project_inputs, input_values=None,
@@ -210,7 +216,7 @@ def validate_project(path, inputs=None, set_values=None,
     try:
         (actions, project_vars, _config, _locked, _chat,
          project_inputs, project_outputs) = _load_project(path)
-        subflows = _load_subflows(subflow_library)
+        subflows = _load_subflows(subflow_library, path)
         variables, problems = _prepare_variables(
             project_vars, project_inputs, inputs, set_values)
     except Exception as exc:
@@ -381,7 +387,7 @@ def run_project(path, variables=None, run_timeout=0, offscreen=False,
          project_inputs, project_outputs) = runtime["load_app_state"](
             path, runtime["DEFAULT_VARIABLES"],
             runtime["DEFAULT_PROJECT_CONFIG"], include_project=True)
-        subflows = _load_subflows(subflow_library)
+        subflows = _load_subflows(subflow_library, path)
     except Exception as exc:
         return _emit_run_result(
             EXIT_VALIDATION, "validation_error",
@@ -608,6 +614,11 @@ def main(argv=None):
     # user provider manifests the desktop app loads during startup.
     from webstudio.ai.providers import registry
     registry.reload_providers()
+    # Actions that installed extensions provide, so a project that uses them
+    # validates and runs the same as in the editor.
+    from webstudio.extensions.store import load_installed
+    with contextlib.redirect_stdout(sys.stderr):
+        load_installed()
 
     try:
         inputs = _parse_assignments(args.input, "--input")

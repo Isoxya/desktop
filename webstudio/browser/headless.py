@@ -96,16 +96,32 @@ class HeadlessWindow:
         }
 
         self._profile_name = "Default"
+        # A run that must not share its Incognito session with another gives
+        # it a scope (its run id); empty uses the one shared session.
+        self.incognito_scope = ""
 
     # -- GTK surface ------------------------------------------------------- #
+    def scoped_profile_name(self, name):
+        """``name``, with this window's own Incognito session when it has one.
+
+        Any request for Incognito, including one from an action, gets the
+        window's session, so a run never reaches into another's.
+        """
+        from webstudio.browser import profiles
+        scope = getattr(self, "incognito_scope", "")
+        if (scope and profiles.is_incognito(name)
+                and not profiles.incognito_scope(name)):
+            return profiles.scoped_incognito(scope)
+        return name
+
     def selected_profile_name(self):
         """Profile named by the project config, falling back to Default."""
         cfg = getattr(self, "webdriver_config", None)
         if isinstance(cfg, dict):
             name = str(cfg.get("builtin_profile") or "").strip()
             if name:
-                return name
-        return self._profile_name or "Default"
+                return self.scoped_profile_name(name)
+        return self.scoped_profile_name(self._profile_name or "Default")
 
     def reset_incognito_session(self):
         """Close Incognito tabs and discard their throwaway data.
@@ -130,13 +146,15 @@ class HeadlessWindow:
                         tab_view.close_page(page)
                     except Exception as exc:
                         print(f"Could not close an Incognito tab: {exc}")
-        profiles.reset_incognito()
+        profiles.reset_incognito(
+            profiles.incognito_scope(self.selected_profile_name()))
         self.sync_browser_active_view()
         return True
 
     def create_browser_webview(self, profile_name=None):
         """Create a WebKit view bound to one built-in profile's session."""
-        name = profile_name or self.selected_profile_name()
+        name = self.scoped_profile_name(
+            profile_name or self.selected_profile_name())
         session = network_session(name)
         view = WebKit.WebView(network_session=session)
 
@@ -252,8 +270,9 @@ class HeadlessWindow:
                 pass
         try:
             from webstudio.browser import profiles
-            if profiles.is_incognito(self.selected_profile_name()):
-                profiles.reset_incognito()
+            selected = self.selected_profile_name()
+            if profiles.is_incognito(selected):
+                profiles.reset_incognito(profiles.incognito_scope(selected))
         except Exception as exc:
             print(f"Could not reset the Incognito browser session: {exc}")
 

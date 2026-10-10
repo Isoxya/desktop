@@ -257,6 +257,9 @@ class AIModelMixin:
         self._ai_mark_assistant_complete(run_id)
         self._ai_set_run_status("tools")
         self._ai_checkpoint(force=True)
+        schedule = getattr(self, "_ai_schedule_context_meter", None)
+        if callable(schedule):
+            schedule()
 
     def _ai_call_model(self, config, messages, tool_definitions, on_chunk,
                        should_stop):
@@ -406,6 +409,12 @@ class AIModelMixin:
 
     def _ai_send_request(self, continue_turn=False):
         """Ask the project agent, off the main loop, and show its work."""
+        # A new request takes precedence over an automatic summary that has
+        # not finished yet: its transcript is about to change.
+        cancel_compaction = getattr(
+            self, "_ai_cancel_context_compaction", None)
+        if callable(cancel_compaction):
+            cancel_compaction(quiet=True)
         # A queued message is already in the conversation.  A fresh request
         # builds its provider messages from that conversation, so the queue
         # must not deliver the same message a second time.

@@ -1,0 +1,22 @@
+{
+  "id": "meta",
+  "label": "Meta Model API",
+  "order": 140,
+  "protocol": "openai",
+  "default_url": "https://api.meta.ai/v1",
+  "description": "Meta's hosted Muse models, using the OpenAI-compatible Chat Completions API.",
+  "api_key": true,
+  "api_key_env": ["MODEL_API_KEY"],
+  "api_key_label": "Meta API Key",
+  "api_key_tooltip": "The Meta Model API key, normally stored in MODEL_API_KEY. Stored securely in the system keyring here.",
+  "auth": {"type": "bearer"},
+  "url_label": "API Base URL",
+  "url_tooltip": "The Meta Model API base URL, usually https://api.meta.ai/v1",
+  "models": {"path": "/models"},
+  "chat": {"path": "/chat/completions"},
+  "generate": {"path": "/chat/completions"},
+  "options": {
+    "top_k": false,
+    "max_tokens": true
+  }
+}

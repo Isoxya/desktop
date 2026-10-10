@@ -1,0 +1,22 @@
+{
+  "id": "perplexity",
+  "label": "Perplexity",
+  "order": 130,
+  "protocol": "openai",
+  "default_url": "https://api.perplexity.ai/orchestrator/v1",
+  "description": "Perplexity's Orchestrator API for open-weight models, using the OpenAI-compatible interface.",
+  "api_key": true,
+  "api_key_env": ["PERPLEXITY_API_KEY"],
+  "api_key_label": "Perplexity API Key",
+  "api_key_tooltip": "The Perplexity API key. Stored securely in the system keyring.",
+  "auth": {"type": "bearer"},
+  "url_label": "API Base URL",
+  "url_tooltip": "The Perplexity Orchestrator base URL, usually https://api.perplexity.ai/orchestrator/v1",
+  "models": {"path": "/models"},
+  "chat": {"path": "/chat/completions"},
+  "generate": {"path": "/chat/completions"},
+  "options": {
+    "top_k": false,
+    "max_tokens": true
+  }
+}

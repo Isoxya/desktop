@@ -2,6 +2,7 @@
 """Browser and WebDriver settings form."""
 
 import copy
+import weakref
 
 import gi
 
@@ -16,6 +17,12 @@ from webstudio.project.subflows import (
 )
 from webstudio.settings.defaults import DEFAULT_UI_PREFERENCES
 from webstudio.settings.encoding import canonical_selector
+from webstudio.settings.failure import (
+    failure_wait, normalize_failure_behavior,
+)
+from webstudio.settings.onboarding import (
+    DONE, WELCOME, add_stage_listener, onboarding_done, set_onboarding_stage,
+)
 from webstudio.ui.dialog_helpers import (
     _call_on_saved,
 )
@@ -76,6 +83,55 @@ class BrowserProfileConfigMixin:
         self._sync_from_window()
         return False
 
+    def _watch_tour_stage(self, row):
+        """Keep the tour switch in step with the saved tour stage.
+
+        The tour finishes on its own, possibly while this page is cached in
+        the Settings window, so the switch has to follow the stage live.
+        """
+        row_ref = weakref.ref(row)
+
+        def on_stage(_stage):
+            target = row_ref()
+            if target is None:
+                return False
+            wanted = not onboarding_done()
+            if target.get_active() != wanted:
+                self._tour_syncing = True
+                try:
+                    target.set_active(wanted)
+                finally:
+                    self._tour_syncing = False
+            return True
+
+        add_stage_listener(on_stage)
+
+    def _on_tour_toggled(self, row, _pspec=None):
+        """Turning the tour on starts it everywhere; off stops it."""
+        if getattr(self, "_tour_syncing", False):
+            return
+        editor = getattr(self, "parent_window", None)
+        app = editor.get_application() if editor is not None else None
+        if not row.get_active():
+            stop = getattr(app, "stop_onboarding", None)
+            if callable(stop):
+                stop()
+            else:
+                set_onboarding_stage(DONE)
+            return
+        # The tour begins on the project manager, so Settings steps aside.
+        settings = getattr(editor, "_settings_window", None)
+        if settings is not None:
+            try:
+                settings.close()
+            except Exception:
+                pass
+        start = getattr(app, "start_onboarding", None)
+        if callable(start):
+            start()
+        else:
+            set_onboarding_stage(WELCOME)
+
     def _apply_project_config(self):
         """Turn the changed project widgets into one ``settings\\set`` line."""
         if getattr(self, "_loading", False):
@@ -98,6 +154,21 @@ class BrowserProfileConfigMixin:
             live.get("default_selector")) or self.selectors_list[0])
         if selector != live_selector:
             settings.append(("default_selector", selector))
+
+        failure_index = self.failure_row.get_selected()
+        failure = (self.failure_values[failure_index]
+                   if 0 <= failure_index < len(self.failure_values)
+                   else self.failure_values[0])
+        live_failure = normalize_failure_behavior(
+            live.get("on_run_end_fail"))
+        if failure != live_failure:
+            settings.append(("on_run_end_fail", failure))
+
+        wait_row = getattr(self, "failure_wait_row", None)
+        if wait_row is not None:
+            wait = int(wait_row.get_value())
+            if wait != failure_wait(live):
+                settings.append(("failure_wait", str(wait)))
 
         # Execution limits and recovery options are application-wide
         # Preferences, not project settings, so they are absent here.
@@ -178,6 +249,16 @@ class BrowserProfileConfigMixin:
                     self.selectors_list.index(selector))
             except ValueError:
                 self.selector_dropdown.set_selected(0)
+            failure = normalize_failure_behavior(
+                (live or {}).get("on_run_end_fail"))
+            try:
+                self.failure_row.set_selected(
+                    self.failure_values.index(failure))
+            except ValueError:
+                self.failure_row.set_selected(0)
+            wait_row = getattr(self, "failure_wait_row", None)
+            if wait_row is not None:
+                wait_row.set_value(failure_wait(live))
             if self.mode == self.MODE_APP:
                 try:
                     self.max_loop_row.set_value(int(

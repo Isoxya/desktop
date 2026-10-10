@@ -10,6 +10,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, GLib, Gtk
 
+from webstudio.ui.key_handling import close_on_escape
 from webstudio.app.session import command_target
 from webstudio.app.scroll_anchor import capture_host_anchor, restore_host_anchor
 from webstudio.command_engine.builders import action_command, action_with_settings
@@ -20,6 +21,7 @@ from webstudio.actions.documentation import (
 )
 from webstudio.actions.registry import get_spec, param_options
 from webstudio.actions.spec import ActionSpec, ParamType
+from webstudio.actions.ui.titles import action_title
 from webstudio.actions.ui.dialog_special import (
     AssignmentView, ConditionView, ExpressionView, MathView,
 )
@@ -37,6 +39,7 @@ class ActionDialog(Adw.Window):
     def __init__(self, parent, action_item, is_new=False, target_list=None,
                  **_ignored):
         super().__init__(transient_for=parent, modal=True)
+        close_on_escape(self)
         self.parent_window = parent
         self.action_item = (copy.deepcopy(action_item)
                             if isinstance(action_item, dict) else {})
@@ -62,15 +65,57 @@ class ActionDialog(Adw.Window):
 
     # -- the frame ---------------------------------------------------------- #
     def _build_window(self):
+        """A GNOME dialog: Cancel and the main button live in the header bar.
+
+        The action's readable name is the title and its category the subtitle;
+        a warning or an error is a banner under the header, so it stays in
+        view however far the form is scrolled.
+        """
         self.set_default_size(580, -1)
-        self.set_size_request(540, 240)
-        self.set_title(
-            f"{'Configure & Add' if self.is_new else 'Configure'}: "
-            f"{self.spec.name}")
+        self.set_size_request(440, 240)
+        title = action_title(self.spec.name)
+        self.set_title(f"{'Add' if self.is_new else 'Edit'} {title}")
 
         self.toolbar = Adw.ToolbarView()
         self.set_content(self.toolbar)
-        self.toolbar.add_top_bar(Adw.HeaderBar())
+
+        header = Adw.HeaderBar()
+        header.set_show_start_title_buttons(False)
+        header.set_show_end_title_buttons(False)
+        self.window_title = Adw.WindowTitle(
+            title=title, subtitle=self.spec.group or "")
+        header.set_title_widget(self.window_title)
+
+        cancel = Gtk.Button(label="Cancel")
+        cancel.connect("clicked", lambda _b: self.close())
+        header.pack_start(cancel)
+
+        self.save_button = Gtk.Button(
+            label="Add" if self.is_new else "Apply")
+        self.save_button.add_css_class("suggested-action")
+        self.save_button.set_tooltip_text(
+            "Add this action to the workflow (Ctrl+Enter)" if self.is_new
+            else "Save the changes to this action (Ctrl+Enter)")
+        self.save_button.connect("clicked", self.on_save_clicked)
+        header.pack_end(self.save_button)
+        self.set_default_widget(self.save_button)
+        self.toolbar.add_top_bar(header)
+        self._add_save_shortcut()
+
+        self.documentation_expander = None
+        if self.spec.danger:
+            warning = Adw.Banner(
+                title="This action can run code, delete data or spend money.")
+            warning.set_button_label("Documentation")
+            warning.connect(
+                "button-clicked", lambda _b: self._show_documentation())
+            warning.set_revealed(True)
+            self.toolbar.add_top_bar(warning)
+
+        self.error_banner = Adw.Banner()
+        self.error_banner.add_css_class("action-dialog-error")
+        self.error_banner.set_revealed(False)
+        self.toolbar.add_top_bar(self.error_banner)
 
         self.scrolled = Gtk.ScrolledWindow()
         self.scrolled.set_vexpand(True)
@@ -78,38 +123,40 @@ class ActionDialog(Adw.Window):
         self.scrolled.set_propagate_natural_height(True)
         self.toolbar.set_content(self.scrolled)
 
+        clamp = Adw.Clamp(maximum_size=600, tightening_threshold=460)
+        self.scrolled.set_child(clamp)
         self.content = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL, spacing=18)
+            orientation=Gtk.Orientation.VERTICAL, spacing=30)
         self.content.set_margin_top(24)
-        self.content.set_margin_bottom(24)
+        self.content.set_margin_bottom(32)
         self.content.set_margin_start(24)
         self.content.set_margin_end(24)
-        self.scrolled.set_child(self.content)
-
-        self.error_label = Gtk.Label()
-        self.error_label.set_wrap(True)
-        self.error_label.set_xalign(0.0)
-        self.error_label.add_css_class("error")
-        self.error_label.set_visible(False)
-        self.content.append(self.error_label)
+        clamp.set_child(self.content)
 
         self.content.append(self._build_description())
 
-        if self.spec.danger:
-            warning = Gtk.Label(
-                label="This action can run code, delete data or spend money. "
-                      "Review its documentation before using it.")
-            warning.set_wrap(True)
-            warning.set_xalign(0.0)
-            warning.add_css_class("action-dialog-warning")
-            self.content.append(warning)
+    def _add_save_shortcut(self):
+        """Ctrl+Enter confirms, also while typing in a multi-line field."""
+        trigger = Gtk.ShortcutTrigger.parse_string("<Control>Return")
+        action = Gtk.CallbackAction.new(
+            lambda *_args: (self.on_save_clicked(self.save_button), True)[1])
+        controller = Gtk.ShortcutController()
+        controller.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        controller.add_shortcut(Gtk.Shortcut.new(trigger, action))
+        self.add_controller(controller)
+
+    def _show_documentation(self):
+        """Open the documentation section and bring it into view."""
+        expander = self.documentation_expander
+        if expander is None:
+            return
+        expander.set_expanded(True)
+        expander.grab_focus()
 
     def _build_documentation(self):
         """The action's notes and every setting's help, collapsed by default."""
-        group = Adw.PreferencesGroup()
         expander = Adw.ExpanderRow()
         expander.set_title("Documentation")
-        expander.set_subtitle("Action details and every setting explained")
         expander.set_expanded(False)
 
         def make_row(title, text):
@@ -138,27 +185,17 @@ class ActionDialog(Adw.Window):
                 retry.add_row(make_row(title, text))
             expander.add_row(retry)
 
-        group.add(expander)
-        return group
+        self.documentation_expander = expander
+        return expander
 
     def _build_description(self):
-        """The action's name and purpose, as a quiet accent card."""
-        card = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        """What the action does, as plain text above its settings."""
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         card.add_css_class("action-dialog-description")
-
-        if self.spec.group:
-            group = Gtk.Label(label=self.spec.group.upper())
-            group.set_xalign(0.5)
-            group.set_wrap(True)
-            group.add_css_class("action-dialog-group")
-            card.append(group)
-
         summary = Gtk.Label(label=self.spec.summary)
         summary.set_wrap(True)
-        summary.set_xalign(0.5)
-        summary.set_justify(Gtk.Justification.CENTER)
-        summary.add_css_class("action-dialog-summary")
+        summary.set_xalign(0.0)
+        summary.add_css_class("dim-label")
         card.append(summary)
         return card
 
@@ -176,33 +213,28 @@ class ActionDialog(Adw.Window):
             bind(self.views.get("subflow"))
 
         groups = {}
+        # Documentation and the optional retry settings are not what the user
+        # came to change, so they share one quiet group at the bottom.
+        extras = Adw.PreferencesGroup()
         retry_expander = None
-        documentation_added = False
         for param in self.params:
             view = self.views[param.key]
             section = param.section or "Settings"
             if section == "Retry":
                 if retry_expander is None:
-                    # Documentation sits directly above the optional retry
-                    # settings, after all of the action's own settings.
-                    self.content.append(self._build_documentation())
-                    documentation_added = True
-                    group = Adw.PreferencesGroup()
-                    group.set_title("Reliability")
                     retry_expander = Adw.ExpanderRow()
                     retry_expander.set_title("Retry (optional)")
-                    retry_expander.set_subtitle(
+                    retry_expander.set_expanded(False)
+                    retry_expander.set_tooltip_text(
                         "Automatically retry this action after a transient "
                         "failure. Off by default.")
-                    retry_expander.set_expanded(False)
-                    group.add(retry_expander)
-                    self.content.append(group)
                 retry_expander.add_row(view.row)
                 view.connect_changed(self._on_changed)
                 continue
             if section not in groups:
                 group = Adw.PreferencesGroup()
-                group.set_title(section)
+                if param.section:
+                    group.set_title(section)
                 hint = SECTION_HINTS.get(section)
                 if hint:
                     group.set_description(hint)
@@ -221,8 +253,9 @@ class ActionDialog(Adw.Window):
                 groups[section].add(extra)
             view.connect_changed(self._on_changed)
 
-        if not documentation_added:
-            self.content.append(self._build_documentation())
+        extras.add(self._build_documentation())
+        if retry_expander is not None:
+            extras.add(retry_expander)
 
         if not self.params:
             group = Adw.PreferencesGroup()
@@ -231,36 +264,9 @@ class ActionDialog(Adw.Window):
             group.add(row)
             self.content.append(group)
 
-        self._build_buttons()
+        self.content.append(extras)
+
         self._refresh_visibility()
-
-    def _build_buttons(self):
-        bar = Gtk.Box(
-            orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        bar.set_margin_top(12)
-        bar.set_margin_bottom(16)
-        bar.set_margin_start(24)
-        bar.set_margin_end(24)
-
-        cancel = Gtk.Button(label="Cancel")
-        cancel.add_css_class("flat")
-        cancel.set_size_request(100, -1)
-        cancel.connect("clicked", lambda _b: self.close())
-
-        save = Gtk.Button(
-            label="Add Action" if self.is_new else "Apply Changes")
-        save.add_css_class("suggested-action")
-        save.add_css_class("action-dialog-primary")
-        save.set_hexpand(True)
-        save.connect("clicked", self.on_save_clicked)
-
-        bar.append(cancel)
-        bar.append(save)
-
-        footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        footer.append(Gtk.Separator())
-        footer.append(bar)
-        self.toolbar.add_bottom_bar(footer)
 
     # -- the rows ----------------------------------------------------------- #
     def _make_view(self, param, value):
@@ -378,7 +384,7 @@ class ActionDialog(Adw.Window):
                 view.set_visible(visible)
 
     def _on_changed(self):
-        self.error_label.set_visible(False)
+        self.error_banner.set_revealed(False)
         self._refresh_visibility()
 
     # -- AI settings -------------------------------------------------------- #
@@ -442,15 +448,12 @@ class ActionDialog(Adw.Window):
 
     def _show_error(self, message):
         report_status_error(self.parent_window, message)
-        self.error_label.set_text(message)
-        self.error_label.set_visible(True)
-        adjustment = self.scrolled.get_vadjustment()
-        if adjustment is not None:
-            adjustment.set_value(0)
+        self.error_banner.set_title(message)
+        self.error_banner.set_revealed(True)
 
     def on_save_clicked(self, _button):
         """Run the command the form describes; the engine owns the change."""
-        self.error_label.set_visible(False)
+        self.error_banner.set_revealed(False)
         # Adding an action changes the list height.  Prefer the anchor taken
         # when the row menu was pressed; fall back to the current viewport for
         # dialogs opened in another way.  Either way the list is returned to
@@ -476,6 +479,14 @@ class ActionDialog(Adw.Window):
             return
 
         changed = context.get("added_action") or context.get("edited_action")
+        added = context.get("added_action")
+        hook = getattr(self.parent_window, "action_added_hook", None)
+        if added is not None and callable(hook):
+            self.parent_window.action_added_hook = None
+            try:
+                hook(added)
+            except Exception:
+                pass
         if changed is not None:
             try:
                 self.parent_window.flash_action = changed

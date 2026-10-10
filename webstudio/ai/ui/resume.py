@@ -2,6 +2,7 @@
 """Resuming an interrupted run and finishing the agent turn."""
 
 import threading
+import time
 
 from gi.repository import GLib
 
@@ -54,6 +55,9 @@ class AIResumeMixin:
                          and row.get_visible()
                          and row.get_parent() is not None)
         button.set_visible(kind is not None)
+        compaction = getattr(self, "_ai_compaction_active", None)
+        if callable(compaction):
+            button.set_sensitive(not compaction())
         bar = getattr(self, "ai_resume_bar", None)
         if bar is not None:
             bar.set_visible(kind is not None)
@@ -125,6 +129,9 @@ class AIResumeMixin:
 
     def on_ai_resume_clicked(self, button=None):
         """Retry a failed run, or continue one the user stopped."""
+        compaction = getattr(self, "_ai_compaction_active", None)
+        if callable(compaction) and compaction():
+            return
         if getattr(self, "ai_busy", False):
             return
         adjustment, scroll_value = self._ai_capture_scroll()
@@ -320,16 +327,32 @@ class AIResumeMixin:
             GLib.idle_add(self._ai_flush_pending_streams)
         return False
 
+    # While an answer streams, rendering may use about a quarter of the time:
+    # after a flush that took ``c`` seconds the next one waits ``3c``.  Chunks
+    # that arrive meanwhile are coalesced, so a long answer cannot make the
+    # window stutter however big the block being written is.
+    _STREAM_COST_FACTOR = 3.0
+    _STREAM_MAX_WAIT = 0.25
+
     def _ai_flush_pending_streams(self):
         """Render the newest text for every stream that changed."""
         lock = getattr(self, "_ai_pending_lock", None)
         if lock is None:
+            return False
+        now = time.monotonic()
+        wait = getattr(self, "_ai_stream_next", 0.0) - now
+        if wait > 0.002:
+            GLib.timeout_add(
+                int(wait * 1000) + 1, self._ai_flush_pending_streams)
             return False
         with lock:
             pending = getattr(self, "_ai_pending_streams", None) or {}
             self._ai_pending_streams = {}
         for message, text, run_id in list(pending.values()):
             self._ai_show_agent_text(message, text, run_id)
+        cost = time.monotonic() - now
+        self._ai_stream_next = now + cost + min(
+            self._STREAM_MAX_WAIT, cost * self._STREAM_COST_FACTOR)
         return False
 
     def _ai_show_agent_text(self, message, text, run_id=None):
@@ -362,12 +385,16 @@ class AIResumeMixin:
             if parts is not None:
                 label = parts.get("label")
                 if label is not None:
-                    label.set_label(text)
+                    stream = getattr(label, "stream_markdown", None)
+                    (stream or label.set_markdown)(text)
                 bubble = parts.get("bubble")
                 if bubble is not None and text.strip():
                     bubble.remove_css_class("ai-bubble-empty")
         self._scroll_ai_to_end(force=False)
         self._ai_checkpoint()
+        schedule = getattr(self, "_ai_schedule_context_meter", None)
+        if callable(schedule):
+            schedule()
         return False
 
     def _ai_cancel_now(self):
@@ -490,4 +517,7 @@ class AIResumeMixin:
             # The answer finished while another user message was waiting.
             # It is already in the chat, so start a fresh turn for it.
             self._ai_send_request()
+        schedule = getattr(self, "_ai_schedule_context_meter", None)
+        if callable(schedule):
+            schedule()
         return False

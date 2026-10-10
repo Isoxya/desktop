@@ -1,214 +1,312 @@
 # -*- coding: utf-8 -*-
-"""UX-23: a successful project-manager run returns to the project list."""
+"""Each project card shows its own run.  Widgets are built, never shown."""
 
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest import mock
 
 from tests.support import REPO_ROOT, require_gtk
-from webstudio.app.run_outcome import FAILED, STOPPED, SUCCESS
+from tests.test_run_registry import ManualScheduler, builder
+from webstudio.app.events import (
+    ActionStarted, RunFailed, RunFinished, UserPrompt,
+)
+from webstudio.app.run_outcome import SUCCESS
+from webstudio.runs.registry import RunRegistry
+
+PATH = "/tmp/example.webstudio"
 
 
-class ProjectRunSourceTest(unittest.TestCase):
+class CardSourceTest(unittest.TestCase):
     def setUp(self):
-        self.root = REPO_ROOT / "webstudio"
-        self.run_view = (self.root / "projects" / "ui" /
-                         "run_view.py").read_text(encoding="utf-8")
-        self.manager = (self.root / "projects" / "ui" /
-                        "manager.py").read_text(encoding="utf-8")
+        root = REPO_ROOT / "webstudio" / "projects" / "ui"
+        self.cards = (root / "run_cards.py").read_text(encoding="utf-8")
+        self.manager = (root / "manager.py").read_text(encoding="utf-8")
 
-    def test_success_auto_exit_is_scheduled_on_idle(self):
-        self.assertIn("should_auto_exit", self.run_view)
-        self.assertIn("GLib.idle_add(self._restore_run_mode)", self.run_view)
+    def test_the_manager_no_longer_takes_over_for_a_run(self):
+        self.assertFalse((REPO_ROOT / "webstudio" / "projects" / "ui" /
+                          "run_view.py").exists())
+        for gone in ("bottom_stack", "run_back_btn", "_enter_run_mode",
+                     "_blocked_by_run", "journal_panel"):
+            self.assertNotIn(gone, self.manager, gone)
+            self.assertNotIn(gone, self.cards, gone)
 
-    def test_success_is_remembered_by_project_path(self):
-        self.assertIn("_last_run_outcomes", self.run_view)
-        self.assertIn("outcomes[path] = SUCCESS", self.run_view)
+    def test_playing_does_not_open_a_run_view(self):
+        play = self.cards[self.cards.index("def on_play_project"):
+                          self.cards.index("def _flash_card")]
+        self.assertIn("self._registry.start(filepath)", play)
+        self.assertIn("AlreadyRunning", play)
+        self.assertNotIn("request_open_project", play)
 
-    def test_project_play_button_shows_the_success_marker(self):
-        self.assertIn("object-select-symbolic", self.run_view)
-        self.assertIn('"run-success"', self.run_view)
-        self.assertIn("Last run succeeded", self.run_view)
+    def test_editing_is_not_blocked_by_a_run(self):
+        edit = self.manager[self.manager.index("def on_edit_project"):
+                            self.manager.index("def on_open_file_clicked")]
+        self.assertNotIn("_refuse_while_running", edit)
+        self.assertNotIn("_registry", edit)
 
-    def test_refreshing_the_project_list_clears_the_marker(self):
-        refresh = self.manager.index("def refresh_projects_list")
-        clear = self.manager.index("outcomes.clear()", refresh)
-        self.assertGreater(clear, refresh)
+    def test_renaming_and_deleting_a_running_project_is_refused(self):
+        self.assertIn('self._refuse_while_running(filepath, "delete")',
+                      self.manager)
+        self.assertIn('self._refuse_while_running(old_filepath, "rename")',
+                      self.manager)
 
-    def test_starting_a_run_clears_that_projects_marker(self):
-        start = self.run_view.index("def _enter_run_mode")
-        clear = self.run_view.index("outcomes.pop(", start)
-        self.assertGreater(clear, start)
-
-    def test_final_journal_row_is_written_before_the_idle_exit(self):
-        finished = self.run_view.index("isinstance(event, RunFinished)")
-        journal = self.run_view.index("_append_journal", finished)
-        idle = self.run_view.index(
-            "GLib.idle_add(self._restore_run_mode)", finished)
-        self.assertLess(journal, idle)
+    def test_a_rebuilt_list_shows_runs_that_were_already_going(self):
+        self.assertIn("self._render_card(row, self._registry.get(filepath))",
+                      self.manager)
 
 
 @require_gtk
-class ProjectRunBadgeTest(unittest.TestCase):
-    def _host(self, path="/tmp/example.webstudio"):
-        from webstudio.projects.ui.run_view import ProjectRunHostMixin
+class CardTest(unittest.TestCase):
+    def setUp(self):
+        from gi.repository import Adw, Gtk
+        from webstudio.projects.ui.manager import ProjectsDialog
+        from webstudio.projects.ui.run_cards import ProjectRunCardsMixin
 
-        class FakeRow:
-            pass
+        self.scheduler = ManualScheduler()
+        self.registry = RunRegistry(self.scheduler, builder())
+        outer = self
 
-        class Host(ProjectRunHostMixin):
-            pass
+        class Host(ProjectRunCardsMixin):
+            _icon_button = staticmethod(ProjectsDialog._icon_button)
+
+            def __init__(self):
+                self._registry = outer.registry
+                self._prompt_dialogs = {}
+                self.mapped = False
+                self.toasts = []
+                self.opened = []
+
+            def get_mapped(self):
+                return self.mapped
+
+            def _show_prompt(self, path, session):
+                self.opened.append(path)
+
+        self.host = Host()
+        self.row = Adw.ActionRow(title="example", subtitle=PATH)
+        self.row._ws_project_path = PATH
+        self.play = Gtk.Button(
+            icon_name="media-playback-start-symbolic",
+            tooltip_text="Run this project")
+        self.row._ws_play_button = self.play
+        self.host.list_box = [self.row]
+        self.registry.subscribe(self.host._on_run_changed)
+        self.host._decorate_run_card(self.row, PATH)
+        self.widgets = self.row._ws_run
+
+    def start(self):
+        session = self.registry.start(PATH)
+        session.started_at = 1.0
+        self.registry.tick()
+        return session
+
+    def visible(self, *names):
+        return [n for n in ("retry", "skip", "answer", "pause", "stop",
+                            "dismiss") if getattr(self.widgets, n).get_visible()]
+
+    def test_an_idle_card_looks_as_it_always_did(self):
+        self.assertEqual(self.row.get_subtitle(), PATH)
+        self.assertFalse(self.widgets.controls.get_visible())
+        self.assertFalse(self.widgets.prefix.get_visible())
+        self.assertTrue(self.play.get_visible())
+        self.assertEqual(self.play.get_icon_name(),
+                         "media-playback-start-symbolic")
+
+    def test_a_working_run_shows_a_spinner_status_and_controls(self):
+        session = self.start()
+        session.apply(ActionStarted(index=0, action={"name": "Click Link"}))
+        self.registry.tick()
+        self.assertTrue(self.widgets.spinner.get_visible())
+        self.assertFalse(self.widgets.icon.get_visible())
+        self.assertIn("Running · Click Link", self.row.get_subtitle())
+        self.assertEqual(self.visible(), ["pause", "stop"])
+        self.assertFalse(self.play.get_visible())
+        self.assertEqual(self.row.get_tooltip_text(), PATH)
+
+    def test_the_card_title_never_changes(self):
+        self.start()
+        self.assertEqual(self.row.get_title(), "example")
+
+    def test_pausing_swaps_the_button_to_resume(self):
+        self.start()
+        self.registry.toggle_pause(PATH)
+        self.assertEqual(self.widgets.pause.get_icon_name(),
+                         "media-playback-start-symbolic")
+        self.assertIn("Paused", self.row.get_subtitle())
+        self.registry.toggle_pause(PATH)
+        self.assertEqual(self.widgets.pause.get_icon_name(),
+                         "media-playback-pause-symbolic")
+
+    def test_a_failed_run_offers_retry_skip_and_stop(self):
+        session = self.start()
+        session.apply(RunFailed(
+            message="Execution failed: boom", failed_index=0, snapshot={}))
+        session.in_progress = False
+        self.registry.tick()
+        self.assertEqual(self.visible(), ["retry", "skip", "stop"])
+        self.assertIn("Failed · Execution failed: boom",
+                      self.row.get_subtitle())
+        self.assertTrue(self.widgets.icon.has_css_class("warning"))
+        self.assertFalse(self.widgets.spinner.get_visible())
+
+    def test_a_good_run_leaves_a_tick_and_a_way_to_run_again(self):
+        session = self.start()
+        session.apply(RunFinished("done", status="success"))
+        session.teardown()
+        self.registry.tick()
+        self.host._on_run_changed(PATH, session)
+        self.assertIn("Finished", self.row.get_subtitle())
+        self.assertEqual(self.visible(), ["dismiss"])
+        self.assertTrue(self.play.get_visible())
+        self.assertEqual(self.play.get_icon_name(), "object-select-symbolic")
+        self.assertTrue(self.play.has_css_class("run-success"))
+        self.assertTrue(self.widgets.icon.has_css_class("success"))
+
+    def test_a_failure_has_no_tick_on_the_play_button(self):
+        session = self.start()
+        session.apply(RunFinished(
+            "boom", status="failed", error=RuntimeError("x")))
+        session.teardown()
+        self.host._on_run_changed(PATH, session)
+        self.assertEqual(self.play.get_icon_name(),
+                         "media-playback-start-symbolic")
+        self.assertFalse(self.play.has_css_class("run-success"))
+        self.assertTrue(self.widgets.icon.has_css_class("error"))
+
+    def test_dismissing_restores_the_plain_card(self):
+        session = self.start()
+        session.apply(RunFinished("done", status="success"))
+        session.teardown()
+        self.registry.dismiss(PATH)
+        self.assertEqual(self.row.get_subtitle(), PATH)
+        self.assertFalse(self.widgets.controls.get_visible())
+        self.assertFalse(self.play.has_css_class("run-success"))
+        self.assertEqual(self.play.get_icon_name(),
+                         "media-playback-start-symbolic")
+
+    def test_the_details_list_grows_with_the_run_and_resets(self):
+        session = self.start()
+        count = lambda: len(list(self.widgets.timeline))  # noqa: E731
+        first = count()
+        self.assertGreaterEqual(first, 0)
+        session.apply(RunFinished("done", status="success"))
+        session.teardown()
+        self.host._on_run_changed(PATH, session)
+        self.assertEqual(count(), len(session.entries))
+        self.host._on_run_changed(PATH, session)
+        self.assertEqual(count(), len(session.entries))
+        self.registry.dismiss(PATH)
+        self.assertEqual(count(), 0)
+
+    def test_a_question_is_shown_when_the_window_is_on_screen(self):
+        session = self.start()
+        session.apply(UserPrompt(title="t", message="m", callback=print))
+        self.host.mapped = False
+        self.host._on_run_changed(PATH, session)
+        self.assertEqual(self.host.opened, [])
+        self.assertEqual(self.visible(), ["answer", "stop"])
+        self.host.mapped = True
+        self.host._on_run_changed(PATH, session)
+        self.assertEqual(self.host.opened, [PATH])
+
+    def test_the_buttons_drive_the_registry(self):
+        session = self.start()
+        self.widgets.pause.emit("clicked")
+        self.assertTrue(session.headless.is_paused)
+        self.widgets.stop.emit("clicked")
+        self.assertTrue(session.headless.stop_requested)
+
+    def test_runs_on_other_cards_do_not_touch_this_one(self):
+        other = self.registry.start("/tmp/other.webstudio")
+        other.started_at = 1.0
+        self.registry.tick()
+        self.assertEqual(self.row.get_subtitle(), PATH)
+        self.assertFalse(self.widgets.controls.get_visible())
+
+    def test_a_card_built_after_the_run_started_shows_it(self):
+        from gi.repository import Adw, Gtk
+
+        self.start()
+        row = Adw.ActionRow(title="example", subtitle=PATH)
+        row._ws_project_path = PATH
+        row._ws_play_button = Gtk.Button()
+        self.host._decorate_run_card(row, PATH)
+        self.assertIn("Running", row.get_subtitle())
+        self.assertTrue(row._ws_run.spinner.get_visible())
+
+
+class CloseTest(unittest.TestCase):
+    """The manager asks the application; it does not decide by itself."""
+
+    def host(self, answer):
+        from webstudio.projects.ui.run_cards import ProjectRunCardsMixin
+
+        asked = []
+        closed = []
+
+        class Host(ProjectRunCardsMixin):
+            def get_application(self):
+                if answer is None:
+                    return SimpleNamespace()
+                return SimpleNamespace(
+                    confirm_closing=lambda window, proceed: (
+                        asked.append((window, proceed)) or answer))
+
+            def close(self):
+                closed.append(True)
 
         host = Host()
-        row = FakeRow()
-        row._ws_project_path = path
-        row._ws_play_button = self._button()
-        host.list_box = [row]
-        return host, row, path
+        host.asked, host.closed = asked, closed
+        return host
 
-    @staticmethod
-    def _button():
-        from gi.repository import Gtk
+    def test_a_close_the_application_wants_asked_about_is_held_back(self):
+        host = self.host(True)
+        self.assertTrue(host._on_run_close_request(host))
+        self.assertEqual(len(host.asked), 1)
+        self.assertIs(host.asked[0][0], host)
 
-        return Gtk.Button(icon_name="media-playback-start-symbolic",
-                          tooltip_text="Run this project in the browser panel")
+    def test_a_close_with_nothing_to_ask_goes_ahead(self):
+        host = self.host(False)
+        self.assertFalse(host._on_run_close_request(host))
 
-    def test_success_changes_the_play_button(self):
-        host, row, path = self._host()
+    def test_an_application_without_the_question_lets_it_close(self):
+        host = self.host(None)
+        self.assertFalse(host._on_run_close_request(host))
 
-        host._apply_project_run_badge(path, SUCCESS)
-
-        button = row._ws_play_button
-        self.assertEqual(button.get_icon_name(), "object-select-symbolic")
-        self.assertTrue(button.has_css_class("run-success"))
-        self.assertIn("succeeded", button.get_tooltip_text().lower())
-
-    def test_clearing_the_marker_restores_the_play_button(self):
-        host, row, path = self._host()
-        host._apply_project_run_badge(path, SUCCESS)
-
-        host._clear_project_run_badge(path)
-
-        button = row._ws_play_button
-        self.assertEqual(
-            button.get_icon_name(), "media-playback-start-symbolic")
-        self.assertFalse(button.has_css_class("run-success"))
-        self.assertIn("run this project", button.get_tooltip_text().lower())
-
-    def test_badge_is_ignored_for_other_projects(self):
-        host, row, _path = self._host()
-        host._apply_project_run_badge("/tmp/other.webstudio", SUCCESS)
-        self.assertFalse(row._ws_play_button.has_css_class("run-success"))
+    def test_agreeing_closes_without_asking_again(self):
+        host = self.host(True)
+        host._on_run_close_request(host)
+        host.asked[0][1]()
+        self.assertEqual(host.closed, [True])
+        self.assertFalse(host._on_run_close_request(host))
+        self.assertEqual(len(host.asked), 1)
 
 
-@require_gtk
-class RunFinishedExitTest(unittest.TestCase):
-    """Exercise the event classifier without building real manager widgets."""
+class ApplicationRulesTest(unittest.TestCase):
+    def test_only_a_close_that_ends_the_application_can_end_runs(self):
+        from webstudio.main import WebStudioApp
 
-    class _Label:
-        def __init__(self):
-            self.text = ""
-            self.tooltip = None
+        class App:
+            closing_would_end_runs = WebStudioApp.closing_would_end_runs
 
-        def set_text(self, text):
-            self.text = text
+            def __init__(self, others, background):
+                self._others = others
+                self._background = background
 
-        def set_tooltip_text(self, text):
-            self.tooltip = text
+            def _other_windows_open(self, window):
+                return self._others
 
-    class _StatusBar:
-        def __init__(self):
-            self.classes = set()
-            self.status_label = RunFinishedExitTest._Label()
+            def _background_enabled(self):
+                return self._background
 
-        def add_css_class(self, name):
-            self.classes.add(name)
-
-        def remove_css_class(self, name):
-            self.classes.discard(name)
-
-    def _host(self):
-        from webstudio.projects.ui.run_view import ProjectRunHostMixin
-
-        class Host(ProjectRunHostMixin):
-            def __init__(self):
-                self.status_label = RunFinishedExitTest._Label()
-                self.status_bar_box = RunFinishedExitTest._StatusBar()
-                self._last_run_outcomes = {}
-                self._current_project_path = "/tmp/example.webstudio"
-                self._run_exit_after = False
-                self._close_after_run = False
-                self._run_failed_pending = False
-                self.journal = []
-                self.journal_status = None
-                self.badge = None
-
-            def _append_journal(self, text, status="running"):
-                self.journal.append((text, status))
-
-            def _set_journal_status(self, status, text):
-                self.journal_status = (status, text)
-
-            def _clear_running_project(self):
-                pass
-
-            def _apply_project_run_badge(self, path, outcome):
-                self.badge = (path, outcome)
-
-            def _restore_run_mode(self):
-                self.restored = True
-
-        return Host()
-
-    def test_success_schedules_an_idle_return(self):
-        from webstudio.app.events import RunFinished
-        from webstudio.projects.ui import run_view
-
-        host = self._host()
-        with patch.object(run_view.GLib, "idle_add") as idle:
-            host._handle_run_event(
-                RunFinished("done", status="success"))
-
-        idle.assert_called_once_with(host._restore_run_mode)
-        self.assertEqual(host._last_run_outcomes[host._current_project_path],
-                         SUCCESS)
-        self.assertEqual(host.badge, (host._current_project_path, SUCCESS))
-        self.assertIn("run-success", host.status_bar_box.classes)
-
-    def test_failure_does_not_leave_run_mode(self):
-        from webstudio.app.events import RunFinished
-        from webstudio.projects.ui import run_view
-
-        host = self._host()
-        with patch.object(run_view.GLib, "idle_add") as idle:
-            host._handle_run_event(
-                RunFinished("boom", status="failed", error=RuntimeError("x")))
-
-        idle.assert_not_called()
-        self.assertNotIn(host._current_project_path, host._last_run_outcomes)
-        self.assertIn("run-failed", host.status_bar_box.classes)
-
-    def test_stop_does_not_leave_run_mode(self):
-        from webstudio.app.events import RunFinished
-        from webstudio.projects.ui import run_view
-
-        host = self._host()
-        with patch.object(run_view.GLib, "idle_add") as idle:
-            host._handle_run_event(
-                RunFinished("stopped", stopped=True, status="stopped"))
-
-        idle.assert_not_called()
-        self.assertIn("run-stopped", host.status_bar_box.classes)
-
-    def test_failed_event_themes_the_status_bar(self):
-        from webstudio.app.events import RunFailed
-        from webstudio.projects.ui import run_view
-
-        host = self._host()
-        with patch.object(run_view.GLib, "idle_add") as idle:
-            host._handle_run_event(RunFailed("boom"))
-
-        idle.assert_not_called()
-        self.assertIn("run-failed", host.status_bar_box.classes)
+        running = SimpleNamespace(active=lambda: [object()])
+        idle = SimpleNamespace(active=lambda: [])
+        patch = "webstudio.ui.run_scheduler.shared_registry"
+        with mock.patch(patch, return_value=running):
+            self.assertTrue(App(False, False).closing_would_end_runs(None))
+            self.assertFalse(App(True, False).closing_would_end_runs(None))
+            self.assertFalse(App(False, True).closing_would_end_runs(None))
+        with mock.patch(patch, return_value=idle):
+            self.assertFalse(App(False, False).closing_would_end_runs(None))
 
 
 if __name__ == "__main__":

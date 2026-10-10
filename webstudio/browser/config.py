@@ -35,6 +35,9 @@ def normalize_project_config(config):
     from webstudio.settings.defaults import (
         DEFAULT_PROJECT_CONFIG, DEFAULT_SELECTORS,
     )
+    from webstudio.settings.failure import (
+        normalize_failure_behavior, normalize_failure_wait,
+    )
 
     cleaned = dict(config) if isinstance(config, dict) else {}
     for key in ("profile", "browser_app_id", "browser_exec"):
@@ -55,4 +58,10 @@ def normalize_project_config(config):
             break
     else:
         cleaned["default_selector"] = fallback_selector
+
+    cleaned["on_run_end_fail"] = normalize_failure_behavior(
+        cleaned.get("on_run_end_fail"),
+        DEFAULT_PROJECT_CONFIG["on_run_end_fail"])
+    cleaned["failure_wait"] = normalize_failure_wait(
+        cleaned.get("failure_wait"), DEFAULT_PROJECT_CONFIG["failure_wait"])
     return cleaned

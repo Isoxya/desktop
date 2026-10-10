@@ -1,0 +1,25 @@
+{
+  "id": "anthropic",
+  "label": "Anthropic",
+  "order": 30,
+  "protocol": "anthropic",
+  "default_url": "https://api.anthropic.com/v1",
+  "description": "Anthropic's Claude models, using the Messages API.",
+  "api_key": true,
+  "api_key_env": ["ANTHROPIC_API_KEY"],
+  "api_key_label": "Anthropic API Key",
+  "api_key_tooltip": "The Anthropic API key. Stored securely in the system keyring.",
+  "auth": {"type": "header", "name": "x-api-key"},
+  "headers": {"anthropic-version": "2023-06-01"},
+  "url_label": "API Base URL",
+  "url_tooltip": "The Anthropic API base URL, usually https://api.anthropic.com/v1",
+  "models": {"path": "/models"},
+  "model": {"path": "/models/{model}"},
+  "chat": {"path": "/messages"},
+  "generate": {"path": "/messages"},
+  "default_max_tokens": 4096,
+  "options": {
+    "top_k": true,
+    "max_tokens": true
+  }
+}

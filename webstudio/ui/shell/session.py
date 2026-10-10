@@ -7,6 +7,8 @@ import threading
 
 from gi.repository import Gtk, Adw, GLib
 
+from webstudio.app.clone import clone_data
+from webstudio.app.shortcut_registry import primary_label
 from webstudio.app.document_sessions import switch_plan
 from webstudio.project import (
     StateLoadError,
@@ -108,31 +110,35 @@ class WindowSessionMixin:
 
     def _project_save_snapshot(self):
         """Copy the project state so a worker can write it without races."""
+        # While a local subflow is open, the project's own workflow waits in
+        # a stash and is what gets written beside the subflows.
+        main = self.main_document()
         return {
             "state_file_path": self.state_file_path,
-            "actions": copy.deepcopy(self.actions),
-            "variables": copy.deepcopy(self.variables),
+            "actions": clone_data(main["actions"]),
+            "variables": copy.deepcopy(main["variables"]),
             "webdriver_config": copy.deepcopy(self.webdriver_config),
             "locked": self.edits_locked(),
-            "chat": copy.deepcopy(self.ai_chat),
+            "chat": clone_data(self.ai_chat),
             "ai_run": copy.deepcopy(getattr(self, "ai_run", None)),
             "ai_mode": getattr(self, "ai_mode", "build"),
             "project_inputs": copy.deepcopy(
                 getattr(self, "project_inputs", [])),
             "project_outputs": copy.deepcopy(
                 getattr(self, "project_outputs", [])),
-            "subflow_inputs": copy.deepcopy(
-                getattr(self, "subflow_inputs", None)),
+            "subflow_inputs": copy.deepcopy(main["subflow_inputs"]),
             "subflow_protected": copy.deepcopy(
                 getattr(self, "subflow_protected", None)),
-            "subflow_description": (
-                getattr(self, "subflow_description", "") or None),
+            "subflow_description": (main["subflow_description"] or None),
             "subflow_input_descriptions": copy.deepcopy(
-                getattr(self, "subflow_input_descriptions", {}) or None),
+                main["subflow_input_descriptions"] or None),
             "subflow_tab_mode": copy.deepcopy(
                 getattr(self, "subflow_tab_mode", None)),
             "subflow_tab_profile": copy.deepcopy(
                 getattr(self, "subflow_tab_profile", None)),
+            "local_subflows": self.local_subflow_snapshot(),
+            "extension": copy.deepcopy(
+                getattr(self, "extension_section", None)),
         }
 
     def _write_save_snapshot(self, snapshot, generation=None):
@@ -201,7 +207,8 @@ class WindowSessionMixin:
                     "Could Not Save Project",
                     f"WebStudio could not write to:\n{path}\n\n"
                     "Your changes are still in memory. Check that the folder "
-                    "exists and is writable, then try again (Ctrl+S).",
+                    "exists and is writable, then try again "
+                    f"({primary_label('save')}).",
                 )
         pending = getattr(self, "_save_pending_after_worker", False)
         self._save_pending_after_worker = False
@@ -253,7 +260,7 @@ class WindowSessionMixin:
                 "Could Not Save Project",
                 f"WebStudio could not write to:\n{path}\n\n"
                 "Your changes are still in memory. Check that the folder exists and is "
-                "writable, then try again (Ctrl+S).",
+                f"writable, then try again ({primary_label('save')}).",
             )
         return False
 
@@ -291,58 +298,6 @@ class WindowSessionMixin:
         dialog.connect("response", on_response)
         dialog.present()
 
-    def on_close_request(self, window):
-        # Tabs may close while the window is shutting down; never turn that
-        # into recorded workflow actions.
-        self._shutting_down = True
-        # A debounced preference write may still be waiting; close is the last
-        # chance to keep the user's choice.
-        if getattr(self, "_ui_preferences_save_source", None) is not None:
-            self._flush_ui_preferences_now()
-        # Keep the newest streamed text and the unfinished run on disk.  Do
-        # not write over unsaved editor changes here: closing may still be
-        # cancelled, and the normal save/discard prompt must stay in charge.
-        # The checkpoint blocks here because the window may be destroyed
-        # before a worker finishes; it also waits for an in-flight checkpoint
-        # that a run transition started earlier.
-        pending_save = (getattr(self, "_save_in_flight", False)
-                        or getattr(self, "_save_pending_after_worker", False))
-        if ((getattr(self, "ai_busy", False) or self._ai_has_active_run()
-                or pending_save) and not self.has_unsaved_changes):
-            try:
-                self._ai_checkpoint(force=True, blocking=True)
-            except Exception as exc:
-                print(f"Could not save the AI run before closing: {exc}")
-        # Profiles may hold mutations from browsing or from a run that was
-        # interrupted.  Snapshot them on a worker thread and finish closing
-        # once the last write landed: zipping them inline froze the window and
-        # made quitting look hung.  The snapshot also runs when the close is
-        # cancelled -- it is idempotent, nothing is lost either way.
-        if getattr(self, "_close_after_profiles", False):
-            return True
-        self._close_after_profiles = True
-        self._set_profile_saving_status(True)
-        self._sync_profiles_then(self._resume_close_after_profiles)
-        return True
-
-    def _resume_close_after_profiles(self, _error=None):
-        """Continue a close that waited for the profile snapshot."""
-        self._close_after_profiles = False
-        self._set_profile_saving_status(False)
-        if not self.has_unsaved_changes:
-            self._return_to_project_manager()
-            return
-        self._ask_to_save_on_close()
-
-    def _return_to_project_manager(self):
-        """Close the editor and let the project manager take over again."""
-        application = self.get_application()
-        opener = getattr(application, "return_to_project_manager", None)
-        if callable(opener):
-            opener(self)
-            return
-        self.destroy()
-
     def _ask_to_save_on_close(self):
         """Offer to save unsaved editor changes before the window closes."""
         if self._close_dialog_open:
@@ -370,11 +325,13 @@ class WindowSessionMixin:
                     self._return_to_project_manager()
                 else:
                     self._shutting_down = False
+                    self._cancel_quit()
             elif response_id == "discard":
                 self.has_unsaved_changes = False
                 self._return_to_project_manager()
             else:
                 self._shutting_down = False
+                self._cancel_quit()
 
         dialog.connect("response", on_response)
         dialog.present()
@@ -407,12 +364,22 @@ class WindowSessionMixin:
                 "WebStudio could not write the AI settings. "
                 "Your changes are still applied for this session.",
             )
+        refresh = getattr(self, "_ai_update_context_meter", None)
+        if callable(refresh):
+            refresh()
         return True
 
     def on_ui_preferences_saved(self, new_config, _new_name=None):
         """Apply interface preferences and coalesce their file write."""
         self.application_state.set_ui_preferences(new_config)
         self._schedule_ui_preferences_save()
+        background = bool((new_config or {}).get("run_in_background"))
+        if background != getattr(self, "_background_pref", background):
+            hook = getattr(self.get_application(),
+                           "background_mode_changed", None)
+            if callable(hook):
+                hook(background)
+        self._background_pref = background
         if hasattr(self, "var_list_box"):
             self.rebuild_var_list()
         if hasattr(self, "apply_debug_options"):
@@ -472,60 +439,6 @@ class WindowSessionMixin:
         self._sync_applied_builtin_profile()
         return self.save_app_state()
 
-    def on_subflow_inputs_saved(self, selected):
-        """Save which variables a library subflow exposes to callers.
-
-        The subflow library is application-level state, so this writes its
-        project file directly instead of going through the project command
-        engine.  Normal project Configure changes keep their command path.
-        """
-        if not is_library_path(getattr(self, "state_file_path", None)):
-            return False
-        previous = copy.deepcopy(getattr(self, "subflow_inputs", None))
-        self.subflow_inputs = [str(name) for name in selected or []]
-        if not self.save_app_state():
-            self.subflow_inputs = previous
-            return False
-        self._refresh_subflow_library()
-        return True
-
-    def on_subflow_protected_saved(self, protected):
-        """Save the reserved protection flag on a library subflow."""
-        if not is_library_path(getattr(self, "state_file_path", None)):
-            return False
-        previous = copy.deepcopy(getattr(self, "subflow_protected", None))
-        self.subflow_protected = bool(protected)
-        if not self.save_app_state():
-            self.subflow_protected = previous
-            return False
-        self._refresh_subflow_library()
-        return True
-
-    def on_subflow_description_saved(self, description):
-        """Save the human-readable description of a library subflow."""
-        if not is_library_path(getattr(self, "state_file_path", None)):
-            return False
-        previous = getattr(self, "subflow_description", "")
-        self.subflow_description = str(description or "").strip()
-        if not self.save_app_state():
-            self.subflow_description = previous
-            return False
-        self._refresh_subflow_library()
-        return True
-
-    def on_subflow_input_descriptions_saved(self, descriptions):
-        """Save the per-input descriptions of a library subflow."""
-        if not is_library_path(getattr(self, "state_file_path", None)):
-            return False
-        previous = copy.deepcopy(
-            getattr(self, "subflow_input_descriptions", {}))
-        self.subflow_input_descriptions = dict(descriptions or {})
-        if not self.save_app_state():
-            self.subflow_input_descriptions = previous
-            return False
-        self._refresh_subflow_library()
-        return True
-
     def switch_to_subflow(self, reference):
         """Open a library subflow in the editor.
 
@@ -542,6 +455,8 @@ class WindowSessionMixin:
         subflow = find_subflow(getattr(self, "subflows", None) or [], reference)
         if subflow is None:
             return False
+        if subflow.get("local"):
+            return self.open_local_subflow(subflow["name"])
         path = str(subflow.get("path") or "")
         if not is_library_path(path):
             return False
@@ -556,6 +471,8 @@ class WindowSessionMixin:
         """Return the editor from a subflow to the project it was opened from."""
         if getattr(self, "is_running", False):
             return False
+        if getattr(self, "active_local_subflow", ""):
+            return self.leave_local_subflow()
         path = getattr(self, "_main_project_path", None)
         if not path or not os.path.isfile(path):
             return False
@@ -641,6 +558,7 @@ class WindowSessionMixin:
             try:
                 existing.present()
                 existing.select(initial)
+                self._schedule_settings_onboarding(existing)
                 return existing
             except Exception:
                 # The window was closed/destroyed; fall through and rebuild.
@@ -651,7 +569,14 @@ class WindowSessionMixin:
         window.connect("close-request",
                        lambda _w: (setattr(self, "_settings_window", None), False)[1])
         window.present()
+        self._schedule_settings_onboarding(window)
         return window
+
+    def _schedule_settings_onboarding(self, window):
+        """Show the Settings tutorial on the next idle, the first time."""
+        from webstudio.ui.view_tutorials import show_view_tutorial
+
+        GLib.idle_add(show_view_tutorial, window, "settings")
 
     def open_project_manager_window(self):
         """Open or raise the standalone project manager window."""
@@ -671,7 +596,8 @@ class WindowSessionMixin:
                        subflow_inputs=None, subflow_protected=None,
                        subflow_description=None,
                        subflow_input_descriptions=None,
-                       subflow_tab_mode=None, subflow_tab_profile=None):
+                       subflow_tab_mode=None, subflow_tab_profile=None,
+                       local_subflows=None, extension=None):
         """Switch the whole editor over to a project that has already loaded."""
         # A pending debounced save belongs to the project being left.
         self._cancel_pending_save()
@@ -717,6 +643,10 @@ class WindowSessionMixin:
         remember_project(filepath)
         self.actions = actions
         self.variables = variables
+        self.local_subflows = list(local_subflows or [])
+        self.extension_section = extension
+        self._local_stash = None
+        self._active_local = ""
         self.subflows = load_library()
         self._warn_about_missing_subflows()
         self.project_inputs = list(project_inputs or [])
@@ -787,6 +717,12 @@ class WindowSessionMixin:
             # no-argument rebuild.
             self.rebuild_list_box()
         self.refresh_project_settings()
+        refresh_banner = getattr(self, "refresh_subflow_banner", None)
+        if callable(refresh_banner):
+            refresh_banner()
+        invalidate = getattr(self, "invalidate_subflow_panel", None)
+        if callable(invalidate):
+            invalidate()
         self.apply_project_lock()
         # The project's own built-in profile must drive the browser panel and
         # the header avatar, exactly as it does on a cold start.
@@ -849,6 +785,8 @@ class WindowSessionMixin:
                 include_subflow_description=True,
                 include_subflow_input_descriptions=True,
                 include_subflow_tab=True,
+                include_local_subflows=True,
+                include_extension=True,
             )
 
         def done(value):
@@ -909,7 +847,7 @@ class WindowSessionMixin:
              project_outputs, subflow_inputs,
              subflow_protected, subflow_description,
              subflow_input_descriptions, subflow_tab_mode,
-             subflow_tab_profile) = loaded
+             subflow_tab_profile, local_subflows, extension) = loaded
 
             if profile_name:
                 self._apply_profile_choice(
@@ -925,7 +863,9 @@ class WindowSessionMixin:
                                 subflow_description=subflow_description,
                                 subflow_input_descriptions=subflow_input_descriptions,
                                 subflow_tab_mode=subflow_tab_mode,
-                                subflow_tab_profile=subflow_tab_profile)
+                                subflow_tab_profile=subflow_tab_profile,
+                                local_subflows=local_subflows,
+                                extension=extension)
         finally:
             self.hide_loading()
         return True

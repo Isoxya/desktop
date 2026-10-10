@@ -8,6 +8,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gtk
 
+from webstudio.ui.key_handling import close_on_escape
 from webstudio.project.subflows import (
     SUBFLOW_TAB_MODE_LABELS, SUBFLOW_TAB_SEPARATE, create_subflow,
     delete_subflow, export_subflow, import_subflow_file, input_names,
@@ -103,7 +104,11 @@ class SubflowsPage:
             getattr(self, "add_button", None),
             getattr(self, "import_button", None))
         self._clear_group(self.list_group, self._subflow_rows)
-        subflows = getattr(self.parent_window, "subflows", None) or []
+        # This page manages the application library; a project's own
+        # subflows are looked after from its graph.
+        subflows = [item for item in
+                    getattr(self.parent_window, "subflows", None) or []
+                    if not item.get("local")]
         if not subflows:
             empty = Adw.ActionRow(
                 title="No subflows imported",
@@ -245,6 +250,7 @@ class SubflowsPage:
         if self.parent_window.is_running:
             return
         dialog = Adw.Window(transient_for=self._dialog_parent(), modal=True)
+        close_on_escape(dialog)
         dialog.set_default_size(380, 190)
         dialog.set_title("New Subflow Project")
         toolbar = Adw.ToolbarView()

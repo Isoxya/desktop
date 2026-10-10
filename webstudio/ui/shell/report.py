@@ -17,6 +17,7 @@ gi.require_version("Gtk", "4.0")
 
 from gi.repository import Adw, Gio, Gtk, Pango
 
+from webstudio.ui.key_handling import close_on_escape
 from webstudio.actions.runtime.execution.journal import load_journal
 from webstudio.actions.runtime.execution.report import (
     RunReport, format_duration, load_latest_report,
@@ -233,6 +234,7 @@ class WindowReportMixin:
         run_parent = getattr(self, "run_ui_parent", None)
         parent = run_parent() if callable(run_parent) else self
         dialog = Adw.Window(transient_for=parent, modal=True)
+        close_on_escape(dialog)
         dialog.set_default_size(660, 660)
         dialog.set_title("Run Report")
         self._report_dialog = dialog

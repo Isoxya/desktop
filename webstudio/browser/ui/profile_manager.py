@@ -8,6 +8,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Gtk, Adw
 
+from webstudio.ui.key_handling import close_on_escape
 from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui.dialog_helpers import (
     _fmt_mtime, _fmt_size, _open_profile_bundle, _run_bg,
@@ -31,6 +32,7 @@ class ProfileManagerDialog(Adw.Window):
 
     def __init__(self, parent, on_changed=None):
         super().__init__(transient_for=parent, modal=True)
+        close_on_escape(self)
         self.main_window = getattr(parent, "main_window", None) \
             or getattr(parent, "parent_window", None) or parent
         self.on_changed = on_changed

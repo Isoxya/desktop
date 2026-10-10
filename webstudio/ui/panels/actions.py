@@ -15,6 +15,11 @@ from webstudio.command_engine.engine import carry_out
 from webstudio.command_engine.language import (
     SEPARATOR, CommandError, escape_piece,
 )
+from webstudio.ui.editor.action_pages import (
+    build_action_list, covering_limit, drop_pager, ensure_row_built,
+    forget_page, insert_before, is_before_pager, page_for, page_of_widget,
+    reset_limits, reset_pages, update_pager, load_more,
+)
 from webstudio.ui.editor.actions import populate_action_level
 from webstudio.ui.animation import scroll_child_into_view
 from webstudio.ui.shell.errors import show_error_toast
@@ -122,13 +127,26 @@ class ActionPanelMixin:
         if self.is_running or self.refuse_edit():
             return
         anchor = self._capture_action_scroll_anchor()
+        hidden_page = None
+        location = self._find_action_location(action_obj)
+        if location is not None:
+            page = page_for(self, location[0])
+            if page is not None and page.zone(location[3]) == "gap":
+                hidden_page = page
         self.push_undo_state()
         trim_undo_stack(self.undo_stack)
         try:
             target_list.remove(action_obj)
         except ValueError:
             pass
-        if self._remove_action_row(action_obj):
+        if hidden_page is not None:
+            # A hidden action has no row; only the pager's count changes.
+            hidden_page.tail_start -= 1
+            if hidden_page.hidden <= 0:
+                drop_pager(self, hidden_page)
+            else:
+                update_pager(hidden_page)
+        elif self._remove_action_row(action_obj):
             # Removing a row above the viewport shifts every later row up.
             # Put the row that owned the top edge back where it was.
             self._restore_action_scroll_anchor(anchor)
@@ -164,8 +182,17 @@ class ActionPanelMixin:
         self.action_row_widgets = {}
         self.action_row_labels = {}
         self.action_children_widgets = {}
+        reset_pages(self)
+        if not preserve_scroll:
+            # A different project: nothing was revealed in it yet.
+            reset_limits(self)
+        if self.is_running and self.current_running_action is not None:
+            covering_limit(self, self.current_running_action)
 
-        populate_action_level(self, self.actions, self.list_box, level=0)
+        build_action_list(self, self.actions, self.list_box, 0)
+        self._sync_graph_running(
+            self.current_running_action if self.is_running else None)
+        self._watch_page_scroll()
         self._remember_rendered_state()
         if anchor is not None:
             self._restore_action_scroll_anchor(anchor)
@@ -222,8 +249,16 @@ class ActionPanelMixin:
 
         GLib.idle_add(restore)
 
-    def _remember_rendered_state(self):
-        self._rendered_action_state = render_state(self.actions)
+    def _remember_rendered_state(self, state=None):
+        self._rendered_action_state = (
+            state if state is not None else render_state(self.actions))
+        # Every change to the list ends here, so the graph follows it.
+        graph = getattr(self, "graph_view", None)
+        if graph is not None:
+            graph.invalidate()
+        invalidate = getattr(self, "invalidate_subflow_panel", None)
+        if callable(invalidate):
+            invalidate()
         objects = {}
         for action_obj, _parent, _depth in walk_actions(self.actions):
             objects[str(action_obj.get("id") or "")] = action_obj
@@ -259,27 +294,7 @@ class ActionPanelMixin:
     def _insert_widget_before(self, container, anchor, widget):
         if container is None:
             return False
-        if isinstance(container, Gtk.ListBox):
-            # Gtk.ListBox wraps plain children in Gtk.ListBoxRow, so the
-            # widget stored in action_row_widgets is the row's child rather
-            # than the row itself.
-            anchor_row = anchor
-            parent = anchor.get_parent() if anchor is not None else None
-            if (isinstance(parent, Gtk.ListBoxRow)
-                    and parent.get_parent() is container):
-                anchor_row = parent
-            position = 0
-            child = container.get_first_child()
-            while child is not None and child is not anchor_row:
-                position += 1
-                child = child.get_next_sibling()
-            container.insert(widget, position)
-            return True
-        previous = anchor.get_prev_sibling() if anchor is not None else None
-        if previous is not None:
-            container.insert_child_after(widget, previous)
-        else:
-            container.prepend(widget)
+        insert_before(container, anchor, widget)
         return True
 
     def _forget_action_rows(self, action_obj):
@@ -288,7 +303,10 @@ class ActionPanelMixin:
         containers = getattr(self, "action_children_widgets", None) or {}
         rows.pop(id(action_obj), None)
         containers.pop(id(action_obj), None)
-        for child in action_obj.get("children") or []:
+        children = action_obj.get("children")
+        if isinstance(children, list):
+            forget_page(self, children)
+        for child in children or []:
             self._forget_action_rows(child)
         labels.clear()
 
@@ -298,9 +316,19 @@ class ActionPanelMixin:
         if entry is None:
             return False
         wrapper = entry[0]
+        page = page_of_widget(self, wrapper)
+        in_prefix = page is not None and is_before_pager(page, wrapper)
         if not _detach_widget(wrapper):
             return False
         self._forget_action_rows(action_obj)
+        if page is not None:
+            if in_prefix:
+                page.prefix -= 1
+                page.tail_start -= 1
+            if page.hidden <= 0:
+                drop_pager(self, page)
+            else:
+                update_pager(page)
         return True
 
     def _build_action_row(self, action_obj, action_list, level):
@@ -346,17 +374,34 @@ class ActionPanelMixin:
         container = self._action_container(level, parent_action)
         if container is None:
             return False
+        page = page_for(self, action_list)
+        zone = page.insert_zone(index) if page is not None else None
+        if zone == "gap":
+            # The new action lands in the hidden part of a long list.
+            page.tail_start += 1
+            update_pager(page)
+            return True
         new_wrapper = self._build_action_row(action_obj, action_list, level)
         if new_wrapper is None:
             return False
-        next_wrapper = None
         rows = getattr(self, "action_row_widgets", None) or {}
-        for later in action_list[index + 1:]:
+        if zone == "prefix":
+            later_items = action_list[index + 1:page.prefix + 1]
+        else:
+            later_items = action_list[index + 1:]
+        next_wrapper = None
+        for later in later_items:
             entry = rows.get(id(later))
             if entry is not None:
                 next_wrapper = entry[0]
                 break
-        if next_wrapper is None:
+        if zone == "prefix":
+            insert_before(
+                container, next_wrapper or page.pager, new_wrapper)
+            page.prefix += 1
+            page.tail_start += 1
+            update_pager(page)
+        elif next_wrapper is None:
             container.append(new_wrapper)
         else:
             self._insert_widget_before(container, next_wrapper, new_wrapper)
@@ -368,6 +413,29 @@ class ActionPanelMixin:
             self._remember_rendered_state()
             return True
         self.rebuild_list_box()
+        return False
+
+    def _row_is_hidden(self, action_obj):
+        """Whether ``action_obj`` is in the hidden part of a long list."""
+        location = self._find_action_location(action_obj)
+        if location is None:
+            return False
+        action_list, _level, _parent, index = location
+        page = page_for(self, action_list)
+        return page is not None and page.zone(index) == "gap"
+
+    def _hide_removed_row(self, before, action_id):
+        """Account for a removed action that never had a row (it was hidden)."""
+        node = (before.get("nodes") or {}).get(action_id) or {}
+        owner = str(node.get("parent") or "")
+        for page in list((getattr(self, "action_pages", None) or {}).values()):
+            if page.owner_id == owner and page.hidden > 0:
+                page.tail_start -= 1
+                if page.hidden <= 0:
+                    drop_pager(self, page)
+                else:
+                    update_pager(page)
+                return True
         return False
 
     def refresh_action_tree(self):
@@ -391,20 +459,29 @@ class ActionPanelMixin:
         if diff.added and not diff.removed and not diff.edited:
             action_obj = self._action_by_id(diff.added[0])
             if action_obj is not None and self._insert_action_row(action_obj):
-                self._remember_rendered_state()
+                self._remember_rendered_state(after)
                 self._restore_action_scroll_anchor(anchor)
                 return
         elif diff.removed and not diff.added and not diff.edited:
             old_objects = getattr(self, "_rendered_action_objects", None) or {}
             action_obj = old_objects.get(diff.removed[0])
-            if action_obj is not None and self._remove_action_row(action_obj):
-                self._remember_rendered_state()
+            rows = getattr(self, "action_row_widgets", None) or {}
+            if action_obj is not None and id(action_obj) not in rows:
+                if self._hide_removed_row(before, diff.removed[0]):
+                    self._remember_rendered_state(after)
+                    return
+            elif action_obj is not None and self._remove_action_row(action_obj):
+                self._remember_rendered_state(after)
                 self._restore_action_scroll_anchor(anchor)
                 return
         elif not diff.added and not diff.removed and len(diff.edited) == 1:
             action_obj = self._action_by_id(diff.edited[0])
+            if action_obj is not None and self._row_is_hidden(action_obj):
+                # Nothing is on screen for it; the data already changed.
+                self._remember_rendered_state(after)
+                return
             if action_obj is not None and self._refresh_action_row(action_obj):
-                self._remember_rendered_state()
+                self._remember_rendered_state(after)
                 self._restore_action_scroll_anchor(anchor)
                 return
         self.rebuild_list_box()
@@ -418,6 +495,13 @@ class ActionPanelMixin:
             if title_lbl.get_label() != base_title:
                 title_lbl.set_label(base_title)
         self.current_running_widget = None
+        self._sync_graph_running(None)
+
+    def _sync_graph_running(self, action):
+        """Mark the running action on the graph, if there is one."""
+        graph = getattr(self, "graph_view", None)
+        if graph is not None:
+            graph.set_running((action or {}).get("id") if action else "")
 
     def _highlight_action_row(self, action):
         """Move the running highlight without rebuilding the whole list.
@@ -427,6 +511,11 @@ class ActionPanelMixin:
         """
         rows = getattr(self, "action_row_widgets", None) or {}
         entry = rows.get(id(action))
+        if entry is None:
+            # A long list builds its hidden rows as the run reaches them.
+            self._build_hidden_row(action)
+            rows = getattr(self, "action_row_widgets", None) or {}
+            entry = rows.get(id(action))
         if entry is None:
             return False
         wrapper, row_box, title_lbl, base_title = entry
@@ -439,7 +528,51 @@ class ActionPanelMixin:
         row_box.add_css_class("running-action")
         title_lbl.set_label("⚡ [RUNNING] " + base_title)
         self.current_running_widget = row_box
+        self._sync_graph_running(action)
         return True
+
+    def _build_hidden_row(self, action_obj):
+        """Build the rows of a long list up to ``action_obj`` if it is hidden."""
+        location = self._find_action_location(action_obj)
+        if location is None:
+            return False
+        action_list, _level, _parent, index = location
+        return ensure_row_built(self, action_list, index)
+
+    def _watch_page_scroll(self):
+        """Load more of a long top-level list as the user nears its pager."""
+        if getattr(self, "_page_scroll_watched", False):
+            return
+        scrolled = getattr(self, "list_scrolled", None)
+        adjustment = scrolled.get_vadjustment() if scrolled else None
+        if adjustment is None:
+            return
+        self._page_scroll_watched = True
+        adjustment.connect("value-changed", self._on_page_scroll)
+
+    def _on_page_scroll(self, _adjustment=None):
+        page = page_for(self, self.actions)
+        if (page is None or page.pager is None
+                or getattr(self, "_page_load_pending", False)):
+            return
+        scrolled = self.list_scrolled
+        try:
+            ok, rect = page.pager.compute_bounds(scrolled)
+        except Exception:
+            return
+        if not ok or rect.origin.y > scrolled.get_height() + 1500:
+            return
+        self._page_load_pending = True
+        GLib.idle_add(self._load_more_for_scroll)
+
+    def _load_more_for_scroll(self):
+        self._page_load_pending = False
+        page = page_for(self, self.actions)
+        if page is not None and page.pager is not None:
+            load_more(self, page)
+            # Keep going while the pager is still close to the viewport.
+            self._on_page_scroll()
+        return False
 
     def _compute_running_ancestors(self):
         ancestors = set()
@@ -542,9 +675,10 @@ class ActionPanelMixin:
         revealer = holder.get("revealer")
         if revealer is not None:
             if not collapsed and not holder.get("built", True):
-                populate_action_level(
+                build_action_list(
                     self, action_obj.get("children") or [],
-                    holder["children_container"], holder["level"])
+                    holder["children_container"], holder["level"],
+                    owner_id=str(action_obj.get("id") or ""))
                 holder["built"] = True
             revealer.set_transition_duration(220)
             revealer.set_reveal_child(not collapsed)

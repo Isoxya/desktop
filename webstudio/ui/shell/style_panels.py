@@ -70,6 +70,85 @@ WINDOW_CSS_PANELS = """
             .ai-mode-button:hover {
                 background-color: alpha(currentColor, 0.12);
             }
+            /* The send button carries the context ring in the margin kept
+               free around it.  Keep the meter the same height as the mode
+               control beside the composer. */
+            .ai-send-button {
+                min-width: 30px;
+                min-height: 30px;
+                padding: 0;
+            }
+            .ai-context-ring {
+                color: @accent_color;
+            }
+            .ai-context-ring.warning {
+                color: @warning_color;
+            }
+            .ai-context-ring.full {
+                color: @error_color;
+            }
+            /* The first-run interface tour: a dark dim with a cut-out
+               around the controls it explains, and high-contrast white
+               text floating directly on the dim. No accent color, no card. */
+            .tour-overlay {
+                color: #ffffff;
+            }
+            .tour-floating,
+            .tour-floating label {
+                color: #ffffff;
+                text-shadow:
+                    0 1px 2px rgba(0, 0, 0, 0.95),
+                    0 2px 8px rgba(0, 0, 0, 0.9),
+                    0 0 2px rgba(0, 0, 0, 1);
+            }
+            .tour-title {
+                font-size: 24px;
+                font-weight: 800;
+            }
+            .tour-body {
+                font-size: 15px;
+                color: alpha(#ffffff, 0.9);
+            }
+            .tour-row-title {
+                font-weight: 700;
+                min-width: 92px;
+            }
+            .tour-row-body {
+                color: alpha(#ffffff, 0.78);
+            }
+            .tour-next {
+                color: #111111;
+                background-color: #ffffff;
+                background-image: none;
+                text-shadow: none;
+                border: none;
+                border-radius: 999px;
+                font-weight: 700;
+                padding: 6px 20px;
+                box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+            }
+            .tour-floating .tour-next label {
+                color: #111111;
+                text-shadow: none;
+            }
+            .tour-next:hover {
+                background-color: alpha(#ffffff, 0.86);
+            }
+            .tour-flat {
+                color: alpha(#ffffff, 0.85);
+                border-radius: 999px;
+            }
+            .tour-dot {
+                min-width: 6px;
+                min-height: 6px;
+                border-radius: 999px;
+                background-color: alpha(#ffffff, 0.35);
+                box-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+            }
+            .tour-dot-active {
+                min-width: 18px;
+                background-color: #ffffff;
+            }
             .ai-mode-option {
                 border-radius: 8px;
                 min-width: 220px;
@@ -387,35 +466,11 @@ WINDOW_CSS_PANELS = """
             .variables-sidebar .boxed-list {
                 box-shadow: none;
             }
-            /* The schema-built action editor: a quiet description card at
-               the top, and one large primary button that stays in reach at
-               the bottom of the window. */
-            .action-dialog-description {
-                background-color: alpha(@accent_color, 0.08);
-                border: 1px solid alpha(@accent_color, 0.22);
-                border-radius: 12px;
-                padding: 14px 16px;
-            }
-            .action-dialog-group {
-                color: @accent_color;
-                font-size: 11px;
-                font-weight: bold;
-            }
-            .action-dialog-summary {
-                font-size: 14px;
-            }
-            .action-dialog-warning {
-                background-color: alpha(@warning_color, 0.12);
-                border: 1px solid alpha(@warning_color, 0.38);
-                border-radius: 10px;
-                padding: 12px 14px;
-            }
-            .action-dialog-primary {
-                min-height: 48px;
-                padding: 0 24px;
-                font-size: 15px;
-                font-weight: bold;
-                border-radius: 24px;
+            /* A failed save: the message sits in a banner that uses the
+               theme's error colors. */
+            banner.action-dialog-error * {
+                background-color: @error_bg_color;
+                color: @error_fg_color;
             }
 
             .large-pill-btn {

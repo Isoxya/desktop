@@ -7,6 +7,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gtk
+from webstudio.ui.key_handling import close_on_escape
 
 
 class PromptEditorDialog(Adw.Window):
@@ -19,6 +20,7 @@ class PromptEditorDialog(Adw.Window):
 
     def __init__(self, parent, mode, text, default_text, on_save):
         super().__init__(transient_for=parent, modal=True)
+        close_on_escape(self)
         self.mode = "agent" if str(mode).lower() == "agent" else "build"
         self.default_text = str(default_text or "")
         self.on_save = on_save

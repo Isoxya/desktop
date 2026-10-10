@@ -52,7 +52,8 @@ class CompletionTest(unittest.TestCase):
              "move_above", "move_under"])
         self.assertEqual(
             [entry[0] for entry in self.palette._command_entries(["subflows"])],
-            ["switch_to", "switch_back"])
+            ["switch_to", "switch_back", "new", "extract", "rename",
+             "delete"])
         self.assertIn(
             "Open_URL",
             [entry[0] for entry in self.palette._command_entries(

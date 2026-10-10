@@ -16,6 +16,75 @@ from webstudio.ai.agent.tools.registry import execute_tool, prepare_tool
 class AIToolRunnerMixin:
     """Runs prepared tools on the GTK main thread."""
 
+    def _ai_wait_for_test_run(self, message, waiter, run_id, cancel):
+        """Wait on the worker for a run bar test run to finish.
+
+        ``waiter`` is handed back by ``test_run`` after it starts the run.
+        The main thread must stay free for the run bar's own event loop, so
+        this method only runs from the agent worker thread.
+        """
+        import json
+
+        event = getattr(waiter, "event", None)
+        while event is not None and not event.wait(0.2):
+            if (run_id is not None
+                    and run_id != getattr(self, "_ai_run_id", None)):
+                self._ai_call_main(self._ai_stop_test_run)
+                raise agent_module.AgentCancelled()
+            if cancel is not None and cancel.is_set():
+                self._ai_call_main(self._ai_stop_test_run)
+                self._ai_call_main(
+                    lambda: self._ai_set_tool_status(
+                        message, "cancelled", "Test run stopped."))
+                raise agent_module.AgentCancelled()
+        result = getattr(waiter, "result", None) or {
+            "ok": False,
+            "status": "failed",
+            "message": "The test run ended without a result.",
+        }
+        status = str(result.get("status") or "")
+        ok = bool(result.get("ok")) and status == "success"
+        if ok:
+            content = (
+                f"The test run succeeded. {result.get('message') or ''}"
+            ).strip()
+        elif status == "stopped":
+            content = (
+                "The test run was stopped before it finished. "
+                + str(result.get("message") or "")
+            ).strip()
+        else:
+            content = (
+                "The test run failed. "
+                + str(result.get("message") or "")
+            ).strip()
+            failed = str(result.get("failed_action") or "").strip()
+            error = str(result.get("error") or "").strip()
+            if failed:
+                content += f"\nFailed action: {failed}"
+            if error and error not in content:
+                content += f"\nError: {error}"
+        payload = {
+            "ok": ok,
+            "status": status,
+            "message": str(result.get("message") or ""),
+            "failed_action": str(result.get("failed_action") or ""),
+            "error": str(result.get("error") or ""),
+        }
+        content += "\n" + json.dumps(payload, ensure_ascii=False)
+        self._ai_call_main(
+            lambda: self._ai_set_tool_status(
+                message, "done" if ok else "error", content))
+        self._ai_call_main(
+            lambda: self._ai_start_model_wait_status(reset=True))
+        return {"ok": ok, "content": content}
+
+    def _ai_stop_test_run(self):
+        """Ask the run bar to stop the run a tool started."""
+        stop = getattr(self, "stop_test_run", None)
+        if callable(stop):
+            stop()
+
     def _ai_run_tool(self, call, run_id=None, cancel=None, message=None):
         """Run one tool call from the worker thread.
 
@@ -91,7 +160,10 @@ class AIToolRunnerMixin:
                 is_question = prepared.get("kind") == "question"
                 is_gate = prepared.get("kind") == "browser_gate"
                 is_write = prepared.get("kind") in ("write", "browser_write")
-                needs_approval = is_write and not self.ai_auto_approve_edits
+                is_run = prepared.get("kind") == "run"
+                needs_approval = (
+                    (is_write and not self.ai_auto_approve_edits)
+                    or (is_run and not self.ai_auto_approve_runs))
                 if is_question or is_gate:
                     status = "awaiting_answer"
                 elif needs_approval:
@@ -283,9 +355,12 @@ class AIToolRunnerMixin:
                     return {"ok": True, "content": str(answer)}
 
                 needs_approval = (
-                    kind in ("write", "browser_write")
-                    and not self.ai_auto_approve_edits
-                    and not approved)
+                    (kind in ("write", "browser_write")
+                     and not self.ai_auto_approve_edits
+                     and not approved)
+                    or (kind == "run"
+                        and not self.ai_auto_approve_runs
+                        and not approved))
                 if needs_approval:
                     waiter = prepared_box.get("waiter")
                     if waiter is None:
@@ -307,9 +382,14 @@ class AIToolRunnerMixin:
                                 message, "cancelled", "Cancelled."))
                         raise agent_module.AgentCancelled()
                     if choice == "always":
-                        self._ai_call_main(
-                            lambda: setattr(
-                                self, "ai_auto_approve_edits", True))
+                        if kind == "run":
+                            self._ai_call_main(
+                                lambda: setattr(
+                                    self, "ai_auto_approve_runs", True))
+                        else:
+                            self._ai_call_main(
+                                lambda: setattr(
+                                    self, "ai_auto_approve_edits", True))
                     if choice not in ("allow", "always"):
                         # A closed or lost approval card must never run the
                         # tool by accident.
@@ -341,6 +421,8 @@ class AIToolRunnerMixin:
                     "Running the commands…"
                     if isinstance(batch, list) and len(batch) > 1
                     else "Running the command…")
+            elif kind == "run":
+                running_text = "Running the automation…"
             elif kind in ("browser_write", "browser_control"):
                 running_text = "Using the built-in browser…"
             elif kind == "browser_read":
@@ -370,6 +452,11 @@ class AIToolRunnerMixin:
                 outcome = outcome if isinstance(outcome, dict) else {}
                 if outcome.get("browser_anchor_set"):
                     self._ai_browser_anchor = outcome.get("browser_anchor")
+                if outcome.get("await_run") is not None:
+                    # The run bar owns the long-running work now.  Waiting
+                    # here would block the GTK main loop, so the worker does
+                    # it below, outside ``_ai_call_main``.
+                    return outcome
                 status = "done" if outcome.get("ok") else "error"
                 content = str(outcome.get("content") or "")
                 if not content:
@@ -379,6 +466,10 @@ class AIToolRunnerMixin:
                 return outcome
 
             outcome = self._ai_call_main(execute)
+            waiter = outcome.get("await_run") if isinstance(outcome, dict) else None
+            if waiter is not None:
+                outcome = self._ai_wait_for_test_run(
+                    message, waiter, run_id, cancel)
             if (run_id is not None
                     and run_id != getattr(self, "_ai_run_id", None)):
                 raise agent_module.AgentCancelled()

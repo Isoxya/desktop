@@ -452,8 +452,12 @@ class VariablePanelMixin:
         self.var_sidebar_toolbar = Adw.ToolbarView()
         self.var_sidebar_header = Adw.HeaderBar()
         self.var_sidebar_header.set_show_title(True)
-        self.var_sidebar_header.set_title_widget(
-            Gtk.Label(label="Project Library"))
+        # The panel is split in two, like the centre of the window: the
+        # variables and files, and the subflows of the project.
+        self.var_list_content = self.create_variables_content_widget()
+        self.var_content_widget = self.build_library_stack(
+            self.var_list_content)
+        self.var_sidebar_header.set_title_widget(self.library_switcher)
 
         # The variables list overlays only part of the editor, but it can still
         # hide the left edge of the actions, so it gets the same panel-exit
@@ -475,5 +479,4 @@ class VariablePanelMixin:
 
         self.var_sidebar_toolbar.add_top_bar(self.var_sidebar_header)
 
-        self.var_content_widget = self.create_variables_content_widget()
         self.var_sidebar_toolbar.set_content(self.var_content_widget)

@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """Saving and restoring the project's AI conversation."""
 
+from webstudio.ai.ui import chat_pages
+
 
 
 
@@ -17,6 +19,10 @@ class AITranscriptMixin:
 
     def set_ai_chat(self, messages, ai_run=None):
         """Take on the conversation and unfinished run of a project."""
+        cancel_compaction = getattr(
+            self, "_ai_cancel_context_compaction", None)
+        if callable(cancel_compaction):
+            cancel_compaction(quiet=True)
         if getattr(self, "ai_busy", False):
             self.ai_cancel.set()
             self.ai_busy = False
@@ -32,11 +38,13 @@ class AITranscriptMixin:
         self._ai_stop_model_wait_status()
         self._ai_status_text = ""
         self.ai_auto_approve_edits = False
+        self.ai_auto_approve_runs = False
         self._ai_browser_anchor = None
         self._ai_approval_waiters.clear()
         getattr(self, "_ai_answer_waiters", {}).clear()
         self._ai_clear_pending_user_messages()
         self.ai_chat = list(messages or [])
+        chat_pages.reset_window(self)
         active_run = (ai_run if isinstance(ai_run, dict)
                       and ai_run.get("active")
                       and not ai_run.get("cancelled") else None)

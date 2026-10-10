@@ -21,6 +21,7 @@ from webstudio.ai.agent.tools.project import (
     _get_action, _get_subflow, _get_subflow_documentation, _get_variable,
     _list_subflows, _project_overview, _read_project_path, _search_project,
 )
+from webstudio.ai.agent.tools.run import _execute_test_run, _prepare_test_run
 from webstudio.ai.agent.tools.common import _trim_overview_result
 
 def prepare_tool(window, name, arguments, browser_anchor=None):
@@ -124,6 +125,8 @@ def prepare_tool(window, name, arguments, browser_anchor=None):
         return _prepare_ask_user(arguments)
     if name == "run_command":
         return _prepare_run_command(window, arguments)
+    if name == "test_run":
+        return _prepare_test_run(window, arguments)
     raise ToolError(f"There is no tool called \"{name}\".")
 
 def _execute_tool_impl(window, prepared):
@@ -150,6 +153,9 @@ def _execute_tool_impl(window, prepared):
 
     if name in _BROWSER_TOOL_NAMES:
         return _execute_browser(window, prepared)
+
+    if name == "test_run":
+        return _execute_test_run(window, prepared)
 
     if prepared.get("kind") == "write":
         batch = prepared.get("commands")
