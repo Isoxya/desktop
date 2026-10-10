@@ -502,7 +502,7 @@ class AIToolsMixin:
         parts["warning"].set_visible(bool(warning.strip()))
 
     def _ai_make_tool_message(self, call_id, name, arguments, status,
-                              content="", prepared=None):
+                              content="", prepared=None, extra_content=None):
         """The saved conversation entry for one tool call."""
         message = {
             "role": "tool",
@@ -515,6 +515,8 @@ class AIToolsMixin:
         }
         if call_id:
             message["id"] = call_id
+        if isinstance(extra_content, dict) and extra_content:
+            message["extra_content"] = extra_content
         if isinstance(prepared, dict):
             summary = redact_text(
                 str(prepared.get("summary") or "")).strip()

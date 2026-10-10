@@ -25,6 +25,9 @@ class _GroqStreamHandler(BaseHTTPRequestHandler):
             {"choices": [{"delta": {"tool_calls": [{
                 "index": 0,
                 "id": "call_1",
+                "extra_content": {
+                    "google": {"thought_signature": "signed-thought"},
+                },
                 "function": {"name": "thought", "arguments": '{"text":'},
             }]}}]},
             {"choices": [{"delta": {"tool_calls": [{
@@ -164,7 +167,43 @@ class OpenAIStreamTest(unittest.TestCase):
             "id": "call_1",
             "name": "thought",
             "arguments": {"text": "look"},
+            "extra_content": {
+                "google": {"thought_signature": "signed-thought"},
+            },
         }])
+
+    def test_tool_call_extra_content_is_sent_back_to_the_provider(self):
+        config = normalize_config({
+            "provider": "google",
+            "url": "https://example.invalid",
+            "model": "gemini-3.7-flash",
+            "api_key": "test-key",
+        })
+        _cfg, _url, request = openai_chat_request(
+            config, provider_info("google"), [{
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [{
+                    "id": "call_1",
+                    "extra_content": {
+                        "google": {"thought_signature": "signed-thought"},
+                    },
+                    "function": {
+                        "name": "thought",
+                        "arguments": {"text": "look"},
+                    },
+                }],
+            }, {
+                "role": "tool",
+                "id": "call_1",
+                "content": "noted",
+            }], None, False)
+
+        payload = json.loads(request.data.decode("utf-8"))
+        tool_call = payload["messages"][0]["tool_calls"][0]
+        self.assertEqual(tool_call["extra_content"], {
+            "google": {"thought_signature": "signed-thought"},
+        })
 
 
 if __name__ == "__main__":

@@ -202,12 +202,16 @@ def stream_chat(config, messages, tools=None, on_chunk=None, should_stop=None):
     )
 
 
-def build_agent_messages(chat, system_prompt=""):
+def build_agent_messages(chat, system_prompt="",
+                         unsigned_tool_results_as_text=False):
     """Turn the project conversation into the provider's chat messages.
 
     Assistant commentary stays an assistant message.  Every tool result is
     paired with the tool call that produced it, which is the provider-neutral
-    shape a follow-up request needs.
+    shape a follow-up request needs.  When a provider requires thought
+    signatures, a saved call from before they were preserved cannot be
+    replayed; its result becomes a user message instead of an invalid
+    unsigned function call.
     """
     messages = []
     prompt = str(system_prompt or "").strip()
@@ -230,6 +234,16 @@ def build_agent_messages(chat, system_prompt=""):
             arguments = entry.get("arguments")
             if not isinstance(arguments, dict):
                 arguments = {}
+            extra_content = entry.get("extra_content")
+            if (unsigned_tool_results_as_text
+                    and not (isinstance(extra_content, dict)
+                             and extra_content)):
+                messages.append({
+                    "role": "user",
+                    "content": (f"Result from the earlier {name} tool call:\n"
+                                f"{content or 'No result was returned.'}"),
+                })
+                continue
             call_id = str(entry.get("id") or "").strip()
             tool_call = {
                 "type": "function",
@@ -240,6 +254,8 @@ def build_agent_messages(chat, system_prompt=""):
             }
             if call_id:
                 tool_call["id"] = call_id
+            if isinstance(extra_content, dict) and extra_content:
+                tool_call["extra_content"] = extra_content
             messages.append({
                 "role": "assistant",
                 "content": "",

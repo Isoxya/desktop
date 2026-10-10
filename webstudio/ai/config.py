@@ -32,6 +32,7 @@ __all__ = [
     "PROVIDER_OLLAMA",
     "normalize_config",
     "provider_ids",
+    "tool_calls_require_signatures",
     "provider_info",
     "provider_label",
     "provider_protocol",
@@ -196,3 +197,20 @@ def normalize_config(config):
             clean_metadata[key] = record
     merged["model_metadata"] = clean_metadata
     return merged
+
+
+def tool_calls_require_signatures(config):
+    """Whether replayed tool calls need provider-native thought signatures.
+
+    Gemini 3 and newer require the signature that arrives in a tool call's
+    ``extra_content``.  Older saved chats do not contain one, so their tool
+    results have to be replayed as text instead of as unsigned function calls.
+    """
+    cfg = normalize_config(config)
+    if str(cfg.get("provider") or "") == PROVIDER_GOOGLE:
+        return True
+    model = str(cfg.get("model") or "").lower()
+    if "gemini-3" in model or "gemini-4" in model:
+        return True
+    return "generativelanguage.googleapis.com" in str(
+        cfg.get("url") or "").lower()

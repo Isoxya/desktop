@@ -221,6 +221,9 @@ def run_agent(provider_messages, tools, call_model, run_tool, on_chunk,
             }
             if call_id:
                 tool_call["id"] = call_id
+            extra_content = call.get("extra_content")
+            if isinstance(extra_content, dict) and extra_content:
+                tool_call["extra_content"] = extra_content
             provider_messages.append({
                 "role": "assistant",
                 "content": "",

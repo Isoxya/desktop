@@ -92,6 +92,12 @@ def _openai_messages(messages):
                 }
                 if call_id:
                     converted_call["id"] = call_id
+                # Provider-specific tool-call metadata must survive the
+                # round trip.  Gemini 3 puts its required thought signature
+                # here, and drops the request without it.
+                extra_content = call.get("extra_content")
+                if isinstance(extra_content, dict) and extra_content:
+                    converted_call["extra_content"] = extra_content
                 converted.append(converted_call)
             if converted:
                 item["tool_calls"] = converted
@@ -387,6 +393,16 @@ def _openai_token_usage(data):
     return usage
 
 
+def _merge_extra_content(target, source):
+    """Merge streamed tool-call metadata without dropping sibling keys."""
+    for key, value in source.items():
+        current = target.get(key)
+        if isinstance(current, dict) and isinstance(value, dict):
+            _merge_extra_content(current, value)
+        else:
+            target[key] = value
+
+
 def _merge_tool_call(accumulator, call):
     if not isinstance(call, dict):
         return
@@ -410,6 +426,13 @@ def _merge_tool_call(accumulator, call):
         item["arguments"] += arguments
     elif isinstance(arguments, dict):
         item["arguments"] = json.dumps(arguments)
+    extra_content = call.get("extra_content")
+    if isinstance(extra_content, dict) and extra_content:
+        current = item.get("extra_content")
+        if not isinstance(current, dict):
+            current = {}
+            item["extra_content"] = current
+        _merge_extra_content(current, extra_content)
 
 
 def _normalized_tool_calls(accumulator):
@@ -418,13 +441,17 @@ def _normalized_tool_calls(accumulator):
         item = accumulator[index]
         if not item.get("name"):
             continue
-        calls.append({
+        call = {
             "id": item.get("id") or f"call_{index + 1}",
             "function": {
                 "name": item["name"],
                 "arguments": item.get("arguments") or "{}",
             },
-        })
+        }
+        extra_content = item.get("extra_content")
+        if isinstance(extra_content, dict) and extra_content:
+            call["extra_content"] = extra_content
+        calls.append(call)
     return normalize_tool_calls(calls)
 
 

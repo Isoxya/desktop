@@ -16,9 +16,10 @@ from webstudio.ai.agent.loop import run_agent
 from webstudio.ai.agent.prompts import build_system_prompt
 from webstudio.ai.agent.tools.specs import tool_specs
 from webstudio.ai.attachments import prepare_attachments
+from webstudio.ai.client import build_agent_messages
 from webstudio.ai.config import (
     PROVIDER_GOOGLE, PROVIDER_GROQ, PROVIDER_OLLAMA, normalize_config,
-    provider_ids, provider_info,
+    provider_ids, provider_info, tool_calls_require_signatures,
 )
 from webstudio.ai.prompts import format_field_lines, parse_field_lines
 from webstudio.ai.providers.base import (
@@ -793,6 +794,86 @@ class AgentLoopTest(unittest.TestCase):
         self.assertEqual([call["name"] for call in calls], ["thought"])
         self.assertEqual(messages[-2]["role"], "tool")
         self.assertEqual(messages[-2]["content"], "noted")
+
+    def test_tool_call_provider_metadata_survives_the_replay(self):
+        messages = []
+        extra_content = {
+            "google": {"thought_signature": "signed-thought"},
+        }
+
+        def call_model(provider_messages, tools, on_chunk, should_stop):
+            if not any(message.get("role") == "tool"
+                       for message in provider_messages):
+                return {
+                    "content": "",
+                    "tool_calls": [{
+                        "id": "call-1",
+                        "name": "thought",
+                        "arguments": {"text": "look"},
+                        "extra_content": extra_content,
+                    }],
+                }
+            return {"content": "finished", "tool_calls": []}
+
+        run_agent(
+            messages, [], call_model, lambda call: "noted",
+            lambda _message, _text: None)
+
+        assistant = next(
+            message for message in messages
+            if message.get("role") == "assistant"
+            and message.get("tool_calls"))
+        self.assertEqual(
+            assistant["tool_calls"][0]["extra_content"], extra_content)
+
+    def test_agent_messages_keep_saved_tool_metadata(self):
+        saved_chat = [{
+            "role": "tool",
+            "id": "call-1",
+            "name": "thought",
+            "arguments": {"text": "look"},
+            "content": "noted",
+            "status": "done",
+            "extra_content": {
+                "google": {"thought_signature": "signed-thought"},
+            },
+        }]
+        messages = build_agent_messages(
+            saved_chat, unsigned_tool_results_as_text=True)
+        tool_call = messages[0]["tool_calls"][0]
+        self.assertEqual(tool_call["extra_content"], {
+            "google": {"thought_signature": "signed-thought"},
+        })
+
+    def test_old_unsigned_tool_results_can_be_replayed_as_text(self):
+        saved_chat = [{
+            "role": "tool",
+            "id": "call-1",
+            "name": "thought",
+            "arguments": {"text": "look"},
+            "content": "noted",
+            "status": "done",
+        }]
+        messages = build_agent_messages(
+            saved_chat, unsigned_tool_results_as_text=True)
+        self.assertEqual(messages, [{
+            "role": "user",
+            "content": "Result from the earlier thought tool call:\nnoted",
+        }])
+
+    def test_only_gemini_3_and_newer_require_tool_signatures(self):
+        self.assertTrue(tool_calls_require_signatures({
+            "provider": PROVIDER_GOOGLE,
+            "model": "gemini-3.7-flash",
+        }))
+        self.assertTrue(tool_calls_require_signatures({
+            "provider": "custom",
+            "model": "google/gemini-3.7-flash",
+        }))
+        self.assertFalse(tool_calls_require_signatures({
+            "provider": PROVIDER_GROQ,
+            "model": "llama-3.3-70b-versatile",
+        }))
 
     def test_agent_mode_only_offers_browser_and_conversation_tools(self):
         names = {spec["function"]["name"] for spec in tool_specs("agent")}

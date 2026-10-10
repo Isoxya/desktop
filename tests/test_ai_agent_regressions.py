@@ -388,6 +388,62 @@ class ChatStatusBarWidgetTest(unittest.TestCase):
 
 
 @require_gtk
+class ToolMetadataPersistenceTest(unittest.TestCase):
+    def _host(self):
+        from webstudio.ai.ui.model import AIModelMixin
+        from webstudio.ai.ui.tools import AIToolsMixin
+
+        class Host(AIModelMixin, AIToolsMixin):
+            def __init__(self):
+                self.ai_chat = []
+                self._ai_run_id = 1
+
+            def _ai_pending_tool_message(self, _call_id):
+                return None
+
+            def _ai_new_tool_call_id(self, _run_id=None):
+                return "call-new"
+
+            def _ai_tool_summary(self, _message):
+                return ""
+
+            def _add_ai_tool_message(self, _message):
+                pass
+
+            def _ai_mark_assistant_complete(self, _run_id=None):
+                pass
+
+            def _ai_set_run_status(self, _status):
+                pass
+
+            def _ai_checkpoint(self, force=False):
+                pass
+
+            def _ai_update_tool_message(self, _message):
+                pass
+
+            def _ai_now(self):
+                return "12:00"
+
+        return Host()
+
+    def test_tool_metadata_is_saved_with_the_call(self):
+        host = self._host()
+        extra_content = {
+            "google": {"thought_signature": "signed-thought"},
+        }
+
+        host._ai_prepare_tool_calls([{
+            "id": "call-1",
+            "name": "thought",
+            "arguments": {"text": "look"},
+            "extra_content": extra_content,
+        }], run_id=1)
+
+        self.assertEqual(host.ai_chat[0]["extra_content"], extra_content)
+
+
+@require_gtk
 class ScrollFollowTest(unittest.TestCase):
     def test_the_view_only_follows_text_when_it_is_near_the_bottom(self):
         from gi.repository import Gtk

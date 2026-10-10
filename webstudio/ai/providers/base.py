@@ -200,9 +200,17 @@ def normalize_tool_calls(calls):
         call_id = str(call.get("id") or function.get("id") or "").strip()
         if not call_id:
             call_id = f"call_{index + 1}"
-        normalized.append({
+        normalized_call = {
             "id": call_id,
             "name": name,
             "arguments": arguments,
-        })
+        }
+        # Some OpenAI-compatible providers attach required round-trip
+        # metadata to a tool call.  Gemini 3, for example, puts a thought
+        # signature in ``extra_content`` and rejects the next request when
+        # the assistant call is replayed without it.
+        extra_content = call.get("extra_content")
+        if isinstance(extra_content, dict) and extra_content:
+            normalized_call["extra_content"] = extra_content
+        normalized.append(normalized_call)
     return normalized
