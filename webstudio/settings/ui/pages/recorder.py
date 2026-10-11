@@ -1,14 +1,17 @@
 # -*- coding: utf-8 -*-
 """Settings page for the browser recorder: which action types to ignore."""
 
-import json
-
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
 from gi.repository import Adw
+
+from webstudio.settings.recorder_preferences import (
+    load_recorder_ignore_actions, save_recorder_ignore_actions,
+)
+from webstudio.ui.shell.errors import report_status_error
 
 # Action types the browser recorder can record.  Each entry is
 # (action_name, human_label).  Users can choose which ones to ignore in
@@ -57,16 +60,7 @@ class RecorderPage:
         page.add(group)
 
         self.recorder_ignored = {}
-        config = getattr(self.parent_window, "webdriver_config", None) or {}
-        ignored_raw = config.get("recorder_ignore_actions")
-        ignored = set()
-        if ignored_raw:
-            try:
-                ignored = set(json.loads(str(ignored_raw)))
-            except (TypeError, ValueError):
-                ignored = set(
-                    item.strip()
-                    for item in str(ignored_raw).split(",") if item.strip())
+        ignored = set(load_recorder_ignore_actions())
 
         for action_name, label in RECORDER_ACTION_CHOICES:
             row = Adw.SwitchRow()
@@ -81,19 +75,17 @@ class RecorderPage:
         return page
 
     def _on_recorder_ignored_toggled(self, row, _pspec):
-        """Persist recorder ignore changes through the command engine."""
+        """Persist recorder filters directly in the application settings."""
         if getattr(self, "_loading", False):
             return
-        runner = getattr(self.parent_window, "run_edit_command", None)
-        if not callable(runner):
-            return
         ignored = sorted(
-            name for name, row in self.recorder_ignored.items()
-            if row.get_active())
-        line = "settings\\set\\recorder_ignore_actions=" + (
-            "[" + ", ".join(f'"{name}"' for name in ignored) + "]"
-        )
-        runner(line, context={"from_settings_dialog": True})
+            name for name, switch in self.recorder_ignored.items()
+            if switch.get_active())
+        if not save_recorder_ignore_actions(ignored):
+            report_status_error(
+                self.parent_window,
+                "WebStudio could not write the recorder preferences.",
+                heading="Could Not Save Recorder Settings")
 
     def _dialog_parent(self):
         """Keep dialogs above the Settings window when this page is embedded."""

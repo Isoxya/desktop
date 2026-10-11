@@ -481,8 +481,8 @@ B5 implementation notes:
   `Right_Click_Element`, `Hover_Over_Element`, `Drag_and_Drop_Element`,
   `Upload_File`).
 * Recorder settings: a new *Recorder* page in Preferences lets the user choose
-  which action types the recorder ignores (stored as
-  `recorder_ignore_actions` in project config).  Ignored actions are still
+  which action types the recorder ignores (stored application-wide in
+  `recorder_preferences`, never in a project file).  Ignored actions are still
   performed but are not written into the project when recording.
 * The project manager runs browser projects headlessly — no browser panel is
   shown in the manager UI.  When a project is played, it runs through a

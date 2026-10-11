@@ -94,19 +94,6 @@ def _check_project_settings(provided, project, command):
             and canonical_selector(settings["default_selector"]) is None):
         return False
 
-    if "recorder_ignore_actions" in settings:
-        try:
-            import json
-            ignored = json.loads(str(settings["recorder_ignore_actions"]))
-            if not isinstance(ignored, list):
-                return False
-        except (TypeError, ValueError):
-            # Comma-separated list is also acceptable
-            text = str(settings["recorder_ignore_actions"] or "").strip()
-            if text and not all(
-                    item.strip() for item in text.split(",")):
-                return False
-
     if "browser" in settings:
         try:
             resolve_browser(settings["browser"])

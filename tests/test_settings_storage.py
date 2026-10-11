@@ -10,7 +10,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from webstudio.settings import ai_settings, storage, ui_preferences
+from webstudio.settings import (
+    ai_settings, recorder_preferences, storage, ui_preferences,
+)
 from webstudio.settings.defaults import (
     APP_SETTINGS_PATH, DEFAULT_EXECUTION_CONFIG, DEFAULT_PROJECT_CONFIG,
     DEFAULT_SELECTORS, DEFAULT_UI_PREFERENCES, DEFAULT_VARIABLES,
@@ -188,6 +190,26 @@ class AppSettingsStorageTest(unittest.TestCase):
         self.assertTrue(ui_preferences.variable_thumbnails_enabled({}))
         self.assertFalse(ui_preferences.variable_thumbnails_enabled(
             {"show_variable_thumbnails": False}))
+
+    def test_recorder_filters_are_application_preferences(self):
+        self.assertTrue(recorder_preferences.save_recorder_ignore_actions(
+            ["Press_Key", "Type_Text", "Press_Key"]))
+        data = json.loads(Path(self.path).read_text(encoding="utf-8"))
+        self.assertEqual(
+            data["recorder_preferences"]["ignore_actions"],
+            ["Press_Key", "Type_Text"])
+        self.assertEqual(
+            recorder_preferences.load_recorder_ignore_actions(),
+            ["Press_Key", "Type_Text"])
+
+    def test_recorder_filters_do_not_enter_project_settings(self):
+        config = {
+            "recorder_ignore_actions": ["Press_Key"],
+            "default_selector": "CSS Selector",
+        }
+        self.assertEqual(
+            strip_execution_settings(config),
+            {"default_selector": "CSS Selector"})
 
     def test_ai_settings_strip_the_removed_format_setting(self):
         self.assertTrue(ai_settings.save_ai_settings(

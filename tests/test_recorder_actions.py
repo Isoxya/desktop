@@ -2,11 +2,17 @@
 """Iframe-aware recorder/eyedropper payloads and frame switch actions."""
 
 import json
+import os
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from tests.support import REPO_ROOT
+from tests.support import REPO_ROOT, require_gtk
 from webstudio.browser.ui import frame_scripts
 from webstudio.browser.ui.recorder_actions import (
+    drop_empty_frame_switches,
+    flatten_actions,
     format_frame_path,
     frame_switch_actions,
     normalize_frame_path,
@@ -14,6 +20,46 @@ from webstudio.browser.ui.recorder_actions import (
     parse_recorded_event,
     wrap_action_with_frame,
 )
+
+
+@require_gtk
+class RecorderPreferencesPageTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.path = os.path.join(self.directory.name, "app_settings.json")
+        from webstudio.settings import storage
+        self.patch = patch.object(storage, "APP_SETTINGS_PATH", self.path)
+        self.patch.start()
+        self.addCleanup(self.patch.stop)
+
+    def test_toggling_a_recorder_filter_saves_an_app_preference(self):
+        from webstudio.settings.ui.pages.recorder import RecorderPage
+
+        class Parent:
+            def __init__(self):
+                self.commands = []
+
+            def run_edit_command(self, *args, **kwargs):
+                self.commands.append((args, kwargs))
+
+        parent = Parent()
+        page = RecorderPage(parent)
+        page.build_page()
+
+        page.recorder_ignored["Press_Key"].set_active(True)
+        page.recorder_ignored["Type_Text"].set_active(True)
+
+        data = json.loads(Path(self.path).read_text(encoding="utf-8"))
+        self.assertEqual(
+            data["recorder_preferences"]["ignore_actions"],
+            ["Press_Key", "Type_Text"])
+        self.assertEqual(parent.commands, [])
+
+        page.recorder_ignored["Press_Key"].set_active(False)
+        data = json.loads(Path(self.path).read_text(encoding="utf-8"))
+        self.assertEqual(
+            data["recorder_preferences"]["ignore_actions"], ["Type_Text"])
 
 
 class RecorderActionsTest(unittest.TestCase):
@@ -58,6 +104,46 @@ class RecorderActionsTest(unittest.TestCase):
         action = {"name": "Scroll_by_Pixels", "offset": "10, 20"}
         self.assertEqual(wrap_action_with_frame(action, []), [action])
         self.assertEqual(frame_switch_actions([], enter=True), [])
+
+    def test_flatten_actions_accepts_frame_wrapped_batches(self):
+        action = {"name": "Press_Element", "locator_value": "//button"}
+        path = [{"index": 0, "name": ""}]
+        wrapped = wrap_action_with_frame(action, path)
+        flat = flatten_actions([wrapped, [action], None, "ignored"])
+        self.assertEqual([item["name"] for item in flat], [
+            "Switch_to_Frame",
+            "Press_Element",
+            "Switch_to_Parent_Frame",
+            "Press_Element",
+        ])
+
+    def test_empty_frame_switch_pairs_are_dropped(self):
+        enter = {"name": "Switch_to_Frame", "frame": "0"}
+        exit = {"name": "Switch_to_Parent_Frame"}
+        action = {"name": "Press_Element", "locator_value": "//button"}
+
+        self.assertEqual(
+            drop_empty_frame_switches([enter, exit, action]), [action])
+        self.assertEqual(
+            drop_empty_frame_switches([enter, exit, enter, exit]), [])
+        self.assertEqual(
+            drop_empty_frame_switches([enter, action, exit]), [enter, action, exit])
+
+    def test_nested_empty_frame_paths_are_dropped(self):
+        outer_enter = {"name": "Switch_to_Frame", "frame": "outer"}
+        inner_enter = {"name": "Switch_to_Frame", "frame": "inner"}
+        inner_exit = {"name": "Switch_to_Parent_Frame"}
+        outer_exit = {"name": "Switch_to_Parent_Frame"}
+        action = {"name": "Press_Element", "locator_value": "//button"}
+
+        self.assertEqual(
+            drop_empty_frame_switches(
+                [outer_enter, inner_enter, inner_exit, outer_exit]),
+            [])
+        self.assertEqual(
+            drop_empty_frame_switches(
+                [outer_enter, inner_enter, action, inner_exit, outer_exit]),
+            [outer_enter, inner_enter, action, inner_exit, outer_exit])
 
     def test_parse_recorded_event_reads_json_objects(self):
         raw = json.dumps({"type": "click", "selector": "#go",
@@ -168,6 +254,8 @@ class RecorderActionsTest(unittest.TestCase):
         recorder_path = REPO_ROOT / "webstudio" / "browser" / "ui" / "recorder.py"
         source = recorder_path.read_text(encoding="utf-8")
         self.assertIn("wrap_action_with_frame", source)
+        self.assertIn("flatten_actions", source)
+        self.assertIn("drop_empty_frame_switches", source)
         self.assertIn("parse_recorded_event", source)
         self.assertIn("_apply_browser_capture_mode", source)
         self.assertIn('getattr(self, "is_recording", False)', source)
