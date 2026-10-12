@@ -28,13 +28,16 @@ class ListPage:
     """
 
     def __init__(self, action_list, container, level, owner_id,
-                 prefix, tail_start):
+                 prefix, tail_start, allow_drop=True):
         self.action_list = action_list
         self.container = container
         self.level = level
         self.owner_id = owner_id
         self.prefix = prefix
         self.tail_start = tail_start
+        # Library rows are moved back into the flow through the detached
+        # panel's own drop surface; their cards must not also accept drops.
+        self.allow_drop = allow_drop
         self.pager = None
         self.label = None
         self.more_button = None
@@ -183,7 +186,8 @@ def is_before_pager(page, widget):
     return False
 
 
-def build_action_list(window, action_list, container, level, owner_id=""):
+def build_action_list(window, action_list, container, level, owner_id="",
+                      allow_drop=True):
     """Build ``action_list`` into ``container``, paged when it is long."""
     from webstudio.ui.editor.actions import populate_action_level
 
@@ -191,18 +195,20 @@ def build_action_list(window, action_list, container, level, owner_id=""):
     prefix = max(PAGE_SIZE, _limits(window).get(owner_id, PAGE_SIZE))
     if total <= prefix + TAIL_SIZE:
         populate_action_level(
-            window, action_list, container, level, owner_id=owner_id)
+            window, action_list, container, level, owner_id=owner_id,
+            allow_drop=allow_drop)
         _pages(window).pop(id(action_list), None)
         return None
     page = ListPage(
-        action_list, container, level, owner_id, prefix, total - TAIL_SIZE)
+        action_list, container, level, owner_id, prefix, total - TAIL_SIZE,
+        allow_drop=allow_drop)
     populate_action_level(
         window, action_list, container, level, owner_id=owner_id,
-        indices=range(0, page.prefix))
+        indices=range(0, page.prefix), allow_drop=allow_drop)
     _add_pager(window, page)
     populate_action_level(
         window, action_list, container, level, owner_id=owner_id,
-        indices=range(page.tail_start, total))
+        indices=range(page.tail_start, total), allow_drop=allow_drop)
     _pages(window)[id(action_list)] = page
     return page
 
@@ -261,7 +267,8 @@ def load_more(window, page, everything=False):
     staging = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
     populate_action_level(
         window, page.action_list, staging, page.level,
-        owner_id=page.owner_id, indices=range(start, stop))
+        owner_id=page.owner_id, indices=range(start, stop),
+        allow_drop=getattr(page, "allow_drop", True))
     built = []
     while True:
         child = staging.get_first_child()

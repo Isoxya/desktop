@@ -120,7 +120,8 @@ class LocalSubflowWindowTest(unittest.TestCase):
         # The left panel has a Library and a Subflows view, and the header has
         # no subflows button any more.
         self.assertFalse(hasattr(window, "subflows_btn"))
-        self.assertEqual(set(window.library_buttons), {"library", "subflows"})
+        self.assertEqual(set(window.library_buttons),
+                         {"library", "subflows", "detached"})
         self.assertEqual(window.library_stack.get_visible_child_name(),
                          "library")
         from webstudio.ui.shell import shortcut_actions
@@ -135,7 +136,7 @@ class LocalSubflowWindowTest(unittest.TestCase):
         self.assertEqual(scale_row.get_title(), "Scale")
         self.assertIn("Called 1\u00d7", scale_row.get_subtitle())
         self.assertIn("Inputs: a", scale_row.get_subtitle())
-        self.assertFalse(window.subflow_clean_btn.get_visible())
+        self.assertFalse(hasattr(window, "subflow_clean_btn"))
         self.assertFalse(window.subflow_back_btn.get_visible())
         self.assertFalse(window.subflow_empty.get_visible())
         self.assertTrue(window.subflow_add_btn.get_sensitive())
@@ -224,8 +225,8 @@ class LocalSubflowWindowTest(unittest.TestCase):
         self.assertIs(find_subflow(window.subflows, "scale"),
                       window.local_subflows[0])
 
-        # Opening a library subflow from inside a local one is refused
-        # cleanly (there is none), and a missing name does not break.
+        # Opening an unknown subflow is refused cleanly, and a missing name
+        # does not break.
         self.assertFalse(window.open_subflow("Nothing here"))
 
 

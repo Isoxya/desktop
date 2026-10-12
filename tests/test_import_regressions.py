@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 
 from tests.support import RecordingToastOverlay
-from webstudio.projects.importing import ProjectImporter, SubflowImporter
+from webstudio.projects.importing import ProjectImporter
 
 
 def _write_archive(path, data=None):
@@ -62,32 +62,6 @@ class ProjectImportTest(unittest.TestCase):
 
         self.assertEqual(self.toast.toasts, [])
         self.assertEqual(self.errors, [])
-
-
-class SubflowImportTest(unittest.TestCase):
-    def setUp(self):
-        self._temporary = tempfile.TemporaryDirectory()
-        self.directory = Path(self._temporary.name)
-        self.toast = RecordingToastOverlay()
-        self.errors = []
-        self.imported = []
-
-    def tearDown(self):
-        self._temporary.cleanup()
-
-    def test_corrupt_subflow_import_shows_toast(self):
-        corrupt = self.directory / "broken.webstudio"
-        corrupt.write_bytes(b"PK\x03\x04 truncated")
-
-        SubflowImporter(
-            toast=self.toast.add_toast,
-            on_error=lambda heading, body: self.errors.append((heading, body)),
-            on_imported=self.imported.append,
-        ).start(str(corrupt))
-
-        self.assertTrue(self.toast.toasts)
-        self.assertTrue(self.errors)
-        self.assertEqual(self.imported, [])
 
 
 if __name__ == "__main__":

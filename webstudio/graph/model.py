@@ -17,7 +17,7 @@ are actually read.
 from dataclasses import dataclass, field
 
 from webstudio.actions.registry import get_spec
-from webstudio.actions.tree import ensure_action_ids
+from webstudio.actions.tree import is_out_of_tree, iter_actions
 from webstudio.graph import ports as ports_module
 from webstudio.graph.refs import path_label
 
@@ -57,10 +57,14 @@ class Port:
     field: str = ""
     title: str = ""
     stub: bool = False
+    # The one setting this port belongs to, when several read the same
+    # variable.  It keeps each row's wire end distinct.
+    param: str = ""
 
     @property
     def key(self):
-        return (self.side, self.root, self.path)
+        base = (self.side, self.root, tuple(self.path))
+        return base + (self.param,) if self.param else base
 
     @property
     def label(self):
@@ -89,18 +93,21 @@ class Node:
     # An If's Else If / Else (and the If itself, first) as one chain.
     chain: list = field(default_factory=list)
     head: object = None
+    out_of_tree: bool = False
 
     @property
     def has_flow(self):
-        return self.kind in ("action", "block") and self.name not in _FLOWLESS
+        return (not self.out_of_tree and self.kind in ("action", "block")
+                and self.name not in _FLOWLESS)
 
     def port(self, side, root, path):
+        wanted = (side, root, tuple(path))
         ports = self.inputs if side == IN else self.outputs
         for port in ports:
-            if port.key == (side, root, tuple(path)):
+            if port.key[:3] == wanted:
                 return port
             for child in port.children:
-                if child.key == (side, root, tuple(path)):
+                if child.key[:3] == wanted:
                     return child
         return None
 
@@ -132,6 +139,8 @@ class Graph:
     unresolved: int = 0
     # The project's variables as they were when the graph was built.
     project: dict = field(default_factory=dict)
+    # Variable registry entries (including transient generated values).
+    registry: list = field(default_factory=list)
 
     def node_list(self):
         """Every node in the order the list shows them."""
@@ -227,27 +236,54 @@ def _merge(*states):
 
 
 class _Builder:
-    def __init__(self, project_variables):
+    def __init__(self, project_variables, actions=()):
         self.project = dict(project_variables or {})
         self.graph = Graph()
         self.order = 0
         self.edges = set()
         self.source_ports = {}
+        # Ids are resolved locally without touching the live action tree.
+        # Actions loaded from a project already have stable ids; older callers
+        # and tests may pass dictionaries without one.
+        self.used_ids = set()
+        self.next_id = 0
+        for action in iter_actions(actions):
+            match = str(action.get("id") or "")
+            if match.startswith("a") and match[1:].isdigit():
+                self.next_id = max(self.next_id, int(match[1:]))
 
     # -- nodes ----------------------------------------------------------- #
+    def _node_id(self, action):
+        """A stable, unique id for ``action`` without mutating it."""
+        marker = id(action)
+        known = getattr(self, "_local_ids", None)
+        if known is None:
+            known = self._local_ids = {}
+        if marker in known:
+            return known[marker]
+        candidate = str(action.get("id") or "").strip()
+        if not candidate or candidate in self.used_ids:
+            while True:
+                self.next_id += 1
+                candidate = f"a{self.next_id}"
+                if candidate not in self.used_ids:
+                    break
+        self.used_ids.add(candidate)
+        known[marker] = candidate
+        return candidate
+
     def make_node(self, action, depth, parent):
         name = str(action.get("name") or "")
         spec = get_spec(name)
-        kind = "block" if (spec is not None and spec.kind == "block"
-                           and isinstance(action.get("children"), list)) \
-            else "action"
+        kind = "block" if spec is not None and spec.is_block else "action"
         if name in ORGANIZATION:
             kind = "note"
         node = Node(
-            id=str(action.get("id") or ""), action=action, name=name,
+            id=self._node_id(action), action=action, name=name,
             title=_readable(name), kind=kind,
             role=(spec.block_role if spec is not None else ""),
-            subtitle=_subtitle(action, spec), depth=depth, parent=parent)
+            subtitle=_subtitle(action, spec), depth=depth, parent=parent,
+            out_of_tree=is_out_of_tree(action))
         self.graph.nodes[node.id] = node
         return node
 
@@ -255,12 +291,17 @@ class _Builder:
         io = ports_module.analyze(node.action)
         node.notes = list(io.notes)
         for access in io.reads:
-            port = node.port(IN, access.root, access.path)
+            param = access.param or ""
+            port = next((p for p in node.inputs
+                         if p.key[:3] == (IN, access.root,
+                                          tuple(access.path))
+                         and p.param == param), None)
             if port is None:
-                port = Port(IN, access.root, access.path, owner=node.id)
+                port = Port(IN, access.root, access.path, owner=node.id,
+                            param=param)
                 node.inputs.append(port)
-            if access.param and access.param not in port.params:
-                port.params.append(access.param)
+            if param and param not in port.params:
+                port.params.append(param)
         for write in io.writes:
             if write.mode != "set":
                 continue
@@ -276,7 +317,13 @@ class _Builder:
     # -- variables --------------------------------------------------------- #
     def read(self, node, state, io, carried=False):
         for access in io.reads:
-            target = node.port(IN, access.root, access.path)
+            param = access.param or ""
+            target = next((p for p in node.inputs
+                           if p.key[:3] == (IN, access.root,
+                                            tuple(access.path))
+                           and p.param == param), None)
+            if target is None:
+                continue
             sources = self._sources(state, access)
             if not sources:
                 target.unresolved = True
@@ -403,6 +450,17 @@ class _Builder:
         index = 0
         while index < len(actions):
             action = actions[index]
+            if is_out_of_tree(action):
+                # It keeps its card, ports and value wires so they can be
+                # edited, but it joins no flow and its writes must not feed
+                # the actions that stay in the order.
+                node = self.make_node(action, depth, parent)
+                io = self.ports_for(node)
+                self.read(node, state, io)
+                self.write(node, state.copy(), io)
+                nodes.append(node)
+                index += 1
+                continue
             role = _role(action)
             if role == "if":
                 chain = [action]
@@ -415,15 +473,20 @@ class _Builder:
             elif role == "try":
                 chain = [action]
                 scan = index + 1
+                handlers = 0
                 while scan < len(actions):
                     follower = actions[scan]
-                    if _role(follower) in ("catch", "finally"):
+                    follower_role = _role(follower)
+                    if follower_role in ("catch", "finally"):
                         chain.append(follower)
-                    elif follower.get("name") not in (
+                        handlers += 1
+                    elif follower.get("name") in (
                             "Action_Group",) + ORGANIZATION:
+                        chain.append(follower)
+                    else:
                         break
                     scan += 1
-                    if len(chain) > 3:
+                    if handlers >= 2:
                         break
                 state, made = self._try_chain(chain, state, depth, parent)
                 nodes.extend(made)
@@ -451,8 +514,11 @@ class _Builder:
 
     def _children(self, node, state):
         """Run a block's children from ``state``; returns the state after."""
+        children = node.action.get("children")
+        if not isinstance(children, list):
+            children = []
         after, made = self.sequence(
-            node.action.get("children") or [], state, node.depth + 1, node)
+            children, state, node.depth + 1, node)
         node.children = made
         self._body_flow(node, made)
         return after
@@ -496,6 +562,54 @@ class _Builder:
             self.write(child, state, io)
             self._reread(child.children, state)
 
+    def connect_late_transients(self, registry=()):
+        """Wire a transient read to its writer even when it comes first.
+
+        The sequence pass only knows what has already run, so a card placed
+        before the action that produces its value is left unresolved.  A
+        transient value has no project initial value and exactly one writer,
+        so the writer is unambiguous wherever it sits.  Named variables keep
+        the project's earlier value instead; their order is meaningful.
+        """
+        declared = {str(getattr(entry, "name", ""))
+                    for entry in registry or ()
+                    if not getattr(entry, "transient", False)}
+        transient = {str(getattr(entry, "name", ""))
+                     for entry in registry or ()
+                     if getattr(entry, "transient", False)}
+        transient.update(
+            port.root for node in self.graph.nodes.values()
+            for port in node.outputs
+            if port.root.startswith("__value_")
+            and port.root not in self.project
+            and port.root not in declared)
+        if not transient:
+            return
+        writers = {}
+        for node in self.graph.nodes.values():
+            if node.out_of_tree:
+                continue
+            for port in node.outputs:
+                if port.root in transient:
+                    writers.setdefault(port.root, []).append((node, port))
+        for node in self.graph.nodes.values():
+            for target in node.inputs:
+                if not target.unresolved or target.root not in transient:
+                    continue
+                found = []
+                for writer, port in writers.get(target.root, ()):
+                    if _covers(port.path, target.path):
+                        found.append((writer, port))
+                if len(found) != 1:
+                    continue
+                writer, port = found[0]
+                if writer.id == node.id:
+                    continue
+                if len(port.path) < len(target.path):
+                    port = self._subport(port, target.path)
+                self._connect(writer, port.key, node, target, False)
+                target.unresolved = False
+
     def _if_chain(self, chain, state, depth, parent):
         made = []
         outs = []
@@ -532,6 +646,7 @@ class _Builder:
             elif role == "catch":
                 self.read(node, base, io)
                 catch_out = self._children(node, base.copy())
+                base = _merge(base, catch_out)
                 outs.append(catch_out)
             elif role == "finally":
                 joined = _merge(*(outs + [base]))
@@ -540,7 +655,9 @@ class _Builder:
                 outs = [final]
             else:
                 self.read(node, base, io)
-                outs.append(self._children(node, base.copy()))
+                after = self._children(node, base.copy())
+                base = after
+                outs.append(after)
             made.append(node)
         return _merge(*outs), made
 
@@ -576,14 +693,20 @@ def _subtitle(action, spec):
     return ""
 
 
-def build_graph(actions, variables=None):
-    """The graph of a project's action list."""
-    ensure_action_ids(actions)
-    builder = _Builder(variables)
+def build_graph(actions, variables=None, registry=None, detached=()):
+    """The graph of a project's action list.
+
+    This is read-only: the caller's action dictionaries are never changed.
+    Ids are repaired at load/edit boundaries; this function only resolves
+    them into local node ids for the graph it returns.
+    """
+    builder = _Builder(variables, actions)
     _state, top = builder.sequence(actions, _State(), 0, None)
+    builder.connect_late_transients(registry or ())
     graph = builder.graph
     graph.project = dict(builder.project)
     graph.top = top
+    graph.registry = list(registry or [])
     graph.unresolved = sum(
         1 for node in graph.nodes.values()
         for port in node.inputs if port.unresolved)

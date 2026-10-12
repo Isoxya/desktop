@@ -14,28 +14,27 @@ list, or the contents of one block that was opened.
   from outside (earlier actions and the project's variables) and an
   *Outputs* card for what goes out to later actions.
 """
-
 from dataclasses import dataclass, field
 
 from webstudio.actions.registry import get_spec
 from webstudio.actions.spec import ParamType
 from webstudio.graph import ports as kinds
 from webstudio.graph.model import IN, OUT, DataEdge, FlowEdge, Port
+from webstudio.graph.variable_layout import add_auto_variable_cards
 
 START = "@start"
+END = "@end"
 INPUTS = "@in"
 OUTPUTS = "@out"
 SOURCE = "@variables"
-PSEUDO = (START, INPUTS, OUTPUTS, SOURCE)
+PSEUDO = (START, END, INPUTS, OUTPUTS, SOURCE)
 BOUNDARY_KINDS_IDS = (SOURCE, INPUTS, OUTPUTS)
 # Cards that stand for variables that live outside the actions shown.
 BOUNDARY_KINDS = ("source", "inputs", "outputs")
-
 # The out path of a card that has just one.
 NEXT = "out"
 # The out path of an If that has no Else yet: it leads straight on.
 IMPLICIT_ELSE = "else"
-
 
 @dataclass
 class Pin:
@@ -75,8 +74,15 @@ class FieldRow:
         return self.out_ports[0] if self.out_ports else self.out_stub
 
 
+DISPLAY_VALUE_LIMIT = 500
+
+
 def field_value(action, param):
-    """How a setting's value reads in its row."""
+    """How a setting's value reads in its row.
+
+    Large values are truncated: Pango shaping a multi-megabyte string would
+    freeze the window, and a graph card only has room for a short preview.
+    """
     value = action.get(param.key, param.default)
     if value is None or value == "":
         return ""
@@ -86,9 +92,12 @@ def field_value(action, param):
         import json
         try:
             value = json.dumps(value, ensure_ascii=False)
-        except (TypeError, ValueError):
-            value = str(value)
-    return " ".join(str(value).split())
+        except (TypeError, ValueError, RecursionError):
+            value = repr(value)
+    text = " ".join(str(value).split())
+    if len(text) > DISPLAY_VALUE_LIMIT:
+        return text[:DISPLAY_VALUE_LIMIT] + "…"
+    return text
 
 
 def _stub(side, owner, param, label):
@@ -114,7 +123,10 @@ def build_fields(members):
                            in_ports, out_ports)
             takes_variable = (param.type is ParamType.VARIABLE
                               or param.allows_variable)
-            if not in_ports and not output and takes_variable:
+            # An assignment is both an expression input and a variable output.
+            # Keep the input stub even though the same setting is an output.
+            if not in_ports and ((not output and takes_variable)
+                                 or param.key == "assignment"):
                 row.in_stub = _stub(IN, member.id, param, label)
             if not out_ports and output:
                 row.out_stub = _stub(OUT, member.id, param, label)
@@ -138,6 +150,18 @@ class Card:
     calls: str = ""
     # Every setting of the action, one row each.
     fields: list = field(default_factory=list)
+    # For a variable card: the variable this is an instance of.
+    variable: str = ""
+    variable_type: str = ""
+    copyable: bool = False
+    saved_position: tuple = ()
+    out_of_tree: bool = False
+    # Where the automatic layout puts this instance: a row and one of
+    # the variable columns in that row (-1 means not in the grid).
+    grid_row: int = -1
+    grid_col: int = -1
+    # Created by the automatic layout, not saved in the view state.
+    auto: bool = False
 
     @property
     def action(self):
@@ -151,25 +175,38 @@ class Card:
 
     @property
     def flows(self):
-        """Whether the sequence enters this card."""
-        return self.kind in ("action", "block", "branch")
+        """Whether this card has the input connection point of a step.
+
+        An out-of-tree card keeps that input so it can be wired back in.  It
+        has no output pin while it is outside the sequence, so nothing is
+        shown as running after it.  The End card only has this input.
+        """
+        return self.kind in ("action", "block", "branch", "end")
 
     @property
     def movable(self):
-        return self.kind in ("action", "block", "branch", "note")
+        return self.kind in (
+            "action", "block", "branch", "note", "variable", "start", "end")
 
     @property
     def editable(self):
         return self.kind in ("action", "block", "branch", "note")
 
+    @property
+    def deletable(self):
+        """Whether this card instance can be removed from the canvas."""
+        return self.kind == "variable" or (
+            self.kind in ("action", "block", "branch", "note")
+            and self.action is not None)
+
     def port(self, side, root, path):
         ports = self.inputs if side == IN else self.outputs
         wanted = (side, root, tuple(path))
         for port in ports:
-            if port.key == wanted:
+            if port.key[:3] == wanted:
                 return port
             for child in port.children:
-                if child.key == wanted:
+                if child.key[:3] == wanted:
                     return child
         return None
 
@@ -189,6 +226,20 @@ class Unit:
 
 
 @dataclass
+class TransientToken:
+    """The small circle that stands for a transient value."""
+
+    id: str
+    root: str
+    src: str
+    src_key: tuple
+    dst: str
+    dst_key: tuple
+    carried: bool = False
+    grid: tuple = ()
+
+
+@dataclass
 class Level:
     container: object = None
     cards: dict = field(default_factory=dict)
@@ -202,6 +253,8 @@ class Level:
     # they are only drawn for what is selected or pointed at.
     quiet: set = field(default_factory=set)
     expanded: frozenset = frozenset()
+    expanded_cards: frozenset = frozenset()
+    tokens: list = field(default_factory=list)
 
     @property
     def container_id(self):
@@ -210,6 +263,14 @@ class Level:
     def card_for(self, action_id):
         """The card that shows an action of this level or inside one."""
         return self.owner.get(str(action_id or ""), "")
+
+    def card_connected(self, card_id):
+        """Whether any value wire still ends at this exact card instance."""
+        if any(edge.src == card_id or edge.dst == card_id
+               for edge in self.data_edges):
+            return True
+        return any(token.src == card_id or token.dst == card_id
+                   for token in self.tokens)
 
     def all_units(self):
         for unit in self.units:
@@ -226,16 +287,47 @@ def _readable_pin(member):
 
 
 class _LevelBuilder:
-    def __init__(self, graph, container, expanded=()):
+    def __init__(self, graph, container, expanded=(), variable_roots=None,
+                 bindings=None, expanded_cards=()):
         self.graph = graph
         self.container = container
         self.expanded = frozenset(expanded)
-        self.level = Level(container=container, expanded=self.expanded)
+        self.expanded_cards = frozenset(expanded_cards)
+        self.variable_roots = set(variable_roots or ())
+        self.bindings = dict(bindings or {})
+        self.level = Level(container=container, expanded=self.expanded,
+                           expanded_cards=self.expanded_cards)
         self.edges = set()
+        # ``(variable, row, variable column) -> variable card`` for the
+        # automatic aliases placed between action columns.
+        self.auto_cards = {}
+        self.action_grid = {}
 
     # -- cards ------------------------------------------------------------- #
     def pseudo(self, card_id, kind, title):
         card = Card(card_id, None, kind, title)
+        self.level.cards[card_id] = card
+        self.level.owner[card_id] = card_id
+        return card
+
+    def variable_card(self, card_id, name):
+        """A movable alias of one variable, with write and read pins."""
+        if card_id in self.level.cards:
+            return self.level.cards[card_id]
+        value = self.graph.project.get(name)
+        kind = kinds.kind_of_value(value)
+        type_name = "any"
+        for entry in getattr(self.graph, "registry", ()) or ():
+            if str(_entry_attr(entry, "name", "") or "") == name:
+                type_name = str(_entry_attr(entry, "type", "any") or "any")
+                break
+        card = Card(card_id, None, "variable", name, "",
+                    variable=name, variable_type=type_name, copyable=True)
+        if not card.port(IN, name, ()):
+            card.inputs.append(Port(IN, name, (), kind))
+        if not card.port(OUT, name, ()):
+            card.outputs.append(Port(OUT, name, (), kind,
+                                     kinds.value_size(value)))
         self.level.cards[card_id] = card
         self.level.owner[card_id] = card_id
         return card
@@ -254,7 +346,8 @@ class _LevelBuilder:
         if kind == "action" and node.name == "Call_Subflow":
             calls = str(node.action.get("subflow") or "").strip()
         card = Card(node.id, node, kind, node.title, node.subtitle,
-                    members=members, notes=list(node.notes), calls=calls)
+                    members=members, notes=list(node.notes), calls=calls,
+                    out_of_tree=node.out_of_tree)
         card.fields = build_fields(members)
         if card.fields:
             # The rows say what the one-line summary used to.
@@ -293,6 +386,11 @@ class _LevelBuilder:
             if node.head is not None:
                 continue
             card = self.card_of(node)
+            if getattr(node, "out_of_tree", False):
+                # Keep the input connection point so the card can be wired
+                # back in, but give it no output pin: nothing follows it
+                # while it is outside the sequence.
+                continue
             unit = Unit(card)
             if card.kind == "branch":
                 unit.branches = self._branches(card, node)
@@ -346,7 +444,7 @@ class _LevelBuilder:
         return INPUTS if side == OUT else OUTPUTS
 
     def _port_on(self, card, side, key, kind):
-        _side, root, path = key
+        _side, root, path = key[0], key[1], key[2]
         ports = card.inputs if side == IN else card.outputs
         existing = card.port(side, root, path)
         if existing is not None:
@@ -374,10 +472,11 @@ class _LevelBuilder:
         card = self.level.cards.get(card_id)
         if card is None:
             return key
-        side, root, path = key
+        side, root, path = key[0], key[1], key[2]
         if card.kind in BOUNDARY_KINDS:
             parts.setdefault((card_id, side, root), set()).add(tuple(path))
-            return key if root in self.expanded else (side, root, ())
+            return key if card_id in self.expanded_cards \
+                or root in self.expanded else (side, root, ())
         if card.kind == "block" and not any(
                 member.id == node_id for member in card.members):
             return (side, root, ())
@@ -397,16 +496,31 @@ class _LevelBuilder:
                 continue
             if src == INPUTS and dst == OUTPUTS:
                 continue
+            if src not in cards or dst not in cards:
+                continue
             if self.container is not None and edge.dst == self.container.id:
                 # What the block itself reads is not part of its inside.
+                continue
+            if edge.root in self.variable_roots:
+                # Named variables are drawn through their own cards.  The raw
+                # writer-to-reader edge must not also be drawn, or one output
+                # would appear to have two destinations.  Blocks still need
+                # the summarized pin for every value that crosses them.
+                kind = self._kind(edge)
+                for card_id, side, key in (
+                        (src, OUT, edge.src_key),
+                        (dst, IN, edge.dst_key)):
+                    card = cards.get(card_id)
+                    if card is not None \
+                            and card.kind in ("block", "branch"):
+                        self._port_on(
+                            card, side, _summed_key(card, key), kind)
                 continue
             kind = self._kind(edge)
             src_key = self._coarse(src, edge.src, edge.src_key, parts)
             dst_key = self._coarse(dst, edge.dst, edge.dst_key, parts)
-            self._port_on(cards[src], OUT, src_key, kind) \
-                if src in cards else None
-            self._port_on(cards[dst], IN, dst_key, kind) \
-                if dst in cards else None
+            self._port_on(cards[src], OUT, src_key, kind)
+            self._port_on(cards[dst], IN, dst_key, kind)
             projected = DataEdge(src, src_key, dst, dst_key,
                                  edge.root, edge.carried)
             if projected in self.edges:
@@ -423,7 +537,7 @@ class _LevelBuilder:
         self._mark_external(feeds, uses)
 
     def _describe_boundaries(self, parts):
-        """Sizes, how much is hidden under a variable, and an order."""
+        """Sizes, how many entries a variable folds away, and an order."""
         level = self.level
         project = self.graph.project
         for card_id in BOUNDARY_KINDS_IDS:
@@ -440,7 +554,8 @@ class _LevelBuilder:
                     port.size = kinds.value_size(value)
                 used = parts.get((card_id, port.side, port.root), set())
                 port.parts = len([path for path in used if path])
-                port.expanded = port.root in self.expanded
+                port.expanded = (card_id in self.expanded_cards
+                                 or port.root in self.expanded)
                 if port.root not in project and port.parts:
                     # Only parts of it are known, so not what it holds.
                     port.kind = kinds.ANY
@@ -515,6 +630,297 @@ def _crumbs(container):
     return [("", "Project")] + chain
 
 
+def _entry_attr(entry, key, default=None):
+    if isinstance(entry, dict):
+        return entry.get(key, default)
+    return getattr(entry, key, default)
+
+
+CHILD_ROW_LIMIT = 12
+
+
+def add_variable_cards(builder, instances=None, hidden_cards=()):
+    """Add one movable card per declared variable, plus saved duplicates.
+
+    Each card is a view alias of the same variable.  Transient values have no
+    card; they are drawn as a circle in a variable column instead.  Primary cards the
+    user removed are in ``hidden_cards`` and are not rebuilt.
+    """
+    removed = {str(card_id) for card_id in (hidden_cards or ())}
+    level = builder.level
+    registry = getattr(builder.graph, "registry", None) or []
+    visible = []
+    seen = set()
+    for entry in registry:
+        name = str(_entry_attr(entry, "name", "") or "")
+        if not name or _entry_attr(entry, "transient", False):
+            continue
+        if name not in seen:
+            seen.add(name)
+            visible.append(name)
+    # Variables that no registry entry describes still need a card when a
+    # wire names them.
+    for name in sorted(builder.variable_roots, key=str.lower):
+        if name not in seen:
+            seen.add(name)
+            visible.append(name)
+    # Only a loaded registry opts a document into variable cards.  Headless
+    # graph tests and embedded callers that pass bare variables keep the old
+    # single source card layout.
+    made = {}
+    for name in visible:
+        card_id = f"v:{name}"
+        if card_id in removed:
+            # Keep the variable in ``made`` so its wires still project to a
+            # saved alias, if one exists.
+            made.setdefault(name, None)
+            continue
+        card = builder.variable_card(card_id, name)
+        made[name] = card
+    for item in instances or ():
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("variable") or "")
+        card_id = str(item.get("id") or "")
+        if not name or not card_id or name not in visible \
+                or card_id in level.cards or card_id in removed:
+            continue
+        alias = builder.variable_card(card_id, name)
+        point = (item.get("x"), item.get("y"))
+        alias.saved_position = point
+        made.setdefault(name, alias)
+    return made
+
+
+def binding_key(side, root, path=()):
+    """The view-state key for the card instance a variable port attaches to.
+
+    This is the legacy, variable-wide key.  It is still read so projects saved
+    before per-wire bindings keep their layout, but new moves write
+    :func:`wire_binding_key` instead.
+    """
+    return ":".join([side, str(root)] + [str(part) for part in path])
+
+
+# Kept for callers that still use the old private name.
+_binding_key = binding_key
+
+
+def wire_binding_key(side, root, path, owner, port_key):
+    """The view-state key for one wire's variable-card endpoint.
+
+    A port binding used to be keyed only by the variable and path, so moving
+    one wire to another instance took every other wire for that variable
+    along with it.  The key now also names the action and port at the other
+    end of the wire, which keeps each wire on its own instance.
+    """
+    import json
+
+    return "wire:" + json.dumps([
+        str(side), str(root), [str(part) for part in path],
+        str(owner), [str(part) for part in port_key],
+    ], separators=(",", ":"))
+
+
+def _chosen_variable_card(builder, name, side, path=(), wire=None,
+                          auto_key=None):
+    """The one card instance a particular wire attaches to.
+
+    A per-wire binding wins.  Next comes the automatic alias for the
+    variable column at the action's end, then the primary card.  ``wire``
+    is ``(owner, port_key)`` for the non-variable end of the wire.
+    """
+    cards = builder.level.cards
+    keys = []
+    if wire is not None:
+        owner, port_key = wire
+        keys.append(wire_binding_key(side, name, path, owner, port_key))
+    keys.append(binding_key(side, name, path))
+    for key in keys:
+        binding = builder.bindings.get(key)
+        if binding in cards and getattr(cards[binding], "variable", "") == name:
+            return cards[binding]
+    auto_id = builder.auto_cards.get(auto_key) \
+        if auto_key is not None else None
+    if auto_id in cards and getattr(cards[auto_id], "variable", "") == name:
+        return cards[auto_id]
+    primary = cards.get(f"v:{name}")
+    if primary is not None:
+        return primary
+    for card in cards.values():
+        if getattr(card, "variable", "") == name:
+            return card
+    return None
+
+
+def _container_paths(value):
+    """The top-level entries of a dictionary or list, as port paths."""
+    if isinstance(value, dict):
+        return [(key,) for key in value if isinstance(key, str)]
+    if isinstance(value, list):
+        return [(index,) for index in range(len(value))]
+    return []
+
+
+def expand_variable_cards(builder):
+    """Give an expanded card its child pins.
+
+    ``expanded_cards`` names individual card instances, so opening one alias
+    leaves the other cards for the same variable alone.  ``expanded`` still
+    names variables for callers that want every instance open.  The
+    whole-value (parent) input and output stay on each card, and one input
+    and one output are added per top-level entry.
+    """
+    for card in builder.level.cards.values():
+        if card.kind != "variable":
+            continue
+        name = card.variable
+        value = builder.graph.project.get(name)
+        paths = _container_paths(value)
+        if not paths:
+            continue
+        expanded = card.id in builder.expanded_cards \
+            or name in builder.expanded
+        for side, ports in ((IN, card.inputs), (OUT, card.outputs)):
+            root = next((port for port in ports
+                         if port.root == name and not port.path), None)
+            if root is None:
+                continue
+            root.parts = len(paths)
+            root.expanded = expanded
+            if not expanded:
+                continue
+            existing = {child.path for child in root.children}
+            for path in paths:
+                if path in existing:
+                    continue
+                part = value[path[0]]
+                root.children.append(Port(
+                    side, name, path, kinds.kind_of_value(part),
+                    kinds.value_size(part), parent=root))
+
+
+def _variable_port_key(card, side, name, path):
+    """The closest port on ``card`` for a wire that uses ``name`` at ``path``."""
+    if card is not None:
+        for length in range(len(path or ()), 0, -1):
+            key = (side, name, tuple(path[:length]))
+            if card.port(*key) is not None:
+                return key
+    return (side, name, ())
+
+
+def _auto_key(builder, name, anchor, side):
+    """The variable column a wire end uses, or ``None`` outside the grid."""
+    position = builder.action_grid.get(anchor)
+    if position is None:
+        return None
+    row, column = position
+    if side == IN:
+        column += 1
+    return (name, row, column)
+
+
+def _summed_key(card, key):
+    """A row pin stays a row pin; a value crossing a border is summed."""
+    if card is None or card.kind not in ("block", "branch"):
+        return key
+    if len(key) >= 4:
+        for row in card.fields:
+            if row.key == key[3] and any(
+                    port.key == key
+                    for port in row.in_ports + row.out_ports):
+                return key
+    return (key[0], key[1], ())
+
+
+def _prune_auto_variable_cards(builder):
+    """Drop automatic aliases that no projected wire ended up using."""
+    level = builder.level
+    used = set()
+    for edge in level.data_edges:
+        for card_id in (edge.src, edge.dst):
+            card = level.cards.get(card_id)
+            if card is not None and card.kind == "variable":
+                used.add(card_id)
+    for card_id, card in list(level.cards.items()):
+        if card.kind != "variable" or not getattr(card, "auto", False) \
+                or card_id in used:
+            continue
+        del level.cards[card_id]
+        level.owner.pop(card_id, None)
+    for key, card_id in list(builder.auto_cards.items()):
+        if card_id not in level.cards:
+            del builder.auto_cards[key]
+
+
+def project_variable_cards(builder, cards):
+    """Draw every named-variable wire through exactly one card instance."""
+    level = builder.level
+    seen = set(builder.edges)
+    for edge in builder.graph.data_edges:
+        name = edge.root
+        if name not in cards:
+            continue
+        src_path = tuple(edge.src_key[2]) if len(edge.src_key) > 2 else ()
+        dst_path = tuple(edge.dst_key[2]) if len(edge.dst_key) > 2 else ()
+        src_card = level.owner.get(edge.src)
+        dst_card = level.owner.get(edge.dst)
+        # The variable-card end is chosen per wire, not per variable: moving
+        # one wire must leave every other wire on its own instance.
+        writer = _chosen_variable_card(
+            builder, name, IN, src_path, (edge.src, tuple(edge.src_key)),
+            auto_key=_auto_key(builder, name, src_card, IN))
+        reader = _chosen_variable_card(
+            builder, name, OUT, dst_path, (edge.dst, tuple(edge.dst_key)),
+            auto_key=_auto_key(builder, name, dst_card, OUT))
+        if writer is None or reader is None:
+            continue
+        writer_key = _variable_port_key(writer, IN, name, src_path)
+        reader_key = _variable_port_key(reader, OUT, name, dst_path)
+        kind = builder._kind(edge)
+        src_key = _summed_key(level.cards.get(src_card), edge.src_key)
+        dst_key = _summed_key(level.cards.get(dst_card), edge.dst_key)
+        projected = []
+        if src_card in level.cards and src_card != writer.id:
+            builder._port_on(level.cards[src_card], OUT, src_key, kind)
+            projected.append(DataEdge(
+                src_card, src_key, writer.id, writer_key, name,
+                edge.carried))
+        if dst_card in level.cards and dst_card != reader.id:
+            builder._port_on(level.cards[dst_card], IN, dst_key, kind)
+            projected.append(DataEdge(
+                reader.id, reader_key, dst_card, dst_key, name,
+                edge.carried))
+        for item in projected:
+            if item in seen:
+                continue
+            seen.add(item)
+            builder.edges.add(item)
+            level.data_edges.append(item)
+
+
+def _add_transient_tokens(builder):
+    """One token per transient, on its first visible data edge."""
+    level = builder.level
+    registry = getattr(builder.graph, "registry", None) or []
+    transient = {str(_entry_attr(entry, "name", "")): entry
+                 for entry in registry if _entry_attr(
+                 entry, "transient", False)}
+    if not transient:
+        return
+    seen = set()
+    for edge in level.data_edges:
+        root = edge.root
+        if root in seen or root not in transient \
+                or edge.src not in level.cards or edge.dst not in level.cards:
+            continue
+        seen.add(root)
+        level.tokens.append(TransientToken(
+            id=f"token:{root}:{edge.src}:{edge.dst}", root=root,
+            src=edge.src, src_key=edge.src_key, dst=edge.dst,
+            dst_key=edge.dst_key, carried=edge.carried))
+
 def find_container(graph, container_id):
     """The block node that can be opened, or ``None`` for the top list."""
     node = graph.nodes.get(str(container_id or ""))
@@ -523,13 +929,40 @@ def find_container(graph, container_id):
     return node
 
 
-def build_level(graph, container_id="", expanded=()):
+def build_level(graph, container_id="", expanded=(), card_instances=None,
+                port_bindings=None, hidden_cards=(), variable_cards=False,
+                expanded_cards=()):
     """The canvas for ``container_id`` (``""`` for the project's own list).
 
-    ``expanded`` names the variables whose parts a variables card shows.
+    ``expanded`` names the variables whose parts every card shows.
+    ``expanded_cards`` names individual card instances to open instead.
+    ``card_instances`` are saved variable-card aliases from view state.
+    ``port_bindings`` maps port keys to the one card instance a wire uses.
     """
     container = find_container(graph, container_id)
-    builder = _LevelBuilder(graph, container, expanded)
+    registry = getattr(graph, "registry", None) or []
+    transient_roots = {
+        str(_entry_attr(entry, "name", ""))
+        for entry in registry
+        if _entry_attr(entry, "transient", False)
+    }
+    variable_roots = {
+        str(_entry_attr(entry, "name", ""))
+        for entry in registry
+        if _entry_attr(entry, "name", "") and not _entry_attr(
+            entry, "transient", False)
+    }
+    if variable_cards:
+        # Every declared variable named by a wire gets a card; the card is
+        # where its connections meet even if the registry missed the name.
+        for edge in graph.data_edges:
+            name = str(edge.root or "")
+            if name and name not in transient_roots \
+                    and not name.startswith("__"):
+                variable_roots.add(name)
+    builder = _LevelBuilder(
+        graph, container, expanded, variable_roots, port_bindings,
+        expanded_cards)
     level = builder.level
     builder.pseudo(START, "start",
                    "Start" if container is None else "Start of block")
@@ -538,14 +971,25 @@ def build_level(graph, container_id="", expanded=()):
         builder.pseudo(OUTPUTS, "outputs", "Outputs")
     items = container.children if container is not None else graph.top
     level.units = builder.units(items)
-    builder.flow(level.units, [(START, NEXT)])
+    exits = builder.flow(level.units, [(START, NEXT)])
+    for source, pin in exits:
+        level.flow_edges.append(FlowEdge(source, END, pin))
     level.cards[START].pins = [Pin(NEXT)]
-    if container is None and graph.source is not None:
+    if (not variable_cards and container is None
+            and graph.source is not None and not variable_roots):
         source = graph.source
         card = Card(SOURCE, source, "source", source.title)
         level.cards[SOURCE] = card
         level.owner[SOURCE] = SOURCE
     builder.project()
+    cards = add_variable_cards(builder, card_instances, hidden_cards)
+    add_auto_variable_cards(builder, cards)
+    expand_variable_cards(builder)
+    project_variable_cards(builder, cards)
+    _prune_auto_variable_cards(builder)
+    _add_transient_tokens(builder)
+    builder.pseudo(END, "end",
+                   "End" if container is None else "End of block")
     if container is not None:
         # Cards that nothing connects to would only be clutter.
         for card_id in (INPUTS, OUTPUTS):

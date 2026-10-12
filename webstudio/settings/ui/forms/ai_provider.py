@@ -17,6 +17,8 @@ from webstudio.settings.ui.forms.ai_provider_keys import AIProviderKeyMixin
 from webstudio.ui.dialog_helpers import _call_on_saved
 from webstudio.ui.shell.errors import report_status_error
 
+from webstudio.ui.icons import Icon
+
 
 class AISettingsDialog(AIProviderKeyMixin, Adw.Window):
     """Provider, model and request options for the AI actions.
@@ -152,7 +154,7 @@ class AISettingsDialog(AIProviderKeyMixin, Adw.Window):
             "Choose a .json provider manifest. It is validated and copied "
             "into the provider folder.")
         import_icon = Gtk.Image.new_from_icon_name(
-            "document-open-symbolic")
+            Icon.OPEN)
         import_icon.set_valign(Gtk.Align.CENTER)
         self.import_provider_row.add_suffix(import_icon)
         self.import_provider_row.connect(
@@ -168,7 +170,7 @@ class AISettingsDialog(AIProviderKeyMixin, Adw.Window):
         self.provider_folder_row.connect(
             "activated", lambda *_: self._open_provider_folder())
         reload_button = Gtk.Button.new_from_icon_name(
-            "view-refresh-symbolic")
+            Icon.REFRESH)
         reload_button.set_valign(Gtk.Align.CENTER)
         reload_button.add_css_class("flat")
         reload_button.set_tooltip_text(
@@ -425,7 +427,7 @@ class AISettingsDialog(AIProviderKeyMixin, Adw.Window):
             row.set_subtitle(description)
             row.set_activatable(True)
             row.set_tooltip_text(f"Edit the {title.lower()}")
-            icon = Gtk.Image.new_from_icon_name("document-edit-symbolic")
+            icon = Gtk.Image.new_from_icon_name(Icon.EDIT)
             icon.set_valign(Gtk.Align.CENTER)
             row.add_suffix(icon)
             row.connect(

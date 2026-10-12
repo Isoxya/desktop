@@ -5,6 +5,8 @@ import queue
 import time
 import traceback
 import uuid
+from webstudio.actions.registry import validate_action
+from webstudio.actions.tree import iter_actions
 from webstudio.actions.runtime.execution.journal import discard_journal
 from webstudio.actions.runtime.debug import DebugController
 from webstudio.actions.runtime.interpreter import (
@@ -45,6 +47,8 @@ from webstudio.ui.shell.run_notice import (
 from webstudio.ui.shell.status_bar import (
     clear_status_bar_outcome, set_status_bar_outcome,
 )
+
+from webstudio.ui.icons import Icon
 
 class WindowRunnerMixin(WindowRunStopMixin):
     def _append_journal_status(self, status, text=None):
@@ -292,7 +296,7 @@ class WindowRunnerMixin(WindowRunStopMixin):
                 step_out.set_sensitive(event.depth > 0)
             name = (event.action or {}).get("name", "action")
             self.status_label.set_text(f"Paused before {name}")
-            self.pause_btn.set_icon_name("media-playback-start-symbolic")
+            self.pause_btn.set_icon_name(Icon.RUN)
         elif box is not None:
             box.set_visible(False)
 
@@ -319,7 +323,7 @@ class WindowRunnerMixin(WindowRunStopMixin):
         box = getattr(self, "debug_box", None)
         if box is not None:
             box.set_visible(False)
-        self.pause_btn.set_icon_name("media-playback-pause-symbolic")
+        self.pause_btn.set_icon_name(Icon.PAUSE)
         self.ui_queue.put(RunPaused(paused=False))
 
     def _hide_debug_controls(self):
@@ -345,13 +349,13 @@ class WindowRunnerMixin(WindowRunStopMixin):
         self.active_process = None
         self.pause_btn.set_visible(False)
         self.pause_btn.set_sensitive(False)
-        self.pause_btn.set_icon_name("media-playback-pause-symbolic")
+        self.pause_btn.set_icon_name(Icon.PAUSE)
         self.play_again_btn.set_visible(False)
         with self.pause_cond:
             self.is_paused = False
             self.pause_cond.notify_all()
         self.play_btn.set_label("Stop Automation")
-        self.play_btn.set_icon_name("media-playback-stop-symbolic")
+        self.play_btn.set_icon_name(Icon.STOP)
         self.play_btn.set_tooltip_text(
             "Stop the run and return to edit mode")
         self.play_btn.remove_css_class("suggested-action")
@@ -366,7 +370,8 @@ class WindowRunnerMixin(WindowRunStopMixin):
         # Do not also raise a toast: the status bar is the single failure
         # surface for an automation run.
         message = redact_text(str(message or ""))
-        report_status_error(self, message, heading="Execution Failed")
+        report_status_error(
+            self, message, heading="Execution Failed", run_failure=True)
         self.refresh_journal_view()
         notify = getattr(self, "_notify_run_ui_observer", None)
         if callable(notify):
@@ -380,7 +385,8 @@ class WindowRunnerMixin(WindowRunStopMixin):
         # A scoped test run executes an explicit list (one action, a block or
         # its children) without replacing the document the editor shows.
         actions = (actions_override if actions_override is not None
-                   else self.actions)
+                   else getattr(self, "_run_actions_snapshot", None)
+                   or self.actions)
         if continuation is not None:
             # A nested retry continues with the live variable mapping the
             # failed run captured, after its continuation restores the
@@ -601,10 +607,10 @@ class WindowRunnerMixin(WindowRunStopMixin):
         self.is_paused = False
         self.pause_btn.set_visible(True)
         self.pause_btn.set_sensitive(True)
-        self.pause_btn.set_icon_name("media-playback-pause-symbolic")
+        self.pause_btn.set_icon_name(Icon.PAUSE)
         self.play_again_btn.set_visible(False)
         self.play_btn.set_label("Stop Automation")
-        self.play_btn.set_icon_name("media-playback-stop-symbolic")
+        self.play_btn.set_icon_name(Icon.STOP)
         self.play_btn.set_tooltip_text("Stop the running automation")
         self.play_btn.remove_css_class("suggested-action")
         self.play_btn.add_css_class("destructive-action")
@@ -662,7 +668,9 @@ class WindowRunnerMixin(WindowRunStopMixin):
         self.play_again_btn.set_visible(True)
         self.play_again_btn.set_sensitive(True)
         self.play_btn.set_label("Success")
-        self.play_btn.set_icon_name("object-select-symbolic")
+        # The success text already says what happened; a check icon would
+        # duplicate the run outcome shown by the status bar tint.
+        self.play_btn.set_icon_name("")
         self.play_btn.set_tooltip_text(
             "The run finished. Press to return to edit mode.")
         self.play_btn.remove_css_class("destructive-action")
@@ -709,10 +717,10 @@ class WindowRunnerMixin(WindowRunStopMixin):
             self.pause_cond.notify_all()
         self.pause_btn.set_visible(False)
         self.pause_btn.set_sensitive(False)
-        self.pause_btn.set_icon_name("media-playback-pause-symbolic")
+        self.pause_btn.set_icon_name(Icon.PAUSE)
         self.play_again_btn.set_visible(False)
         self.play_btn.set_label("Run Automation")
-        self.play_btn.set_icon_name("media-playback-start-symbolic")
+        self.play_btn.set_icon_name(Icon.RUN)
         self.play_btn.set_tooltip_text("Run the automation workflow")
         self.play_btn.remove_css_class("destructive-action")
         self.play_btn.add_css_class("suggested-action")
@@ -812,10 +820,35 @@ class WindowRunnerMixin(WindowRunStopMixin):
         actions = getattr(self, "_test_run_actions", None)
         return actions if actions is not None else self.actions
 
+    def _editor_run_problems(self):
+        """Required settings missing from a full editor run.
+
+        Creation and graph wiring deliberately allow unfinished actions.  The
+        editor run is the boundary where a workflow must actually be runnable.
+        """
+        problems = []
+        variables = getattr(self, "variables", None) or {}
+        subflows = getattr(self, "subflows", None)
+        for action in iter_actions(self.actions):
+            action_id = str(action.get("id") or "")
+            for problem in validate_action(
+                    action, variables=variables, subflows=subflows):
+                problems.append(
+                    f"{action_id}: {problem}" if action_id else problem)
+        return problems
+
     def _start_run(self):
         if not self.actions:
             self.toast_overlay.add_toast(
                 Adw.Toast.new("No actions to run! Please add actions first."))
+            return
+        problems = self._editor_run_problems()
+        if problems:
+            detail = " ".join(problems[:5])
+            if len(problems) > 5:
+                detail += f" …and {len(problems) - 5} more."
+            report_status_error(
+                self, detail, heading="Action Settings Needed")
             return
         if self.has_unsaved_changes and not self.save_app_state():
             return
@@ -846,6 +879,9 @@ class WindowRunnerMixin(WindowRunStopMixin):
         if callable(reset_incognito):
             reset_incognito()
         self.is_running = True
+        # The worker owns an immutable snapshot; edits and graph builds never
+        # share the tree the interpreter walks.
+        self._run_actions_snapshot = copy.deepcopy(self._test_run_action_list())
         self.run_complete = False
         self.run_failed_pending = False
         self._set_recovery_buttons(False)
@@ -884,13 +920,13 @@ class WindowRunnerMixin(WindowRunStopMixin):
         self.current_running_action = None
         self.clear_journal_view(clear_snapshot=True)
         self.play_btn.set_label("Stop Automation")
-        self.play_btn.set_icon_name("media-playback-stop-symbolic")
+        self.play_btn.set_icon_name(Icon.STOP)
         self.play_btn.set_tooltip_text("Stop the running automation")
         self.play_btn.remove_css_class("suggested-action")
         self.play_btn.add_css_class("destructive-action")
         self.pause_btn.set_visible(True)
         self.pause_btn.set_sensitive(True)
-        self.pause_btn.set_icon_name("media-playback-pause-symbolic")
+        self.pause_btn.set_icon_name(Icon.PAUSE)
         self.play_again_btn.set_visible(False)
         self.set_app_interactive(False)
         if test_scope is not None:
@@ -939,7 +975,7 @@ class WindowRunnerMixin(WindowRunStopMixin):
         if not self.is_paused:
             with self.pause_cond:
                 self.is_paused = True
-            self.pause_btn.set_icon_name("media-playback-start-symbolic")
+            self.pause_btn.set_icon_name(Icon.RUN)
             report = getattr(self, "run_report", None)
             if report is not None:
                 report.record_pause(True)
@@ -954,5 +990,5 @@ class WindowRunnerMixin(WindowRunStopMixin):
         with self.pause_cond:
             self.is_paused = False
             self.pause_cond.notify_all()
-        self.pause_btn.set_icon_name("media-playback-pause-symbolic")
+        self.pause_btn.set_icon_name(Icon.PAUSE)
         self.ui_queue.put(RunPaused(paused=False))

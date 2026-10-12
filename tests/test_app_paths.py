@@ -96,7 +96,6 @@ class XdgPathsTest(unittest.TestCase):
                 "import json\n"
                 "from webstudio.settings.defaults import APP_SETTINGS_PATH\n"
                 "from webstudio.projects.library import DEFAULT_PROJECTS_DIR\n"
-                "from webstudio.project.subflows import SUBFLOW_LIBRARY_DIR\n"
                 "from webstudio.browser.profiles.paths import DATA_ROOT\n"
                 "from webstudio.actions.runtime.vfs import VFS_ROOT\n"
                 "from webstudio.actions.runtime.execution.report import "
@@ -106,7 +105,6 @@ class XdgPathsTest(unittest.TestCase):
                 "print(json.dumps({"
                 "'settings': APP_SETTINGS_PATH,"
                 "'projects': DEFAULT_PROJECTS_DIR,"
-                "'subflows': SUBFLOW_LIBRARY_DIR,"
                 "'profiles': DATA_ROOT,"
                 "'vfs': VFS_ROOT,"
                 "'reports': REPORTS_DIR,"
@@ -126,9 +124,6 @@ class XdgPathsTest(unittest.TestCase):
         self.assertEqual(
             locations["projects"],
             os.path.join(tmp, "data", "webstudio", "projects"))
-        self.assertEqual(
-            locations["subflows"],
-            os.path.join(tmp, "data", "webstudio", "subflows"))
         self.assertEqual(
             locations["profiles"],
             os.path.join(tmp, "data", "webstudio", "browser_profiles"))

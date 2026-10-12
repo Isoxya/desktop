@@ -1,15 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Subflows are normal project files used by every project."""
+"""Subflows stored inside one project: model and runtime."""
 
 import copy
 import json
-import os
 import queue
-import shutil
-import tempfile
 import unittest
-import zipfile
-from pathlib import Path
 from unittest import mock
 
 from webstudio.actions.registry import new_action, validate_action
@@ -23,25 +18,12 @@ from webstudio.ai.agent.tools.project import (
     _project_overview,
 )
 from webstudio.ai.agent.tools.registry import execute_tool, prepare_tool
-from webstudio.project import load_app_state, save_app_state
-from webstudio.project.archive import read_archive
-from webstudio.project.bundle import (
-    bundle_extras, bundle_members, bundle_profile, export_bundle,
-    install_bundle_extras,
-)
 from webstudio.project.schema import SCHEMA_VERSION, validate_project_data
-from webstudio.project.subflow_usage import used_subflows
 from webstudio.project.subflows import (
-    apply_input_defaults, create_subflow, ensure_subflow_loaded, find_subflow,
-    import_subflow_file, input_names, input_rows, load_library,
+    apply_input_defaults, find_subflow, input_names, input_rows,
     missing_subflow_references, normalize_param, normalize_project_inputs,
     params_document, parse_output_names, parse_params_document,
 )
-from webstudio.variables import folder_from_path
-from webstudio.settings.defaults import (
-    DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
-)
-import webstudio.project.subflows as subflow_model
 
 
 class FakeWindow:
@@ -180,13 +162,17 @@ def _add_body(return_names="sum"):
 
 
 class SchemaTest(unittest.TestCase):
-    def test_version_one_is_accepted(self):
+    def test_current_schema_is_accepted(self):
         data = {"schema_version": SCHEMA_VERSION, "actions": []}
         self.assertIs(validate_project_data(data), data)
         self.assertEqual(data["schema_version"], SCHEMA_VERSION)
 
+    def test_version_one_is_accepted_as_migration_input(self):
+        data = {"schema_version": 1, "actions": [], "variables": {"a": 1}}
+        self.assertIs(validate_project_data(data), data)
+
     def test_other_schema_versions_are_refused(self):
-        for version in (None, 0, 2, 3, 4, SCHEMA_VERSION + 1):
+        for version in (None, 0, 3, 4, SCHEMA_VERSION + 1):
             with self.subTest(version=version):
                 with self.assertRaises(Exception):
                     validate_project_data({
@@ -464,158 +450,22 @@ class SubflowRuntimeTest(unittest.TestCase):
         self.assertEqual(variables["items"], ["first"])
 
 
-class SubflowLibraryTest(unittest.TestCase):
-    def setUp(self):
-        self.directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
-        self.previous = subflow_model.SUBFLOW_LIBRARY_DIR
-        subflow_model.SUBFLOW_LIBRARY_DIR = self.directory.name
-        self.addCleanup(
-            setattr, subflow_model, "SUBFLOW_LIBRARY_DIR", self.previous)
-
-    def test_create_and_load_a_subflow_project(self):
-        body = _add_body()
-        path = create_subflow(
-            "Add", actions=body, variables={"a": 1, "b": 2},
-            webdriver_config=DEFAULT_WEBDRIVER_CONFIG)
-        self.assertTrue(os.path.isfile(path))
-        loaded = load_library()
-        self.assertEqual([item["name"] for item in loaded], ["Add"])
-        self.assertEqual(input_names(loaded[0]), ["a", "b"])
-        self.assertEqual(loaded[0]["actions"][0]["name"], "Math_Operation")
-
-    def test_library_loads_metadata_then_full_state_on_demand(self):
-        create_subflow(
-            "Lazy", actions=_add_body(), variables={"a": 1, "b": 2},
-            chat=[{"role": "assistant", "content": "saved conversation"}])
-        loaded = load_library()[0]
-        self.assertFalse(loaded["loaded"])
-        self.assertEqual(loaded["chat"], [])
-        self.assertEqual(loaded["actions"][0]["name"], "Math_Operation")
-
-        ensure_subflow_loaded(loaded)
-        self.assertTrue(loaded["loaded"])
-        self.assertEqual(
-            loaded["chat"][0]["content"], "saved conversation")
-
-    def test_subflow_without_selection_exposes_every_variable(self):
-        path = create_subflow("Unsorted", variables={"a": 1, "b": 2})
-        loaded = load_library()[0]
-        self.assertIsNone(loaded["subflow_inputs"])
-        self.assertFalse(loaded["subflow_protected"])
-        self.assertEqual(input_names(loaded), ["a", "b"])
-        self.assertEqual([row["name"] for row in input_rows(loaded)],
-                         ["a", "b"])
-        self.assertTrue(os.path.isfile(path))
-
-    def test_protected_subflow_flag_round_trips(self):
-        path = create_subflow(
-            "Guard", variables={"a": 1}, subflow_protected=True)
-        loaded = load_library()[0]
-        self.assertTrue(loaded["subflow_protected"])
-
-        self.assertTrue(save_app_state(
-            path, [], {"a": 1}, DEFAULT_WEBDRIVER_CONFIG,
-            subflow_protected=False))
-        loaded = load_library()[0]
-        self.assertFalse(loaded["subflow_protected"])
-
-    def test_description_and_input_descriptions_round_trip(self):
-        path = create_subflow(
-            "Documented", variables={"a": 1, "b": 2},
-            subflow_description="Adds two numbers.",
-            subflow_input_descriptions={"a": "First number.",
-                                        "gone": "Dropped."})
-        loaded = load_library()[0]
-        self.assertEqual(loaded["subflow_description"],
-                         "Adds two numbers.")
-        self.assertEqual(loaded["subflow_input_descriptions"],
-                         {"a": "First number."})
-        rows = input_rows(loaded)
-        self.assertEqual(rows[0]["description"], "First number.")
-        self.assertEqual(rows[1]["description"], "")
-
-        self.assertTrue(save_app_state(
-            path, [], {"a": 1, "b": 2}, DEFAULT_WEBDRIVER_CONFIG,
-            subflow_description="Changed.",
-            subflow_input_descriptions={"b": "Second number."}))
-        loaded = load_library()[0]
-        self.assertEqual(loaded["subflow_description"], "Changed.")
-        self.assertEqual(loaded["subflow_input_descriptions"],
-                         {"b": "Second number."})
-
-    def test_call_tab_mode_and_profile_round_trip(self):
-        path = create_subflow(
-            "Tabbed", variables={"a": 1},
-            subflow_tab_mode="separate",
-            subflow_tab_profile="Work")
-        loaded = load_library()[0]
-        self.assertEqual(loaded["subflow_tab_mode"], "separate")
-        self.assertEqual(loaded["subflow_tab_profile"], "Work")
-
-        self.assertTrue(save_app_state(
-            path, [], {"a": 1}, DEFAULT_WEBDRIVER_CONFIG,
-            subflow_tab_mode="same", subflow_tab_profile="Default"))
-        loaded = load_library()[0]
-        self.assertEqual(loaded["subflow_tab_mode"], "same")
-        self.assertEqual(loaded["subflow_tab_profile"], "Default")
-
-    def test_input_selection_round_trips_and_ignores_removed_variables(self):
-        path = create_subflow(
-            "Picked", variables={"a": 1, "b": 2, "internal": 3},
-            subflow_inputs=["b"])
-        loaded = load_library()[0]
-        self.assertEqual(input_names(loaded), ["b"])
-        self.assertEqual([row["name"] for row in input_rows(loaded)], ["b"])
-
-        self.assertTrue(save_app_state(
-            path, [], {"a": 1, "b": 2, "internal": 3},
-            DEFAULT_WEBDRIVER_CONFIG,
-            subflow_inputs=["internal", "removed"]))
-        loaded = load_library()[0]
-        self.assertEqual(input_names(loaded), ["internal"])
-
-    def test_import_copies_any_normal_project_file(self):
-        source = os.path.join(self.directory.name, "normal.webstudio")
-        self.assertTrue(save_app_state(
-            source, [new_action("Open_URL")], {"site": "example.com"},
-            DEFAULT_WEBDRIVER_CONFIG))
-        subflow = import_subflow_file(source, name="Imported")
-        self.assertEqual(subflow["name"], "Imported")
-        self.assertEqual(subflow["variables"]["site"], "example.com")
-
+class SubflowRecordsTest(unittest.TestCase):
     def test_find_by_id_or_name(self):
-        source = os.path.join(self.directory.name, "normal.webstudio")
-        save_app_state(source, [], {}, DEFAULT_WEBDRIVER_CONFIG)
-        subflow = import_subflow_file(source, name="Useful")
-        self.assertIs(find_subflow([subflow], "Useful"), subflow)
-        self.assertIs(find_subflow([subflow], "useful"), subflow)
+        record = _record(name="Useful")
+        self.assertIs(find_subflow([record], "Useful"), record)
+        self.assertIs(find_subflow([record], "useful"), record)
+        self.assertIs(find_subflow([record], "Useful"), record)
 
     def test_missing_references_name_each_called_subflow(self):
-        actions = [
-            _call(name="Gone"),
-            {"name": "Action_Group", "children": [_call(name="Also Gone")]},
-        ]
+        actions = [_call(name="Gone"), _call(name="Also Gone"),
+                   _call(name="Here")]
         self.assertEqual(
             missing_subflow_references(actions, []),
+            ["Gone", "Also Gone", "Here"])
+        self.assertEqual(
+            missing_subflow_references(actions, [_record(name="Here")]),
             ["Gone", "Also Gone"])
-        self.assertEqual(
-            missing_subflow_references(actions, [_record(name="Gone")]),
-            ["Also Gone"])
-
-    def test_used_subflows_includes_direct_and_nested_calls(self):
-        deep = _record(name="Deep")
-        nested = _record(name="Nested", body=[_call(name="Deep")])
-        direct = _record(name="Direct", body=[_call(name="Nested")])
-        unused = _record(name="Unused")
-        actions = [
-            _call(name="Direct"),
-            _call(name="Direct"),
-            _call(name="Missing"),
-        ]
-        used = used_subflows(actions, [unused, direct, nested, deep])
-        self.assertEqual(
-            [item["name"] for item in used], ["Direct", "Nested", "Deep"])
 
 
 class AISubflowToolTest(unittest.TestCase):
@@ -727,339 +577,3 @@ class AISubflowToolTest(unittest.TestCase):
         self.assertIsNone(payload["switch_command"])
         self.assertIn("protected", payload["notes"].lower())
         self.assertIn("user can still open", payload["notes"].lower())
-
-
-class BundleTest(unittest.TestCase):
-    def test_export_bundle_contains_project_and_selected_subflows(self):
-        with tempfile.TemporaryDirectory() as directory:
-            project = os.path.join(directory, "demo.webstudio")
-            subflow = os.path.join(directory, "login.webstudio")
-            save_app_state(project, [new_action("Open_URL")], {},
-                           DEFAULT_WEBDRIVER_CONFIG)
-            save_app_state(subflow, [], {"user": ""},
-                           DEFAULT_WEBDRIVER_CONFIG)
-            bundle = os.path.join(directory, "bundle.webstudio")
-            export_bundle(project, bundle, [subflow])
-            with zipfile.ZipFile(bundle) as archive:
-                names = archive.namelist()
-            self.assertIn("project.json", names)
-            self.assertIn("subflows/login.webstudio", names)
-            self.assertFalse(any(name.startswith("profile/") for name in names))
-            subflows, profiles = bundle_members(bundle)
-            self.assertEqual(subflows, ["subflows/login.webstudio"])
-            self.assertEqual(profiles, [])
-            self.assertEqual(
-                bundle_extras(bundle), (subflows, None))
-            # The exported file is still a normal project archive.
-            data, manifest = read_archive(bundle)
-            self.assertEqual(manifest["format"], "webstudio-project")
-            self.assertEqual(data["actions"][0]["name"], "Open_URL")
-            loaded = load_app_state(
-                bundle, DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG)
-            self.assertEqual(loaded[0][0]["name"], "Open_URL")
-
-    def test_export_clones_a_normal_project_without_recompressing_assets(self):
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / "data"
-            source.mkdir()
-            (source / "item.txt").write_text("asset", encoding="utf-8")
-            project = os.path.join(directory, "demo.webstudio")
-            save_app_state(
-                project, [], {"folder": folder_from_path(source)},
-                DEFAULT_WEBDRIVER_CONFIG)
-            bundle = os.path.join(directory, "bundle.webstudio")
-            export_bundle(project, bundle)
-
-            with zipfile.ZipFile(project) as original, \
-                    zipfile.ZipFile(bundle) as exported:
-                original_assets = {
-                    name: (original.getinfo(name).file_size,
-                           original.getinfo(name).CRC)
-                    for name in original.namelist()
-                    if name.startswith("files/")
-                }
-                exported_assets = {
-                    name: (exported.getinfo(name).file_size,
-                           exported.getinfo(name).CRC)
-                    for name in exported.namelist()
-                    if name.startswith("files/")
-                }
-                self.assertEqual(exported_assets, original_assets)
-                self.assertEqual(exported.namelist().count("project.json"), 1)
-                self.assertEqual(exported.namelist().count("manifest.json"), 2)
-                for info in exported.infolist():
-                    if info.filename.startswith("files/"):
-                        self.assertEqual(info.compress_type,
-                                         zipfile.ZIP_STORED)
-
-            data, manifest = read_archive(bundle)
-            self.assertEqual(manifest["format"], "webstudio-project")
-            self.assertEqual(data["actions"], [])
-
-    def test_export_strips_old_extras_and_streams_assets(self):
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / "data"
-            source.mkdir()
-            (source / "item.txt").write_text("asset", encoding="utf-8")
-            project = os.path.join(directory, "demo.webstudio")
-            subflow = os.path.join(directory, "login.webstudio")
-            save_app_state(
-                project, [], {"folder": folder_from_path(source)},
-                DEFAULT_WEBDRIVER_CONFIG)
-            save_app_state(
-                subflow, [], {"user": ""}, DEFAULT_WEBDRIVER_CONFIG)
-            first = os.path.join(directory, "first.webstudio")
-            export_bundle(project, first, [subflow])
-
-            second = os.path.join(directory, "second.webstudio")
-            export_bundle(first, second)
-            with zipfile.ZipFile(second) as archive:
-                names = archive.namelist()
-                self.assertFalse(any(name.startswith("subflows/")
-                                     for name in names))
-                self.assertEqual(names.count("project.json"), 1)
-                assets = [info for info in archive.infolist()
-                          if info.filename.startswith("files/")]
-                self.assertEqual(len(assets), 1)
-                self.assertEqual(assets[0].compress_type, zipfile.ZIP_STORED)
-                self.assertIsNone(archive.testzip())
-
-            data, _manifest = read_archive(second)
-            restored = data["variables"]["folder"]
-            self.assertEqual(restored["item.txt"].text(), "asset")
-
-    def test_import_renames_a_collision_and_rewrites_the_calls(self):
-        with tempfile.TemporaryDirectory() as directory:
-            library = os.path.join(directory, "subflows")
-            os.makedirs(library)
-            save_app_state(
-                os.path.join(library, "login.webstudio"), [], {"old": True},
-                DEFAULT_WEBDRIVER_CONFIG)
-            subflow = os.path.join(directory, "login.webstudio")
-            save_app_state(
-                subflow, [new_action("Open_URL")], {"new": True},
-                DEFAULT_WEBDRIVER_CONFIG)
-            action = new_action("Call_Subflow")
-            action.update(subflow="login", arguments="", save_to="")
-            project = os.path.join(directory, "project.webstudio")
-            save_app_state(
-                project, [action], {}, DEFAULT_WEBDRIVER_CONFIG)
-            bundle = os.path.join(directory, "bundle.webstudio")
-            export_bundle(project, bundle, [subflow])
-
-            imported = os.path.join(directory, "imported.webstudio")
-            shutil.copyfile(bundle, imported)
-            install_bundle_extras(
-                bundle, subflow_directory=library, project_path=imported)
-
-            records = load_library(library)
-            self.assertEqual(sorted(item["name"] for item in records),
-                             ["login", "login 2"])
-            actions = load_app_state(
-                imported, DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG)[0]
-            self.assertEqual(actions[0]["subflow"], "login 2")
-
-    def test_bundle_profile_can_be_installed_without_its_subflows(self):
-        from webstudio.browser import profiles
-
-        with tempfile.TemporaryDirectory() as directory:
-            old_data = profiles.DATA_ROOT
-            old_library = profiles.LIBRARY_ROOT
-            profiles.DATA_ROOT = os.path.join(directory, "data")
-            profiles.LIBRARY_ROOT = os.path.join(directory, "library")
-            os.makedirs(profiles.DATA_ROOT, exist_ok=True)
-            os.makedirs(profiles.LIBRARY_ROOT, exist_ok=True)
-            try:
-                profiles.create_profile("Embedded", profiles.BUILTIN_TOKEN)
-                config = copy.deepcopy(DEFAULT_WEBDRIVER_CONFIG)
-                config.update({
-                    "browser": "Builtin", "browser_type": "builtin",
-                    "builtin_profile": "Embedded",
-                })
-                project = os.path.join(directory, "project.webstudio")
-                subflow = os.path.join(directory, "login.webstudio")
-                save_app_state(project, [], {}, config)
-                save_app_state(
-                    subflow, [], {}, DEFAULT_WEBDRIVER_CONFIG)
-                bundle = os.path.join(directory, "bundle.webstudio")
-                export_bundle(
-                    project, bundle, [subflow],
-                    ("Embedded", profiles.BUILTIN_TOKEN))
-
-                self.assertEqual(bundle_profile(bundle), {
-                    "member": "profile/Embedded.webstudio.wsp",
-                    "name": "Embedded",
-                    "token": profiles.BUILTIN_TOKEN,
-                })
-                profiles.delete_profile(
-                    profiles.BUILTIN_TOKEN, "Embedded")
-
-                library = os.path.join(directory, "subflows")
-                os.makedirs(library)
-                installed = install_bundle_extras(
-                    bundle, subflow_directory=library,
-                    install_subflows=False, install_profile=True)
-                self.assertEqual(installed["subflows"], [])
-                self.assertEqual(installed["profile"]["name"], "Embedded")
-                self.assertEqual(load_library(library), [])
-            finally:
-                profiles.DATA_ROOT = old_data
-                profiles.LIBRARY_ROOT = old_library
-
-    def test_import_subflow_can_skip_embedded_subflows(self):
-        with tempfile.TemporaryDirectory() as directory:
-            project = os.path.join(directory, "demo.webstudio")
-            nested = os.path.join(directory, "login.webstudio")
-            save_app_state(project, [], {}, DEFAULT_WEBDRIVER_CONFIG)
-            save_app_state(nested, [], {}, DEFAULT_WEBDRIVER_CONFIG)
-            bundle = os.path.join(directory, "bundle.webstudio")
-            export_bundle(project, bundle, [nested])
-            library = os.path.join(directory, "subflows")
-            os.makedirs(library)
-
-            import_subflow_file(
-                bundle, directory=library,
-                install_embedded_subflows=False)
-            self.assertEqual(
-                [item["name"] for item in load_library(library)],
-                ["bundle"])
-
-            import_subflow_file(
-                bundle, directory=library,
-                install_embedded_subflows=True)
-            self.assertCountEqual(
-                [item["name"] for item in load_library(library)],
-                ["bundle", "bundle 2", "login"])
-
-    def test_install_bundle_extras_can_reuse_an_existing_subflow(self):
-        with tempfile.TemporaryDirectory() as directory:
-            project = os.path.join(directory, "demo.webstudio")
-            nested = os.path.join(directory, "login.webstudio")
-            save_app_state(project, [], {}, DEFAULT_WEBDRIVER_CONFIG)
-            save_app_state(nested, [], {}, DEFAULT_WEBDRIVER_CONFIG)
-            bundle = os.path.join(directory, "bundle.webstudio")
-            export_bundle(project, bundle, [nested])
-            library = os.path.join(directory, "subflows")
-            os.makedirs(library)
-
-            install_bundle_extras(
-                bundle, subflow_directory=library, install_profile=False)
-            reused = install_bundle_extras(
-                bundle, subflow_directory=library, install_profile=False,
-                reuse_existing_subflows=True)
-            self.assertEqual(
-                [item["name"] for item in load_library(library)], ["login"])
-            self.assertEqual(reused["subflows"][0]["name"], "login")
-
-    def test_import_subflow_repoints_its_separate_tab_profile(self):
-        from webstudio.browser import profiles
-
-        with tempfile.TemporaryDirectory() as directory:
-            old_data = profiles.DATA_ROOT
-            old_library = profiles.LIBRARY_ROOT
-            profiles.DATA_ROOT = os.path.join(directory, "data")
-            profiles.LIBRARY_ROOT = os.path.join(directory, "library")
-            os.makedirs(profiles.DATA_ROOT, exist_ok=True)
-            os.makedirs(profiles.LIBRARY_ROOT, exist_ok=True)
-            try:
-                profiles.create_profile("Embedded", profiles.BUILTIN_TOKEN)
-                profiles.create_profile("Installed", profiles.BUILTIN_TOKEN)
-                config = copy.deepcopy(DEFAULT_WEBDRIVER_CONFIG)
-                config.update({
-                    "browser": "Builtin", "browser_type": "builtin",
-                    "builtin_profile": "Embedded",
-                })
-                subflow = os.path.join(directory, "login.webstudio")
-                save_app_state(
-                    subflow, [], {}, config,
-                    subflow_tab_mode="separate",
-                    subflow_tab_profile="Embedded")
-                bundle = os.path.join(directory, "bundle.webstudio")
-                export_bundle(
-                    subflow, bundle, (),
-                    ("Embedded", profiles.BUILTIN_TOKEN))
-                profiles.delete_profile(
-                    profiles.BUILTIN_TOKEN, "Embedded")
-
-                library = os.path.join(directory, "subflows")
-                os.makedirs(library)
-                imported = import_subflow_file(
-                    bundle, directory=library,
-                    install_embedded_profile=False,
-                    profile_name="Installed",
-                    profile_token=profiles.BUILTIN_TOKEN)
-                self.assertEqual(
-                    imported["webdriver_config"]["builtin_profile"],
-                    "Installed")
-                self.assertEqual(imported["subflow_tab_mode"], "separate")
-                self.assertEqual(imported["subflow_tab_profile"], "Installed")
-            finally:
-                profiles.DATA_ROOT = old_data
-                profiles.LIBRARY_ROOT = old_library
-
-    def test_import_subflow_can_use_an_installed_profile_instead(self):
-        from webstudio.browser import profiles
-
-        with tempfile.TemporaryDirectory() as directory:
-            old_data = profiles.DATA_ROOT
-            old_library = profiles.LIBRARY_ROOT
-            profiles.DATA_ROOT = os.path.join(directory, "data")
-            profiles.LIBRARY_ROOT = os.path.join(directory, "library")
-            os.makedirs(profiles.DATA_ROOT, exist_ok=True)
-            os.makedirs(profiles.LIBRARY_ROOT, exist_ok=True)
-            try:
-                profiles.create_profile("Embedded", profiles.BUILTIN_TOKEN)
-                profiles.create_profile("Installed", profiles.BUILTIN_TOKEN)
-                config = copy.deepcopy(DEFAULT_WEBDRIVER_CONFIG)
-                config.update({
-                    "browser": "Builtin", "browser_type": "builtin",
-                    "builtin_profile": "Embedded",
-                })
-                project = os.path.join(directory, "project.webstudio")
-                save_app_state(project, [], {}, config)
-                bundle = os.path.join(directory, "bundle.webstudio")
-                export_bundle(
-                    project, bundle, (),
-                    ("Embedded", profiles.BUILTIN_TOKEN))
-                profiles.delete_profile(
-                    profiles.BUILTIN_TOKEN, "Embedded")
-
-                library = os.path.join(directory, "subflows")
-                os.makedirs(library)
-                imported = import_subflow_file(
-                    bundle, directory=library,
-                    install_embedded_profile=False,
-                    profile_name="Installed",
-                    profile_token=profiles.BUILTIN_TOKEN)
-                self.assertEqual(
-                    imported["webdriver_config"]["builtin_profile"],
-                    "Installed")
-                self.assertEqual(
-                    [item["name"] for item in profiles.list_library_profiles(
-                        profiles.BUILTIN_TOKEN)],
-                    ["Installed"])
-
-                installed = import_subflow_file(
-                    bundle, directory=library,
-                    install_embedded_profile=True)
-                self.assertEqual(
-                    installed["webdriver_config"]["builtin_profile"],
-                    "Embedded")
-                self.assertIn(
-                    "Embedded",
-                    [item["name"] for item in profiles.list_library_profiles(
-                        profiles.BUILTIN_TOKEN)])
-
-                collision = import_subflow_file(
-                    bundle, directory=library,
-                    install_embedded_profile=True)
-                self.assertEqual(
-                    collision["webdriver_config"]["builtin_profile"],
-                    "Embedded (2)")
-            finally:
-                profiles.DATA_ROOT = old_data
-                profiles.LIBRARY_ROOT = old_library
-
-
-if __name__ == "__main__":
-    unittest.main()

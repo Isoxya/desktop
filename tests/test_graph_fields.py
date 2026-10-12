@@ -10,9 +10,11 @@ from webstudio.graph import edit
 from webstudio.graph.edit import GraphEditError
 from webstudio.graph.layout import (
     ROW_H, card_rows, card_size, hit_test, layout_level, anchor_card,
+    row_height,
 )
 from webstudio.graph.level import build_level, field_value
 from webstudio.graph.model import build_graph
+from webstudio.variables import registry as reg
 from tests.test_extract_subflow import Target, setv
 from tests.test_graph_level import level_of
 
@@ -105,7 +107,22 @@ class PinsTest(unittest.TestCase):
         pin = rows["save_to"].pin_out
         self.assertFalse(pin.stub)
 
-    def test_a_setting_that_uses_a_variable_shares_its_wire_end(self):
+    def test_each_variable_wire_reaches_its_own_row_pin(self):
+        variables = {"a": True, "b": True}
+        actions = [{"name": "If_Condition",
+                    "condition": "@a and @b", "children": []}]
+        graph = build_graph(actions, variables, reg.from_values(variables))
+        level = build_level(graph, "", (), variable_cards=True)
+        layout = layout_level(level)
+        row = level.cards["a1"].fields[0]
+        pins = {port.key for port in row.in_ports}
+        wires = [edge for edge in level.data_edges if edge.dst == "a1"]
+        self.assertEqual({edge.dst_key for edge in wires}, pins)
+        for edge in wires:
+            self.assertIsNotNone(layout.anchor(edge.src, edge.src_key), edge)
+            self.assertIsNotNone(layout.anchor(edge.dst, edge.dst_key), edge)
+
+    def test_a_setting_that_uses_two_variables_gets_two_wire_ends(self):
         actions = [setv("a = 1"),
                    {"name": "Open_URL", "url": "https://x/@a/@a.b"}]
         level = level_of(actions)
@@ -113,10 +130,15 @@ class PinsTest(unittest.TestCase):
         self.assertEqual(len(row.in_ports), 2)
         self.assertFalse(row.pin_in.stub)
         layout = layout_level(level)
-        points = {layout.anchor("a2", port.key) for port in row.in_ports}
-        self.assertEqual(len(points), 1)
+        points = [layout.anchor("a2", port.key) for port in row.in_ports]
+        self.assertEqual(len(set(points)), 2)
         box = layout.boxes["a2"]
-        self.assertEqual(points.pop()[0], box.x)
+        self.assertTrue(all(point[0] == box.x for point in points))
+        self.assertNotEqual(points[0][1], points[1][1])
+        # The row made room for both pins.
+        shown = next(row for row in card_rows(level.cards["a2"])
+                     if row.field is not None)
+        self.assertGreater(row_height(shown), ROW_H)
 
     def test_a_setting_that_fills_a_variable_is_wired_at_its_row(self):
         level = level_of([

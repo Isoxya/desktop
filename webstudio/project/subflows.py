@@ -1,27 +1,18 @@
 # -*- coding: utf-8 -*-
-"""Reusable subflows, stored as ordinary project files.
+"""The model shared by a project's subflows.
 
-A subflow is not a special document any more.  It is a project file imported
-into an application-level library; its variables are its inputs and its
-``Return`` action produces the dictionary a caller receives.  The functions
-here are headless so the runtime and UI share one model.
+A subflow is stored inside the project that uses it; its variables are its
+inputs and its ``Return`` action produces the dictionary a caller receives.
+The functions here are headless so the runtime and UI share one model.
 """
 
 import copy
-import glob
 import json
-import os
 
 from webstudio import variables as variable_module
-from webstudio.app.paths import app_data_dir
 from webstudio.project.errors import StateLoadError
 from webstudio.variables import FileValue, file_from_path
 from webstudio.variables.file_value import FILE_DESCRIPTOR_KEY
-from webstudio.project.naming import is_safe_project_name, strip_project_extension
-from webstudio.utils.files import atomic_copy_file
-
-SUBFLOW_LIBRARY_DIR = os.path.join(app_data_dir(), "subflows")
-PROJECT_EXTENSION = ".webstudio"
 
 # How Call_Subflow places the subflow in the browser.  A separate tab is
 # temporary: it is closed and the caller's tab is selected again when the
@@ -62,159 +53,10 @@ _VARIABLE_TYPES = {
 
 
 # --------------------------------------------------------------------------- #
-# The app-level subflow library
+# Subflow records
 # --------------------------------------------------------------------------- #
-def library_dir(directory=None):
-    """The directory holding imported subflow project files."""
-    path = os.path.expanduser(str(directory or SUBFLOW_LIBRARY_DIR))
-    os.makedirs(path, exist_ok=True)
-    return path
-
-
-def is_library_path(path, directory=None):
-    """Whether ``path`` is inside the imported-subflow folder.
-
-    The project manager shows recently opened files, but a subflow opened as
-    a project must not appear there as a second, confusing copy.
-    """
-    root = os.path.abspath(
-        os.path.expanduser(str(directory or SUBFLOW_LIBRARY_DIR)))
-    candidate = os.path.abspath(os.path.expanduser(str(path or "")))
-    try:
-        return os.path.commonpath([root, candidate]) == root
-    except ValueError:
-        return False
-
-
-def subflow_name(path):
-    """The library name of a subflow path."""
-    return strip_project_extension(os.path.basename(str(path or "")))
-
-
-def subflow_path(name, directory=None):
-    """The full path for a library subflow name."""
-    name = strip_project_extension(str(name or "").strip())
-    if not is_safe_project_name(name):
-        raise ValueError("Use a single subflow name without path separators.")
-    return os.path.join(library_dir(directory), name + PROJECT_EXTENSION)
-
-
-def _record(path, actions, variables, webdriver_config, locked, chat,
-            subflow_inputs=None, subflow_protected=False,
-            subflow_description=None, subflow_input_descriptions=None,
-            subflow_tab_mode=None, subflow_tab_profile=None,
-            loaded=True):
-    name = subflow_name(path)
-    return {
-        "id": name,
-        "name": name,
-        "path": os.path.abspath(path),
-        "actions": actions,
-        "variables": variables,
-        "webdriver_config": webdriver_config,
-        "project_locked": bool(locked),
-        "chat": chat,
-        "subflow_inputs": subflow_inputs,
-        "subflow_protected": bool(subflow_protected),
-        "subflow_description": str(subflow_description or ""),
-        "subflow_input_descriptions": dict(
-            subflow_input_descriptions or {}),
-        "subflow_tab_mode": subflow_tab_mode,
-        "subflow_tab_profile": subflow_tab_profile,
-        "missing": False,
-        "loaded": bool(loaded),
-    }
-
-
-def load_subflow(path):
-    """Read one subflow project file into the shape the UI and runtime use."""
-    from webstudio.project.persistence import load_app_state
-
-    (actions, variables, config, locked, chat, subflow_inputs,
-     subflow_protected, subflow_description,
-     subflow_input_descriptions, subflow_tab_mode,
-     subflow_tab_profile) = load_app_state(
-        path, {}, {}, include_subflow_inputs=True,
-        include_subflow_protected=True, include_subflow_description=True,
-        include_subflow_input_descriptions=True,
-        include_subflow_tab=True)
-    return _record(path, actions, variables, config, locked, chat,
-                   subflow_inputs, subflow_protected, subflow_description,
-                   subflow_input_descriptions, subflow_tab_mode,
-                   subflow_tab_profile)
-
-
-def load_subflow_metadata(path):
-    """Read a subflow's list metadata without loading its conversation.
-
-    The record still carries the raw action tree and variable names so lists,
-    output names, and nested-call discovery keep working.  Values that need
-    secret decoding or default rendering are loaded by
-    :func:`ensure_subflow_loaded` only when a caller actually needs them.
-    """
-    from webstudio.project.archive import read_project_json
-    from webstudio.project.schema import validate_project_data
-
-    data = read_project_json(path)
-    data = validate_project_data(data)
-
-    actions = data.get("actions")
-    if not isinstance(actions, list):
-        actions = []
-    variables = data.get("variables")
-    if not isinstance(variables, dict):
-        variables = {}
-    subflow_inputs = normalize_subflow_inputs(
-        data.get("subflow_inputs"), variables)
-    subflow_protected = normalize_subflow_protected(
-        data.get("subflow_protected"))
-    subflow_description = normalize_subflow_description(
-        data.get("subflow_description"))
-    subflow_input_descriptions = normalize_subflow_input_descriptions(
-        data.get("subflow_input_descriptions"), variables)
-    subflow_tab_mode = normalize_subflow_tab_mode(
-        data.get("subflow_tab_mode"))
-    subflow_tab_profile = normalize_subflow_tab_profile(
-        data.get("subflow_tab_profile"))
-    return _record(
-        path, actions, variables, {}, bool(data.get("locked")), [],
-        subflow_inputs, subflow_protected, subflow_description,
-        subflow_input_descriptions, subflow_tab_mode, subflow_tab_profile,
-        loaded=False)
-
-
-def ensure_subflow_loaded(subflow):
-    """Replace a metadata record with its fully decoded project state."""
-    if not isinstance(subflow, dict) or subflow.get("loaded", True):
-        return subflow
-    path = str(subflow.get("path") or "")
-    if not path:
-        return subflow
-    loaded = load_subflow(path)
-    subflow.clear()
-    subflow.update(loaded)
-    subflow["loaded"] = True
-    return subflow
-
-
-def load_library(directory=None):
-    """Every readable subflow project in the application library."""
-    result = []
-    for path in sorted(glob.glob(
-            os.path.join(library_dir(directory), "*" + PROJECT_EXTENSION))):
-        try:
-            result.append(load_subflow_metadata(path))
-        except Exception as exc:
-            # Older or unusual files may need the full reader's normalizers.
-            try:
-                result.append(load_subflow(path))
-            except Exception:
-                print(f"Could not read subflow {path}: {exc}")
-    return result
-
-
 def find_subflow(subflows, reference):
-    """Find a library subflow by id, name or full path."""
+    """Find a subflow record by id or name."""
     wanted = str(reference or "").strip()
     if not wanted:
         return None
@@ -223,7 +65,6 @@ def find_subflow(subflows, reference):
         candidates = (
             str(subflow.get("id") or ""),
             str(subflow.get("name") or ""),
-            str(subflow.get("path") or ""),
         )
         if any(candidate == wanted for candidate in candidates):
             return subflow
@@ -234,7 +75,7 @@ def find_subflow(subflows, reference):
 
 
 def missing_subflow_references(actions, subflows):
-    """Names of Call_Subflow blocks whose project file is not installed."""
+    """Names of Call_Subflow blocks whose subflow is not in this project."""
     from webstudio.actions.tree import iter_actions
 
     missing = []
@@ -253,116 +94,13 @@ def subflow_names(subflows):
     names = []
     for item in subflows or []:
         name = str(item.get("name") or "")
-        # A project subflow hides a library one of the same name.
         if name.strip() and name not in names:
             names.append(name)
     return names
 
 
-def unique_subflow_name(subflows, wanted):
-    """A name that does not collide with an existing library entry."""
-    base = str(wanted or "Subflow").strip() or "Subflow"
-    names = {str(item.get("name") or "").strip().lower()
-             for item in subflows or []}
-    if base.lower() not in names:
-        return base
-    counter = 2
-    while f"{base} {counter}".lower() in names:
-        counter += 1
-    return f"{base} {counter}"
-
-
-def create_subflow(name, actions=None, variables=None, webdriver_config=None,
-                   chat=None, locked=False, directory=None,
-                   subflow_inputs=None, subflow_protected=None,
-                   subflow_description=None,
-                   subflow_input_descriptions=None,
-                   subflow_tab_mode=None, subflow_tab_profile=None):
-    """Create an empty project file in the app-level subflow library."""
-    from webstudio.project.persistence import save_app_state
-
-    path = subflow_path(name, directory)
-    if os.path.exists(path):
-        raise ValueError(f'A subflow named "{subflow_name(path)}" already exists.')
-    if not save_app_state(
-            path, list(actions or []), dict(variables or {}),
-            dict(webdriver_config or {}), locked=locked, chat=list(chat or []),
-            subflow_inputs=subflow_inputs,
-            subflow_protected=subflow_protected,
-            subflow_description=subflow_description,
-            subflow_input_descriptions=subflow_input_descriptions,
-            subflow_tab_mode=subflow_tab_mode,
-            subflow_tab_profile=subflow_tab_profile):
-        raise OSError(f"Could not write subflow: {path}")
-    return path
-
-
-def import_subflow_file(source, directory=None, name=None,
-                        install_embedded_profile=True,
-                        install_embedded_subflows=True, profile_name=None,
-                        profile_token=None):
-    """Copy a normal project file into the subflow library.
-
-    A bundle can carry embedded subflow projects and a browser profile.
-    ``install_embedded_subflows`` controls whether the nested projects are
-    added to the library.  ``install_embedded_profile`` controls whether the
-    profile is added to the profile library; when it is false,
-    ``profile_name`` replaces the bundle's profile reference instead.
-    """
-    source = os.path.abspath(os.path.expanduser(str(source or "")))
-    if not os.path.isfile(source):
-        raise ValueError("The subflow file does not exist.")
-    if not source.lower().endswith(PROJECT_EXTENSION):
-        raise ValueError("Not a WebStudio project file (.webstudio).")
-    wanted = str(name or subflow_name(source)).strip()
-    destination = subflow_path(wanted, directory)
-    if os.path.exists(destination):
-        wanted = unique_subflow_name(load_library(directory), wanted)
-        destination = subflow_path(wanted, directory)
-    # A corrupt file may be absent from load_library but still occupy a name.
-    base, counter = wanted, 2
-    while os.path.exists(destination):
-        wanted = f"{base} {counter}"
-        counter += 1
-        destination = subflow_path(wanted, directory)
-    atomic_copy_file(source, destination)
-    # A project used as a subflow may itself be a bundle that carries other
-    # subflow projects.  Import them too, and rewrite this copy's references
-    # if any of them had to be renamed.
-    from webstudio.project.bundle import (
-        bundle_members, bundle_profile, install_bundle_extras,
-        set_project_profile,
-    )
-    subflows, profiles = bundle_members(source)
-    if subflows or profiles:
-        install_bundle_extras(
-            source, subflow_directory=directory, project_path=destination,
-            install_subflows=install_embedded_subflows,
-            install_profile=install_embedded_profile)
-        if profiles and not install_embedded_profile and profile_name:
-            embedded = bundle_profile(source) or {}
-            set_project_profile(
-                destination, profile_name, profile_token,
-                replace_profile=embedded.get("name"))
-    return load_subflow(destination)
-
-
-def delete_subflow(path):
-    """Remove one subflow project file."""
-    os.remove(path)
-
-
-def export_subflow(path, destination):
-    """Copy a subflow project file to an external destination."""
-    destination = str(destination or "")
-    if not destination.lower().endswith(PROJECT_EXTENSION):
-        destination += PROJECT_EXTENSION
-    atomic_copy_file(path, destination)
-    return destination
-
-
 # --------------------------------------------------------------------------- #
-# Inputs: selected variables from the imported project file
+# Inputs: selected variables from the project's variable table
 # --------------------------------------------------------------------------- #
 def normalize_subflow_inputs(value, variables):
     """Normalize a saved input selection against the project's variables.
@@ -546,7 +284,6 @@ def subflow_documentation(subflow):
     """Everything a caller or an AI agent needs to use one subflow."""
     if not isinstance(subflow, dict):
         return None
-    subflow = ensure_subflow_loaded(subflow)
     inputs = input_rows(subflow)
     return {
         "id": str(subflow.get("id") or ""),
@@ -600,7 +337,6 @@ def call_argument_problems(subflow, arguments):
     """What is wrong with a set of input values before running."""
     if not isinstance(subflow, dict):
         return ["The subflow does not exist."]
-    subflow = ensure_subflow_loaded(subflow)
     known = set(input_names(subflow))
     problems = [f'The subflow has no variable called "{name}".'
                 for name in arguments if name not in known]
@@ -610,7 +346,6 @@ def call_argument_problems(subflow, arguments):
 
 def literal_argument_problems(subflow, arguments):
     """Literal values that cannot be read as the project variable's type."""
-    subflow = ensure_subflow_loaded(subflow)
     local = (subflow or {}).get("variables") or {}
     problems = []
     for name, raw in (arguments or {}).items():
@@ -635,7 +370,6 @@ def literal_argument_problems(subflow, arguments):
 
 def apply_subflow_inputs(subflow, arguments, resolver):
     """The local variable dictionary a call starts with."""
-    subflow = ensure_subflow_loaded(subflow)
     local = copy.deepcopy((subflow or {}).get("variables") or {})
     problems = call_argument_problems(subflow, arguments)
     if problems:

@@ -372,6 +372,11 @@ class WindowHistoryMixin:
             # The subflows stored in the project change together with the
             # workflow (extracting actions makes one), so they share a step.
             "local_subflows": self.local_subflow_snapshot(),
+            # Card instances and positions are part of an undo step.  Expansion
+            # state is deliberately not: opening a row is not a document edit.
+            "view_state": copy.deepcopy(getattr(self, "view_state", None)),
+            "variable_meta": copy.deepcopy(
+                getattr(self, "variable_meta", [])),
         }
         state[UNDO_SIZE_KEY] = estimate_state_size(state)
         return state
@@ -423,10 +428,17 @@ class WindowHistoryMixin:
         self.project_outputs = prev_state.get("project_outputs", getattr(
             self, "project_outputs", []))
         self.restore_local_subflows(prev_state.get("local_subflows"))
+        if "view_state" in prev_state:
+            self.view_state = copy.deepcopy(prev_state["view_state"])
+        if "variable_meta" in prev_state:
+            self.variable_meta = copy.deepcopy(prev_state["variable_meta"])
         self.runtime_variables = dict(self.variables)
 
         self.rebuild_var_list(animate=True)
         self.rebuild_list_box()
+        refresh_detached = getattr(self, "refresh_detached_actions", None)
+        if callable(refresh_detached):
+            refresh_detached()
         if self.actions:
             self.main_stack.set_visible_child_name("list")
         else:
@@ -465,6 +477,10 @@ class WindowHistoryMixin:
         self.project_outputs = next_state.get("project_outputs", getattr(
             self, "project_outputs", []))
         self.restore_local_subflows(next_state.get("local_subflows"))
+        if "view_state" in next_state:
+            self.view_state = copy.deepcopy(next_state["view_state"])
+        if "variable_meta" in next_state:
+            self.variable_meta = copy.deepcopy(next_state["variable_meta"])
         self.runtime_variables = dict(self.variables)
 
         if history_entry is not None and self._command_history_index(history_id) is None:
@@ -479,6 +495,9 @@ class WindowHistoryMixin:
 
         self.rebuild_var_list(animate=True)
         self.rebuild_list_box()
+        refresh_detached = getattr(self, "refresh_detached_actions", None)
+        if callable(refresh_detached):
+            refresh_detached()
         if self.actions:
             self.main_stack.set_visible_child_name("list")
         else:

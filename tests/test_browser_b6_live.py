@@ -44,14 +44,14 @@ class HeadlessBrowserLiveTest(unittest.TestCase):
             json.dump(project, handle)
         return path
 
-    def _journal_for(self, path, project_hash=None, subflow_library=None):
+    def _journal_for(self, path, project_hash=None):
         """Create a durable journal with the first action already done."""
         runtime = _import_runtime()
         (actions, variables, config, _locked, _chat,
          inputs, outputs) = _load_project(path)
         config = runtime["normalize_project_config"](
             runtime["strip_execution_settings"](config))
-        subflows = _load_subflows(subflow_library)
+        subflows = _load_subflows(path)
         if project_hash is None:
             project_hash = _project_hash(
                 runtime, actions, variables, config, inputs, outputs,
@@ -225,13 +225,11 @@ class HeadlessBrowserLiveTest(unittest.TestCase):
             },
         ])
         report_path = path + ".report.json"
-        library = tempfile.TemporaryDirectory()
-        self.addCleanup(library.cleanup)
         try:
-            self._journal_for(path, subflow_library=library.name)
+            self._journal_for(path)
             exit_code = run_project(
                 path, report_events=False, resume=True,
-                report_path=report_path, subflow_library=library.name)
+                report_path=report_path)
             self.assertEqual(exit_code, 0)
             with open(report_path, "r", encoding="utf-8") as handle:
                 report = json.load(handle)

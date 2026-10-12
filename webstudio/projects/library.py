@@ -12,8 +12,7 @@ import os
 
 from webstudio.app.paths import app_data_dir
 from webstudio.project.bundle import (
-    bundle_members, bundle_profile, install_bundle_extras,
-    set_project_profile,
+    bundle_profile, install_bundle_extras, set_project_profile,
 )
 from webstudio.project.chat_archive import rewrite_project_chat
 from webstudio.project.naming import is_safe_project_name, strip_project_extension
@@ -99,31 +98,28 @@ def export_project(source, destination):
     return destination
 
 
-def import_project(source, destination, install_subflows=True,
-                   install_profile=True, profile_name=None,
-                   profile_token=None, include_chat=True):
+def import_project(source, destination, install_profile=True,
+                   profile_name=None, profile_token=None,
+                   include_chat=True):
     """Copy an external project into the library at ``destination``.
 
-    A bundle's selected subflow projects and browser profile are installed
-    into the application libraries as well, so the imported project keeps
-    working.  When ``install_profile`` is false, ``profile_name`` replaces the
-    bundle's profile reference instead.  ``include_chat`` controls whether the
-    project's saved AI conversation is kept.
+    A bundle's browser profile is installed as well, so the imported project
+    keeps working.  When ``install_profile`` is false, ``profile_name``
+    replaces the bundle's profile reference instead.  ``include_chat``
+    controls whether the project's saved AI conversation is kept.
     """
     if not str(source or "").lower().endswith(PROJECT_EXTENSION):
         raise ValueError("Not a WebStudio project file.")
     atomic_copy_file(source, destination)
-    subflows, profiles = bundle_members(source)
-    if subflows or profiles:
+    profile = bundle_profile(source)
+    if profile:
         install_bundle_extras(
             source, project_path=destination,
-            install_subflows=install_subflows,
             install_profile=install_profile)
-        if profiles and not install_profile and profile_name:
-            embedded = bundle_profile(source) or {}
+        if not install_profile and profile_name:
             set_project_profile(
                 destination, profile_name, profile_token,
-                replace_profile=embedded.get("name"))
+                replace_profile=profile.get("name"))
     rewrite_project_chat(destination, include_chat=include_chat)
     return destination
 

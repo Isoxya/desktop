@@ -60,6 +60,14 @@ def variable_delete_command(reference):
     return _variable_line("variables", "delete", str(reference))
 
 
+def variable_promote_command(reference, rename=None):
+    """The command line that makes a transient value reusable."""
+    pieces = ["variables", "promote", str(reference)]
+    if rename is not None:
+        pieces.append(f"rename={rename}")
+    return _variable_line(*pieces)
+
+
 def variable_move_command(reference, target, place="above"):
     """The command line that moves a variable beside another one."""
     verb = "move_under" if str(place).lower() == "under" else "move_above"

@@ -9,9 +9,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import webstudio.project.subflows as subflow_model
-
-
 def _session_mixin():
     """Import the GTK-bound session mixin without a working GTK stack."""
     gi = types.ModuleType("gi")
@@ -85,6 +82,14 @@ class _Host(WINDOW_SESSION_MIXIN):
         self._adopt_project(filepath, [], {}, {})
         return True
 
+    def open_local_subflow(self, name):
+        self.opened = name
+        return name == "Add"
+
+    def leave_local_subflow(self):
+        self.left = True
+        return True
+
     def set_ai_chat(self, _chat, _run=None):
         pass
 
@@ -115,53 +120,35 @@ class EditorSwitchTest(unittest.TestCase):
         self._directory = tempfile.TemporaryDirectory()
         self.addCleanup(self._directory.cleanup)
         self.root = Path(self._directory.name)
-        self.library = self.root / "subflows"
-        self.library.mkdir()
         self.main_path = self.root / "Main.webstudio"
-        self.subflow_path = self.library / "Add.webstudio"
         self.main_path.write_text("{}", encoding="utf-8")
-        self.subflow_path.write_text("{}", encoding="utf-8")
 
-    def _host(self, protected=False):
-        return _Host(str(self.main_path), [{
-            "id": "Add",
-            "name": "Add",
-            "path": str(self.subflow_path),
-            "subflow_protected": protected,
-        }])
+    def _host(self):
+        return _Host(str(self.main_path), [
+            {"id": "Add", "name": "Add", "local": True},
+        ])
 
-    def test_switch_to_subflow_then_back_restores_the_main_project(self):
+    def test_loading_a_project_starts_in_the_project_context(self):
         host = self._host()
-        with mock.patch.object(
-                subflow_model, "SUBFLOW_LIBRARY_DIR", str(self.library)):
-            self.assertTrue(host.switch_to_subflow("Add"))
-            self.assertEqual(host.loaded, [str(self.subflow_path)])
-            self.assertEqual(host._main_project_path, str(self.main_path))
-            self.assertEqual(host.editor_context, "subflow")
-            self.assertEqual(host.active_subflow_id, "Add")
-
-            self.assertTrue(host.switch_back_to_project())
-        self.assertEqual(host.loaded, [str(self.subflow_path),
-                                       str(self.main_path)])
-        self.assertEqual(host.state_file_path, str(self.main_path))
+        self.assertTrue(host.load_project_from_path(str(self.main_path)))
+        self.assertEqual(host.loaded, [str(self.main_path)])
+        self.assertEqual(host._main_project_path, str(self.main_path))
         self.assertEqual(host.editor_context, "project")
         self.assertIsNone(host.active_subflow_id)
-        self.assertEqual(host._main_project_path, str(self.main_path))
 
-    def test_protected_subflow_can_still_be_opened_by_the_editor(self):
-        host = self._host(protected=True)
-        with mock.patch.object(
-                subflow_model, "SUBFLOW_LIBRARY_DIR", str(self.library)):
-            self.assertTrue(host.switch_to_subflow("Add"))
-        self.assertEqual(host.loaded, [str(self.subflow_path)])
-        self.assertEqual(host.editor_context, "subflow")
-        self.assertEqual(host.active_subflow_id, "Add")
-
-    def test_switch_back_needs_a_recorded_project_file(self):
+    def test_switch_to_a_local_subflow_and_back(self):
         host = self._host()
-        host._main_project_path = str(self.root / "missing.webstudio")
+        self.assertTrue(host.switch_to_subflow("Add"))
+        self.assertEqual(host.opened, "Add")
+        self.assertFalse(host.switch_to_subflow("Missing"))
+        self.assertTrue(host.switch_back_to_project())
+        self.assertTrue(host.left)
+
+    def test_switch_back_is_refused_while_running(self):
+        host = self._host()
+        host.is_running = True
         self.assertFalse(host.switch_back_to_project())
-        self.assertEqual(host.loaded, [])
+        self.assertFalse(hasattr(host, "left"))
 
 
 if __name__ == "__main__":

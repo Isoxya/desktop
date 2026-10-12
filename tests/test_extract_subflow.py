@@ -51,7 +51,7 @@ class Target:
 
 
 def run(actions, variables, local=()):
-    window = FakeWindow(visible_subflows(list(local), []))
+    window = FakeWindow(visible_subflows(list(local)))
     values = copy.deepcopy(variables)
     execute_actions(window, copy.deepcopy(actions), values, None)
     return values
@@ -196,8 +196,6 @@ class RefusalTest(unittest.TestCase):
         ensure_action_ids(t.actions)
         with self.assertRaises(ExtractError):
             extract_to_local(t, ["a3"], "fine")
-        with self.assertRaises(ExtractError):
-            extract_to_local(t, ["a3"], "Lib", library_names=["lib"])
 
     def test_nothing_changes_when_locked_or_running(self):
         t = self.target(setv("a = 1"))

@@ -11,6 +11,7 @@ from webstudio.app.scroll_anchor import capture_anchor, restored_value
 from webstudio.app.session import command_target
 from webstudio.command_engine.builders import (
     variable_add_command, variable_delete_command, variable_edit_command,
+    variable_promote_command,
 )
 from webstudio.command_engine.engine import carry_out
 from webstudio.command_engine.language import CommandError
@@ -22,6 +23,8 @@ from webstudio.ui.dnd import attach_file_drop_target, attach_edge_autoscroll
 from webstudio.ui.editor.variables import (
     handle_external_drop, populate_var_children, populate_var_level,
 )
+
+from webstudio.ui.icons import Icon
 
 
 class VariablePanelMixin:
@@ -36,11 +39,11 @@ class VariablePanelMixin:
 
         filter_text = str(getattr(self, "var_filter_text", "") or "").strip()
         if source_vars and filter_text:
-            icon_name = "system-search-symbolic"
+            icon_name = Icon.SEARCH
             title = "No Variables Found"
             description = "Nothing matches your search."
         else:
-            icon_name = "view-list-symbolic"
+            icon_name = Icon.VARIABLES
             title = "No Variables Yet"
             if getattr(self, "variable_drop_enabled", True):
                 description = ("Use Add Variable below, or drop files and "
@@ -53,9 +56,44 @@ class VariablePanelMixin:
         self.var_stack.set_visible_child_name("empty")
 
     def _var_source(self):
-        return (self.runtime_snapshot
-                if (self.is_running and self.runtime_snapshot is not None)
-                else self.variables)
+        source = (self.runtime_snapshot
+                  if (self.is_running and self.runtime_snapshot is not None)
+                  else self.variables)
+        if not isinstance(source, dict):
+            return {}
+        registry = getattr(self, "variable_meta", None) or []
+        show_transient = bool(getattr(self, "show_transient_vars", False))
+        transient_names = set()
+        for entry in registry:
+            name = (getattr(entry, "name", None)
+                    if not isinstance(entry, dict) else entry.get("name"))
+            transient = (getattr(entry, "transient", False)
+                         if not isinstance(entry, dict)
+                         else entry.get("kind") == "transient"
+                         or bool(entry.get("hidden")))
+            if name and transient:
+                transient_names.add(str(name))
+        # The project's own order wins: moving a variable changes the
+        # ``variables`` dictionary, and the registry only supplies entries
+        # that have no value in it (transient values, or empty project vars).
+        # Using the registry order first made drag-to-reorder look broken.
+        result = {}
+        for name, value in source.items():
+            if str(name) in transient_names and not show_transient:
+                continue
+            result[name] = value
+        for entry in registry:
+            name = (getattr(entry, "name", None)
+                    if not isinstance(entry, dict) else entry.get("name"))
+            transient = (getattr(entry, "transient", False)
+                         if not isinstance(entry, dict)
+                         else entry.get("kind") == "transient"
+                         or bool(entry.get("hidden")))
+            if not name or (transient and not show_transient):
+                continue
+            if name not in result:
+                result[name] = ""
+        return result
 
     def _var_row_bounds(self):
         """Visible variable rows relative to the variable list box."""
@@ -157,7 +195,7 @@ class VariablePanelMixin:
             revealer.set_reveal_child(not collapsed)
             btn = (holder or {}).get("btn")
             if btn is not None:
-                btn.set_icon_name("pan-end-symbolic" if collapsed else "pan-down-symbolic")
+                btn.set_icon_name(Icon.COLLAPSED if collapsed else Icon.EXPANDED)
         else:
             self.rebuild_var_list(animate=True)
 
@@ -345,13 +383,33 @@ class VariablePanelMixin:
         side_content.set_margin_start(10)
         side_content.set_margin_end(10)
 
+        search_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self.var_search_entry = Gtk.SearchEntry()
         self.var_search_entry.set_placeholder_text("Search variables...")
+        self.var_search_entry.set_hexpand(True)
         self.var_search_entry.connect("search-changed", self.on_var_search_changed)
-        side_content.append(self.var_search_entry)
+        search_row.append(self.var_search_entry)
+
+        # The eye is the usual reveal affordance for values that are normally
+        # left out of the list.  It sits beside the search field so both list
+        # controls are in one place.
+        self.show_transient_icon = Gtk.Image.new_from_icon_name(
+            Icon.SHOW)
+        self.show_transient_vars_switch = Gtk.ToggleButton()
+        self.show_transient_vars_switch.set_child(self.show_transient_icon)
+        self.show_transient_vars_switch.add_css_class("flat")
+        self.show_transient_vars_switch.set_tooltip_text(
+            "Show transient values")
+        self.show_transient_vars_switch.set_valign(Gtk.Align.CENTER)
+        self.show_transient_vars_switch.connect(
+            "toggled", self.on_show_transient_toggled)
+        search_row.append(self.show_transient_vars_switch)
+
+        side_content.append(search_row)
 
         self.var_list_box = Gtk.ListBox()
         self.var_list_box.add_css_class("boxed-list")
+        self.var_list_box.add_css_class("library-list")
         self.var_list_box.set_margin_top(6)
         self.var_list_box.set_margin_bottom(6)
         self.var_list_box.set_margin_start(4)
@@ -363,7 +421,7 @@ class VariablePanelMixin:
 
         # Keep the add control at the end of the list content, like the
         # actions list, instead of pinning it to the bottom of the sidebar.
-        self.add_var_btn = Gtk.Button(icon_name="list-add-symbolic")
+        self.add_var_btn = Gtk.Button(icon_name=Icon.ADD)
         self.add_var_btn.set_tooltip_text("Add Variable")
         self.add_var_btn.add_css_class("suggested-action")
         self.add_var_btn.add_css_class("large-pill-btn")
@@ -382,7 +440,7 @@ class VariablePanelMixin:
         # The empty state mirrors the actions view: the labelled add button is
         # below the placeholder, while the populated list uses the plus button.
         self.var_empty_page = Adw.StatusPage(
-            icon_name="view-list-symbolic",
+            icon_name=Icon.VARIABLES,
             title="No Variables Yet",
             description=("Use Add Variable below, or drop files and folders "
                          "here."),
@@ -396,7 +454,7 @@ class VariablePanelMixin:
             orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         empty_add_content.set_halign(Gtk.Align.CENTER)
         empty_add_content.append(
-            Gtk.Image.new_from_icon_name("list-add-symbolic"))
+            Gtk.Image.new_from_icon_name(Icon.ADD))
         self.empty_add_label = Gtk.Label(label="Add Variable")
         empty_add_content.append(self.empty_add_label)
 
@@ -433,6 +491,64 @@ class VariablePanelMixin:
 
         return side_content
 
+    def on_show_transient_toggled(self, _button=None):
+        self.show_transient_vars = bool(
+            self.show_transient_vars_switch.get_active())
+        self.show_transient_icon.set_from_icon_name(
+            Icon.HIDE if self.show_transient_vars
+            else Icon.SHOW)
+        self.show_transient_vars_switch.set_tooltip_text(
+            "Hide transient values" if self.show_transient_vars
+            else "Show transient values")
+        self.rebuild_var_list()
+
+    def promote_transient(self, name):
+        """Name a transient value and make it a normal variable."""
+        if self.is_running or self.refuse_edit():
+            return
+        from webstudio.variables import registry as variable_registry
+        root = str(name or "").strip().lstrip("@")
+        registry = getattr(self, "variable_meta", None) or []
+        entry = variable_registry.find(registry, root)
+        if entry is None or not getattr(entry, "transient", False):
+            show_error_toast(self, f'"{root}" is not a transient value.')
+            return
+
+        def on_saved(old_name, new_name, _value):
+            wanted = variable_module.normalize_name(new_name)
+            rename = None if wanted == old_name else wanted
+            self.run_variable_command(
+                variable_promote_command(old_name, rename))
+
+        dialog = AddOrEditVariableDialog(
+            self,
+            variable_module.menu_index(entry.type),
+            var_name=root,
+            on_saved=on_saved,
+            promote=True,
+            name_exists=lambda new_name: (
+                new_name != root and (
+                    new_name in self.variables
+                    or variable_registry.find(registry, new_name) is not None)),
+        )
+        dialog.present()
+
+    def configure_variable_row(self, row, path, value):
+        """Tag rows for transient values shown by the reveal toggle."""
+        from webstudio.variables import registry as variable_registry
+        root = str(path or "").split(".", 1)[0].split("[", 1)[0]
+        entry = variable_registry.find(
+            getattr(self, "variable_meta", None) or [], root)
+        if entry is None or not getattr(entry, "transient", False):
+            return
+        tag = Gtk.Label(label="Transient")
+        tag.add_css_class("chip-blue")
+        tag.set_valign(Gtk.Align.CENTER)
+        tag.set_tooltip_text(
+            "This value is used but not declared. Promote it to reuse it.")
+        row.add_suffix(tag)
+        row.set_subtitle("Transient value")
+
     def on_var_search_changed(self, entry):
         self.var_filter_text = entry.get_text()
         # Rebuilding the whole tree on every keystroke repeats blob preview
@@ -462,7 +578,7 @@ class VariablePanelMixin:
         # The variables list overlays only part of the editor, but it can still
         # hide the left edge of the actions, so it gets the same panel-exit
         # affordance as the browser panel.  Shown only while overlaying.
-        self.var_sidebar_back_btn = Gtk.Button(icon_name="edit-undo-symbolic")
+        self.var_sidebar_back_btn = Gtk.Button(icon_name=Icon.BACK)
         self.var_sidebar_back_btn.set_tooltip_text("Return to the Actions Editor")
         self.var_sidebar_back_btn.add_css_class("panel-exit")
         self.var_sidebar_back_btn.connect(
@@ -471,7 +587,7 @@ class VariablePanelMixin:
         self.var_sidebar_back_btn.set_visible(False)
         self.var_sidebar_header.pack_start(self.var_sidebar_back_btn)
 
-        self.var_detach_btn = Gtk.Button(icon_name="focus-top-bar-symbolic")
+        self.var_detach_btn = Gtk.Button(icon_name=Icon.DETACH)
         self.var_detach_btn.set_tooltip_text(
             "Detach Project Library into Separate Window")
         self.var_detach_btn.connect("clicked", self.on_var_detach_toggle_clicked)

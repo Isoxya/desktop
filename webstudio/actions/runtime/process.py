@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 """Process and blocking-call helpers that stop when the user asks."""
 
-import os
-import signal
 import subprocess
 import threading
 import time
@@ -10,16 +8,8 @@ import time
 
 def stop_process(proc, force=False):
     """Stop a shell command and the children in its process group."""
-    if proc is None:
-        return
-    sig = signal.SIGKILL if force else signal.SIGTERM
-    try:
-        os.killpg(proc.pid, sig)
-    except OSError:
-        try:
-            proc.kill() if force else proc.terminate()
-        except OSError:
-            pass
+    from webstudio.platform.process import stop_process as platform_stop
+    platform_stop(proc, force=force)
 
 
 def _finish_process(proc):

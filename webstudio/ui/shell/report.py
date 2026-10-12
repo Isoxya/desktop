@@ -26,12 +26,14 @@ from webstudio.actions.runtime.support import snapshot_vars
 from webstudio.settings.execution import execution_config
 from webstudio.settings.ui_preferences import debug_options_enabled
 
+from webstudio.ui.icons import Icon
+
 _STATUS_ICONS = {
-    "success": "object-select-symbolic",
-    "failed": "dialog-warning-symbolic",
-    "skipped": "media-skip-forward-symbolic",
-    "stopped": "media-playback-stop-symbolic",
-    "running": "media-playback-start-symbolic",
+    "success": Icon.SUCCESS,
+    "failed": Icon.FAILURE,
+    "skipped": Icon.SKIP,
+    "stopped": Icon.STOP,
+    "running": Icon.RUN,
 }
 
 _STATUS_LABELS = {
@@ -59,7 +61,7 @@ class ReportActionRow(Gtk.ListBoxRow):
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         box.add_css_class("report-action-content")
         icon = Gtk.Image.new_from_icon_name(
-            _STATUS_ICONS.get(status, "dialog-information-symbolic"))
+            _STATUS_ICONS.get(status, Icon.INFO))
         icon.set_pixel_size(14)
         icon.set_valign(Gtk.Align.START)
         box.append(icon)

@@ -12,6 +12,8 @@ from webstudio.settings.onboarding import (
 )
 from webstudio.ui.onboarding import TourStep, show_tour
 
+from webstudio.ui.icons import Icon
+
 CENTER_VIEWS = {"configure": "configure", "actions": "actions",
                 "graph": "graph", "ai": "ai"}
 
@@ -39,13 +41,13 @@ def _configure_steps(window):
         title="Configure",
         body="Settings that belong to this project and travel with its file.",
         rows=(
-            ("emblem-system-symbolic", "Name & lock",
+            (Icon.SETTINGS, "Name & lock",
              "Rename it, or make its actions read-only."),
-            ("web-browser-symbolic", "Browser profile",
+            (Icon.BROWSER, "Browser profile",
              "Each profile keeps its own cookies and logins."),
-            ("system-search-symbolic", "Selectors",
+            (Icon.SEARCH, "Selectors",
              "The default way actions find page elements."),
-            ("media-playback-stop-symbolic", "On failure",
+            (Icon.FAILURE, "On failure",
              "Ask, end the run, skip, or retry."),
         ),
         targets=_targets(window, "configure_view"),
@@ -58,11 +60,11 @@ def _actions_steps(window):
             title="Edit your actions",
             body="The list runs from top to bottom, one action after another.",
             rows=(
-                ("view-list-symbolic", "Blocks",
+                (Icon.ACTIONS, "Blocks",
                  "Groups, loops, If and Try hold child actions."),
-                ("view-sort-ascending-symbolic", "Reorder",
+                (Icon.SORT, "Reorder",
                  "Drag an action by its handle to move it."),
-                ("document-edit-symbolic", "Variables",
+                (Icon.VARIABLES, "Variables",
                  "Write @path in a setting to use a variable."),
             ),
             targets=_targets(window, "main_stack"),
@@ -82,18 +84,18 @@ def _graph_steps(window):
             title="The graph",
             body="Your workflow as cards you can arrange and connect.",
             rows=(
-                ("view-list-symbolic", "Cards",
+                (Icon.ACTIONS, "Cards",
                  "Each card is an action, with a row for every one of its "
                  "settings."),
-                ("go-next-symbolic", "Sequence",
+                (Icon.FORWARD, "Sequence",
                  "Drag from a triangle to a card to run it next. An If has "
                  "a path for then, else if and else."),
-                ("emblem-shared-symbolic", "Variables",
+                (Icon.VARIABLES, "Variables",
                  "Drag from one colored dot to another to change what an "
                  "action reads. An empty ring is a setting nothing is wired "
                  "to yet: drop a variable on it. A diamond is a project "
                  "variable: select a card to see its wire."),
-                ("folder-open-symbolic", "Blocks",
+                (Icon.ACTIONS, "Blocks",
                  "Loops, Try blocks and calls to a subflow have an Open "
                  "button for what is inside."),
             ),
@@ -118,13 +120,13 @@ def _ai_steps(window):
             body="Describe what you want in plain words; the AI works on "
                  "your project.",
             rows=(
-                ("applications-engineering-symbolic", "Build",
+                (Icon.BUILD, "Build",
                  "Adds and edits actions, variables and settings."),
-                ("web-browser-symbolic", "Agent",
+                (Icon.BROWSER, "Agent",
                  "Works in the browser only; never edits the project."),
-                ("emblem-ok-symbolic", "Approval",
+                (Icon.SUCCESS, "Approval",
                  "You approve edits unless you allow them."),
-                ("preferences-other-symbolic", "Setup",
+                (Icon.APP_SETTINGS, "Setup",
                  "Add a provider in Settings → AI Settings first."),
             ),
             targets=_ai_view(window),
@@ -148,11 +150,11 @@ def _library_steps(window):
             title="Project Library",
             body="Values your actions share, kept with the project.",
             rows=(
-                ("view-list-symbolic", "Variables",
+                (Icon.VARIABLES, "Variables",
                  "Use one in any action setting as @path."),
-                ("document-open-symbolic", "Files",
+                (Icon.OPEN, "Files",
                  "Drop files or folders in to use them as values."),
-                ("emblem-shared-symbolic", "Subflows",
+                (Icon.SUBFLOWS, "Subflows",
                  "Switch to Subflows to open, make or rename the "
                  "project's own reusable steps."),
             ),
@@ -173,9 +175,9 @@ def _browser_steps(window):
             body="Your automations run in this real browser, so you can "
                  "watch every step.",
             rows=(
-                ("web-browser-symbolic", "Navigate",
+                (Icon.BROWSER, "Navigate",
                  "Use the address bar and tabs like any browser."),
-                ("avatar-default-symbolic", "Profile",
+                (Icon.PROFILE_MANAGER, "Profile",
                  "Each profile keeps separate cookies and logins."),
             ),
             targets=_targets(window, "browser_content_widget"),
@@ -203,13 +205,13 @@ def _settings_steps(window):
             body="Choose a page in the sidebar; each controls one part of "
                  "WebStudio.",
             rows=(
-                ("preferences-system-symbolic", "Preferences",
+                (Icon.APP_SETTINGS, "Preferences",
                  "Run, variable and debugging defaults."),
-                ("chat-message-new-symbolic", "AI Settings",
+                (Icon.AI, "AI Settings",
                  "Provider, model and API key."),
-                ("avatar-default-symbolic", "Profiles",
+                (Icon.PROFILE_MANAGER, "Profiles",
                  "Browser profiles and their data."),
-                ("input-keyboard-symbolic", "Shortcuts",
+                (Icon.SHORTCUTS, "Shortcuts",
                  "Keys for common actions."),
             ),
             targets=(sidebar,) if sidebar is not None and not collapsed

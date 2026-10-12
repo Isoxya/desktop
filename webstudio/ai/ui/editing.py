@@ -3,6 +3,8 @@
 
 from gi.repository import Gtk, Gdk
 
+from webstudio.ui.icons import Icon
+
 
 
 
@@ -84,14 +86,14 @@ class AIEditingMixin:
         if more is not None:
             more.set_visible(False)
 
-        cancel = Gtk.Button(icon_name="edit-undo-symbolic")
+        cancel = Gtk.Button(icon_name=Icon.UNDO)
         cancel.set_tooltip_text("Leave the message as it was")
         cancel.add_css_class("ai-edit")
         cancel.set_focus_on_click(False)
         cancel.set_valign(Gtk.Align.CENTER)
         cancel.connect("clicked", lambda *_: self.on_ai_cancel_edit(row))
 
-        save = Gtk.Button(icon_name="document-save-symbolic")
+        save = Gtk.Button(icon_name=Icon.SAVE)
         save.set_tooltip_text("Keep what was written")
         save.add_css_class("ai-edit")
         save.add_css_class("accent")

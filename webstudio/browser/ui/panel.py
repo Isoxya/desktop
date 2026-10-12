@@ -8,6 +8,8 @@ from webstudio.app.timestamps import log_timestamp
 from webstudio.browser.ui.embedded import create_browser_sidebar_widget
 from webstudio.ui.shell.errors import report_status_error
 
+from webstudio.ui.icons import Icon
+
 
 class BrowserPanelMixin:
     def setup_browser_sidebar(self):
@@ -23,7 +25,7 @@ class BrowserPanelMixin:
         #
         # Built before `populate_browser_header` because that is what packs it,
         # immediately left of the profile avatar.
-        self.browser_sidebar_back_btn = Gtk.Button(icon_name="edit-undo-symbolic")
+        self.browser_sidebar_back_btn = Gtk.Button(icon_name=Icon.BACK)
         self.browser_sidebar_back_btn.set_tooltip_text("Return to the Actions Editor")
         self.browser_sidebar_back_btn.add_css_class("panel-exit")
         self.browser_sidebar_back_btn.connect(
@@ -152,11 +154,11 @@ class BrowserPanelMixin:
         for btn_name in ["back_btn", "forward_btn"]:
             if not hasattr(self, btn_name):
                 if btn_name == "back_btn":
-                    self.back_btn = Gtk.Button(icon_name="go-previous-symbolic")
+                    self.back_btn = Gtk.Button(icon_name=Icon.BACK)
                     self.back_btn.set_tooltip_text("Go Back")
                     self.back_btn.connect("clicked", self.on_browser_back)
                 elif btn_name == "forward_btn":
-                    self.forward_btn = Gtk.Button(icon_name="go-next-symbolic")
+                    self.forward_btn = Gtk.Button(icon_name=Icon.FORWARD)
                     self.forward_btn.set_tooltip_text("Go Forward")
                     self.forward_btn.connect("clicked", self.on_browser_forward)
             btn = getattr(self, btn_name)
@@ -191,18 +193,14 @@ class BrowserPanelMixin:
         except Exception:
             pass
 
-        for btn_name in ["detach_btn", "browser_devtools_btn", "browser_overview_btn"]:
+        for btn_name in ["detach_btn", "browser_overview_btn"]:
             if not hasattr(self, btn_name):
                 if btn_name == "detach_btn":
-                    self.detach_btn = Gtk.Button(icon_name="focus-top-bar-symbolic")
+                    self.detach_btn = Gtk.Button(icon_name=Icon.DETACH)
                     self.detach_btn.set_tooltip_text("Detach Panel into Separate Window")
                     self.detach_btn.connect("clicked", self.on_detach_toggle_clicked)
-                elif btn_name == "browser_devtools_btn":
-                    self.browser_devtools_btn = Gtk.Button(icon_name="utilities-terminal-symbolic")
-                    self.browser_devtools_btn.set_tooltip_text("Toggle Developer Tools (Web Inspector)")
-                    self.browser_devtools_btn.connect("clicked", self.on_browser_devtools_clicked)
                 elif btn_name == "browser_overview_btn":
-                    self.browser_overview_btn = Gtk.Button(icon_name="view-grid-symbolic")
+                    self.browser_overview_btn = Gtk.Button(icon_name=Icon.OVERVIEW)
                     self.browser_overview_btn.set_tooltip_text("Manage Tabs (Overview)")
                     self.browser_overview_btn.connect("clicked", self.on_browser_overview_clicked)
             btn = getattr(self, btn_name)
@@ -352,7 +350,7 @@ class BrowserPanelMixin:
             label.set_hexpand(True)
             inner.append(label)
             if name == current:
-                check = Gtk.Image.new_from_icon_name("object-select-symbolic")
+                check = Gtk.Image.new_from_icon_name(Icon.SUCCESS)
                 inner.append(check)
             row.set_child(inner)
             # Close the popover first, so the switch never happens while the
@@ -413,10 +411,10 @@ class BrowserPanelMixin:
         current_vis = self.browser_log_revealer.get_reveal_child()
         self.browser_log_revealer.set_reveal_child(not current_vis)
         if not current_vis:
-            self.browser_expand_log_btn.set_icon_name("go-down-symbolic")
+            self.browser_expand_log_btn.set_icon_name(Icon.DOWN)
             self.browser_expand_log_btn.set_tooltip_text("Collapse Log")
         else:
-            self.browser_expand_log_btn.set_icon_name("go-up-symbolic")
+            self.browser_expand_log_btn.set_icon_name(Icon.UP)
             self.browser_expand_log_btn.set_tooltip_text("Expand Log")
 
     def log_browser_message(self, msg):

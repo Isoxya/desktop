@@ -7,6 +7,7 @@ import tempfile
 import threading
 
 from webstudio.app.paths import app_cache_dir, app_data_dir
+from webstudio.platform.process import current_uid, process_alive
 from webstudio.browser.profiles.names import (
     BUILTIN_TOKEN, incognito_scope, is_incognito, sanitize_profile_name,
     wsp_filename,
@@ -53,17 +54,7 @@ _INCOGNITO_PREFIX = "webstudio-incognito-"
 
 def _pid_is_alive(pid):
     """Best-effort check used to clean roots left by crashed processes."""
-    if pid == os.getpid():
-        return True
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except OSError:
-        return True
-    return True
+    return process_alive(pid)
 
 
 def _cleanup_stale_incognito_roots_locked():
@@ -83,7 +74,7 @@ def _cleanup_stale_incognito_roots_locked():
             stat = os.stat(root)
         except (OSError, ValueError):
             continue
-        if stat.st_uid != os.getuid():
+        if current_uid() is not None and stat.st_uid != current_uid():
             continue
         # A root of this process other than the live one is retired: a live
         # WebView may have recreated it after a reset, so remove it even

@@ -88,19 +88,11 @@ def _load_project(path):
         include_project=True)
 
 
-def _load_subflows(directory=None, project_path=None):
-    """The subflows a run can call: the project's own, then the library's
-    (or an explicit override of it)."""
-    from webstudio.project.local_subflows import (
-        read_local_subflows, visible_subflows,
-    )
-    from webstudio.project.subflows import load_library
-    # A corrupt subflow is reported on stderr so ``--json`` stdout stays
-    # machine-readable.
-    with contextlib.redirect_stdout(sys.stderr):
-        library = load_library(directory)
-    local = read_local_subflows(project_path) if project_path else []
-    return visible_subflows(local, library)
+def _load_subflows(project_path=None):
+    """The project's own subflows, which are what a run can call."""
+    from webstudio.project.local_subflows import read_local_subflows
+
+    return read_local_subflows(project_path) if project_path else []
 
 
 def _prepare_variables(project_vars, project_inputs, input_values=None,
@@ -192,8 +184,7 @@ def _safe_json(value):
         value, ensure_ascii=False, sort_keys=True, default=str)
 
 
-def validate_project(path, inputs=None, set_values=None,
-                     subflow_library=None):
+def validate_project(path, inputs=None, set_values=None):
     """Check a project without executing it or writing project files.
 
     Returns a JSON-ready dictionary with ``ok``, ``exit_code``, counts, and
@@ -216,7 +207,7 @@ def validate_project(path, inputs=None, set_values=None,
     try:
         (actions, project_vars, _config, _locked, _chat,
          project_inputs, project_outputs) = _load_project(path)
-        subflows = _load_subflows(subflow_library, path)
+        subflows = _load_subflows(path)
         variables, problems = _prepare_variables(
             project_vars, project_inputs, inputs, set_values)
     except Exception as exc:
@@ -365,7 +356,7 @@ def _emit_run_result(exit_code, status, message, json_output, report=None,
 
 
 def run_project(path, variables=None, run_timeout=0, offscreen=False,
-                report_events=True, inputs=None, subflow_library=None,
+                report_events=True, inputs=None,
                 report_path=None, resume=False, json_output=False):
     """Load ``path`` and run its actions headlessly.
 
@@ -387,7 +378,7 @@ def run_project(path, variables=None, run_timeout=0, offscreen=False,
          project_inputs, project_outputs) = runtime["load_app_state"](
             path, runtime["DEFAULT_VARIABLES"],
             runtime["DEFAULT_PROJECT_CONFIG"], include_project=True)
-        subflows = _load_subflows(subflow_library, path)
+        subflows = _load_subflows(path)
     except Exception as exc:
         return _emit_run_result(
             EXIT_VALIDATION, "validation_error",
@@ -588,10 +579,6 @@ def main(argv=None):
         "--offscreen", action="store_true",
         help="Use GTK offscreen mode (no display compositor needed).")
     run_parser.add_argument(
-        "--subflow-library", metavar="DIR",
-        help="Read subflows from this directory instead of the application "
-             "library.")
-    run_parser.add_argument(
         "--report", metavar="PATH",
         help="Write a JSON run report to PATH.")
     run_parser.add_argument(
@@ -637,8 +624,7 @@ def main(argv=None):
 
     if args.dry_run:
         result = validate_project(
-            args.project, inputs=inputs, set_values=set_values,
-            subflow_library=args.subflow_library)
+            args.project, inputs=inputs, set_values=set_values)
         _print_validation(result, json_output=args.json_output)
         return result["exit_code"]
 
@@ -653,7 +639,7 @@ def main(argv=None):
     return run_project(
         args.project, variables=set_values, run_timeout=args.timeout,
         offscreen=args.offscreen, inputs=inputs,
-        subflow_library=args.subflow_library, report_path=args.report,
+        report_path=args.report,
         resume=args.resume, json_output=args.json_output)
 
 

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Each project card shows its own run.  Widgets are built, never shown."""
 
+import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -10,7 +11,8 @@ from tests.test_run_registry import ManualScheduler, builder
 from webstudio.app.events import (
     ActionStarted, RunFailed, RunFinished, UserPrompt,
 )
-from webstudio.app.run_outcome import SUCCESS
+from webstudio.app.run_outcome import STOPPED
+from webstudio.icon_names import Icon
 from webstudio.runs.registry import RunRegistry
 
 PATH = "/tmp/example.webstudio"
@@ -53,6 +55,43 @@ class CardSourceTest(unittest.TestCase):
         self.assertIn("self._render_card(row, self._registry.get(filepath))",
                       self.manager)
 
+    def test_run_actions_are_icons_with_card_button_backgrounds(self):
+        self.assertNotIn('Gtk.Button(label="Retry"', self.cards)
+        self.assertNotIn('Gtk.Button(label="Skip"', self.cards)
+        for icon in ("Icon.REFRESH", "Icon.SKIP", "Icon.QUESTION"):
+            self.assertIn(icon, self.cards)
+        self.assertIn("row.add_suffix(details)", self.cards)
+        self.assertNotIn("widgets.dismiss", self.cards)
+        helper = self.manager[
+            self.manager.index("def _icon_button"):
+            self.manager.index("def _show_error")]
+        self.assertNotIn('add_css_class("flat")', helper)
+
+    def test_card_actions_have_a_stable_order(self):
+        self.assertLess(
+            self.cards.index("row.add_suffix(details)"),
+            self.cards.index("row.add_suffix(play)"))
+        self.assertLess(
+            self.cards.index("row.add_suffix(play)"),
+            self.cards.index("row.add_suffix(controls)"))
+        self.assertLess(
+            self.manager.index("self._decorate_run_card(row, filepath)"),
+            self.manager.index("row.add_suffix(menu_btn)"))
+
+    def test_the_card_itself_opens_the_project_for_editing(self):
+        self.assertNotIn("edit_btn", self.manager)
+        self.assertNotIn("Icon.EDIT", self.manager)
+        self.assertIn("row.set_activatable(True)", self.manager)
+        self.assertIn('"activated"', self.manager)
+        self.assertIn("self.on_edit_project(path)", self.manager)
+
+    def test_finished_runs_become_a_timestamped_journal_button(self):
+        self.assertIn("last_run_time", self.cards)
+        self.assertIn("last-run-badge", self.cards)
+        self.assertIn("details.set_label(stamp)", self.cards)
+        self.assertIn("class_for_outcome(outcome)", self.cards)
+        self.assertNotIn("_apply_project_run_badge", self.cards)
+
 
 @require_gtk
 class CardTest(unittest.TestCase):
@@ -85,7 +124,7 @@ class CardTest(unittest.TestCase):
         self.row = Adw.ActionRow(title="example", subtitle=PATH)
         self.row._ws_project_path = PATH
         self.play = Gtk.Button(
-            icon_name="media-playback-start-symbolic",
+            icon_name=Icon.RUN,
             tooltip_text="Run this project")
         self.row._ws_play_button = self.play
         self.host.list_box = [self.row]
@@ -100,16 +139,68 @@ class CardTest(unittest.TestCase):
         return session
 
     def visible(self, *names):
-        return [n for n in ("retry", "skip", "answer", "pause", "stop",
-                            "dismiss") if getattr(self.widgets, n).get_visible()]
+        return [n for n in ("retry", "skip", "answer", "pause", "stop")
+                if getattr(self.widgets, n).get_visible()]
+
+    @staticmethod
+    def has_visible_arrow(button):
+        pending = [button]
+        while pending:
+            widget = pending.pop()
+            child = widget.get_first_child()
+            while child is not None:
+                if child.get_css_name() == "arrow" and child.get_visible():
+                    return True
+                pending.append(child)
+                child = child.get_next_sibling()
+        return False
 
     def test_an_idle_card_looks_as_it_always_did(self):
         self.assertEqual(self.row.get_subtitle(), PATH)
         self.assertFalse(self.widgets.controls.get_visible())
         self.assertFalse(self.widgets.prefix.get_visible())
         self.assertTrue(self.play.get_visible())
-        self.assertEqual(self.play.get_icon_name(),
-                         "media-playback-start-symbolic")
+        self.assertEqual(self.play.get_icon_name(), Icon.RUN)
+        self.assertFalse(self.widgets.details.get_visible())
+        self.assertFalse(self.has_visible_arrow(self.widgets.details))
+
+    def test_run_actions_are_icon_only_with_backgrounds(self):
+        for button, icon in (
+                (self.widgets.retry, Icon.REFRESH),
+                (self.widgets.skip, Icon.SKIP),
+                (self.widgets.answer, Icon.QUESTION)):
+            self.assertEqual(button.get_icon_name(), icon)
+            self.assertIsNone(button.get_label())
+            self.assertFalse(button.has_css_class("flat"))
+        for button in (self.widgets.pause, self.widgets.stop,
+                       self.widgets.details):
+            self.assertFalse(button.has_css_class("flat"))
+
+    def _suffix_children(self):
+        children = []
+        child = self.widgets.controls.get_parent().get_first_child()
+        while child is not None:
+            children.append(child)
+            child = child.get_next_sibling()
+        return children
+
+    def test_run_actions_keep_their_order_as_the_run_changes(self):
+        def order():
+            children = self._suffix_children()
+            return [
+                children.index(widget)
+                for widget in (self.widgets.details, self.play,
+                               self.widgets.controls)
+            ]
+
+        idle = order()
+        self.assertEqual(idle, sorted(idle))
+        session = self.start()
+        session.apply(RunFailed(
+            message="boom", failed_index=0, snapshot={}))
+        session.in_progress = False
+        self.registry.tick()
+        self.assertEqual(order(), idle)
 
     def test_a_working_run_shows_a_spinner_status_and_controls(self):
         session = self.start()
@@ -129,8 +220,7 @@ class CardTest(unittest.TestCase):
     def test_pausing_swaps_the_button_to_resume(self):
         self.start()
         self.registry.toggle_pause(PATH)
-        self.assertEqual(self.widgets.pause.get_icon_name(),
-                         "media-playback-start-symbolic")
+        self.assertEqual(self.widgets.pause.get_icon_name(), Icon.RUN)
         self.assertIn("Paused", self.row.get_subtitle())
         self.registry.toggle_pause(PATH)
         self.assertEqual(self.widgets.pause.get_icon_name(),
@@ -148,29 +238,39 @@ class CardTest(unittest.TestCase):
         self.assertTrue(self.widgets.icon.has_css_class("warning"))
         self.assertFalse(self.widgets.spinner.get_visible())
 
-    def test_a_good_run_leaves_a_tick_and_a_way_to_run_again(self):
+    def test_a_good_run_leaves_a_green_timestamp_journal(self):
         session = self.start()
         session.apply(RunFinished("done", status="success"))
         session.teardown()
-        self.registry.tick()
+        session.finished_at_wall = 1_700_000_000
         self.host._on_run_changed(PATH, session)
+        stamp = time.strftime("%H:%M", time.localtime(1_700_000_000))
         self.assertIn("Finished", self.row.get_subtitle())
-        self.assertEqual(self.visible(), ["dismiss"])
+        self.assertEqual(self.visible(), [])
         self.assertTrue(self.play.get_visible())
-        self.assertEqual(self.play.get_icon_name(), "object-select-symbolic")
-        self.assertTrue(self.play.has_css_class("run-success"))
+        self.assertEqual(self.play.get_icon_name(), Icon.RUN)
+        self.assertFalse(self.play.has_css_class("run-success"))
         self.assertTrue(self.widgets.icon.has_css_class("success"))
+        self.assertEqual(self.widgets.details.get_label(), stamp)
+        self.assertIsNone(self.widgets.details.get_icon_name())
+        self.assertTrue(self.widgets.details.has_css_class("last-run-badge"))
+        self.assertTrue(self.widgets.details.has_css_class("run-success"))
+        self.assertIsNotNone(self.widgets.details.get_popover())
+        self.assertFalse(self.has_visible_arrow(self.widgets.details))
 
-    def test_a_failure_has_no_tick_on_the_play_button(self):
+    def test_a_failed_run_leaves_a_red_timestamp_journal(self):
         session = self.start()
         session.apply(RunFinished(
             "boom", status="failed", error=RuntimeError("x")))
         session.teardown()
+        session.finished_at_wall = 1_700_000_000
         self.host._on_run_changed(PATH, session)
-        self.assertEqual(self.play.get_icon_name(),
-                         "media-playback-start-symbolic")
+        stamp = time.strftime("%H:%M", time.localtime(1_700_000_000))
+        self.assertEqual(self.play.get_icon_name(), Icon.RUN)
         self.assertFalse(self.play.has_css_class("run-success"))
         self.assertTrue(self.widgets.icon.has_css_class("error"))
+        self.assertEqual(self.widgets.details.get_label(), stamp)
+        self.assertTrue(self.widgets.details.has_css_class("run-failed"))
 
     def test_dismissing_restores_the_plain_card(self):
         session = self.start()
@@ -179,9 +279,8 @@ class CardTest(unittest.TestCase):
         self.registry.dismiss(PATH)
         self.assertEqual(self.row.get_subtitle(), PATH)
         self.assertFalse(self.widgets.controls.get_visible())
-        self.assertFalse(self.play.has_css_class("run-success"))
-        self.assertEqual(self.play.get_icon_name(),
-                         "media-playback-start-symbolic")
+        self.assertFalse(self.widgets.details.get_visible())
+        self.assertEqual(self.play.get_icon_name(), Icon.RUN)
 
     def test_the_details_list_grows_with_the_run_and_resets(self):
         session = self.start()
@@ -212,8 +311,10 @@ class CardTest(unittest.TestCase):
         session = self.start()
         self.widgets.pause.emit("clicked")
         self.assertTrue(session.headless.is_paused)
+        headless = session.headless
         self.widgets.stop.emit("clicked")
-        self.assertTrue(session.headless.stop_requested)
+        self.assertTrue(headless.stop_requested)
+        self.assertEqual(session.outcome, STOPPED)
 
     def test_runs_on_other_cards_do_not_touch_this_one(self):
         other = self.registry.start("/tmp/other.webstudio")
@@ -232,6 +333,24 @@ class CardTest(unittest.TestCase):
         self.host._decorate_run_card(row, PATH)
         self.assertIn("Running", row.get_subtitle())
         self.assertTrue(row._ws_run.spinner.get_visible())
+
+    def test_an_archived_run_still_shows_its_timestamp_on_a_new_card(self):
+        from gi.repository import Adw, Gtk
+
+        session = self.start()
+        session.apply(RunFinished("done", status="success"))
+        session.teardown()
+        session.finished_at_wall = 1_700_000_000
+        self.registry._archive(session)
+        row = Adw.ActionRow(title="example", subtitle=PATH)
+        row._ws_project_path = PATH
+        row._ws_play_button = Gtk.Button()
+        self.host._decorate_run_card(row, PATH)
+        stamp = time.strftime("%H:%M", time.localtime(1_700_000_000))
+        details = row._ws_run.details
+        self.assertEqual(details.get_label(), stamp)
+        self.assertTrue(details.has_css_class("run-success"))
+        self.assertIsNotNone(details.get_popover())
 
 
 class CloseTest(unittest.TestCase):

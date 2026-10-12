@@ -19,19 +19,14 @@ class RunRefused(Exception):
 
 
 def run_subflows(project_path):
-    """What a call can name while the project runs: its own subflows, then
-    the library's."""
-    from webstudio.project.local_subflows import (
-        read_local_subflows, visible_subflows,
-    )
-    from webstudio.project.subflows import load_library
+    """The subflows a call can name while the project runs."""
+    from webstudio.project.local_subflows import read_local_subflows
 
     try:
-        local = read_local_subflows(project_path)
+        return read_local_subflows(project_path)
     except Exception as exc:
         print(f"Could not read the project's subflows: {exc}")
-        local = []
-    return visible_subflows(local, load_library())
+        return []
 
 
 def read_project(project_path):

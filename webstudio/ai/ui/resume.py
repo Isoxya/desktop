@@ -13,6 +13,8 @@ from webstudio.ai.config import tool_calls_require_signatures
 from webstudio.app.workers import start_daemon_thread
 from webstudio.secrets import redact_text
 
+from webstudio.ui.icons import Icon
+
 
 
 
@@ -78,10 +80,10 @@ class AIResumeMixin:
         label = getattr(self, "ai_resume_label", None)
         icon = getattr(self, "ai_resume_icon", None)
         if kind == "retry":
-            text, icon_name = "Retry", "view-refresh-symbolic"
+            text, icon_name = "Retry", Icon.REFRESH
             tooltip = "Retry the AI after a failure"
         else:
-            text, icon_name = "Continue", "media-playback-start-symbolic"
+            text, icon_name = "Continue", Icon.RUN
             tooltip = "Continue where the AI stopped"
         if label is not None:
             label.set_text(text)

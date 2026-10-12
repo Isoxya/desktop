@@ -195,6 +195,28 @@ def rewrite_output(action, param, root, path=()):
     return True
 
 
+def write_assignment_reference(action, key, text):
+    """Write ``text`` into an assignment, keeping its ``target = value`` form.
+
+    An assignment names both the variable written and the value read.  It is
+    both an input and an output, so a wire from either side must not replace
+    the whole setting with a bare ``@reference``.  Returns whether this helper
+    handled the setting; other settings follow the normal parameter rules.
+    """
+    if action.get("name") not in ("Set_Variable", "Math_Operation") \
+            or key != "assignment":
+        return False
+    pieces = _split_assignment(str(action.get(key) or ""))
+    if pieces is not None and pieces[0].strip():
+        action[key] = pieces[0].strip() + " = " + str(text)
+    else:
+        # No target yet.  The incoming value becomes the variable the wire
+        # created, so the action stays runnable and the wire can be drawn.
+        root = str(text or "").lstrip("@").split(".", 1)[0].split("[", 1)[0]
+        action[key] = root + " = " + str(text)
+    return True
+
+
 def fillable_params(spec):
     """The settings a variable can be dropped into, for a card that has no
     wire for it yet."""

@@ -1,14 +1,16 @@
 # -*- coding: utf-8 -*-
 from gi.repository import Gtk, Adw
 
+from webstudio.ui.icons import Icon
+
 class WindowSidebarMixin:
     # Icons for the two panel toggles.  The variables panel keeps the
     # leftward sidebar glyph; the embedded browser uses a web glyph, so both
     # read as "this panel" rather than a stray navigation arrow.  They stay
     # constant across open/closed, because the button is a toggle, not a
     # directional control.
-    VAR_SIDEBAR_ICON = "sidebar-show-symbolic"
-    BROWSER_SIDEBAR_ICON = "web-browser-symbolic"
+    VAR_SIDEBAR_ICON = Icon.SIDEBAR
+    BROWSER_SIDEBAR_ICON = Icon.BROWSER
 
     def on_var_sidebar_notify_show(self, split_view, pspec):
         self.var_sidebar_toggle_btn.set_icon_name(self.VAR_SIDEBAR_ICON)
@@ -76,7 +78,7 @@ class WindowSidebarMixin:
             if parent is not None:
                 parent.remove(self.var_detach_btn)
             self.var_sidebar_header.pack_end(self.var_detach_btn)
-            self.var_detach_btn.set_icon_name("focus-top-bar-symbolic")
+            self.var_detach_btn.set_icon_name(Icon.DETACH)
             self.var_detach_btn.set_tooltip_text(
                 "Detach Project Library into Separate Window")
 
@@ -139,7 +141,7 @@ class WindowSidebarMixin:
             # into the detached window. Rebuilding it here used to discard every
             # open tab, so detaching/reattaching looked like a browser reset.
             self.sidebar_toolbar.set_content(None)
-            self.detach_btn.set_icon_name("focus-top-bar-symbolic")
+            self.detach_btn.set_icon_name(Icon.DETACH)
             self.detach_btn.set_tooltip_text("Reattach Panel back to Main Window")
 
             detached_tb.set_content(self.browser_content_widget)
@@ -184,7 +186,7 @@ class WindowSidebarMixin:
                 self.overlay_split_view.set_sidebar(self.sidebar_toolbar)
             self.overlay_split_view.set_show_sidebar(True)
 
-            self.detach_btn.set_icon_name("focus-top-bar-symbolic")
+            self.detach_btn.set_icon_name(Icon.DETACH)
             self.detach_btn.set_tooltip_text("Detach Panel into Separate Window")
         return True
 

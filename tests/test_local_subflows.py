@@ -43,20 +43,14 @@ class NamesTest(unittest.TestCase):
 
 
 class VisibleTest(unittest.TestCase):
-    def test_a_local_subflow_hides_a_library_one_of_the_same_name(self):
-        library = [{"id": "Greet", "name": "Greet", "path": "/lib/Greet"}]
+    def test_local_subflows_are_what_a_call_can_name(self):
         local = [helper("Greet")]
-        visible = visible_subflows(local, library)
-        self.assertEqual(len(visible), 2)
+        visible = visible_subflows(local)
+        self.assertEqual(visible, local)
         self.assertIs(find_subflow(visible, "Greet"), local[0])
         self.assertIs(find_subflow(visible, "greet"), local[0])
 
-    def test_a_library_subflow_is_still_found_when_no_local_has_the_name(self):
-        library = [{"id": "Other", "name": "Other", "path": "/lib/Other"}]
-        visible = visible_subflows([helper("Greet")], library)
-        self.assertIs(find_subflow(visible, "Other"), library[0])
-
-    def test_a_local_record_reads_like_a_library_one(self):
+    def test_a_local_record_has_the_subflow_shape(self):
         record = helper()
         self.assertTrue(is_local(record))
         self.assertEqual(record["path"], "")
@@ -78,6 +72,15 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(record["variables"], {"who": "world"})
         self.assertEqual(record["actions"][0]["id"], "a1")
         self.assertTrue(record["local"])
+
+    def test_call_tab_and_protection_survive_the_json_form(self):
+        record = local_record(
+            "Tabbed", [setv("a = 1")], {}, tab_mode="separate",
+            tab_profile="Work", protected=True)
+        restored = from_storage(to_storage([record]))[0]
+        self.assertEqual(restored["subflow_tab_mode"], "separate")
+        self.assertEqual(restored["subflow_tab_profile"], "Work")
+        self.assertTrue(restored["subflow_protected"])
 
     def test_empty_options_are_left_out_of_the_file(self):
         stored = to_storage([local_record("Plain", [setv("a = 1")])])
@@ -149,16 +152,27 @@ class ProjectFileTest(unittest.TestCase):
         self.assertFalse(written)
         self.assertFalse(os.path.exists(self.path))
 
-    def test_opening_a_bundle_rewrite_keeps_the_local_subflows(self):
+    def test_a_bundle_profile_rewrite_keeps_and_repoints_local_subflows(self):
         from webstudio.project.bundle import _rewrite_project
-        self.save(local_subflows=[helper()])
-        _rewrite_project(self.path, {"Greet": "Greet"}, None)
+        record = helper()
+        record["subflow_tab_mode"] = "separate"
+        record["subflow_tab_profile"] = "Embedded"
+        self.save(local_subflows=[record])
+        _rewrite_project(self.path, {"Embedded": "Installed"})
         records = self.load(include_local_subflows=True)[-1]
         self.assertEqual([r["name"] for r in records], ["Greet"])
-        # A rename that does change the file also keeps them.
-        _rewrite_project(self.path, {"Other": "Renamed"}, None)
+        self.assertEqual(records[0]["subflow_tab_profile"], "Installed")
+
+    def test_choosing_an_existing_profile_repoints_local_subflows(self):
+        from webstudio.project.bundle import set_project_profile
+        record = helper()
+        record["subflow_tab_mode"] = "separate"
+        record["subflow_tab_profile"] = "Embedded"
+        self.save(local_subflows=[record])
+        set_project_profile(
+            self.path, "Installed", replace_profile="Embedded")
         records = self.load(include_local_subflows=True)[-1]
-        self.assertEqual([r["name"] for r in records], ["Greet"])
+        self.assertEqual(records[0]["subflow_tab_profile"], "Installed")
 
 
 if __name__ == "__main__":

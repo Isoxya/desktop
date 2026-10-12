@@ -12,7 +12,6 @@ from webstudio.app.application_state import ApplicationState
 from webstudio.settings.defaults import (
     DEFAULT_PROJECT_CONFIG, DEFAULT_VARIABLES,
 )
-from webstudio.project.subflows import is_library_path
 from webstudio.settings.ui.forms.browser_profile import WebDriverConfigDialog
 from webstudio.ui.graph.view import GraphView
 from webstudio.ui.key_handling import ShortcutController
@@ -21,6 +20,8 @@ from webstudio.ui.shell.status_bar import build_run_status_bar
 from webstudio.ui.shell.styles import install_window_css
 from webstudio.ui.dnd import attach_edge_autoscroll
 from webstudio import variables as variable_module
+
+from webstudio.ui.icons import Icon
 
 
 class WindowBuildMixin:
@@ -33,7 +34,6 @@ class WindowBuildMixin:
         project_config = getattr(
             self, "default_project_config", DEFAULT_PROJECT_CONFIG)
         self.webdriver_config = copy.deepcopy(project_config)
-        self.subflows = []
         self.local_subflows = []
         self.extension_section = None
         self.reset_local_context()
@@ -181,7 +181,7 @@ class WindowBuildMixin:
         self.header_bar = Adw.HeaderBar()
         self.content_toolbar.add_top_bar(self.header_bar)
 
-        self.var_sidebar_toggle_btn = Gtk.Button(icon_name="sidebar-show-symbolic")
+        self.var_sidebar_toggle_btn = Gtk.Button(icon_name=Icon.SIDEBAR)
         self.var_sidebar_toggle_btn.set_tooltip_text(
             "Show or Hide the Project Library")
         self.var_sidebar_toggle_btn.connect("clicked", self.on_toggle_var_sidebar)
@@ -196,7 +196,7 @@ class WindowBuildMixin:
         # cannot be damaged by a stray click, drag or delete.  The toggle now
         # lives in Configure; this button stays off-screen but keeps the
         # state/icon bookkeeping (and the lock flow) in one place.
-        self.lock_btn = Gtk.Button(icon_name="changes-allow-symbolic")
+        self.lock_btn = Gtk.Button(icon_name=Icon.UNLOCKED)
         self.lock_btn.set_tooltip_text("Lock Editing on This Project")
         self.lock_btn.connect("clicked", self.on_toggle_project_lock_clicked)
         self.lock_btn.set_visible(False)
@@ -204,13 +204,13 @@ class WindowBuildMixin:
         # Settings sits beside Projects in the header; both open their own
         # window.  The actions below stay registered so shortcuts and tests
         # can still drive them, they just no longer hang off a hamburger menu.
-        self.projects_btn = Gtk.Button(icon_name="folder-symbolic")
+        self.projects_btn = Gtk.Button(icon_name=Icon.PROJECTS)
         self.projects_btn.set_tooltip_text("Project Manager")
         self.projects_btn.add_css_class("flat")
         self.projects_btn.connect(
             "clicked", lambda b: self.open_project_manager_window())
 
-        self.settings_btn = Gtk.Button(icon_name="preferences-other-symbolic")
+        self.settings_btn = Gtk.Button(icon_name=Icon.APP_SETTINGS)
         self.settings_btn.set_tooltip_text("Settings")
         self.settings_btn.add_css_class("flat")
         self.settings_btn.connect("clicked", lambda b: self.open_settings_window())
@@ -218,7 +218,7 @@ class WindowBuildMixin:
         self.header_bar.pack_start(self.projects_btn)
 
         # The command palette: a field to write in, over the window.
-        self.search_btn = Gtk.Button(icon_name="system-search-symbolic")
+        self.search_btn = Gtk.Button(icon_name=Icon.SEARCH)
         self.search_btn.set_tooltip_text("Search Commands")
         self.search_btn.add_css_class("flat")
         self.search_btn.connect("clicked", lambda b: self.toggle_command_palette())
@@ -261,7 +261,7 @@ class WindowBuildMixin:
         action_settings.connect("activate", lambda _action, _parameter: self.open_settings_window())
         self.add_action(action_settings)
 
-        self.browser_sidebar_toggle_btn = Gtk.Button(icon_name="web-browser-symbolic")
+        self.browser_sidebar_toggle_btn = Gtk.Button(icon_name=Icon.BROWSER)
         self.browser_sidebar_toggle_btn.set_tooltip_text("Show or Hide the Embedded Browser Sidebar")
         self.browser_sidebar_toggle_btn.connect("clicked", self.on_toggle_browser_sidebar)
         self.header_bar.pack_end(self.browser_sidebar_toggle_btn)
@@ -326,7 +326,7 @@ class WindowBuildMixin:
         self.list_box.set_margin_start(8)
         self.list_box.set_margin_end(8)
 
-        self.list_add_btn = Gtk.Button(icon_name="list-add-symbolic")
+        self.list_add_btn = Gtk.Button(icon_name=Icon.ADD)
         self.list_add_btn.set_tooltip_text("Add Action")
         self.list_add_btn.add_css_class("suggested-action")
         self.list_add_btn.add_css_class("large-pill-btn")
@@ -340,7 +340,7 @@ class WindowBuildMixin:
         self.list_container_box.append(self.list_add_btn)
 
         self.status_page = Adw.StatusPage(
-            icon_name="face-smile-symbolic",
+            icon_name=Icon.ACTIONS,
             title="No Actions Yet",
             description="Click below to start building your automation."
         )
@@ -514,22 +514,22 @@ class WindowBuildMixin:
         self.center_view_switcher.set_valign(Gtk.Align.CENTER)
 
         self.view_configure_btn = Gtk.ToggleButton(
-            icon_name="applications-system-symbolic")
+            icon_name=Icon.SETTINGS)
         self.view_configure_btn.set_tooltip_text("Configure this project")
         self.view_configure_btn.connect(
             "toggled",
             lambda button: self._on_view_switcher_toggled(button, "configure"))
-        self.view_edit_btn = Gtk.ToggleButton(label="Edit")
+        self.view_edit_btn = Gtk.ToggleButton(icon_name=Icon.ACTIONS)
         self.view_edit_btn.set_tooltip_text("Edit actions")
         self.view_edit_btn.connect(
             "toggled",
             lambda button: self._on_view_switcher_toggled(button, "actions"))
-        self.view_graph_btn = Gtk.ToggleButton(label="Graph")
+        self.view_graph_btn = Gtk.ToggleButton(icon_name=Icon.GRAPH)
         self.view_graph_btn.set_tooltip_text("Arrange and connect actions")
         self.view_graph_btn.connect(
             "toggled",
             lambda button: self._on_view_switcher_toggled(button, "graph"))
-        self.view_prompt_btn = Gtk.ToggleButton(label="Prompt")
+        self.view_prompt_btn = Gtk.ToggleButton(icon_name=Icon.AI)
         self.view_prompt_btn.set_tooltip_text("Prompt the AI")
         self.view_prompt_btn.connect(
             "toggled",

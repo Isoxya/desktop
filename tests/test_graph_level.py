@@ -7,12 +7,14 @@ import unittest
 from webstudio.actions.tree import ensure_action_ids
 from webstudio.graph import edit
 from webstudio.graph import ports
+from webstudio.graph import view_state as vs
 from webstudio.graph.edit import GraphEditError
 from webstudio.graph.layout import (
-    FLOW_IN, hit_test, layout_level, pin_anchor_key,
+    FLOW_IN, H_GAP, MARGIN, hit_test, layout_level, menu_rect,
+    pin_anchor_key,
 )
 from webstudio.graph.level import (
-    IMPLICIT_ELSE, INPUTS, NEXT, OUTPUTS, SOURCE, START, build_level,
+    END, IMPLICIT_ELSE, INPUTS, NEXT, OUTPUTS, SOURCE, START, build_level,
 )
 from webstudio.graph.model import build_graph
 from webstudio.graph.refs import Access
@@ -20,6 +22,7 @@ from webstudio.graph.rewire import (
     RewireError, fill_param, fillable_params, reference_text,
     replace_in_expression, replace_in_text, rewrite_param,
 )
+from webstudio.variables import registry as reg
 
 
 def setv(assignment):
@@ -67,7 +70,7 @@ class IfCardTest(unittest.TestCase):
                            elsewhere(setv("f = 2")))
         self.assertEqual([c.kind for c in level.cards.values()],
                          ["start", "action", "branch", "action", "action",
-                          "action"])
+                          "action", "end"])
         card = level.cards["a2"]
         self.assertEqual([p.label for p in card.pins], ["then", "else"])
         self.assertEqual([m.name for m in card.members],
@@ -90,7 +93,8 @@ class IfCardTest(unittest.TestCase):
         self.assertEqual(flow(level), sorted([
             (START, "a1", NEXT), ("a1", "a2", NEXT),
             ("a2", "a3", "a2"), ("a2", "a5", "a4"),
-            ("a3", "a6", NEXT), ("a5", "a6", NEXT)]))
+            ("a3", "a6", NEXT), ("a5", "a6", NEXT),
+            ("a6", END, NEXT)]))
 
     def test_an_empty_path_goes_straight_on(self):
         level = self.build(iff("@x == 1", setv("f = 1")))
@@ -111,6 +115,43 @@ class IfCardTest(unittest.TestCase):
         self.assertEqual(level.cards["a3"].kind, "block")
         self.assertTrue(level.cards["a3"].openable)
         self.assertEqual(level.card_for("a4"), "a3")
+
+
+class ActionGroupCardTest(unittest.TestCase):
+    def test_a_group_is_a_block_card_with_an_open_button(self):
+        level = level_of([
+            {"name": "Action_Group", "note": "Login",
+             "children": [setv("a = 1")]}])
+        card = level.cards["a1"]
+        self.assertEqual(card.kind, "block")
+        self.assertTrue(card.openable)
+        self.assertEqual(level.card_for("a2"), "a1")
+
+    def test_a_group_without_children_is_still_a_block(self):
+        level = level_of([{"name": "Action_Group", "note": "Empty"}])
+        card = level.cards["a1"]
+        self.assertEqual(card.kind, "block")
+        self.assertTrue(card.openable)
+
+    def test_a_group_between_try_and_catch_is_a_card(self):
+        level = level_of([
+            {"name": "Try_Catch", "children": [setv("a = 1")]},
+            {"name": "Action_Group", "note": "Between",
+             "children": [setv("b = 2")]},
+            {"name": "Catch_Block", "children": []}])
+        self.assertEqual([c.kind for c in level.cards.values()],
+                         ["start", "block", "block", "block", "end"])
+        self.assertEqual(flow(level), sorted([
+            (START, "a1", NEXT), ("a1", "a3", NEXT),
+            ("a3", "a5", NEXT), ("a5", END, NEXT)]))
+        self.assertTrue(level.cards["a3"].openable)
+        self.assertEqual(level.card_for("a4"), "a3")
+        inside = level_of([
+            {"name": "Try_Catch", "children": [setv("a = 1")]},
+            {"name": "Action_Group", "note": "Between",
+             "children": [setv("b = 2")]},
+            {"name": "Catch_Block", "children": []}], "a3")
+        self.assertIn("a4", inside.cards)
 
 
 class BlockCardTest(unittest.TestCase):
@@ -147,15 +188,32 @@ class BlockCardTest(unittest.TestCase):
         level = level_of(self.ACTIONS, "a2", {"rows": [1]})
         self.assertEqual(level.crumbs, [("", "Project"), ("a2", "For Each")])
         self.assertEqual(set(level.cards),
-                         {START, INPUTS, OUTPUTS, "a3", "a4"})
+                         {START, END, INPUTS, OUTPUTS, "a3", "a4"})
         self.assertEqual({p.label for p in level.cards[INPUTS].outputs},
                          {"row", "user"})
         self.assertEqual([p.label for p in level.cards[OUTPUTS].inputs],
                          ["acc"])
         self.assertEqual(flow(level), sorted([
-            (START, "a3", NEXT), ("a3", "a4", NEXT)]))
+            (START, "a3", NEXT), ("a3", "a4", NEXT),
+            ("a4", END, NEXT)]))
         self.assertEqual(wires(level, "row"), [(INPUTS, "a3")])
         self.assertEqual(wires(level, "acc"), [("a3", OUTPUTS), ("a3", "a3")])
+
+    def test_a_block_shows_values_that_cross_its_border_on_cards(self):
+        variables = {"state": {"cursor": 0}, "settings": {"url": ""}}
+        actions = [{"name": "While_Loop",
+                    "condition": "@state.cursor < 3", "children": [
+                        setv("state.cursor = @settings.url")]}]
+        graph = build_graph(actions, variables, reg.from_values(variables))
+        level = build_level(graph, "", (), variable_cards=True)
+        card = level.cards["a1"]
+        self.assertIn("settings", {port.root for port in card.inputs})
+        self.assertIn("state", {port.root for port in card.outputs})
+        layout = layout_level(level)
+        self.assertIsNotNone(layout.anchor("a1", ("out", "state", ())))
+        for edge in level.data_edges:
+            self.assertIsNotNone(layout.anchor(edge.src, edge.src_key), edge)
+            self.assertIsNotNone(layout.anchor(edge.dst, edge.dst_key), edge)
 
     def test_the_project_variables_card_is_only_on_the_top_canvas(self):
         top = level_of(self.ACTIONS, "", {"rows": [1]})
@@ -181,9 +239,10 @@ class BlockCardTest(unittest.TestCase):
             {"name": "Catch_Block", "children": []},
             {"name": "Finally_Block", "children": []}])
         self.assertEqual([c.kind for c in level.cards.values()],
-                         ["start", "block", "block", "block"])
+                         ["start", "block", "block", "block", "end"])
         self.assertEqual(flow(level), sorted([
-            (START, "a1", NEXT), ("a1", "a3", NEXT), ("a3", "a4", NEXT)]))
+            (START, "a1", NEXT), ("a1", "a3", NEXT),
+            ("a3", "a4", NEXT), ("a4", END, NEXT)]))
 
     def test_only_real_actions_have_an_action(self):
         level = level_of([setv("a = @rows")], variables={"rows": [1]})
@@ -197,7 +256,57 @@ class BlockCardTest(unittest.TestCase):
         self.assertEqual(level.cards["a2"].kind, "note")
         self.assertFalse(level.cards["a2"].flows)
         self.assertEqual(flow(level), sorted([
-            (START, "a1", NEXT), ("a1", "a3", NEXT)]))
+            (START, "a1", NEXT), ("a1", "a3", NEXT),
+            ("a3", END, NEXT)]))
+
+
+class SharedReadTest(unittest.TestCase):
+    def test_each_setting_that_reads_a_variable_gets_its_own_wire(self):
+        actions = [
+            {"id": "a1", "name": "Set_Variable", "assignment": "d = text"},
+            {"id": "a2", "name": "String_Operation", "operation": "Trim",
+             "text": "@d", "search": "@d", "replace": "@d",
+             "separator": "@d", "save_to": "x"},
+        ]
+        graph = build_graph(actions, {"d": "abc"})
+        card = build_level(graph).cards["a2"]
+        ends = {port.key for port in card.inputs if port.root == "d"}
+        self.assertEqual(len(ends), 4)
+        into_a2 = [edge for edge in graph.data_edges if edge.dst == "a2"]
+        self.assertEqual(len(into_a2), 4)
+        self.assertEqual({edge.dst_key for edge in into_a2}, ends)
+        fields = {field.key: field for field in card.fields}
+        for key in ("text", "search", "replace", "separator"):
+            self.assertIsNone(fields[key].in_stub)
+
+
+class VariableCardShapeTest(unittest.TestCase):
+    def test_variable_card_width_fits_its_name_type_and_copy_button(self):
+        from webstudio.variables import registry as reg
+        actions = [{"id": "a1", "name": "Set_Variable", "assignment": "d = 1"}]
+        scene = build_graph(actions, {}, [reg.Variable("d", type="string")])
+        card = build_level(scene).cards["v:d"]
+        from webstudio.graph.layout import CARD_W, card_size
+        width, _height = card_size(card)
+        self.assertEqual(card.variable_type, "string")
+        self.assertLess(width, CARD_W)
+        self.assertGreater(width, 60)
+
+
+class AssignmentOutputTest(unittest.TestCase):
+    def test_math_operation_has_an_output_pin(self):
+        actions = [{"id": "a1", "name": "Math_Operation",
+                    "assignment": "total = @price + 5"}]
+        card = build_level(build_graph(actions, {"price": 2})).cards["a1"]
+        self.assertTrue(card.outputs, card.title)
+        self.assertEqual(card.outputs[0].root, "total")
+
+    def test_blank_assignment_shows_both_input_and_output_stubs(self):
+        actions = [{"id": "a1", "name": "Math_Operation", "assignment": ""}]
+        card = build_level(build_graph(actions)).cards["a1"]
+        row = card.fields[0]
+        self.assertIsNotNone(row.in_stub)
+        self.assertIsNotNone(row.out_stub)
 
 
 class ProjectVariableWritesTest(unittest.TestCase):
@@ -414,6 +523,62 @@ class LayoutLevelTest(unittest.TestCase):
                    for index, first in enumerate(boxes)
                    for second in boxes[index + 1:])
 
+    def test_start_and_end_are_movable_and_have_no_menu(self):
+        level = level_of([setv("a = 1")])
+        layout = layout_level(level)
+        for card_id in (START, END):
+            card = level.cards[card_id]
+            self.assertTrue(card.movable)
+            self.assertFalse(card.deletable)
+            rect = menu_rect(layout.boxes[card_id])
+            hit = hit_test(level, layout, rect.x + rect.w / 2,
+                           rect.y + rect.h / 2)
+            self.assertNotEqual(getattr(hit, "kind", ""), "menu")
+
+    def test_an_empty_workflow_runs_from_start_to_end(self):
+        level = level_of([])
+        self.assertEqual(flow(level), [(START, END, NEXT)])
+
+    def test_start_and_end_positions_are_saved_like_cards(self):
+        level = level_of([setv("a = 1")])
+        t = Target([setv("a = 1")])
+        t.view_state = vs.empty_document()
+        self.assertTrue(edit.set_position(t, START, 10, 20))
+        self.assertTrue(edit.set_position(t, END, 30, 40))
+        positions = t.view_state["actions"]["positions"]
+        self.assertEqual(positions[START], [10, 20])
+        self.assertEqual(positions[END], [30, 40])
+        layout = layout_level(level, positions=positions)
+        self.assertEqual((layout.boxes[START].x, layout.boxes[START].y),
+                         (10, 20))
+        self.assertEqual((layout.boxes[END].x, layout.boxes[END].y),
+                         (30, 40))
+
+    def test_terminals_follow_the_action_rows_they_belong_to(self):
+        level = level_of([{"name": "Wait", "seconds": "1"}
+                          for _ in range(6)])
+        layout = layout_level(level)
+        actions = [layout.boxes[card.id] for card in level.cards.values()
+                   if card.kind == "action"]
+        top = min(box.y for box in actions)
+        bottom = max(box.y for box in actions)
+        self.assertEqual(layout.boxes[START].y, top)
+        self.assertEqual(layout.boxes[END].y, bottom)
+        last_row = [box for box in actions if box.y == bottom]
+        self.assertEqual(layout.boxes[END].x,
+                         max(box.right for box in last_row) + H_GAP)
+
+    def test_the_title_menu_button_is_its_own_hit(self):
+        level = level_of([setv("a = 1")])
+        layout = layout_level(level)
+        box = layout.boxes["a1"]
+        rect = menu_rect(box)
+        hit = hit_test(level, layout, rect.x + rect.w / 2,
+                       rect.y + rect.h / 2)
+        self.assertIsNotNone(hit)
+        self.assertEqual(hit.kind, "menu")
+        self.assertEqual(hit.card, "a1")
+
     def test_cards_do_not_overlap_and_every_wire_has_its_anchors(self):
         level = level_of([
             setv('u = {"n": 1}'), setv("v = @u.n"),
@@ -448,6 +613,18 @@ class LayoutLevelTest(unittest.TestCase):
         self.assertGreater(len(rows), 3)
         self.assertFalse(self.overlaps(layout))
 
+    def test_the_default_width_holds_four_cards_per_row(self):
+        level = level_of([setv(f"v{i} = 1") for i in range(10)])
+        layout = layout_level(level)
+        rows = {}
+        for card in level.cards.values():
+            if card.kind == "action":
+                rows.setdefault(round(layout.boxes[card.id].y), []).append(
+                    card.id)
+        self.assertEqual([len(row) for _y, row in sorted(rows.items())],
+                         [4, 4, 2])
+        self.assertFalse(self.overlaps(layout))
+
     def test_a_card_with_a_stored_position_stays_there(self):
         actions = [setv("a = 1"), setv("b = 2")]
         actions[1]["graph_pos"] = [900, 700]
@@ -463,6 +640,15 @@ class LayoutLevelTest(unittest.TestCase):
             actions[0]["graph_pos"] = bad
             layout = layout_level(level_of(actions))
             self.assertNotEqual(layout.boxes["a1"].x, 1, bad)
+
+    def test_the_canvas_keeps_side_room_for_wires(self):
+        level = level_of([setv("a = 1"), setv("b = 2"),
+                          setv("c = 3")])
+        layout = layout_level(level)
+        left = min(box.x for box in layout.boxes.values())
+        right = max(box.right for box in layout.boxes.values())
+        self.assertGreaterEqual(left, MARGIN)
+        self.assertGreaterEqual(layout.width - right, MARGIN)
 
     def test_boundary_cards_frame_an_opened_block(self):
         level = level_of([loop(setv("a = @row"), setv("b = @a"))], "a1",

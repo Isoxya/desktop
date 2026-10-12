@@ -58,7 +58,7 @@ class ProfileBundleTest(unittest.TestCase):
         self.assertEqual(manifest["format"], ARCHIVE_FORMAT)
         self.assertEqual(manifest["kind"], "profile")
         self.assertIsNone(manifest["project"])
-        self.assertEqual(manifest["subflows"], [])
+        self.assertNotIn("subflows", manifest)
         self.assertEqual(manifest["profile"], "Shared.webstudio.wsp")
 
     def test_import_restores_a_profile_from_a_webstudio_bundle(self):

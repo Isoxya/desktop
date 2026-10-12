@@ -386,7 +386,7 @@ class FailureActionTest(unittest.TestCase):
     def test_a_retry_is_automatic_only_once(self):
         run = self.failed("retry")
         self.assertEqual(run.failure_action(), AFTER_FAILURE_RETRY)
-        self.assertEqual(run.failure_action(), AFTER_FAILURE_ASK)
+        self.assertEqual(run.failure_action(), AFTER_FAILURE_END)
 
     def test_a_timed_out_run_ends(self):
         self.assertEqual(

@@ -23,8 +23,21 @@ def pan_distance(delta, wheel):
     return delta * (WHEEL_PAN if wheel else TOUCHPAD_PAN)
 
 
-def zoom_factor(delta, wheel):
-    """The zoom change for one scroll ``delta``; scrolling up zooms in."""
-    if wheel:
-        return WHEEL_ZOOM ** (-delta)
-    return math.exp(-delta * TOUCHPAD_ZOOM)
+def zoom_factor(delta, wheel, low=0.08, high=3.0, cap=50.0):
+    """The zoom change for one scroll ``delta``; scrolling up zooms in.
+
+    Extreme or non-finite deltas are clamped so one bad event cannot turn the
+    transform into ``inf``/``nan`` and break every later paint.
+    """
+    try:
+        value = float(delta)
+    except (TypeError, ValueError, OverflowError):
+        return 1.0
+    if not math.isfinite(value):
+        return 1.0
+    value = max(-cap, min(cap, value))
+    result = (WHEEL_ZOOM ** (-value)) if wheel else math.exp(
+        -value * TOUCHPAD_ZOOM)
+    if not math.isfinite(result):
+        return 1.0
+    return max(low / high, min(high / low, result))

@@ -19,16 +19,29 @@ from webstudio.project import (
     load_project_config, save_app_state, strip_project_extension,
 )
 from webstudio.browser.config import normalize_project_config
-from webstudio.project.archive import is_archive, read_archive
+from webstudio.project.archive import is_archive, read_archive, read_project_json
+from webstudio.project.schema import SCHEMA_VERSION
 from webstudio.variables import (
     FileValue, ProjectBlobStore, file_from_path,
 )
+from webstudio.variables import registry as variable_registry
 from webstudio.settings.defaults import DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG
 from webstudio.settings.execution import strip_execution_settings
 
 
 def _default_variables():
     return variable_module.as_variable_lists(copy.deepcopy(DEFAULT_VARIABLES))
+
+
+def _stored_variable(data, name):
+    """Read one value from either the current records or an old dictionary."""
+    section = data["variables"]
+    if isinstance(section, list):
+        for record in section:
+            if record.get("name") == name and "value" in record:
+                return record["value"]
+        raise KeyError(name)
+    return section[name]
 
 
 PROJECT_CONFIG = normalize_project_config(
@@ -127,6 +140,90 @@ class ProjectRoundTripTest(unittest.TestCase):
         self.assertEqual(manifest["format"], "webstudio-project")
         self.assertEqual(data["actions"], [])
 
+    def test_variables_and_metadata_share_one_section(self):
+        meta = [
+            variable_registry.Variable("count", type="integer").to_storage(),
+        ]
+        self.assertTrue(save_app_state(
+            self.path, [], {"count": 2}, DEFAULT_WEBDRIVER_CONFIG,
+            variable_meta=meta))
+        data = read_project_json(self.path)
+        self.assertEqual(data["schema_version"], SCHEMA_VERSION)
+        self.assertNotIn("variable_meta", data)
+        self.assertNotIn("variable_names", data)
+        self.assertEqual(data["variables"], [{
+            "name": "count", "scope": "project", "kind": "declared",
+            "type": "integer", "value": 2,
+        }])
+
+    def test_list_item_names_are_stored_with_their_value(self):
+        variables = {
+            "items": variable_module.VariableList([1, 2], ["first", "second"]),
+        }
+        self.assertTrue(save_app_state(
+            self.path, [], variables, DEFAULT_WEBDRIVER_CONFIG))
+        data = read_project_json(self.path)
+        record = data["variables"][0]
+        self.assertEqual(record["value"], [1, 2])
+        self.assertEqual(
+            record["list_names"], {"": ["first", "second"]})
+        _actions, loaded, _config, _locked, _chat = load_app_state(
+            self.path, DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG)
+        self.assertEqual(loaded["items"].item_names, ["first", "second"])
+
+    def test_legacy_metadata_is_migrated_to_variable_records(self):
+        old = {
+            "schema_version": 1,
+            "actions": [],
+            "variables": {"items": [1, 2]},
+            "variable_meta": [{
+                "name": "items", "scope": "project", "kind": "declared",
+                "type": "list", "has_initial": True,
+            }],
+            "variable_names": {"items": ["first", "second"]},
+        }
+        manifest = {
+            "format": "webstudio-project", "version": 1,
+            "schema_version": 1, "files": [],
+        }
+        with zipfile.ZipFile(self.path, "w") as archive:
+            archive.writestr("manifest.json", json.dumps(manifest))
+            archive.writestr("project.json", json.dumps(old))
+
+        loaded_state = load_app_state(
+            self.path, DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
+            include_view_state=True)
+        actions, loaded = loaded_state[0], loaded_state[1]
+        registry = loaded_state[-1]
+        self.assertEqual(loaded["items"].item_names, ["first", "second"])
+
+        self.assertTrue(save_app_state(
+            self.path, actions, loaded, DEFAULT_WEBDRIVER_CONFIG,
+            variable_meta=[item.to_storage() for item in registry]))
+        migrated = read_project_json(self.path)
+        self.assertEqual(migrated["schema_version"], SCHEMA_VERSION)
+        self.assertNotIn("variable_meta", migrated)
+        self.assertNotIn("variable_names", migrated)
+        self.assertEqual(migrated["variables"][0]["type"], "list")
+        self.assertEqual(
+            migrated["variables"][0]["list_names"],
+            {"": ["first", "second"]})
+
+    def test_a_stale_declared_registry_entry_does_not_survive_a_save(self):
+        meta = [
+            variable_registry.Variable("a", has_initial=True).to_storage(),
+            variable_registry.Variable("b", has_initial=True).to_storage(),
+        ]
+        self.assertTrue(save_app_state(
+            self.path, [], {"b": "kept"}, DEFAULT_WEBDRIVER_CONFIG,
+            variable_meta=meta))
+        data = read_project_json(self.path)
+        self.assertEqual(
+            [record["name"] for record in data["variables"]], ["b"])
+        _actions, loaded, _config, _locked, _chat = load_app_state(
+            self.path, {}, DEFAULT_WEBDRIVER_CONFIG)
+        self.assertEqual(loaded, {"b": "kept"})
+
     def test_text_that_looks_like_a_path_stays_text(self):
         with tempfile.TemporaryDirectory() as directory:
             source_file = Path(directory) / "notes.txt"
@@ -182,8 +279,8 @@ class ProjectRoundTripTest(unittest.TestCase):
                 ProjectBlobStore, "open",
                 side_effect=AssertionError("blob was read while opening")):
             data, _manifest = read_archive(self.path)
-        self.assertIsInstance(data["variables"]["file"], FileValue)
-        self.assertEqual(data["variables"]["file"].text(), "one")
+        self.assertIsInstance(_stored_variable(data, "file"), FileValue)
+        self.assertEqual(_stored_variable(data, "file").text(), "one")
 
     def test_unchanged_file_members_are_not_read_during_save(self):
         self.assertTrue(save_app_state(
@@ -200,7 +297,7 @@ class ProjectRoundTripTest(unittest.TestCase):
             self.assertTrue(save_app_state(
                 self.path, [], loaded, DEFAULT_WEBDRIVER_CONFIG))
         data, _manifest = read_archive(self.path)
-        self.assertEqual(data["variables"]["file"].text(), "one")
+        self.assertEqual(_stored_variable(data, "file").text(), "one")
 
     def test_path_input_default_is_rejected_before_writing(self):
         inputs = [{
@@ -259,7 +356,7 @@ class ProjectRoundTripTest(unittest.TestCase):
             self.path, [], {"file": FileValue.from_text("one.txt", "two")},
             DEFAULT_WEBDRIVER_CONFIG))
         data, manifest = read_archive(self.path)
-        self.assertEqual(data["variables"]["file"].text(), "two")
+        self.assertEqual(_stored_variable(data, "file").text(), "two")
         self.assertEqual(len(manifest["files"]), 1)
         with zipfile.ZipFile(self.path) as archive:
             members = [name for name in archive.namelist()
@@ -312,7 +409,7 @@ class ProjectRoundTripTest(unittest.TestCase):
                 len([name for name in names if name.startswith("files/")]), 1)
             self.assertEqual(names.count("project.json"), 2)
         data, _manifest = read_archive(self.path)
-        self.assertEqual(data["variables"]["file"].text(), "one")
+        self.assertEqual(_stored_variable(data, "file").text(), "one")
 
     def test_repeated_save_reuses_the_archive_index(self):
         from webstudio.project import archive as project_archive

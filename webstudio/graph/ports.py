@@ -77,7 +77,8 @@ _KINDS = {
 
 def is_output_param(param):
     """Whether a variable setting names the variable the action fills in."""
-    return param.key.startswith("save_") or param.key in _OUTPUT_KEYS
+    return (param.key.startswith("save_") or param.key in _OUTPUT_KEYS
+            or param.key == "assignment")
 
 
 def _list_kind(action):
@@ -282,10 +283,13 @@ def analyze(action, spec=None):
 
 
 def _unique(accesses):
+    # One port per variable, but every setting that reads it must stay on
+    # that port.  Deduplicating on (root, path) alone drops all but the first
+    # param, so the other rows look unwired even though they hold @d.
     seen = set()
     result = []
     for access in accesses:
-        key = (access.root, access.path)
+        key = (access.root, access.path, access.param)
         if key not in seen:
             seen.add(key)
             result.append(access)

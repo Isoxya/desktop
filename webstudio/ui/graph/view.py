@@ -10,6 +10,8 @@ Drawing and navigation live here; the pointer and keyboard are in
 :mod:`webstudio.ui.graph.interaction`.
 """
 
+import json
+import math
 from collections import OrderedDict
 
 import cairo
@@ -18,19 +20,20 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, GLib, Gtk
+from gi.repository import Adw, Gdk, GLib, GObject, Gtk
 
 from webstudio.app.session import command_target
-from webstudio.graph.layout import (
-    Box, hit_test, layout_level,
-)
-from webstudio.graph.level import build_level, find_container
-from webstudio.graph.model import build_graph
+from webstudio.graph.geometry import valid_surface_dimension
+from webstudio.graph.layout import Box, hit_test
+from webstudio.graph.level import find_container
+from webstudio.graph.scene import SceneError, build_scene
 from webstudio.ui.graph.interaction import GraphInput
 from webstudio.ui.graph.subflows import GraphSubflows
 from webstudio.ui.graph.painter import (
     DARK, KIND_WORDS, LIGHT, Overlay, Painter, PaintState,
 )
+
+from webstudio.ui.icons import Icon
 
 MIN_ZOOM = 0.08
 MAX_ZOOM = 3.0
@@ -45,6 +48,13 @@ TILE = 512
 MAX_TILES = 80
 
 
+def _finite(*values):
+    """Whether every value is a finite number."""
+    return all(isinstance(value, (int, float))
+               and not isinstance(value, bool)
+               and math.isfinite(value) for value in values)
+
+
 class GraphView(GraphInput, GraphSubflows, Gtk.Box):
     """A pannable, zoomable, editable picture of a project's actions."""
 
@@ -55,8 +65,9 @@ class GraphView(GraphInput, GraphSubflows, Gtk.Box):
         self.level = None
         self.layout = None
         self.path = []
-        # Variables whose parts are shown on the cards for variables.
-        self.expanded = set()
+        # Card instances opened to show the parts of their variable,
+        # grouped by level so the same card id in another level stays closed.
+        self.expanded_cards = {}
         # Cards picked together (Ctrl+click), for acting on several at once.
         self.selection = set()
         self.state = PaintState()
@@ -92,13 +103,14 @@ class GraphView(GraphInput, GraphSubflows, Gtk.Box):
         self.area.connect("query-tooltip", self._on_query_tooltip)
         self.area.add_css_class("graph-canvas")
         self._wire_input()
+        self._wire_variable_drop()
 
         overlay = Gtk.Overlay()
         overlay.set_child(self.area)
         overlay.add_overlay(self._build_chrome())
 
         self.empty = Adw.StatusPage()
-        self.empty.set_icon_name("view-list-symbolic")
+        self.empty.set_icon_name(Icon.ACTIONS)
         self.empty.set_title("No Actions Yet")
         self.empty.set_description(
             "Add an action to start building the workflow here.")
@@ -116,12 +128,41 @@ class GraphView(GraphInput, GraphSubflows, Gtk.Box):
         self.append(self.stack)
 
         manager = Adw.StyleManager.get_default()
-        manager.connect("notify::dark", lambda *_args: self._restyle())
+        import weakref
+        view_ref = weakref.ref(self)
+
+        def on_dark(*_args):
+            view = view_ref()
+            if view is not None and not getattr(view, "_destroyed", False):
+                view._restyle()
+
+        self._style_handler = manager.connect("notify::dark", on_dark)
         self.connect("map", self._on_map)
+        self.connect("destroy", self._on_destroy)
         self.painter = Painter(DARK, self._font_family())
         self._restyle()
 
     # -- setup ----------------------------------------------------------------- #
+    def _wire_variable_drop(self):
+        """Accept a variable dragged from the sidebar and place a card."""
+        target = Gtk.DropTarget.new(
+            GObject.TYPE_STRING, Gdk.DragAction.COPY | Gdk.DragAction.MOVE)
+        target.connect("drop", self._on_variable_drop)
+        self.area.add_controller(target)
+
+    def _on_variable_drop(self, _target, value, x, y):
+        try:
+            segments = json.loads(str(value))
+        except (TypeError, ValueError):
+            segments = str(value).split(".")
+        name = (segments[0] if isinstance(segments, list) and segments
+                else segments)
+        name = str(name or "")
+        if name not in (getattr(self.host, "variables", None) or {}):
+            return False
+        self.add_variable_card(name, *self.to_graph(x, y))
+        return True
+
     @property
     def target(self):
         return command_target(self.host)
@@ -134,9 +175,39 @@ class GraphView(GraphInput, GraphSubflows, Gtk.Box):
             return "Sans"
 
     def _restyle(self):
+        if getattr(self, "_destroyed", False):
+            return
         dark = Adw.StyleManager.get_default().get_dark()
         self.painter.theme = DARK if dark else LIGHT
         self._content_changed()
+
+    @staticmethod
+    def _tile_key_for(scale, version, factor, selection, focus):
+        """A cache key that includes what the tile painter bakes into it."""
+        return (
+            scale, version, factor,
+            tuple(sorted(str(item) for item in (selection or ()))),
+            tuple(sorted(str(item) for item in (focus or ())))
+            if focus is not None else None,
+        )
+
+    def _current_tile_key(self, factor):
+        return self._tile_key_for(
+            self.scale, self._version, factor,
+            self.state.selection, self._focus)
+
+    def invalidate_selection(self):
+        """Repaint a selection change.
+
+        Selection and focus are painted into the cached tiles, so the key must
+        include them; otherwise the first selection stayed on screen forever.
+        """
+        self.state.selection = frozenset(self.selection)
+        self._focus = (self.painter.focus_for(self.level, self.state.selected)
+                       if self.level is not None else None)
+        self._tiles.clear()
+        self._tile_key = None
+        self.area.queue_draw()
 
     def _content_changed(self):
         """Something that changes the picture itself, not just where it is."""
@@ -161,22 +232,30 @@ class GraphView(GraphInput, GraphSubflows, Gtk.Box):
         self.bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         chrome.append(self.bar)
         chrome.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+        self.tool_button = Gtk.ToggleButton()
+        self.tool_button.add_css_class("circular")
+        self.tool_button.add_css_class("raised")
+        self.tool_button.set_focus_on_click(False)
+        self.tool_button.connect("toggled", self._on_tool_toggled)
+        chrome.append(self.tool_button)
+        chrome.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
         for icon, tooltip, handler in (
-                ("list-add-symbolic", "Add an Action Here",
+                (Icon.ADD, "Add an Action Here",
                  lambda *_a: self.add_here()),
-                ("view-refresh-symbolic", "Arrange Cards Automatically",
+                (Icon.GRAPH_ARRANGE, "Arrange Cards Automatically",
                  lambda *_a: self.arrange())):
             chrome.append(self._tool(icon, tooltip, handler))
         chrome.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
         for icon, tooltip, handler in (
-                ("zoom-out-symbolic", "Zoom Out (-)",
+                (Icon.ZOOM_OUT, "Zoom Out (-)",
                  lambda *_a: self.zoom_by(1 / 1.25)),
-                ("zoom-fit-best-symbolic", "Fit Everything (0)",
+                (Icon.ZOOM_FIT, "Fit Everything (0)",
                  lambda *_a: self.fit()),
-                ("zoom-in-symbolic", "Zoom In (+)",
+                (Icon.ZOOM_IN, "Zoom In (+)",
                  lambda *_a: self.zoom_by(1.25))):
             chrome.append(self._tool(icon, tooltip, handler))
         self.controls = chrome
+        self.set_tool(getattr(self, "graph_tool", "select"))
         return chrome
 
     @staticmethod
@@ -187,6 +266,31 @@ class GraphView(GraphInput, GraphSubflows, Gtk.Box):
         button.set_tooltip_text(tooltip)
         button.connect("clicked", handler)
         return button
+
+    def _on_tool_toggled(self, button):
+        self.set_tool("select" if button.get_active() else "pan")
+
+    def set_tool(self, tool):
+        """Switch between grabbing the canvas and selecting cards."""
+        self.graph_tool = "select" if tool == "select" else "pan"
+        select = self.graph_tool == "select"
+        button = getattr(self, "tool_button", None)
+        if button is not None:
+            if button.get_active() != select:
+                button.set_active(select)
+            button.set_icon_name(
+                Icon.GRAPH_SELECT if select
+                else Icon.GRAPH_MOVE)
+            button.set_tooltip_text(
+                "Select Tool (V): drag a box; Ctrl/Shift-click to add cards"
+                if select else
+                "Grab Tool (H): drag to move the view")
+        try:
+            cursor = Gdk.Cursor.new_from_name(
+                self.area.get_display(), "default" if select else "grab")
+            self.area.set_cursor(cursor)
+        except Exception:
+            pass
 
     def _crumbs(self):
         """Where you are: the project, a subflow of it if one is open, then
@@ -231,6 +335,26 @@ class GraphView(GraphInput, GraphSubflows, Gtk.Box):
                     lambda _b, d=depth - shift: self.go_to_depth(d))
             self.bar.append(button)
 
+    def _on_destroy(self, *_args):
+        """Release callbacks that would otherwise retain this view."""
+        self._destroyed = True
+        manager = Adw.StyleManager.get_default()
+        handler = getattr(self, "_style_handler", None)
+        if handler is not None:
+            try:
+                manager.disconnect(handler)
+            except Exception:
+                pass
+            self._style_handler = None
+        for name in ("_idle", "_prefetch_id"):
+            source = getattr(self, name, None)
+            if source is not None:
+                try:
+                    GLib.source_remove(source)
+                except Exception:
+                    pass
+                setattr(self, name, None)
+
     # -- data -------------------------------------------------------------------- #
     def invalidate(self):
         """The project changed: rebuild the graph when it is next needed."""
@@ -252,29 +376,57 @@ class GraphView(GraphInput, GraphSubflows, Gtk.Box):
             self._schedule()
 
     def refresh(self):
-        """Build the graph now."""
-        self._dirty = False
+        """Build a complete scene now, applying it only when it succeeds."""
         actions = getattr(self.host, "actions", None) or []
         variables = getattr(self.host, "variables", None) or {}
         if not actions and not self.path:
+            self._cancel_gesture()
             self.graph = self.level = self.layout = None
             self.stack.set_visible_child_name("empty")
+            self._dirty = False
             return
-        self.graph = build_graph(actions, variables)
-        while self.path and find_container(self.graph, self.path[-1]) is None:
-            self.path.pop()
-        self._build_level()
-        self.stack.set_visible_child_name("graph")
-
-    def _build_level(self):
-        previous = self._shown
         container = self.path[-1] if self.path else ""
-        self.level = build_level(
-            self.graph, container, frozenset(self.expanded))
+        try:
+            scene = build_scene(
+                actions, variables, container, (),
+                getattr(self.host, "view_state", None),
+                registry=getattr(self.host, "variable_meta", None),
+                variable_cards=True,
+                expanded_cards=self._expanded_for(container))
+        except SceneError as exc:
+            self._build_failed(exc)
+            return
+        self.path = [scene.container] if scene.container else []
+        self._apply_scene(scene)
+        self.stack.set_visible_child_name("graph")
+        self._build_failed_flag = False
+        self._dirty = False
+
+    def _build_failed(self, error):
+        """Keep the previous consistent scene and report the failure once."""
+        if getattr(self, "_build_failed_flag", False):
+            return
+        self._build_failed_flag = True
+        self._dirty = False
+        self._cancel_gesture()
+        self._toast(f"The graph could not be built: {error}")
+
+    def _apply_scene(self, scene):
+        # A rebuilt scene replaces every card, so a menu opened for the old
+        # scene must not outlive it.
+        self._close_popover()
+        self._cancel_gesture()
+        previous = self._shown
+        container = scene.container
+        self.graph = scene.graph
+        self.level = scene.level
+        self.layout = scene.layout
+        self.variable_cards = list(scene.variable_cards)
+        self.transient_tokens = list(scene.transient_tokens)
+        self.index = scene.index
         editing = getattr(self.host, "editing_subflow", None)
         if callable(editing) and editing() and "@variables" in self.level.cards:
             self.level.cards["@variables"].title = "Subflow variables"
-        self.layout = layout_level(self.level)
         self._index_wires()
         if self.state.selected not in self.level.cards:
             self.state.selected = ""
@@ -310,22 +462,31 @@ class GraphView(GraphInput, GraphSubflows, Gtk.Box):
         else:
             self.scale, self.tx, self.ty = saved
 
+    def _rebuild_current(self):
+        """Rebuild the scene for the current path after a view-only change."""
+        self.refresh()
+
     def open_container(self, card_id):
         """Show what is inside a block."""
         if self.graph is None or find_container(self.graph, card_id) is None:
             return
         self.path.append(card_id)
         self.state.selected = ""
-        self._build_level()
+        self._rebuild_current()
 
-    def toggle_variable(self, root):
-        """Show or hide the parts of one variable on its card."""
-        if root in self.expanded:
-            self.expanded.discard(root)
+    def _expanded_for(self, container):
+        return self.expanded_cards.setdefault(container, set())
+
+    def toggle_variable(self, card_id):
+        """Show or hide the parts of a variable on this card instance."""
+        expanded = self._expanded_for(
+            self.path[-1] if self.path else "")
+        if card_id in expanded:
+            expanded.discard(card_id)
         else:
-            self.expanded.add(root)
+            expanded.add(card_id)
         if self.graph is not None:
-            self._build_level()
+            self._rebuild_current()
 
     def go_up(self):
         if self.path:
@@ -338,7 +499,7 @@ class GraphView(GraphInput, GraphSubflows, Gtk.Box):
         del self.path[depth:]
         self.state.selected = ""
         if self.graph is not None:
-            self._build_level()
+            self._rebuild_current()
 
     def reset_view(self):
         """Start again on the project's own canvas, after the document under
@@ -390,7 +551,7 @@ class GraphView(GraphInput, GraphSubflows, Gtk.Box):
         self.selection = {card_id} if card_id else set()
         if reveal and card_id and self.layout is not None:
             self.reveal(card_id)
-        self._content_changed()
+        self.invalidate_selection()
 
     def reveal(self, card_id):
         """Pan so the card is in view."""
@@ -398,6 +559,9 @@ class GraphView(GraphInput, GraphSubflows, Gtk.Box):
         if box is None:
             return
         width, height = self.area.get_width(), self.area.get_height()
+        if not _finite(box.x, box.y, box.w, box.h, self.scale,
+                       self.tx, self.ty):
+            return
         left = box.x * self.scale + self.tx
         top = box.y * self.scale + self.ty
         right = box.right * self.scale + self.tx
@@ -419,6 +583,11 @@ class GraphView(GraphInput, GraphSubflows, Gtk.Box):
             return
         # Keep clear of the bar along the bottom.
         height -= CHROME_ROOM
+        if not _finite(self.layout.width, self.layout.height, width, height) \
+                or height <= 0:
+            self.scale, self.tx, self.ty = 1.0, 24.0, 24.0
+            self._fit_pending = False
+            return
         scale = min(width / max(self.layout.width, 1),
                     height / max(self.layout.height, 1), 1.0)
         if readable and scale < READABLE_ZOOM:
@@ -456,12 +625,16 @@ class GraphView(GraphInput, GraphSubflows, Gtk.Box):
             return
         if self._fit_pending:
             self.fit(readable=True)
+        if not _finite(self.tx, self.ty, self.scale):
+            self.scale, self.tx, self.ty = 1.0, 24.0, 24.0
         shift_x, shift_y = round(self.tx), round(self.ty)
-        if self.overlay.moving:
+        if (self.overlay.moving
+                or getattr(self.overlay, "moving_cards", ())
+                or getattr(self.overlay, "moving_token", "")):
             self._draw_live(cr, width, height, shift_x, shift_y)
             return
         factor = self.area.get_scale_factor()
-        key = (self.scale, self._version, factor)
+        key = self._current_tile_key(factor)
         if key != self._tile_key:
             self._tiles.clear()
             self._tile_key = key
@@ -501,11 +674,16 @@ class GraphView(GraphInput, GraphSubflows, Gtk.Box):
         """While a card is dragged, everything else is kept as one picture
         and only the card and its own wires are drawn again."""
         factor = self.area.get_scale_factor()
-        key = (self.overlay.moving, self.scale, self._version, factor,
+        moving = (tuple(getattr(self.overlay, "moving_cards", ()) or ())
+                  or (self.overlay.moving,)
+                  or (getattr(self.overlay, "moving_token", ""),))
+        key = (moving,) + self._current_tile_key(factor) + (
                width, height, shift_x, shift_y)
-        if self._backdrop_key != key:
+        surface_w = valid_surface_dimension(width * factor)
+        surface_h = valid_surface_dimension(height * factor)
+        if self._backdrop_key != key and surface_w and surface_h:
             surface = cairo.ImageSurface(
-                cairo.FORMAT_ARGB32, int(width * factor), int(height * factor))
+                cairo.FORMAT_ARGB32, surface_w, surface_h)
             surface.set_device_scale(factor, factor)
             back = cairo.Context(surface)
             back.translate(shift_x, shift_y)
@@ -514,9 +692,11 @@ class GraphView(GraphInput, GraphSubflows, Gtk.Box):
             self.painter.paint(
                 back, self.level, self.layout,
                 self._view_box(width, height, shift_x, shift_y), self.state,
-                self._focus, skip=self.overlay.moving)
+                self._focus, skip=moving)
             self._backdrop = surface
             self._backdrop_key = key
+        if self._backdrop is None:
+            return
         cr.set_source_surface(self._backdrop, 0, 0)
         cr.paint()
         self._draw_overlay(cr, width, height, shift_x, shift_y)
@@ -547,16 +727,25 @@ class GraphView(GraphInput, GraphSubflows, Gtk.Box):
         on, so that panning finds the next tiles ready."""
         around = self._prefetch_around
         if around is None or self.level is None or not self.get_mapped() \
-                or self.overlay.moving:
+                or getattr(self, "_destroyed", False) or self.overlay.moving \
+                or getattr(self.overlay, "moving_cards", ()) \
+                or getattr(self.overlay, "moving_token", ""):
             self._prefetch_id = None
             return False
         first_i, last_i, first_j, last_j = around
         factor = self.area.get_scale_factor()
-        if (self.scale, self._version, factor) != self._tile_key:
+        if self._current_tile_key(factor) != self._tile_key:
+            self._prefetch_id = None
+            return False
+        if not _finite(self.layout.width, self.layout.height, self.scale,
+                       factor):
             self._prefetch_id = None
             return False
         limit_i = int(self.layout.width * self.scale // TILE)
         limit_j = int(self.layout.height * self.scale // TILE)
+        if limit_i < 0 or limit_j < 0 or len(self._tiles) >= MAX_TILES:
+            self._prefetch_id = None
+            return False
         for j in range(max(0, first_j - 1), min(limit_j, last_j + 1) + 1):
             for i in range(max(0, first_i - 1), min(limit_i, last_i + 1) + 1):
                 if (i, j) not in self._tiles:
@@ -580,7 +769,9 @@ class GraphView(GraphInput, GraphSubflows, Gtk.Box):
     # -- tooltips ------------------------------------------------------------------------------ #
     def _on_query_tooltip(self, _area, x, y, _keyboard, tooltip):
         text = self.tooltip_text(x, y)
-        if not text or self.overlay.moving or self.overlay.wire is not None:
+        if not text or self.overlay.moving \
+                or getattr(self.overlay, "moving_token", "") \
+                or self.overlay.wire is not None:
             return False
         tooltip.set_text(text)
         return True
@@ -590,7 +781,13 @@ class GraphView(GraphInput, GraphSubflows, Gtk.Box):
         hit = self.hit_at(x, y)
         if hit is None:
             return ""
-        card = self.level.cards[hit.card]
+        if hit.kind == "wire":
+            return "Double-click to remove this connection."
+        card = self.level.cards.get(hit.card)
+        if hit.kind == "token":
+            return "A transient value. Click to promote it."
+        if card is None:
+            return ""
         if hit.kind == "open":
             if card.calls:
                 return f"Open the subflow {card.calls}"
@@ -606,6 +803,8 @@ class GraphView(GraphInput, GraphSubflows, Gtk.Box):
             return self._port_tooltip(card, hit.port)
         if card.kind == "start":
             return "The first action runs after this."
+        if card.kind == "end":
+            return "The workflow ends here."
         if card.editable:
             return card.title + "\nDouble-click to edit"
         return card.title
@@ -627,7 +826,8 @@ class GraphView(GraphInput, GraphSubflows, Gtk.Box):
         if readers:
             names = []
             for reader in readers:
-                title = self.level.cards[reader].title
+                record = self.level.cards.get(reader)
+                title = record.title if record is not None else ""
                 if title not in names:
                     names.append(title)
             more = len(names) - 4

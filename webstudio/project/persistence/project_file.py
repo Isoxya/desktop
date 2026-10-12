@@ -11,7 +11,14 @@ import os
 import time
 
 from webstudio import variables as variable_module
-from webstudio.actions.tree import ensure_action_ids
+from webstudio.actions.tree import (
+    MAX_ACTION_DEPTH, ActionTreeError, action_path, ensure_action_ids,
+    walk_actions,
+)
+from webstudio.graph import view_state as view_state_module
+from webstudio.graph.geometry import finite_point
+from webstudio.variables import registry as variable_registry
+from webstudio.variables import storage as variable_storage
 from webstudio.browser.config import normalize_project_config
 from webstudio.project.archive import (
     read_archive, read_project_json, write_archive,
@@ -84,7 +91,8 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
                    subflow_description=None,
                    subflow_input_descriptions=None,
                    subflow_tab_mode=None, subflow_tab_profile=None,
-                   local_subflows=None, extension=None):
+                   local_subflows=None, extension=None,
+                   view_state=None, variable_meta=None):
     """Write the project archive atomically.  Returns ``True`` on success.
 
     Serialization happens *before* the destination is touched, so a variable
@@ -128,10 +136,26 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
             "holds a secret value. Use a secret variable reference instead.")
         return False
 
+    # Cosmetic action keys and view state move into one section.  Work on a
+    # copy: the live action tree may be painted or iterated by a run worker.
+    saved_actions = copy.deepcopy(actions)
+    registry = variable_registry.normalize(variable_meta, variables)
+    from webstudio.variables import library as variable_library
+    registry = variable_library.reconcile(
+        saved_actions, registry, variables)
+    saved_view_state = view_state_module.clean_document(
+        view_state, variable_registry.all_names(registry))
+    view_state_module.migrate_actions(saved_actions, saved_view_state)
+
     state_data = {
         "schema_version": SCHEMA_VERSION,
-        "actions": actions,
-        "variables": encode_secret_values(variables),
+        "actions": saved_actions,
+        "view_state": saved_view_state,
+        # One record per variable: its value, identity and list-item names.
+        # There is no parallel metadata section that can drift on delete or
+        # reorder.
+        "variables": encode_secret_values(
+            variable_storage.encode(variables, registry)),
         # Execution safety and recovery settings are application-wide; a
         # project must not carry a stale copy that silently disagrees with
         # Preferences on another machine.
@@ -145,10 +169,29 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
         "inputs": normalize_project_inputs(project_inputs or []),
         "outputs": normalize_project_outputs(project_outputs or []),
     }
+    # Transient values are implementation details: they must not leak into
+    # run inputs/outputs or subflow boundaries.  Names with no registry entry
+    # keep the old behaviour so a hand-written project input survives.
+    declared = set(variable_registry.declared_names(registry))
+    def _boundary_visible(item):
+        name = item.get("name") if isinstance(item, dict) else item
+        if not isinstance(name, str):
+            return True
+        entry = variable_registry.find(registry, name)
+        if entry is not None:
+            return entry.kind == variable_registry.DECLARED
+        return not name.startswith("__") or name in declared
+
+    for key in ("inputs", "outputs"):
+        state_data[key] = [item for item in state_data[key]
+                           if _boundary_visible(item)]
     if subflow_inputs is not None:
         try:
-            state_data["subflow_inputs"] = normalize_subflow_inputs(
-                subflow_inputs, variables)
+            selected = normalize_subflow_inputs(subflow_inputs, variables)
+            state_data["subflow_inputs"] = [
+                name for name in selected
+                if not isinstance(name, str) or _boundary_visible(
+                    {"name": name})]
         except StateLoadError as exc:
             print(f"Error saving app state: {exc}")
             return False
@@ -200,12 +243,6 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
         state_data["ai_run"] = redact_value(ai_run)
     if ai_mode in ("build", "agent"):
         state_data["ai_mode"] = ai_mode
-    # Lists are stored as plain JSON arrays.  The original names of items
-    # moved into a list live beside them, keyed by the list's path.
-    remembered_names = variable_module.list_names(variables)
-    if remembered_names:
-        state_data["variable_names"] = remembered_names
-
     try:
         # Serialization and the archive write happen on the temporary file
         # created by the archive layer, so an unencodable value can never
@@ -219,20 +256,32 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
 
 
 def _validate_actions(actions, path="actions"):
+    """Validate an action list iteratively, with a hard depth limit."""
     if not isinstance(actions, list):
         raise StateLoadError(f"'{path}' is not a list.")
-    for index, item in enumerate(actions):
-        item_path = f"{path}[{index}]"
+    stack = [(action, f"{path}[{index}]", 0)
+             for index, action in reversed(list(enumerate(actions)))]
+    while stack:
+        item, item_path, depth = stack.pop()
+        if depth >= MAX_ACTION_DEPTH:
+            raise StateLoadError("Actions are nested too deeply.")
         if not isinstance(item, dict):
             raise StateLoadError(f"'{item_path}' is not an action object.")
         name = item.get("name")
         if not isinstance(name, str) or not name.strip():
             raise StateLoadError(f"'{item_path}' has no action name.")
+        if "graph_pos" in item \
+                and finite_point(item["graph_pos"]) is None:
+            # Invalid saved positions are cosmetic: drop them and let the
+            # card fall back to automatic placement.
+            del item["graph_pos"]
         children = item.get("children")
         if children is not None:
             if not isinstance(children, list):
                 raise StateLoadError(f"'{item_path}.children' is not a list.")
-            _validate_actions(children, f"{item_path}.children")
+            for index, child in reversed(list(enumerate(children))):
+                stack.append((child, f"{item_path}.children[{index}]",
+                              depth + 1))
 
 
 def load_project_config(state_file_path, default_webdriver_config):
@@ -271,7 +320,8 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
                    include_subflow_description=False,
                    include_subflow_input_descriptions=False,
                    include_subflow_tab=False, include_local_subflows=False,
-                   include_extension=False):
+                   include_extension=False, include_view_state=False,
+                   include_detached=False):
     """Read a project file.
 
     Raises :class:`StateLoadError` when the file exists but cannot be decoded.
@@ -318,6 +368,10 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
             result += ([],)
         if include_extension:
             result += (None,)
+        if include_view_state:
+            result += (view_state_module.empty_document(), [])
+        if include_detached:
+            result += ([],)
         return result
 
     try:
@@ -337,16 +391,60 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
             "The file does not contain a project: it has no 'actions' list.")
     actions = data["actions"]
     _validate_actions(actions)
+    # Projects written before out-of-tree was a tag kept popped actions in a
+    # separate section.  Bring them back into the tree with the tag set.
+    old_detached = data.get("detached_actions")
+    if isinstance(old_detached, list):
+        for item in old_detached:
+            if isinstance(item, dict):
+                item["out_of_tree"] = True
+                actions.append(item)
     ensure_action_ids(actions)
 
-    variables = data.get("variables", copy.deepcopy(default_variables))
-    if not isinstance(variables, dict):
-        raise StateLoadError("'variables' is not a dictionary.")
-    remembered_names = data.get("variable_names", {})
-    if not isinstance(remembered_names, dict):
-        remembered_names = {}
-    variables = decode_secret_values(variables)
-    variables = variable_module.as_variable_lists(variables, remembered_names)
+    def _clean_note(message):
+        import logging
+        logging.debug("project view state: %s", message)
+
+    raw_variables = data.get(
+        "variables", copy.deepcopy(default_variables))
+    if isinstance(raw_variables, list):
+        # Schema 2: one record per variable, with record-local list names.
+        variables, raw_meta = variable_storage.decode_records(
+            decode_secret_values(raw_variables), _clean_note)
+        variables = variable_module.as_variable_lists(variables)
+    elif isinstance(raw_variables, dict):
+        # Schema 1: values and the registry were separate sections.
+        variables = decode_secret_values(raw_variables)
+        remembered_names = data.get("variable_names", {})
+        if not isinstance(remembered_names, dict):
+            remembered_names = {}
+        variables = variable_module.as_variable_lists(
+            variables, remembered_names)
+        raw_meta = data.get("variable_meta")
+    else:
+        raise StateLoadError(
+            "'variables' must be a list of variable records.")
+
+    registry = variable_registry.normalize(raw_meta, variables, _clean_note)
+    from webstudio.variables import library as variable_library
+    registry = variable_library.reconcile(actions, registry, variables)
+    view_state = view_state_module.clean_document(
+        data.get("view_state"), variable_registry.all_names(registry),
+        _clean_note)
+    view_state_module.migrate_actions(actions, view_state, _clean_note)
+    for action_id, point in view_state_module.positions_for(view_state).items():
+        try:
+            _path, action = action_path(actions, action_id)
+        except ActionTreeError:
+            continue
+        action["graph_pos"] = list(point)
+    for action_id in view_state_module.collapsed_for(view_state):
+        try:
+            _path, action = action_path(actions, action_id)
+        except ActionTreeError:
+            continue
+        if isinstance(action.get("children"), list):
+            action["collapsed"] = True
 
     webdriver_config = data.get(
         "webdriver_config", copy.deepcopy(default_webdriver_config))
@@ -368,6 +466,12 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
     project_outputs = normalize_project_outputs(data.get("outputs", []))
     subflow_inputs = normalize_subflow_inputs(
         data.get("subflow_inputs"), variables)
+    declared_names = set(variable_registry.declared_names(registry))
+    if subflow_inputs is not None:
+        subflow_inputs = [
+            name for name in subflow_inputs
+            if not isinstance(name, str) or not name.startswith("__")
+            or name in declared_names]
     subflow_protected = normalize_subflow_protected(
         data.get("subflow_protected"))
     subflow_description = normalize_subflow_description(
@@ -417,4 +521,10 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
     if include_extension:
         extension = data.get("extension")
         result += (extension if isinstance(extension, dict) else None,)
+    if include_view_state:
+        result += (view_state, registry)
+    if include_detached:
+        # Kept for callers built against the old signature; out-of-tree
+        # actions now live in the ``actions`` list itself.
+        result += ([],)
     return result

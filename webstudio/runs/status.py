@@ -6,12 +6,15 @@ words, the icon and which controls make sense, so the card only has to draw it.
 """
 
 import math
+import time
 from dataclasses import dataclass
 
 from webstudio.app.run_outcome import FAILED, STOPPED, SUCCESS
 from webstudio.runs.session import (
     PHASE_NEEDS_ATTENTION, PHASE_PAUSED, PHASE_STARTING, PHASE_STOPPING,
 )
+
+from webstudio.icon_names import Icon
 
 KIND_STARTING = "starting"
 KIND_RUNNING = "running"
@@ -51,6 +54,14 @@ def format_elapsed(seconds):
     return f"{minutes}:{secs:02d}"
 
 
+def last_run_time(session, fmt="%H:%M"):
+    """The wall-clock time a finished run ended, or an empty string."""
+    stamp = getattr(session, "finished_at_wall", None)
+    if stamp is None:
+        return ""
+    return time.strftime(fmt, time.localtime(stamp))
+
+
 def first_line(text):
     line = str(text or "").strip().splitlines()[0:1]
     line = line[0].strip() if line else ""
@@ -66,21 +77,21 @@ def describe(session, now=None):
     if outcome == SUCCESS:
         return RunStatus(
             KIND_SUCCESS, f"Finished · {elapsed}",
-            icon="object-select-symbolic", style="success", finished=True)
+            icon=Icon.SUCCESS, style="success", finished=True)
     if outcome == STOPPED:
         return RunStatus(
             KIND_STOPPED, f"Stopped · {elapsed}",
-            icon="media-playback-stop-symbolic", finished=True)
+            icon=Icon.STOP, finished=True)
     if outcome == FAILED:
         reason = first_line(session.status_text)
         return RunStatus(
             KIND_FAILED, f"Failed · {reason}" if reason else "Failed",
-            icon="dialog-error-symbolic", style="error", finished=True)
+            icon=Icon.FAILURE, style="error", finished=True)
 
     if session.pending_prompt is not None:
         return RunStatus(
             KIND_PROMPT, "Waiting for your answer",
-            icon="dialog-question-symbolic", style="warning",
+            icon=Icon.QUESTION, style="warning",
             can_stop=True, can_answer=True)
 
     phase = session.phase
@@ -91,14 +102,14 @@ def describe(session, now=None):
         if left is not None:
             text += f" · ends in {format_elapsed(math.ceil(left))}"
         return RunStatus(
-            KIND_ATTENTION, text, icon="dialog-warning-symbolic",
+            KIND_ATTENTION, text, icon=Icon.WARNING,
             style="warning", can_stop=True, can_recover=True)
     if phase == PHASE_STOPPING:
         return RunStatus(KIND_STOPPING, "Stopping…", spinning=True)
     if phase == PHASE_PAUSED:
         return RunStatus(
             KIND_PAUSED, f"Paused · {elapsed}",
-            icon="media-playback-pause-symbolic", can_pause=True,
+            icon=Icon.PAUSE, can_pause=True,
             paused=True, can_stop=True)
     if phase == PHASE_STARTING:
         return RunStatus(

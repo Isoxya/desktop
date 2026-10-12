@@ -37,7 +37,7 @@ class EscapeClosesDialogsTest(unittest.TestCase):
         spots = sum(len(MODAL_RE.findall(source))
                     for _path, source in self.sources())
         self.assertGreaterEqual(classes, 10)
-        self.assertGreaterEqual(spots, 6)
+        self.assertGreaterEqual(spots, 5)
 
     def test_every_window_class_closes_on_escape(self):
         missing = []

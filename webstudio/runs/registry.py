@@ -44,6 +44,9 @@ class RunRegistry:
         self._scheduler = scheduler
         self._builder = builder or build_session
         self._sessions = {}
+        # The card keeps the last result's timestamp and journal after a run
+        # ends, instead of holding a dismissed run in the active table.
+        self._last_results = {}
         self._listeners = []
         self._timer = None
         # True while runs are being stopped on purpose (quitting), so nobody
@@ -52,8 +55,12 @@ class RunRegistry:
 
     # -- looking ---------------------------------------------------------- #
     def get(self, path):
-        """The latest run of a project: running, waiting, or its result."""
+        """The run of a project that is still going or waiting."""
         return self._sessions.get(path)
+
+    def last_result(self, path):
+        """The project's timestamped journal after its latest finished run."""
+        return self._last_results.get(path)
 
     def is_active(self, path):
         session = self._sessions.get(path)
@@ -85,6 +92,20 @@ class RunRegistry:
             except Exception as exc:
                 print(f"A run listener failed: {exc}")
 
+    def _archive(self, session):
+        """Make a finished run the last result and stop calling it current.
+
+        A failed run that waits for the project's asked decision is not
+        archived; it stays on the card so Retry and Skip remain available.
+        """
+        if session.outcome is None:
+            return False
+        path = session.project_path
+        if self._sessions.get(path) is session:
+            self._sessions.pop(path, None)
+        self._last_results[path] = session
+        return True
+
     # -- starting --------------------------------------------------------- #
     def start(self, path, loaded_state=None, trigger=""):
         """Start a run of the project at ``path``.
@@ -98,6 +119,8 @@ class RunRegistry:
         existing = self._sessions.get(path)
         if existing is not None and existing.active:
             raise AlreadyRunning(existing)
+        if existing is not None:
+            self._archive(existing)
         if self._scheduler is None:
             raise RuntimeError("The run registry has no scheduler.")
         session = self._builder(path, loaded_state=loaded_state)
@@ -163,20 +186,29 @@ class RunRegistry:
     def _settled(self, session):
         """A worker has stopped: the run is over, or waiting for a decision."""
         if session.failed_pending:
+            # Stop wins over the project's failure behavior.  A stopped run
+            # must never turn into an "ask each time" decision.
+            if session.stop_asked:
+                session.finish(STOPPED, "Stopped.")
+                self._archive(session)
+                return
             action = session.failure_action()
             if action == AFTER_FAILURE_ASK:
                 return
             if action == AFTER_FAILURE_END:
                 session.finish(FAILED, session.status_text)
+                self._archive(session)
                 return
             session.begin_recovery(retry=action == AFTER_FAILURE_RETRY)
             return
         if session.outcome is None:
             session.finish(FAILED, "The run ended unexpectedly.")
+            self._archive(session)
             return
         # The worker released the browser; the hidden tabs of a temporary
         # profile are closed here, on the main thread.
         session.teardown()
+        self._archive(session)
 
     def _give_up_waiting(self, session):
         """Nobody decided in time: the run ends as failed and frees its
@@ -186,17 +218,22 @@ class RunRegistry:
         message = (f"Ended after waiting {session.decision_wait()}s for a "
                    "decision")
         session.finish(FAILED, f"{message} · {reason}" if reason else message)
+        self._archive(session)
 
     # -- controls --------------------------------------------------------- #
     def stop(self, path):
-        """Stop a run: ask a working one to unwind, end a waiting one."""
+        """Stop a run now, without waiting for the worker to unwind.
+
+        The worker is told to abandon its browser, but the card sees the
+        stopped result at once so it can show its timestamp and journal.
+        """
         session = self._sessions.get(path)
         if session is None or not session.active:
             return False
         if session.in_progress:
             session.request_stop()
-        else:
-            session.finish(STOPPED, "Stopped.")
+        session.finish(STOPPED, "Stopped.")
+        self._archive(session)
         self._notify(session)
         return True
 
@@ -227,7 +264,11 @@ class RunRegistry:
         return True
 
     def dismiss(self, path):
-        """Forget a finished run's result."""
+        """Forget a project's last result and its timestamped journal."""
+        if path in self._last_results:
+            del self._last_results[path]
+            self._notify(None, path=path)
+            return True
         session = self._sessions.get(path)
         if session is None or session.active:
             return False

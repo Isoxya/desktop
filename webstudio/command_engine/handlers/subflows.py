@@ -16,12 +16,6 @@ def _plain(arguments_text, most, what):
     return named
 
 
-def _library_names(target):
-    return [str(item.get("name") or "")
-            for item in getattr(target, "subflows", None) or []
-            if not item.get("local")]
-
-
 def switch_to_subflow(target, tail, context=None):
     """Open one of the project's subflows in the editor."""
     named = _plain(tail, 1, "open a subflow by its name only")
@@ -30,19 +24,16 @@ def switch_to_subflow(target, tail, context=None):
     reference = named[0]
     subflow = find_subflow(getattr(target, "subflows", None) or [], reference)
     if subflow is None:
-        raise CommandError(f'No subflow named "{reference}" is installed.')
+        raise CommandError(
+            f'This project has no subflow named "{reference}".')
     name = subflow.get("name") or reference
-    local = bool(subflow.get("local"))
-    if not local and subflow.get("subflow_protected"):
+    if subflow.get("subflow_protected"):
         raise CommandError(
             f'The subflow "{name}" is protected and cannot be opened '
-            "through commands. Edit it manually in the Subflow Library "
+            "through commands. Open it from the project's subflow list "
             "instead.")
     # A subflow of the project is part of the same document, so nothing has
     # to be saved first.
-    if not local and getattr(target, "has_unsaved_changes", False):
-        raise CommandError(
-            "Save the current project before switching to a subflow.")
     if not target.switch_to_subflow(reference):
         raise CommandError(f'The subflow "{name}" could not be opened.')
     return f'Opened subflow "{name}".'
@@ -51,14 +42,6 @@ def switch_to_subflow(target, tail, context=None):
 def switch_back_to_project(target, tail, context=None):
     """Leave the open subflow and return to the calling project."""
     no_arguments(tail, "subflows\\switch_back")
-    local = bool(getattr(target, "active_local_subflow", ""))
-    if not local:
-        if not getattr(target, "main_project_path", None):
-            raise CommandError(
-                "There is no project to return to. Open a project first.")
-        if getattr(target, "has_unsaved_changes", False):
-            raise CommandError(
-                "Save the subflow before returning to the project.")
     if not target.switch_back_to_project():
         raise CommandError("The project could not be reopened.")
     return "Returned to the project."
@@ -89,8 +72,7 @@ def extract_subflow(target, tail, context=None):
     last = named[2] if len(named) > 2 else ""
     try:
         ids = extract.ids_between(target, first, last)
-        result, call = extract.extract_to_local(
-            target, ids, name, _library_names(target))
+        result, call = extract.extract_to_local(target, ids, name)
     except GraphEditError as exc:
         raise CommandError(str(exc)) from exc
     note = (" " + " ".join(result.warnings)) if result.warnings else ""

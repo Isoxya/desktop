@@ -14,11 +14,12 @@ from webstudio.ui.key_handling import close_on_escape
 from webstudio.browser.profiles.names import browser_token, is_incognito
 from webstudio.project import load_project_actions
 from webstudio.project.bundle import export_bundle
-from webstudio.project.subflow_usage import used_subflows
 from webstudio.projects import library as project_library
 from webstudio.ui import file_dialogs
 from webstudio.ui.dialog_helpers import _run_bg
 from webstudio.ui.shell.errors import report_status_error
+
+from webstudio.ui.icons import Icon
 
 
 class ProjectExportDialog(Adw.Window):
@@ -28,14 +29,13 @@ class ProjectExportDialog(Adw.Window):
         super().__init__(transient_for=parent, modal=True)
         close_on_escape(self)
         # ``parent`` is the Projects window; the address book for the app
-        # state (the active project, subflows, settings) lives on its parent.
+        # state (the active project, settings) lives on its parent.
         self.parent_window = getattr(parent, "parent_window", parent)
         self.filepath = filepath
         self.project_name = project_name
         self.project_config = self._load_project_config()
         self.project_actions = self._load_project_actions()
         self.on_exported = on_exported
-        self.subflow_checks = []
         self.profile_switch = None
         self.chat_switch = None
         self.export_button = None
@@ -83,8 +83,8 @@ class ProjectExportDialog(Adw.Window):
             title="Project",
             subtitle=f"{os.path.basename(filepath)} · always included")
         project_row.add_prefix(Gtk.Image.new_from_icon_name(
-            "document-save-symbolic"))
-        included = Gtk.Image.new_from_icon_name("object-select-symbolic")
+            Icon.SAVE))
+        included = Gtk.Image.new_from_icon_name(Icon.SUCCESS)
         included.add_css_class("dim-label")
         project_row.add_suffix(included)
         project_row.set_activatable(False)
@@ -94,7 +94,7 @@ class ProjectExportDialog(Adw.Window):
             title="AI chat",
             subtitle="Include the project's saved AI conversation")
         self.chat_switch.add_prefix(Gtk.Image.new_from_icon_name(
-            "chat-message-new-symbolic"))
+            Icon.AI))
         self.chat_switch.set_active(True)
         group.add(self.chat_switch)
 
@@ -112,7 +112,7 @@ class ProjectExportDialog(Adw.Window):
         self.profile_switch = Adw.SwitchRow(
             title="Browser profile", subtitle=profile_subtitle)
         self.profile_switch.add_prefix(Gtk.Image.new_from_icon_name(
-            "web-browser-symbolic"))
+            Icon.BROWSER))
         # Off by default: a profile contains cookies and site sessions.
         self.profile_switch.set_active(False)
         self.profile_switch.set_sensitive(
@@ -121,40 +121,6 @@ class ProjectExportDialog(Adw.Window):
             self.profile_switch.set_tooltip_text(
                 "Profiles contain cookies and site data. Off by default.")
         group.add(self.profile_switch)
-
-        subflows = list(getattr(self.parent_window, "subflows", None) or [])
-        subflow_group = Adw.PreferencesGroup()
-        subflow_group.set_title("Subflows")
-        subflow_group.set_description(
-            "Subflows used by this project are selected automatically. "
-            "Add any others you want to include.")
-        page.add(subflow_group)
-        usable = [item for item in subflows if item.get("path")]
-        if not usable:
-            empty = Adw.ActionRow(
-                title="No subflows in the library",
-                subtitle="Import a project into the subflow library first.")
-            empty.add_prefix(Gtk.Image.new_from_icon_name(
-                "view-list-symbolic"))
-            empty.set_activatable(False)
-            subflow_group.add(empty)
-        used_paths = {
-            str(item.get("path") or "").lower()
-            for item in used_subflows(self.project_actions, usable)
-        }
-        for item in usable:
-            subflow_path = str(item["path"])
-            is_used = subflow_path.lower() in used_paths
-            row = Adw.SwitchRow(
-                title=str(item.get("name") or "Subflow"),
-                subtitle=("Used by this project" if is_used
-                          else "Not used by this project"))
-            row.add_prefix(Gtk.Image.new_from_icon_name(
-                "view-list-symbolic"))
-            row.set_tooltip_text(subflow_path)
-            row.set_active(is_used)
-            subflow_group.add(row)
-            self.subflow_checks.append((row, subflow_path))
 
     def _load_project_config(self):
         """The exported project's settings, not always the open project's."""
@@ -239,16 +205,13 @@ class ProjectExportDialog(Adw.Window):
 
     def _export_to(self, path):
         """Start writing the export to ``path`` without blocking the UI."""
-        selected = [subflow_path
-                    for row, subflow_path in self.subflow_checks
-                    if row.get_active()]
         profile = (self._profile_pair()
                    if self.profile_switch.get_active() else None)
         include_chat = self.chat_switch.get_active()
         self._start_export_progress()
         _run_bg(
             lambda: export_bundle(
-                self.filepath, path, selected, profile,
+                self.filepath, path, profile,
                 include_chat=include_chat),
             lambda _result: self._export_finished(path),
             self._export_failed)

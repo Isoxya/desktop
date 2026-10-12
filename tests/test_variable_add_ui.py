@@ -3,6 +3,7 @@
 
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tests.support import require_gtk
 
@@ -30,8 +31,7 @@ class VariableAddUiSourceTest(unittest.TestCase):
     def test_sidebar_add_button_sits_after_the_list_rows(self):
         self.assertNotIn("var_type_dropdown", self.panel_source)
         self.assertIn(
-            'self.add_var_btn = Gtk.Button('
-            'icon_name="list-add-symbolic")',
+            'self.add_var_btn = Gtk.Button(icon_name=Icon.ADD)',
             self.panel_source)
         self.assertIn(
             "var_list_wrapper.append(self.var_list_box)",
@@ -84,6 +84,110 @@ class VariableAddUiSourceTest(unittest.TestCase):
         self.assertNotIn("var_type_dropdown", self.selector_source)
         self.assertIn("allow_type_change=True", self.selector_source)
         self.assertIn("on_saved_type=on_saved", self.selector_source)
+
+    def test_promote_opens_the_variable_dialog(self):
+        graph_source = (
+            PACKAGE_ROOT / "ui" / "graph" / "interaction.py"
+        ).read_text(encoding="utf-8")
+        start = graph_source.index("def _promote_transient_token")
+        end = graph_source.index("    # -- wiring", start)
+        block = graph_source[start:end]
+        self.assertIn('getattr(self.host, "promote_transient"', block)
+        self.assertNotIn("open_command_palette", block)
+        self.assertIn("promote=True", self.panel_source)
+        self.assertIn("promote=False", self.dialog_source)
+
+
+@require_gtk
+class PromoteVariableDialogTest(unittest.TestCase):
+    def setUp(self):
+        from webstudio.actions.ui.variable_dialog import (
+            AddOrEditVariableDialog,
+        )
+        from webstudio.variables import menu_index
+
+        self.saved = []
+        self.dialog = AddOrEditVariableDialog(
+            None,
+            menu_index("list"),
+            var_name="__value_1",
+            on_saved=lambda old, new, value: self.saved.append(
+                (old, new, value)),
+            promote=True,
+        )
+        self.addCleanup(self.dialog.destroy)
+
+    def test_promote_dialog_only_asks_for_a_name(self):
+        self.assertEqual(
+            self.dialog.get_title(), "Promote Transient Value")
+        self.assertIsNone(self.dialog.type_dropdown)
+        self.assertIsNone(self.dialog.val_entry)
+        self.assertEqual(self.dialog.name_entry.get_text(), "__value_1")
+
+    def test_promote_dialog_reports_the_new_name(self):
+        self.dialog.name_entry.set_text("meaningful")
+        self.dialog.on_save_clicked(None)
+        self.assertEqual(
+            self.saved, [("__value_1", "meaningful", None)])
+
+
+@require_gtk
+class PromoteTransientPanelTest(unittest.TestCase):
+    def test_panel_promotes_through_the_variable_dialog(self):
+        from webstudio.command_engine.builders import (
+            variable_promote_command,
+        )
+        from webstudio.ui.panels.variables import VariablePanelMixin
+        from webstudio.variables import registry as variable_registry
+
+        class Panel(VariablePanelMixin):
+            def __init__(self):
+                self.variables = {"list": []}
+                self.variable_meta = [
+                    variable_registry.Variable(
+                        "__value_1", kind=variable_registry.TRANSIENT,
+                        type="list"),
+                    variable_registry.Variable("list", type="list"),
+                ]
+                self.is_running = False
+                self.commands = []
+
+            def refuse_edit(self):
+                return False
+
+            def run_variable_command(self, line):
+                self.commands.append(line)
+                return True
+
+        created = []
+
+        class Dialog:
+            def __init__(self, *args, **kwargs):
+                self.args = args
+                self.kwargs = kwargs
+                created.append(self)
+
+            def present(self):
+                self.presented = True
+
+        panel = Panel()
+        with patch(
+                "webstudio.ui.panels.variables.AddOrEditVariableDialog",
+                Dialog):
+            panel.promote_transient("@__value_1")
+
+        self.assertEqual(len(created), 1)
+        dialog = created[0]
+        self.assertTrue(dialog.kwargs["promote"])
+        self.assertEqual(dialog.kwargs["var_name"], "__value_1")
+        self.assertTrue(dialog.presented)
+        self.assertFalse(dialog.kwargs["name_exists"]("__value_1"))
+        self.assertTrue(dialog.kwargs["name_exists"]("list"))
+
+        dialog.kwargs["on_saved"]("__value_1", "meaningful", None)
+        self.assertEqual(
+            panel.commands,
+            [variable_promote_command("__value_1", "meaningful")])
 
 
 @require_gtk

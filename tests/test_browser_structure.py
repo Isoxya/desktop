@@ -48,6 +48,62 @@ class BrowserStructureTest(unittest.TestCase):
         for relative in expected:
             self.assertTrue((REPO_ROOT / relative).is_file(), relative)
 
+    def test_devtools_button_lives_in_the_browser_status_bar(self):
+        panel = (PACKAGE_ROOT / "browser" / "ui" / "panel.py").read_text(
+            encoding="utf-8")
+        embedded = (PACKAGE_ROOT / "browser" / "ui" / "embedded.py").read_text(
+            encoding="utf-8")
+        self.assertNotIn('"browser_devtools_btn"', panel)
+        self.assertNotIn("browser_devtools_revealer", embedded)
+        self.assertIn(
+            "parent_window.browser_devtools_btn = Gtk.ToggleButton(", embedded)
+        self.assertIn(
+            "browser_status_bar.append(parent_window.browser_devtools_btn)",
+            embedded)
+        self.assertIn(
+            "parent_window.browser_devtools_pane = Gtk.Paned(", embedded)
+        self.assertIn(
+            "parent_window.browser_devtools_pane.set_end_child(",
+            embedded)
+        self.assertIn(
+            "parent_window.browser_devtools_container.set_visible(False)",
+            embedded)
+        self.assertIn(
+            "parent_window.browser_devtools_pane.set_resize_start_child(True)",
+            embedded)
+        self.assertIn(
+            "parent_window.browser_devtools_pane.set_resize_end_child(False)",
+            embedded)
+        self.assertIn(
+            "parent_window.browser_devtools_pane.set_shrink_end_child(False)",
+            embedded)
+        self.assertIn(
+            "parent_window.browser_devtools_container.set_size_request(-1, 200)",
+            embedded)
+
+    def test_browser_inspector_is_kept_attached_at_any_window_size(self):
+        tabs = (PACKAGE_ROOT / "browser" / "ui" / "tabs.py").read_text(
+            encoding="utf-8")
+        self.assertIn("def _embed_browser_inspector", tabs)
+        self.assertIn('inspector.connect("attach"', tabs)
+        self.assertIn('inspector.connect("detach"', tabs)
+        self.assertIn('"open-window"', tabs)
+        self.assertIn('inspector.connect("closed"', tabs)
+        self.assertIn("container.append(view)", tabs)
+        self.assertIn("def _sync_browser_devtools_button", tabs)
+        self.assertIn("inspector.close()", tabs)
+
+    def test_browser_devtools_pane_is_resizable(self):
+        tabs = (PACKAGE_ROOT / "browser" / "ui" / "tabs.py").read_text(
+            encoding="utf-8")
+        self.assertIn("def _position_browser_devtools_pane", tabs)
+        self.assertIn('"notify::position"', tabs)
+        self.assertIn("def _on_browser_devtools_pane_moved", tabs)
+        self.assertIn("pane.set_position(", tabs)
+        self.assertIn("container.set_visible(True)", tabs)
+        self.assertIn("minimum = 200", tabs)
+        self.assertIn("self._devtools_pane_size = max(200, size)", tabs)
+
     def test_builtin_driver_is_a_composition_of_mixins(self):
         path = PACKAGE_ROOT / "browser" / "builtin" / "driver.py"
         tree = ast.parse(path.read_text(encoding="utf-8"))

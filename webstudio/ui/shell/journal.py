@@ -22,6 +22,8 @@ from webstudio.settings.execution import (
     EXECUTION_SETTING_KEYS, execution_config,
 )
 
+from webstudio.ui.icons import Icon
+
 
 class WindowJournalMixin:
     def _journal_enabled(self):
@@ -184,13 +186,13 @@ class WindowJournalMixin:
         self.stop_requested = False
         self.active_process = None
         self.play_btn.set_label("Stop Automation")
-        self.play_btn.set_icon_name("media-playback-stop-symbolic")
+        self.play_btn.set_icon_name(Icon.STOP)
         self.play_btn.set_tooltip_text("Stop the running automation")
         self.play_btn.remove_css_class("suggested-action")
         self.play_btn.add_css_class("destructive-action")
         self.pause_btn.set_visible(True)
         self.pause_btn.set_sensitive(True)
-        self.pause_btn.set_icon_name("media-playback-pause-symbolic")
+        self.pause_btn.set_icon_name(Icon.PAUSE)
         self.play_again_btn.set_visible(False)
         self.set_app_interactive(False)
         journal.mark_running()

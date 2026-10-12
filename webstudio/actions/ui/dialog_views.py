@@ -11,6 +11,8 @@ from gi.repository import Adw, Gtk
 
 from webstudio.actions.spec import ParamType
 
+from webstudio.ui.icons import Icon
+
 
 SECTION_HINTS = {
     "AI": "The provider and model for this action. Empty uses AI Settings.",
@@ -290,7 +292,7 @@ class VariableView(_View):
                 else (f"@{self.reference}" if self.reference else ""))
             self.entry.connect("changed", self._on_text_changed)
 
-        self.button = Gtk.Button(icon_name="pan-down-symbolic")
+        self.button = Gtk.Button(icon_name=Icon.EXPANDED)
         self.button.set_valign(Gtk.Align.CENTER)
         self.button.set_tooltip_text("Select or create a variable")
         self.button.connect("clicked", self._pick)
@@ -311,7 +313,7 @@ class VariableView(_View):
 
         self.clear_button = None
         if not param.required and not param.default:
-            self.clear_button = Gtk.Button(icon_name="edit-clear-symbolic")
+            self.clear_button = Gtk.Button(icon_name=Icon.CLEAR)
             self.clear_button.add_css_class("flat")
             self.clear_button.set_valign(Gtk.Align.CENTER)
             self.clear_button.set_tooltip_text("Clear this variable")
@@ -470,7 +472,7 @@ class AttachmentsView(_View):
             row = Adw.ActionRow()
             row.set_use_markup(False)
             row.set_title(f"@{name}")
-            remove = Gtk.Button(icon_name="user-trash-symbolic")
+            remove = Gtk.Button(icon_name=Icon.DELETE)
             remove.add_css_class("flat")
             remove.set_valign(Gtk.Align.CENTER)
             remove.set_tooltip_text("Remove this attachment")
@@ -526,7 +528,7 @@ class VariablesView(_View):
         self.rows = []
 
         self.add_button = Gtk.Button(label="Add Variables…")
-        self.add_button.set_icon_name("list-add-symbolic")
+        self.add_button.set_icon_name(Icon.ADD)
         self.add_button.add_css_class("flat")
         self.add_button.set_valign(Gtk.Align.CENTER)
         self.add_button.set_tooltip_text(
@@ -552,7 +554,7 @@ class VariablesView(_View):
             row = Adw.ActionRow()
             row.set_use_markup(False)
             row.set_title(f"@{name}")
-            remove = Gtk.Button(icon_name="user-trash-symbolic")
+            remove = Gtk.Button(icon_name=Icon.DELETE)
             remove.add_css_class("flat")
             remove.set_valign(Gtk.Align.CENTER)
             remove.set_tooltip_text("Remove this variable")
@@ -620,16 +622,14 @@ class SubflowArgumentsView(_View):
         self._emit()
 
     def _current_subflow(self):
-        from webstudio.project.subflows import (
-            ensure_subflow_loaded, find_subflow,
-        )
+        from webstudio.project.subflows import find_subflow
 
         if self.subflow_view is None:
             return None
         subflow = find_subflow(
             getattr(self.dialog.parent_window, "subflows", None) or [],
             self.subflow_view.get())
-        return ensure_subflow_loaded(subflow)
+        return subflow
 
     def _build_from(self, text):
         from webstudio.project.subflows import input_rows

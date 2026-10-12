@@ -19,26 +19,52 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gtk, GLib
 
-from webstudio.app.run_outcome import SUCCESS
+from webstudio.app.run_outcome import (
+    FAILED, RUN_CLASSES, STOPPED, SUCCESS, class_for_outcome,
+)
 from webstudio.runs.launch import RunRefused
 from webstudio.runs.registry import AlreadyRunning
-from webstudio.runs.status import describe
+from webstudio.runs.status import describe, last_run_time
 from webstudio.ui.run_scheduler import shared_registry
 from webstudio.ui.shell.errors import show_error_toast
 
-_PROJECT_PLAY_ICON = "media-playback-start-symbolic"
+from webstudio.ui.icons import Icon
+
+_PROJECT_PLAY_ICON = Icon.RUN
 _PROJECT_PLAY_TOOLTIP = "Run this project"
-_PROJECT_SUCCESS_ICON = "object-select-symbolic"
-_PROJECT_SUCCESS_TOOLTIP = "Last run succeeded — run again"
+
+_OUTCOME_LABELS = {
+    SUCCESS: "succeeded",
+    FAILED: "failed",
+    STOPPED: "stopped",
+}
 
 _JOURNAL_ICONS = {
-    "running": "media-playback-start-symbolic",
-    "success": "object-select-symbolic",
-    "failed": "dialog-error-symbolic",
-    "stopped": "media-playback-stop-symbolic",
+    "running": Icon.RUN,
+    "success": Icon.SUCCESS,
+    "failed": Icon.FAILURE,
+    "stopped": Icon.STOP,
 }
 
 _STYLES = ("success", "warning", "error")
+
+
+def _hide_menu_arrow(button):
+    """Remove the arrow Gtk.MenuButton draws even when asked not to.
+
+    The journal button doubles as a timestamp once a run ends.  It should
+    read as a timestamp, not as a drop-down menu.
+    """
+    pending = [button]
+    while pending:
+        widget = pending.pop()
+        child = widget.get_first_child()
+        while child is not None:
+            if child.get_css_name() == "arrow":
+                child.set_visible(False)
+                return
+            pending.append(child)
+            child = child.get_next_sibling()
 
 
 class ProjectRunCardsMixin:
@@ -110,38 +136,27 @@ class ProjectRunCardsMixin:
         controls.set_valign(Gtk.Align.CENTER)
         controls.set_visible(False)
 
-        def labelled(text, tooltip, callback):
-            button = Gtk.Button(label=text)
-            button.add_css_class("flat")
-            button.set_valign(Gtk.Align.CENTER)
-            button.set_tooltip_text(tooltip)
-            button.connect("clicked", callback)
-            return button
-
         registry = self._registry
-        widgets.retry = labelled(
-            "Retry", "Retry the action that failed",
+        widgets.retry = self._icon_button(
+            Icon.REFRESH, "Retry the action that failed",
             lambda _b, p=path: registry.recover(p, retry=True))
-        widgets.skip = labelled(
-            "Skip", "Skip the action that failed and carry on",
+        widgets.skip = self._icon_button(
+            Icon.SKIP, "Skip the action that failed and carry on",
             lambda _b, p=path: registry.recover(p, retry=False))
-        widgets.answer = labelled(
-            "Answer…", "The run is waiting for your answer",
+        widgets.answer = self._icon_button(
+            Icon.QUESTION, "The run is waiting for your answer",
             lambda _b, p=path: self._ask_prompt(p))
         widgets.pause = self._icon_button(
-            "media-playback-pause-symbolic", "Pause between actions",
+            Icon.PAUSE, "Pause between actions",
             lambda _b, p=path: registry.toggle_pause(p))
         widgets.stop = self._icon_button(
-            "media-playback-stop-symbolic", "Stop this run",
+            Icon.STOP, "Stop this run",
             lambda _b, p=path: registry.stop(p))
-        widgets.dismiss = self._icon_button(
-            "window-close-symbolic", "Dismiss this result",
-            lambda _b, p=path: registry.dismiss(p))
 
         details = Gtk.MenuButton()
-        details.set_icon_name("view-list-symbolic")
-        details.add_css_class("flat")
+        details.set_icon_name(Icon.JOURNAL)
         details.set_valign(Gtk.Align.CENTER)
+        details.set_always_show_arrow(False)
         details.set_tooltip_text("Show what this run did")
         timeline = Gtk.ListBox()
         timeline.set_selection_mode(Gtk.SelectionMode.NONE)
@@ -157,12 +172,19 @@ class ProjectRunCardsMixin:
         popover = Gtk.Popover()
         popover.set_child(scrolled)
         details.set_popover(popover)
+        _hide_menu_arrow(details)
         widgets.details, widgets.timeline = details, timeline
 
         for button in (widgets.retry, widgets.skip, widgets.answer,
-                       widgets.pause, widgets.stop, details,
-                       widgets.dismiss):
+                       widgets.pause, widgets.stop):
             controls.append(button)
+        # The journal/log comes first, followed by play and the changing run
+        # controls.  Keeping the log outside that group stops the card's
+        # actions from moving between run states.
+        row.add_suffix(details)
+        play = getattr(row, "_ws_play_button", None)
+        if play is not None:
+            row.add_suffix(play)
         row.add_suffix(controls)
         widgets.controls = controls
 
@@ -177,6 +199,10 @@ class ProjectRunCardsMixin:
         if widgets is None:
             return
         play = getattr(row, "_ws_play_button", None)
+        if session is None and path:
+            # A finished run is archived so it no longer counts as current,
+            # but its card still shows the last result's timestamp and journal.
+            session = self._registry.last_result(path)
 
         if session is None:
             if row.get_subtitle() != path:
@@ -185,10 +211,13 @@ class ProjectRunCardsMixin:
             widgets.prefix.set_visible(False)
             widgets.spinner.stop()
             widgets.controls.set_visible(False)
+            widgets.details.set_visible(False)
+            self._reset_card_journal_button(widgets)
             self._clear_card_journal(widgets)
             if play is not None:
                 play.set_visible(True)
-            self._apply_project_run_badge(path, None)
+                play.set_icon_name(_PROJECT_PLAY_ICON)
+                play.set_tooltip_text(_PROJECT_PLAY_TOOLTIP)
             return
 
         status = describe(session)
@@ -211,26 +240,71 @@ class ProjectRunCardsMixin:
         if status.style:
             widgets.icon.add_css_class(status.style)
 
-        widgets.controls.set_visible(True)
+        widgets.controls.set_visible(not status.finished)
+        widgets.details.set_visible(True)
         widgets.retry.set_visible(status.can_recover)
         widgets.skip.set_visible(status.can_recover)
         widgets.answer.set_visible(status.can_answer)
         widgets.pause.set_visible(status.can_pause)
         widgets.pause.set_icon_name(
-            "media-playback-start-symbolic" if status.paused
-            else "media-playback-pause-symbolic")
+            Icon.RUN if status.paused
+            else Icon.PAUSE)
         widgets.pause.set_tooltip_text(
             "Resume the run" if status.paused else "Pause between actions")
         widgets.stop.set_visible(status.can_stop)
-        widgets.dismiss.set_visible(status.finished)
+        self._render_card_journal_button(widgets, session, status)
 
         self._sync_card_journal(widgets, session)
         if play is not None:
             play.set_visible(not session.active)
-        self._apply_project_run_badge(
-            path, SUCCESS if session.outcome == SUCCESS else None)
+            play.set_icon_name(_PROJECT_PLAY_ICON)
+            play.set_tooltip_text(_PROJECT_PLAY_TOOLTIP)
         if session.pending_prompt is not None and self.get_mapped():
             self._show_prompt(path, session)
+
+    def _reset_card_journal_button(self, widgets):
+        """Put the compact journal icon back on a card with no result."""
+        details = widgets.details
+        details.set_label("")
+        details.set_icon_name(Icon.JOURNAL)
+        _hide_menu_arrow(details)
+        details.set_tooltip_text("Show what this run did")
+        details.remove_css_class("last-run-badge")
+        for css_class in RUN_CLASSES.values():
+            details.remove_css_class(css_class)
+        try:
+            details.update_property(
+                [Gtk.AccessibleProperty.LABEL], ["Show what this run did"])
+        except Exception:
+            pass
+
+    def _render_card_journal_button(self, widgets, session, status):
+        """Show a timestamp after a run ends, or the journal icon while it
+        is still going."""
+        details = widgets.details
+        for css_class in RUN_CLASSES.values():
+            details.remove_css_class(css_class)
+        details.remove_css_class("last-run-badge")
+        if status.finished:
+            stamp = last_run_time(session) or "Last run"
+            outcome = session.outcome
+            label = _OUTCOME_LABELS.get(outcome, "finished")
+            tooltip = f"Last run {label} at {stamp}. Show the journal."
+            details.set_icon_name("")
+            details.set_label(stamp)
+            details.add_css_class("last-run-badge")
+            details.add_css_class(class_for_outcome(outcome))
+        else:
+            tooltip = "Show what this run did"
+            details.set_label("")
+            details.set_icon_name(Icon.JOURNAL)
+        _hide_menu_arrow(details)
+        details.set_tooltip_text(tooltip)
+        try:
+            details.update_property(
+                [Gtk.AccessibleProperty.LABEL], [tooltip])
+        except Exception:
+            pass
 
     def _clear_card_journal(self, widgets):
         while (child := widgets.timeline.get_first_child()) is not None:
@@ -255,7 +329,7 @@ class ProjectRunCardsMixin:
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         box.add_css_class("journal-status-content")
         icon = Gtk.Image.new_from_icon_name(
-            _JOURNAL_ICONS.get(status, "media-record-symbolic"))
+            _JOURNAL_ICONS.get(status, Icon.INFO))
         icon.set_pixel_size(12)
         box.append(icon)
         label = Gtk.Label(label=str(text))
@@ -267,33 +341,6 @@ class ProjectRunCardsMixin:
         box.append(label)
         row.set_child(box)
         widgets.timeline.append(row)
-
-    def _apply_project_run_badge(self, path, outcome):
-        """Show a success marker on one project's play button.
-
-        The card's status line already says how the run went; this marker
-        makes a success visible on the button that would run it again.
-        """
-        row = self._project_row(path)
-        if row is None:
-            return
-        button = getattr(row, "_ws_play_button", None)
-        if button is None:
-            return
-        if outcome == SUCCESS:
-            button.set_icon_name(_PROJECT_SUCCESS_ICON)
-            button.add_css_class("run-success")
-            tooltip = _PROJECT_SUCCESS_TOOLTIP
-        else:
-            button.set_icon_name(_PROJECT_PLAY_ICON)
-            button.remove_css_class("run-success")
-            tooltip = _PROJECT_PLAY_TOOLTIP
-        button.set_tooltip_text(tooltip)
-        try:
-            button.update_property(
-                [Gtk.AccessibleProperty.LABEL], [tooltip])
-        except Exception:
-            pass
 
     # -- questions the run asks ------------------------------------------- #
     def _ask_prompt(self, path):

@@ -5,30 +5,32 @@ Kept headless so the order, icons, and default page can be tested without a
 GTK display.  Each entry is ``(id, title, subtitle, icon_name)``.
 """
 
+from webstudio.icon_names import Icon
+
 DEFAULT_DESTINATION = "preferences"
 
 DESTINATIONS = (
     ("preferences", "Preferences",
      "Execution, variables and debugging defaults",
-     "preferences-system-symbolic"),
+     Icon.APP_SETTINGS),
     ("ai_settings", "AI Settings",
      "Provider, model and request options",
-     "chat-message-new-symbolic"),
+     Icon.AI),
     ("profile_manager", "Profile Manager",
      "Built-in browser profiles",
-     "avatar-default-symbolic"),
+     Icon.PROFILE_MANAGER),
     ("extensions", "Extensions",
      "Custom actions installed from .webstudio files",
-     "application-x-addon-symbolic"),
+     Icon.EXTENSIONS),
     ("recorder", "Recorder",
      "Browser recorder action filters",
-     "media-record-symbolic"),
+     Icon.RECORD),
     ("shortcuts", "Keyboard Shortcuts",
      "Keys for common actions",
-     "input-keyboard-symbolic"),
+     Icon.SHORTCUTS),
     ("about", "About",
      "Version and application information",
-     "help-about-symbolic"),
+     Icon.ABOUT),
 )
 
 __all__ = ["DEFAULT_DESTINATION", "DESTINATIONS"]

@@ -94,8 +94,13 @@ def _show_status_line(host):
             widget.set_visible(False)
 
 
-def report_status_error(owner, message, heading=""):
-    """Put ``message`` on the nearest status bar and return the text shown."""
+def report_status_error(owner, message, heading="", *, run_failure=False):
+    """Put ``message`` on the nearest status bar and return the text shown.
+
+    Only a failure that ends an automation run tints the bar red.  Errors from
+    editing, commands, settings, and other idle actions still replace the
+    status text, but leave the bar in its normal neutral state.
+    """
     host = _error_host(owner)
     if host is None:
         return ""
@@ -104,7 +109,11 @@ def report_status_error(owner, message, heading=""):
     label = getattr(host, "status_label", None)
     if label is not None:
         label.set_text(text)
-    set_status_bar_outcome(getattr(host, "status_bar_box", None), FAILED)
+    bar = getattr(host, "status_bar_box", None)
+    if run_failure:
+        set_status_bar_outcome(bar, FAILED)
+    else:
+        clear_status_bar_outcome(bar)
     if label is not None:
         # The outcome tooltip says "last run failed", which would be wrong for
         # a save, settings or profile error.  Name the actual problem instead.

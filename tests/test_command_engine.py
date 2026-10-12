@@ -126,7 +126,7 @@ class FakeTarget:
     def refresh_project_settings(self):
         self.refreshed += 1
 
-    def refresh_subflows(self):
+    def refresh_subflow_state(self):
         self.subflow_refreshed += 1
 
     def switch_to_subflow(self, reference):
@@ -298,46 +298,34 @@ class CommandEngineTest(unittest.TestCase):
                 self.run_line(line)
 
     def test_subflow_metadata_is_a_setting_only_while_a_subflow_is_open(self):
-        library = os.path.join(self._directory.name, "subflows")
-        os.makedirs(library, exist_ok=True)
-        self.target.state_file_path = os.path.join(
-            library, "Add.webstudio")
+        self.target.editor_context = "subflow"
         self.target.variables = {"a": 1, "b": 2}
-        from webstudio.project import subflows as subflow_model
-        with mock.patch.object(
-                subflow_model, "SUBFLOW_LIBRARY_DIR", library):
-            self.run_line(r"settings\set\subflow_description=Adds numbers")
-            self.assertEqual(self.target.subflow_description,
-                             "Adds numbers")
-            self.run_line(r"settings\set\subflow_inputs=a")
-            self.assertEqual(self.target.subflow_inputs, ["a"])
-            self.run_line(
-                r"settings\set\subflow_input_description=a=First number")
-            self.assertEqual(
-                self.target.subflow_input_descriptions,
-                {"a": "First number"})
-            self.run_line(r"settings\set\subflow_protected=true")
-            self.assertTrue(self.target.subflow_protected)
-            self.assertEqual(self.target.subflow_refreshed, 4)
-            self.assertGreaterEqual(self.target.saved, 4)
+        self.run_line(r"settings\set\subflow_description=Adds numbers")
+        self.assertEqual(self.target.subflow_description,
+                         "Adds numbers")
+        self.run_line(r"settings\set\subflow_inputs=a")
+        self.assertEqual(self.target.subflow_inputs, ["a"])
+        self.run_line(
+            r"settings\set\subflow_input_description=a=First number")
+        self.assertEqual(
+            self.target.subflow_input_descriptions,
+            {"a": "First number"})
+        self.run_line(r"settings\set\subflow_protected=true")
+        self.assertTrue(self.target.subflow_protected)
+        self.assertEqual(self.target.subflow_refreshed, 4)
+        self.assertGreaterEqual(self.target.saved, 4)
 
     def test_subflow_call_tab_settings_require_separate_mode_for_profile(self):
-        library = os.path.join(self._directory.name, "subflows")
-        os.makedirs(library, exist_ok=True)
-        self.target.state_file_path = os.path.join(
-            library, "Add.webstudio")
-        from webstudio.project import subflows as subflow_model
-        with mock.patch.object(
-                subflow_model, "SUBFLOW_LIBRARY_DIR", library):
-            with self.assertRaises(CommandError):
-                self.run_line(r"settings\set\subflow_tab_profile=Default")
-            self.run_line(r"settings\set\subflow_tab_mode=separate")
-            self.assertEqual(self.target.subflow_tab_mode, "separate")
+        self.target.editor_context = "subflow"
+        with self.assertRaises(CommandError):
             self.run_line(r"settings\set\subflow_tab_profile=Default")
-            self.assertEqual(self.target.subflow_tab_profile, "Default")
-            self.run_line(r"settings\set\subflow_tab_mode=same")
-            self.assertEqual(self.target.subflow_tab_mode, "same")
-            self.assertEqual(self.target.subflow_tab_profile, "Default")
+        self.run_line(r"settings\set\subflow_tab_mode=separate")
+        self.assertEqual(self.target.subflow_tab_mode, "separate")
+        self.run_line(r"settings\set\subflow_tab_profile=Default")
+        self.assertEqual(self.target.subflow_tab_profile, "Default")
+        self.run_line(r"settings\set\subflow_tab_mode=same")
+        self.assertEqual(self.target.subflow_tab_mode, "same")
+        self.assertEqual(self.target.subflow_tab_profile, "Default")
 
     def test_editor_context_alone_enables_subflow_settings(self):
         self.target.editor_context = "subflow"
@@ -346,23 +334,19 @@ class CommandEngineTest(unittest.TestCase):
         self.assertEqual(self.target.subflow_description, "Adds numbers")
         self.assertEqual(self.target.subflow_refreshed, 1)
 
-    def test_switch_commands_open_unprotected_subflows_and_return(self):
+    def test_switch_commands_open_a_subflow_and_return(self):
         self.target.subflows = [
-            {"id": "Add", "name": "Add", "path": "/tmp/Add.webstudio",
-             "subflow_protected": False},
-            {"id": "Secret", "name": "Secret", "path": "/tmp/Secret.webstudio",
-             "subflow_protected": True},
+            {"id": "Add", "name": "Add", "local": True},
+            {"id": "Log", "name": "Log", "local": True},
         ]
         self.run_line(r"subflows\switch_to\Add")
         self.assertEqual(self.target.switched_to, "Add")
-        self.target.main_project_path = "/tmp/demo.webstudio"
         self.run_line(r"subflows\switch_back")
         self.assertTrue(self.target.switched_back)
+        self.run_line(r"subflows\switch_to\log")
+        self.assertEqual(self.target.switched_to, "log")
         with self.assertRaises(CommandError):
-            self.run_line(r"subflows\switch_to\Secret")
-        self.target.has_unsaved_changes = True
-        with self.assertRaises(CommandError):
-            self.run_line(r"subflows\switch_to\Add")
+            self.run_line(r"subflows\switch_to\Missing")
 
     def test_execution_settings_are_not_project_settings(self):
         for key, value in (
@@ -383,8 +367,9 @@ class CommandEngineTest(unittest.TestCase):
         self.assertEqual(self.target.project_name(), "renamed")
 
     def test_commands_are_complete_only_when_the_checks_allow_them(self):
+        # An action card may be added before it has its required settings.
         command, tail = parse_command(r"actions\add\Open_URL")
-        self.assertFalse(is_complete(command, tail, self.target))
+        self.assertTrue(is_complete(command, tail, self.target))
         command, tail = parse_command(r"actions\add\Open_URL\url=x")
         self.assertTrue(is_complete(command, tail, self.target))
 

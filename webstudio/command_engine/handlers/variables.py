@@ -6,6 +6,7 @@ from webstudio.command_engine.handlers.common import (
     arguments, guard, settings_only, words_only,
 )
 from webstudio.command_engine.language import SEPARATOR, CommandError
+from webstudio.variables import registry as variable_registry
 from webstudio.variables.tree import find_variable, variable_add_target
 
 
@@ -304,8 +305,68 @@ def delete_variable(target, tail, context=None):
     guard(target)
     target.push_undo_state()
     del parent[key]
+    if parent is target.variables and isinstance(key, str):
+        # The variables dictionary is the source of truth for project data.
+        # Drop the registry entry with the value; otherwise reconciliation
+        # treats the old entry as declared and the variable list keeps a stale
+        # card for a variable that no longer exists.  A remaining reference
+        # is restored as a transient by the command-changed reconciliation.
+        registry = getattr(target, "variable_meta", None)
+        if registry is not None:
+            entry = variable_registry.find(registry, key)
+            if entry is not None:
+                registry.remove(entry)
     target.command_changed(variables=True)
     return f"Deleted the variable \"{named[0]}\"."
+
+
+def promote_variable(target, tail, context=None):
+    """Turn a transient value into a normal variable, optionally renaming it."""
+    named, settings = words_only(tail, 1)
+    if not named:
+        raise CommandError("No transient value was named.")
+    values = dict(settings)
+    unknown = [key for key in values if key != "rename"]
+    if unknown:
+        raise CommandError(f"\"{unknown[0]}\" is not part of this command.")
+    from webstudio.graph import view_state as view_state_module
+    from webstudio.graph import wiring
+    from webstudio.variables import library as variable_library
+    from webstudio.variables.types import BY_NAME
+
+    name = str(named[0]).strip().lstrip("@")
+    registry = getattr(target, "variable_meta", None) or []
+    entry = variable_registry.find(registry, name)
+    if entry is None or entry.kind != variable_registry.TRANSIENT:
+        raise CommandError(f"\"{name}\" is not a transient value.")
+
+    new_name = variable_module.normalize_name(values.get("rename") or name)
+    problem = variable_module.name_problem(new_name)
+    if problem:
+        raise CommandError(problem)
+    if new_name != name and variable_registry.find(registry, new_name):
+        raise CommandError(f"There is already a variable called \"{new_name}\".")
+    if new_name in target.variables:
+        raise CommandError(f"There is already a variable called \"{new_name}\".")
+    if new_name != name:
+        problem = wiring.reference_rewrite_problem(target.actions, name)
+        if problem:
+            raise CommandError(problem)
+
+    guard(target)
+    target.push_undo_state()
+    if new_name != name:
+        wiring.rewrite_references(target.actions, name, new_name)
+        view_state_module.rename_variable(
+            getattr(target, "view_state", None), name, new_name)
+    variable_library.promote(registry, name, new_name)
+    kind = BY_NAME.get(entry.type)
+    target.variables[new_name] = kind.empty if kind is not None else ""
+    entry.has_initial = True
+    target.command_changed(variables=True)
+    if new_name != name:
+        return f'Promoted "{name}" as "{new_name}".'
+    return f'Promoted "{name}" to a normal variable.'
 
 
 def parent_variable(target, tail, context=None):
@@ -384,6 +445,22 @@ def unparent_variable(target, tail, context=None):
     return f"Took \"{named[0]}\" out as \"{new_key}\"."
 
 
+def _move_registry_beside(target, source, neighbour, place):
+    """Keep the registry's declared order in step with project order."""
+    registry = getattr(target, "variable_meta", None)
+    if not isinstance(registry, list):
+        return
+    entry = variable_registry.find(registry, source)
+    at = variable_registry.find(registry, neighbour)
+    if entry is None or at is None or entry is at:
+        return
+    registry.remove(entry)
+    position = registry.index(at)
+    if place == "under":
+        position += 1
+    registry.insert(position, entry)
+
+
 def move_variable_beside(target, tail, place, context=None):
     """Move a variable just above or under another one.
 
@@ -444,6 +521,9 @@ def move_variable_beside(target, tail, place, context=None):
             position += 1
         variable_module.insert_list_item(
             target_parent, position, value, source_name)
+    if parent is target.variables and target_parent is target.variables:
+        _move_registry_beside(
+            target, new_key or key, target_key, place)
     target.command_changed(variables=True)
     label = f' as "{new_key}"' if new_key else ""
     return (f"Moved \"{named[0]}\"{label} {place} \"{named[1]}\".")
@@ -463,6 +543,7 @@ HANDLERS = {
     "variables/add": add_variable,
     "variables/edit": edit_variable,
     "variables/delete": delete_variable,
+    "variables/promote": promote_variable,
     "variables/parent": parent_variable,
     "variables/unparent": unparent_variable,
     "variables/move_above": move_variable_above,

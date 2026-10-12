@@ -22,6 +22,8 @@ from webstudio.ui.key_handling import ShortcutController, close_on_escape
 from webstudio.settings.ui.pages.extensions import ExtensionsPage
 from webstudio.ui.a11y import describe_icon_controls
 
+from webstudio.ui.icons import Icon
+
 
 class SettingsWindow(Adw.Window):
     """A GNOME Settings-style window: sidebar on the left, page on the right.
@@ -230,7 +232,7 @@ class SettingsWindow(Adw.Window):
 
         # While the sidebar overlays, this is the way back to the destination
         # list.  Hidden side by side, where the list is always on screen.
-        self.back_btn = Gtk.Button(icon_name="go-previous-symbolic")
+        self.back_btn = Gtk.Button(icon_name=Icon.BACK)
         self.back_btn.set_tooltip_text("Back to Settings")
         self.back_btn.add_css_class("flat")
         self.back_btn.connect(
@@ -364,7 +366,7 @@ class SettingsWindow(Adw.Window):
 
     def _error_page(self, message):
         status = Adw.StatusPage()
-        status.set_icon_name("dialog-error-symbolic")
+        status.set_icon_name(Icon.FAILURE)
         status.set_title("Unavailable")
         status.set_description(message)
         return self._wrap(status)
@@ -418,6 +420,3 @@ class SettingsWindow(Adw.Window):
         page = ExtensionsPage(self.parent_window, self)
         self._extensions_page = page
         return self._wrap(page.build_page(), page.build_bottom_bar())
-
-    def refresh_subflows(self):
-        """Kept for callers that still announce a changed subflow list."""

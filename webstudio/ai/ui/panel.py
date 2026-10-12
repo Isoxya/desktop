@@ -17,6 +17,8 @@ from webstudio.ai.ui.tool_runner import AIToolRunnerMixin
 from webstudio.ai.ui.tools import AIToolsMixin
 from webstudio.ai.ui.transcript import AITranscriptMixin
 
+from webstudio.ui.icons import Icon
+
 
 
 
@@ -138,7 +140,7 @@ class AIPanelMixin(AICommonMixin, AIChatViewMixin, AIContextMixin, AIEditingMixi
         self.ai_clear_dialog = None
         self.ai_rows = {}
 
-        self.ai_clear_btn = Gtk.Button(icon_name="edit-clear-all-symbolic")
+        self.ai_clear_btn = Gtk.Button(icon_name=Icon.CLEAR_ALL)
         self.ai_clear_btn.set_tooltip_text("Clear the conversation")
         self.ai_clear_btn.add_css_class("flat")
         self.ai_clear_btn.set_visible(False)
@@ -172,7 +174,7 @@ class AIPanelMixin(AICommonMixin, AIChatViewMixin, AIContextMixin, AIEditingMixi
     def _build_ai_empty(self):
         """What the panel shows before anything has been said."""
         page = Adw.StatusPage(
-            icon_name="chat-message-new-symbolic",
+            icon_name=Icon.AI,
             title="Work on This Project",
             description="Ask what is in the project, or describe a change.\n"
                         "Every change is shown for your approval first.",
@@ -238,7 +240,7 @@ class AIPanelMixin(AICommonMixin, AIChatViewMixin, AIContextMixin, AIEditingMixi
 
         self.ai_resume_btn = Gtk.Button()
         self.ai_resume_icon = Gtk.Image.new_from_icon_name(
-            "view-refresh-symbolic")
+            Icon.REFRESH)
         self.ai_resume_icon.set_pixel_size(16)
         self.ai_resume_label = Gtk.Label(label="Retry")
         inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -395,7 +397,7 @@ class AIPanelMixin(AICommonMixin, AIChatViewMixin, AIContextMixin, AIEditingMixi
         text.append(note)
         row.append(text)
 
-        check = Gtk.Image(icon_name="object-select-symbolic")
+        check = Gtk.Image(icon_name=Icon.SUCCESS)
         check.set_valign(Gtk.Align.CENTER)
         row.append(check)
         self._ai_mode_checks[mode] = check

@@ -1,5 +1,10 @@
 # ADR 0007: Zip project archives and portable exports
 
+> **Amended.** Bundles no longer carry or install subflow projects. Shared
+> behavior travels as an extension; project subflows are part of the project
+> file already.
+
+
 Status: superseded by ADR 0008
 
 ## Context

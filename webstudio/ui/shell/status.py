@@ -7,8 +7,6 @@ class WindowStatusMixin:
         current_vis = self.journal_revealer.get_reveal_child()
         self.journal_revealer.set_reveal_child(not current_vis)
         if not current_vis:
-            self.expand_journal_btn.set_icon_name("go-down-symbolic")
             self.expand_journal_btn.set_tooltip_text("Collapse Journal")
         else:
-            self.expand_journal_btn.set_icon_name("go-up-symbolic")
             self.expand_journal_btn.set_tooltip_text("Expand Journal")

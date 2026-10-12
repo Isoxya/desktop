@@ -118,15 +118,13 @@ class CliTestCase(unittest.TestCase):
         self.assertTrue(any("is required" in item for item in messages))
 
     def test_dry_run_reports_a_missing_subflow(self):
-        library = Path(self.directory.name) / "subflows"
-        library.mkdir()
         path = self.write_project([
             {
                 "id": "a1", "name": "Call_Subflow",
                 "subflow": "Missing", "arguments": "",
             },
         ])
-        result = validate_project(path, subflow_library=str(library))
+        result = validate_project(path)
         self.assertFalse(result["ok"])
         messages = [problem["message"] for problem in result["problems"]]
         self.assertTrue(any('subflow "Missing"' in item for item in messages))

@@ -54,7 +54,7 @@ def _project_overview(window):
             "id": str(subflow.get("id") or ""),
             "name": str(subflow.get("name") or ""),
             "path": str(subflow.get("path") or ""),
-            "storage": "project" if subflow.get("local") else "library",
+            "storage": "project",
             "description": str(subflow.get("subflow_description") or ""),
             "protected": bool(subflow.get("subflow_protected")),
             "inputs": [
@@ -143,10 +143,8 @@ def _get_action(window, arguments):
     }
 
 def _get_subflow(window, arguments):
-    """Read one subflow project's exposed inputs and action tree."""
-    from webstudio.project.subflows import (
-        ensure_subflow_loaded, find_subflow, input_rows,
-    )
+    """Read one of the project's subflows: inputs and action tree."""
+    from webstudio.project.subflows import find_subflow, input_rows
 
     reference = str(arguments.get("id") or arguments.get("name")
                     or arguments.get("subflow") or "").strip()
@@ -156,7 +154,6 @@ def _get_subflow(window, arguments):
         getattr(window, "subflows", None) or [], reference)
     if subflow is None:
         raise ToolError(f'There is no subflow called "{reference}".')
-    subflow = ensure_subflow_loaded(subflow)
     actions = []
     for action, parent, depth in walk_actions(subflow.get("actions") or []):
         actions.append({
@@ -184,7 +181,7 @@ def _get_subflow(window, arguments):
 
 
 def _list_subflows(window):
-    """List every installed subflow with its inputs and protection state."""
+    """List every project subflow with its inputs and protection state."""
     from webstudio.project.subflows import (
         input_rows, subflow_call_settings, subflow_output_names,
     )
@@ -201,7 +198,7 @@ def _list_subflows(window):
             "id": str(subflow.get("id") or ""),
             "name": str(subflow.get("name") or ""),
             "path": str(subflow.get("path") or ""),
-            "storage": "project" if subflow.get("local") else "library",
+            "storage": "project",
             "description": str(subflow.get("subflow_description") or ""),
             "protected": bool(subflow.get("subflow_protected")),
             "call": subflow_call_settings(subflow),
@@ -222,7 +219,7 @@ def _list_subflows(window):
 
 
 def _get_subflow_documentation(window, arguments):
-    """Read the complete documentation for one installed subflow."""
+    """Read the complete documentation for one project subflow."""
     from webstudio.project.subflows import (
         find_subflow, subflow_documentation,
     )
@@ -245,14 +242,14 @@ def _get_subflow_documentation(window, arguments):
         "arguments": "\n".join(
             f"{item['name']}=" for item in documentation["inputs"]),
     }
-    local = bool(subflow.get("local"))
-    documentation["storage"] = "project" if local else "library"
-    protected = documentation["protected"] and not local
+    documentation["storage"] = "project"
+    protected = bool(documentation["protected"])
     documentation["switch_command"] = (
         None if protected else f"subflows\\switch_to\\{name}")
     documentation["notes"] = (
         "This subflow is protected. The command engine and AI cannot open "
-        "it; the user can still open and edit it manually in the library."
+        "it; the user can still open and edit it from the project's subflow "
+        "list."
         if protected else
         "It is part of this project. While it is open, every command "
         "changes the subflow. After editing, return with "

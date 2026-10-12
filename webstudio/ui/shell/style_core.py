@@ -313,4 +313,28 @@ WINDOW_CSS_CORE = """
                 opacity: 0.2;
             }
 
+            /* Menus opened from a graph card sit over the canvas beside a
+               compact card.  Use dense rows and trim the popover padding so
+               the menu stays visually attached to the card instead of
+               reading as a full dialog. */
+            popover.graph-menu-popover > contents {
+                padding: 2px;
+                border-radius: 9px;
+            }
+            button.graph-menu-item {
+                min-height: 0;
+                min-width: 0;
+                padding: 3px 9px;
+                border-radius: 6px;
+                font-size: 13px;
+                font-weight: 400;
+            }
+            button.graph-menu-item label {
+                font-size: 13px;
+                font-weight: 400;
+            }
+            .graph-menu separator {
+                margin: 2px 4px;
+            }
+
 """

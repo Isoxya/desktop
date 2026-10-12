@@ -13,6 +13,8 @@ from gi.repository import Adw, Gdk, Gtk
 from webstudio.app import shortcut_registry as registry
 from webstudio.ui.key_handling import close_on_escape, event_accel
 
+from webstudio.ui.icons import Icon
+
 
 def _shortcut_label(accels):
     """The keys of a shortcut as drawn keycaps, or a quiet "Not set"."""
@@ -232,7 +234,7 @@ class KeyboardShortcutsDialog(Adw.Window):
         holder = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         holder.set_valign(Gtk.Align.CENTER)
         row.add_suffix(holder)
-        reset = Gtk.Button(icon_name="edit-undo-symbolic")
+        reset = Gtk.Button(icon_name=Icon.UNDO)
         reset.add_css_class("flat")
         reset.set_valign(Gtk.Align.CENTER)
         reset.set_tooltip_text("Reset to the standard keys")

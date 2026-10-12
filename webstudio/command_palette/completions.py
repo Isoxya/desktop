@@ -134,6 +134,10 @@ class CommandCompletionsMixin:
                 return []
             return actions.placement_key_entries(typing)
 
+        if source == "variable_transient":
+            return variables.transient_choice_entries(
+                self, typing, insert_separator=more)
+
         if source in ("variable_ref", "variable_dict_ref",
                       "variable_container_ref"):
             exclude_key = str(step.get("exclude_from") or "")

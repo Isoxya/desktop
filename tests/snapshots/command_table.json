@@ -71,6 +71,23 @@
     }
   },
   {
+    "id": "actions/pop",
+    "name": "Pop an action out of the workflow",
+    "syntax": "actions\\pop\\<id>",
+    "summary": "Keep the action in the project library without running it.",
+    "params": {
+      "kind": "action_ref",
+      "steps": [
+        {
+          "key": "action",
+          "label": "Action id to pop out",
+          "required": true,
+          "source": "action_ref"
+        }
+      ]
+    }
+  },
+  {
     "id": "actions/parent",
     "name": "Nest an action",
     "syntax": "actions\\parent\\<child id>\\<parent id>",
@@ -341,6 +358,30 @@
           "label": "Variable to move it under",
           "required": true,
           "source": "variable_ref"
+        }
+      ]
+    }
+  },
+  {
+    "id": "variables/promote",
+    "name": "Promote a transient value",
+    "syntax": "variables\\promote\\<name>\\rename=<new name>",
+    "summary": "Make a transient value a normal reusable variable.",
+    "params": {
+      "kind": "variable_ref",
+      "check": "variable.promote",
+      "steps": [
+        {
+          "key": "name",
+          "label": "Transient value",
+          "required": true,
+          "source": "variable_transient"
+        },
+        {
+          "key": "rename",
+          "label": "New name",
+          "insert": "rename=",
+          "source": "variable_new"
         }
       ]
     }

@@ -21,7 +21,8 @@ from gi.repository import Gdk, GLib, Gtk
 
 from webstudio.app.shortcut_registry import primary_label
 
-APP_ID = "com.github.allaeddineomc.webstudio"
+from webstudio.ui.icons import APP_ID, Icon
+
 CARD_WIDTH = 340
 HERO_WIDTH = 440
 DIM_ALPHA = 0.7
@@ -378,28 +379,37 @@ class TourOverlay:
         if hole is None:
             return int((area_w - text_w) // 2), int((area_h - text_h) // 2)
         left, top, right, bottom = hole
+        if right <= 0 or bottom <= 0 or left >= area_w or top >= area_h:
+            return (int((area_w - text_w) // 2),
+                    int((area_h - text_h) // 2))
         center_x = (left + right) / 2.0
         center_y = (top + bottom) / 2.0
         x = int(TourOverlay._clamp(
             center_x - text_w / 2.0, margin, area_w - text_w - margin))
         # Prefer below the highlight, then above, then right, then left.
         y = int(bottom + gap)
-        if y + text_h <= area_h - margin:
+        if y >= margin and y + text_h <= area_h - margin:
             return x, y
         y = int(top - gap - text_h)
-        if y >= margin:
+        if y >= margin and y + text_h <= area_h - margin:
             return x, y
         x = int(right + gap)
         y = int(TourOverlay._clamp(
             center_y - text_h / 2.0, margin, area_h - text_h - margin))
-        if x + text_w <= area_w - margin:
+        if x >= margin and x + text_w <= area_w - margin:
             return x, y
         x = int(left - gap - text_w)
         y = int(TourOverlay._clamp(
             center_y - text_h / 2.0, margin, area_h - text_h - margin))
-        if x >= margin:
+        if x >= margin and x + text_w <= area_w - margin:
             return x, y
-        return int((area_w - text_w) // 2), int((area_h - text_h) // 2)
+        # A highlight outside the window must never put the card outside it:
+        # the card is the only pointer target, so it has to stay clickable.
+        x = int(TourOverlay._clamp(
+            (area_w - text_w) / 2.0, 0, max(0, area_w - text_w)))
+        y = int(TourOverlay._clamp(
+            (area_h - text_h) / 2.0, 0, max(0, area_h - text_h)))
+        return x, y
 
     def _reveal_card(self, x, y):
         """Show the floating text at its final spot and make it clickable."""
@@ -491,6 +501,8 @@ class TourOverlay:
     def _href(self):
         """The union of the current step's visible target bounds."""
         step = self.steps[self.index]
+        area_w = self.dim.get_width()
+        area_h = self.dim.get_height()
         left = top = None
         right = bottom = None
         for target in step.targets:
@@ -510,10 +522,25 @@ class TourOverlay:
             height = float(rect.size.height)
             if width <= 0 or height <= 0:
                 continue
+            target_right = x + width
+            target_bottom = y + height
+            if area_w > 0 and area_h > 0:
+                # A mapped button can sit below a scrolled viewport.  Its
+                # allocation is still real, but highlighting it would draw a
+                # hole outside the window and place the tour card off-screen.
+                if (target_right <= 0 or target_bottom <= 0
+                        or x >= area_w or y >= area_h):
+                    continue
+                x = max(0.0, x)
+                y = max(0.0, y)
+                target_right = min(float(area_w), target_right)
+                target_bottom = min(float(area_h), target_bottom)
             left = x if left is None else min(left, x)
             top = y if top is None else min(top, y)
-            right = x + width if right is None else max(right, x + width)
-            bottom = y + height if bottom is None else max(bottom, y + height)
+            right = (target_right if right is None
+                     else max(right, target_right))
+            bottom = (target_bottom if bottom is None
+                      else max(bottom, target_bottom))
         if left is None:
             return None
         return left, top, right, bottom
@@ -567,17 +594,17 @@ def manager_steps(manager):
             title="Welcome to WebStudio",
             body=("Automate any website without writing code. You build a "
                   "list of actions, then run it in a real browser."),
-            icon=APP_ID,
+            icon=Icon.APP,
             icon_size=96,
             hero=True,
             rows=(
-                ("list-add-symbolic", "Build",
+                (Icon.ADD, "Build",
                  "Chain steps: open pages, click, type, read data."),
-                ("media-record-symbolic", "Record",
+                (Icon.RECORD, "Record",
                  "Browse as usual and WebStudio writes the steps."),
-                ("chat-message-new-symbolic", "Ask AI",
+                (Icon.AI, "Ask AI",
                  "Describe the task and let the AI draft it."),
-                ("media-playback-start-symbolic", "Run",
+                (Icon.RUN, "Run",
                  "Replay it any time and review the results."),
             ),
         ),
@@ -586,9 +613,9 @@ def manager_steps(manager):
             body=("A project is one automation: its actions, variables and "
                   "settings, saved in a single file."),
             rows=(
-                ("document-new-symbolic", "Create New",
+                (Icon.NEW, "Create New",
                  "Start an empty project in the editor."),
-                ("document-open-symbolic", "Open File",
+                (Icon.OPEN, "Open File",
                  "Open an existing .webstudio project."),
             ),
             targets=targets,
@@ -611,11 +638,11 @@ def editor_steps(editor):
             title="Library, Settings & Projects",
             body="Three buttons on the left of the header.",
             rows=(
-                ("sidebar-show-symbolic", "Library",
+                (Icon.SIDEBAR, "Library",
                  "Opens your variables and files."),
-                ("preferences-other-symbolic", "Settings",
+                (Icon.APP_SETTINGS, "Settings",
                  "AI provider, browser profiles, shortcuts."),
-                ("folder-symbolic", "Projects",
+                (Icon.PROJECTS, "Projects",
                  "Create, open or switch projects."),
             ),
             targets=_targets("var_sidebar_toggle_btn", "settings_btn",
@@ -625,13 +652,13 @@ def editor_steps(editor):
             title="Four ways to work",
             body="Switch views here; each one edits the same project.",
             rows=(
-                ("applications-system-symbolic", "Configure",
+                (Icon.SETTINGS, "Configure",
                  "Name, browser profile and what happens on failure."),
-                ("view-list-symbolic", "Edit",
+                (Icon.ACTIONS, "Edit",
                  "The action list, run from top to bottom."),
-                ("emblem-shared-symbolic", "Graph",
+                (Icon.GRAPH, "Graph",
                  "Arrange, connect and edit actions as cards."),
-                ("chat-message-new-symbolic", "Prompt",
+                (Icon.AI, "Prompt",
                  "Ask the AI to build or change actions."),
             ),
             targets=_targets("center_view_switcher"),
@@ -640,9 +667,9 @@ def editor_steps(editor):
             title="Browser & Search",
             body="Two buttons on the right of the header.",
             rows=(
-                ("web-browser-symbolic", "Browser",
+                (Icon.BROWSER, "Browser",
                  "Opens the live page your actions control."),
-                ("system-search-symbolic", "Search",
+                (Icon.SEARCH, "Search",
                  f"{primary_label('command_palette') or 'The palette'} "
                  "finds any command by name."),
             ),
@@ -652,9 +679,9 @@ def editor_steps(editor):
             title="Run Automation",
             body="Runs your actions from top to bottom.",
             rows=(
-                ("media-playback-start-symbolic", "Live",
+                (Icon.RUN, "Live",
                  "The running action is highlighted."),
-                ("document-open-symbolic", "Journal",
+                (Icon.JOURNAL, "Journal",
                  "Review what passed, failed or was skipped."),
             ),
             targets=_targets("play_btn"),

@@ -4,18 +4,22 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Gtk, Gdk, GObject
+from gi.repository import Adw, Gtk, Gdk, GObject
 
 from webstudio.command_engine.language import SEPARATOR
 from webstudio.actions.constants import CHIP_COLORS
 from webstudio.actions.registry import (
     SINGLE_ELEMENT_ACTIONS, action_parameters,
 )
+from webstudio.actions.tree import is_out_of_tree
 from webstudio.settings.ui_preferences import debug_options_enabled
 from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui.editor.action_pages import build_action_list
 from webstudio.ui.animation import enable_revealer_animation
 from webstudio.ui.dnd import attach_drag_handle, attach_row_drop_target
+from webstudio.ui.list_row_icon import row_icon
+
+from webstudio.ui.icons import Icon
 
 # Rows that share the oversized-chip look.
 ORGANIZATION_ACTIONS = ("Action_Group", "Comment")
@@ -25,13 +29,19 @@ def create_chip(text, val_type):
     # Action values are not always strings: Wait.seconds and Repeat.count
     # arrive as numbers, and switch/condition widgets pass their raw value.
     text = "" if text is None else str(text)
+    transient = "__value_" in text
+    if transient:
+        # Generated transient names are only meaningful to the registry.
+        text = text.replace("__value_", "transient value ")
     label = Gtk.Label(label=text)
     label.set_ellipsize(3)
     label.set_max_width_chars(25)
 
     if val_type == "variable":
         label.add_css_class("chip-blue")
-        label.set_tooltip_text(f"Variable: {text}")
+        label.set_tooltip_text(
+            "Transient value. Click its circle on the graph to promote it."
+            if transient else f"Variable: {text}")
     elif val_type == "bool":
         label.add_css_class("chip-red")
         label.set_tooltip_text(f"Boolean: {text}")
@@ -62,13 +72,18 @@ def get_val_type(val_str):
     return "string"
 
 def populate_action_level(window_self, action_list, container, level,
-                          only=None, indices=None, owner_id=""):
+                          only=None, indices=None, owner_id="",
+                          include_out_of_tree=False, register_rows=True,
+                          allow_drop=True):
     """Build rows of ``action_list`` into ``container``.
 
     ``only`` builds that one action; ``indices`` builds just those positions
     (the paged lists in :mod:`action_pages` use it); by default every action
     is built.  ``owner_id`` is the id of the block the list belongs to, which
-    is how a paged list remembers how far it was revealed.
+    is how a paged list remembers how far it was revealed.  ``register_rows``
+    is off for rows shown elsewhere (the library), so they never stand in for
+    the workflow list's own rows.  ``allow_drop`` is off there too: the panel
+    is the drop surface, not the cards inside it.
     """
     single_element_actions = SINGLE_ELEMENT_ACTIONS
 
@@ -78,6 +93,8 @@ def populate_action_level(window_self, action_list, container, level,
         positions = ((index, action_list[index]) for index in indices)
     for index, action_obj in positions:
         if only is not None and action_obj is not only:
+            continue
+        if is_out_of_tree(action_obj) and not include_out_of_tree:
             continue
         item_wrapper = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
 
@@ -97,6 +114,8 @@ def populate_action_level(window_self, action_list, container, level,
 
         row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         row_box.add_css_class("action-row")
+        if not register_rows:
+            row_box.add_css_class("library-card")
         name = action_obj["name"]
         missing_subflow = False
         if name == "Call_Subflow":
@@ -121,9 +140,17 @@ def populate_action_level(window_self, action_list, container, level,
             def make_prepare(obj, lst):
                 return lambda: window_self.handle_drag_prepare(obj, lst)
 
+            icon_holder = {}
+
+            def make_icon():
+                return row_icon(
+                    icon_holder.get("title", ""),
+                    dark=Adw.StyleManager.get_default().get_dark(),
+                    chip=icon_holder.get("chip", ""))
+
             drag_handle = attach_drag_handle(
                 row_box, make_prepare(action_obj, action_list),
-                "Drag to reorder or nest action")
+                "Drag to reorder or nest action", make_icon)
             row_box.append(drag_handle)
 
             def make_drop_handler(obj, lst):
@@ -135,14 +162,15 @@ def populate_action_level(window_self, action_list, container, level,
                     return window_self.handle_drop_above(lst, obj, value)
                 return on_drop
 
-            attach_row_drop_target(
-                row_box,
-                GObject.TYPE_PYOBJECT,
-                action_obj.get("children") is not None,
-                make_drop_handler(action_obj, action_list),
-                drop_widget=main_row_container,
-                y_offset=row_box.get_margin_top(),
-            )
+            if allow_drop:
+                attach_row_drop_target(
+                    row_box,
+                    GObject.TYPE_PYOBJECT,
+                    action_obj.get("children") is not None,
+                    make_drop_handler(action_obj, action_list),
+                    drop_widget=main_row_container,
+                    y_offset=row_box.get_margin_top(),
+                )
 
         reveal_holder = {}
 
@@ -167,6 +195,9 @@ def populate_action_level(window_self, action_list, container, level,
             title_text = group_text or (
                 "Comment" if name == "Comment" else "Action Group")
         base_title = title_text
+        if not window_self.is_running:
+            icon_holder["title"] = title_text
+            icon_holder["chip"] = str(action_obj.get("id") or "")
         if action_obj is window_self.current_running_action:
             title_text = "⚡ [RUNNING] " + title_text
 
@@ -177,7 +208,8 @@ def populate_action_level(window_self, action_list, container, level,
             title_lbl.set_max_width_chars(60)
             title_lbl.set_tooltip_text(str(action_obj.get("note") or ""))
         title_lbl.add_css_class("heading")
-        rows = getattr(window_self, "action_row_widgets", None)
+        rows = (getattr(window_self, "action_row_widgets", None)
+                if register_rows else None)
         if rows is not None:
             rows[id(action_obj)] = (
                 item_wrapper, row_box, title_lbl, base_title)
@@ -379,7 +411,7 @@ def populate_action_level(window_self, action_list, container, level,
                 getattr(window_self, "ui_preferences", None)):
             action_id = str(action_obj.get("id") or "")
             breakpoint_btn = Gtk.ToggleButton(
-                icon_name="media-record-symbolic")
+                icon_name=Icon.RECORD)
             breakpoint_btn.add_css_class("flat")
             breakpoint_btn.add_css_class("breakpoint-toggle")
             breakpoint_btn.set_valign(Gtk.Align.CENTER)
@@ -403,14 +435,14 @@ def populate_action_level(window_self, action_list, container, level,
         if not window_self.is_running:
             if action_obj.get("children") is not None:
                 is_collapsed = action_obj.get("collapsed", False)
-                collapse_btn = Gtk.Button(icon_name="pan-down-symbolic" if not is_collapsed else "pan-end-symbolic")
+                collapse_btn = Gtk.Button(icon_name=Icon.EXPANDED if not is_collapsed else Icon.COLLAPSED)
                 collapse_btn.add_css_class("flat")
                 collapse_btn.set_tooltip_text("Collapse/Expand section")
                 reveal_holder["btn"] = collapse_btn
                 collapse_btn.connect("clicked", lambda b, obj=action_obj, h=reveal_holder: window_self.toggle_collapse(obj, h))
                 btn_box.append(collapse_btn)
 
-                add_child_btn = Gtk.Button(icon_name="list-add-symbolic")
+                add_child_btn = Gtk.Button(icon_name=Icon.ADD)
                 add_child_btn.add_css_class("flat")
                 add_child_btn.set_tooltip_text("Add nested action")
                 if locked:
@@ -434,7 +466,7 @@ def populate_action_level(window_self, action_list, container, level,
                 window_self.last_focused_action = obj
                 window_self.delete_action(lst, obj)
 
-            del_btn = Gtk.Button(icon_name="user-trash-symbolic")
+            del_btn = Gtk.Button(icon_name=Icon.DELETE)
             del_btn.add_css_class("flat")
             del_btn.add_css_class("error")
             del_btn.set_tooltip_text("Delete Action")
@@ -443,7 +475,7 @@ def populate_action_level(window_self, action_list, container, level,
             del_btn.connect("clicked", delete_row_action)
             hover_btns.append(del_btn)
 
-            more_btn = Gtk.MenuButton(icon_name="view-more-symbolic")
+            more_btn = Gtk.MenuButton(icon_name=Icon.MORE)
             more_btn.add_css_class("flat")
             more_btn.set_tooltip_text("More Action Controls")
             more_btn.set_valign(Gtk.Align.CENTER)
@@ -514,6 +546,23 @@ def populate_action_level(window_self, action_list, container, level,
                 if action_id:
                     window_self.extract_to_subflow([action_id])
 
+            def pop_out_row_action(obj=action_obj):
+                window_self.last_focused_action = obj
+                from webstudio.actions.tree import ensure_action_ids
+                ensure_action_ids(getattr(window_self, "actions", []))
+                action_id = str(obj.get("id") or "")
+                if not action_id:
+                    return
+                # Keep the current graph arrangement; removing the action
+                # from the sequence must not reflow unrelated cards.
+                freeze = getattr(
+                    getattr(window_self, "graph_view", None),
+                    "freeze_layout", None)
+                if callable(freeze):
+                    freeze()
+                window_self.run_edit_command(
+                    SEPARATOR.join(("actions", "pop", action_id)))
+
             def open_subflow_row_action(obj=action_obj):
                 name = str(obj.get("subflow") or "")
                 if not window_self.open_subflow(name):
@@ -537,25 +586,30 @@ def populate_action_level(window_self, action_list, container, level,
                           copy_row=copy_row_action,
                           paste_row=paste_row_action,
                           extract_row=extract_row_action,
-                          open_row=open_subflow_row_action):
+                          open_row=open_subflow_row_action,
+                          pop_out_row=pop_out_row_action):
                 # Four buttons per row are the single largest cost of building
                 # a long list, and almost no row's menu is ever opened, so the
                 # items are built the first time the menu is about to show.
                 if box.get_first_child() is not None:
                     return
-                add("orientation-landscape-symbolic", "Add Action Above",
+                add(Icon.ADD_ABOVE, "Add Action Above",
                     above, sensitive=not is_locked)
-                add("orientation-landscape-inverse-symbolic",
+                add(Icon.ADD_BELOW,
                     "Add Action Below", below, sensitive=not is_locked)
-                add("edit-copy-symbolic", "Copy Action", copy_row)
-                paste_item = add("edit-paste-symbolic", "Paste Action",
+                add(Icon.COPY, "Copy Action", copy_row)
+                paste_item = add(Icon.PASTE, "Paste Action",
                                  paste_row, sensitive=not is_locked)
                 if is_locked:
                     paste_item.set_tooltip_text("Unlock the project to paste")
                 if row_action.get("name") == "Call_Subflow":
-                    add("go-next-symbolic", "Open Subflow", open_row)
-                add("view-list-symbolic", "Extract to Subflow\u2026",
+                    add(Icon.FORWARD, "Open Subflow", open_row)
+                add(Icon.SUBFLOWS, "Extract to Subflow\u2026",
                     extract_row, sensitive=not is_locked)
+                if not is_out_of_tree(row_action):
+                    add(Icon.DETACHED,
+                        "Pop Out of Execution Order", pop_out_row,
+                        sensitive=not is_locked)
 
             more_btn.set_create_popup_func(fill_menu)
             more_btn.fill_menu = fill_menu
@@ -640,7 +694,8 @@ def populate_action_level(window_self, action_list, container, level,
             if not collapsed:
                 build_action_list(
                     window_self, action_obj["children"], children_container,
-                    level + 1, owner_id=str(action_obj.get("id") or ""))
+                    level + 1, owner_id=str(action_obj.get("id") or ""),
+                    allow_drop=allow_drop)
                 reveal_holder["built"] = True
             else:
                 reveal_holder["built"] = False
