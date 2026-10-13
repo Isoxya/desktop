@@ -460,8 +460,14 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("Gtk.GestureClick()", status_bar)
         self.assertIn('copy_gesture.set_button(1)', status_bar)
         self.assertIn("scrolled.add_controller(copy_gesture)", status_bar)
+        self.assertIn("host.status_bar_box.add_controller(copy_gesture)",
+                      status_bar)
         self.assertIn("Click to copy the status text", status_bar)
-        self.assertIn('"status_label", "command_status_label"', status_bar)
+        self.assertIn('("status_label", "status_marquee")', status_bar)
+        self.assertIn(
+            '("command_status_label", "command_status_marquee")', status_bar)
+        self.assertIn("def _status_bar_clicked(host, x, y, display=None):",
+                      status_bar)
         self.assertIn('Adw.Toast.new("Copied status to clipboard")', status_bar)
 
     def test_execution_settings_live_only_in_preferences(self):

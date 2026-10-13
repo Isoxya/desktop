@@ -19,6 +19,7 @@ from webstudio.secrets import (
     SecretError, SecretRef, is_secret, secret_key, set_secret,
 )
 from webstudio.ui import file_dialogs
+from webstudio.ui.shell.errors import report_status_error
 from webstudio.variables.paging import (
     merge_dict_page, merge_list_page, page_slice,
 )
@@ -341,13 +342,7 @@ class AddOrEditVariableDialog(Adw.Window):
         try:
             self.selected_file = variable_module.file_from_path(path)
         except Exception as exc:
-            dialog = Adw.MessageDialog(
-                transient_for=self,
-                heading="Could Not Read File",
-                body=str(exc),
-            )
-            dialog.add_response("ok", "OK")
-            dialog.present()
+            self._show_error("Could Not Read File", str(exc))
             return
         if getattr(self, "replace_file_btn", None) is not None:
             self.replace_file_btn.set_label("Load another file…")
@@ -510,6 +505,14 @@ class AddOrEditVariableDialog(Adw.Window):
         self.dict_rows_container.append(row)
         self.dict_row_entries.append((k_entry, v_entry))
 
+    def _show_error(self, heading, body):
+        report_status_error(self, body, heading=heading)
+        dialog = Adw.MessageDialog(
+            transient_for=self, heading=heading, body=body)
+        dialog.add_response("ok", "OK")
+        dialog.present()
+        return dialog
+
     def on_save_clicked(self, button):
         name = variable_module.normalize_name(self.name_entry.get_text())
         if name != self.name_entry.get_text():
@@ -526,24 +529,15 @@ class AddOrEditVariableDialog(Adw.Window):
         problem = (variable_module.name_problem(name)
                    if name and name != self.old_name else "")
         if problem:
-            dialog = Adw.MessageDialog(
-                transient_for=self,
-                heading="Invalid Variable Name",
-                body=problem,
-            )
-            dialog.add_response("ok", "OK")
-            dialog.present()
+            self._show_error("Invalid Variable Name", problem)
             return
 
         # Adding/renaming onto an existing sibling would silently destroy it.
         if name and name != self.old_name and self.name_exists and self.name_exists(name):
-            dialog = Adw.MessageDialog(
-                transient_for=self,
-                heading="Name Already Exists",
-                body=f"'{name}' already exists here. Choose a different name instead of overwriting it.",
-            )
-            dialog.add_response("ok", "OK")
-            dialog.present()
+            self._show_error(
+                "Name Already Exists",
+                f"'{name}' already exists here. Choose a different name "
+                "instead of overwriting it.")
             return
 
         try:
@@ -615,18 +609,7 @@ class AddOrEditVariableDialog(Adw.Window):
                 self.on_saved(self.old_name, name, parsed_val)
             self.close()
         except SecretError as e:
-            dialog = Adw.MessageDialog(
-                transient_for=self,
-                heading="Secret Storage",
-                body=str(e),
-            )
-            dialog.add_response("ok", "OK")
-            dialog.present()
+            self._show_error("Secret Storage", str(e))
         except Exception as e:
-            dialog = Adw.MessageDialog(
-                transient_for=self,
-                heading="Invalid Format",
-                body=f"Failed to parse variable value: {e}"
-            )
-            dialog.add_response("ok", "OK")
-            dialog.present()
+            self._show_error(
+                "Invalid Format", f"Failed to parse variable value: {e}")

@@ -70,6 +70,14 @@ class StatusBarStyleTest(unittest.TestCase):
                 "@warning_color"):
             self.assertIn(colour, source)
 
+    def test_a_running_status_bar_has_no_accent_tint(self):
+        source = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+                  "style_panels.py").read_text(encoding="utf-8")
+        block = source.split(".status-bar.run-running {", 1)[1].split(
+            "}", 1)[0]
+        self.assertNotIn("@accent_color", block)
+        self.assertIn("rgba(0, 0, 0, 0.06)", block)
+
     def test_editor_and_manager_use_the_shared_helper(self):
         root = REPO_ROOT / "webstudio"
         for relative in (

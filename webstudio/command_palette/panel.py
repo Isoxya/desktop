@@ -20,6 +20,7 @@ from webstudio.command_engine.engine import carry_out
 from webstudio.command_engine.language import CommandError
 from webstudio.command_palette.completions import CommandCompletionsMixin
 from webstudio.command_palette.rows import CommandRowsMixin
+from webstudio.ui.shell.errors import report_status_error
 
 
 class CommandPaletteMixin(CommandRowsMixin, CommandCompletionsMixin):
@@ -281,6 +282,7 @@ class CommandPaletteMixin(CommandRowsMixin, CommandCompletionsMixin):
 
     def command_failed(self, message):
         """Tell the user that the command could not be carried out."""
+        report_status_error(self, message)
         self.command_note.set_visible(True)
         self.command_note.set_text(message)
         toast = Adw.Toast.new(message)

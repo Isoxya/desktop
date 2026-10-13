@@ -13,6 +13,7 @@ from webstudio.ui.dialog_helpers import (
     _open_profile_bundle, _run_bg,
     _toast,
 )
+from webstudio.ui.shell.errors import report_status_error
 
 
 class BrowserProfileProfilesMixin:
@@ -241,6 +242,7 @@ class BrowserProfileProfilesMixin:
         _run_bg(work, done, lambda exc: self._show_profile_error("Import Failed", str(exc)))
 
     def _show_profile_error(self, heading, body):
+        report_status_error(self, body, heading=heading)
         dialog = Adw.MessageDialog(
             transient_for=self, heading=heading, body=body)
         dialog.add_response("ok", "OK")

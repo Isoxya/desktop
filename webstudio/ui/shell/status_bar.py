@@ -72,9 +72,16 @@ def _marquee_frame(scrolled, _clock, label):
 
 def current_status_text(bar):
     """The text the shared bar is showing: a run/AI status or a command."""
-    for attribute in ("status_label", "command_status_label"):
-        label = getattr(bar, attribute, None)
+    rows = (
+        ("status_label", "status_marquee"),
+        ("command_status_label", "command_status_marquee"),
+    )
+    for label_attribute, marquee_attribute in rows:
+        label = getattr(bar, label_attribute, None)
         if label is None or not label.get_visible():
+            continue
+        marquee = getattr(bar, marquee_attribute, None)
+        if marquee is not None and not marquee.get_visible():
             continue
         text = label.get_text()
         if str(text or "").strip():
@@ -104,6 +111,30 @@ def _copy_status_clicked(host, display=None):
         overlay.add_toast(Adw.Toast.new("Copied status to clipboard"))
 
 
+def _status_bar_target_is_control(bar, target):
+    """Whether ``target`` belongs to a button or to one of the text rows."""
+    marquees = (
+        getattr(bar, "status_marquee", None),
+        getattr(bar, "command_status_marquee", None),
+    )
+    while target is not None and target is not bar:
+        if isinstance(target, Gtk.Button) or target in marquees:
+            return True
+        target = target.get_parent()
+    return False
+
+
+def _status_bar_clicked(host, x, y, display=None):
+    """Copy from the bar background, gaps, and padding, not from controls."""
+    bar = getattr(host, "status_bar_box", None)
+    if bar is None:
+        return
+    target = bar.pick(x, y, Gtk.PickFlags.DEFAULT)
+    if _status_bar_target_is_control(bar, target):
+        return
+    _copy_status_clicked(host, display=display)
+
+
 def _build_status_marquee(host, label, attribute):
     """Put ``label`` in a no-chrome viewport that can tick sideways."""
     scrolled = Gtk.ScrolledWindow()
@@ -119,14 +150,13 @@ def _build_status_marquee(host, label, attribute):
         lambda _label, _pspec: _sync_marquee_text(scrolled, label))
     scrolled.connect("map", lambda _widget: _reset_marquee(scrolled))
     scrolled.add_tick_callback(_marquee_frame, label)
-    scrolled.set_tooltip_text("Click to copy the status text")
-    scrolled.set_cursor_from_name("pointer")
     copy_gesture = Gtk.GestureClick()
     copy_gesture.set_button(1)
     copy_gesture.connect(
         "released", lambda *_args: _copy_status_clicked(host))
     scrolled.add_controller(copy_gesture)
     setattr(host, attribute, scrolled)
+    setattr(host.status_bar_box, attribute, scrolled)
     return scrolled
 
 
@@ -331,6 +361,18 @@ def build_run_status_bar(host, *, include_commands=True, include_report=True,
         host.history_btn.set_tooltip_text("Show Command History")
         host.history_btn.connect("clicked", host.on_command_history_clicked)
         host.status_bar_box.append(host.history_btn)
+
+    # The text marquees handle clicks on the text itself.  This second
+    # gesture covers the bar's padding and the gaps between the controls, so
+    # every non-button part of the status bar copies the visible status.
+    host.status_bar_box.set_tooltip_text("Click to copy the status text")
+    host.status_bar_box.set_cursor_from_name("pointer")
+    copy_gesture = Gtk.GestureClick()
+    copy_gesture.set_button(1)
+    copy_gesture.connect(
+        "released",
+        lambda _gesture, _n_press, x, y: _status_bar_clicked(host, x, y))
+    host.status_bar_box.add_controller(copy_gesture)
 
     return host.status_bar_box
 

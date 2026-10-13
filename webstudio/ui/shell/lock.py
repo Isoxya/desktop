@@ -7,6 +7,7 @@ from webstudio.app import reset as app_reset
 from webstudio.app.application_state import ApplicationState
 from webstudio.command_engine.builders import settings_command
 from webstudio.ui.dialog_helpers import _run_bg
+from webstudio.ui.shell.errors import report_status_error
 
 
 class WindowLockMixin:
@@ -297,6 +298,9 @@ class WindowLockMixin:
             lines.append("Some items could not be deleted:")
             lines.extend(
                 f"{path}: {error}" for path, error in result.errors)
+            report_status_error(
+                self, "\n".join(lines[-len(result.errors) - 1:]),
+                heading="Application Reset")
         dialog = Adw.MessageDialog(
             transient_for=self,
             heading="Application Reset",

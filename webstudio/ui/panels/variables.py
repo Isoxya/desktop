@@ -16,6 +16,7 @@ from webstudio.command_engine.engine import carry_out
 from webstudio.command_engine.language import CommandError
 from webstudio.ui.animation import flash
 from webstudio.ui import file_dialogs
+from webstudio.ui.shell.errors import show_error_toast
 from webstudio.variables.ui.child_type_picker import ChildTypePickerDialog
 from webstudio.ui.dnd import attach_file_drop_target, attach_edge_autoscroll
 from webstudio.ui.editor.variables import (
@@ -165,7 +166,7 @@ class VariablePanelMixin:
         try:
             carry_out(command_target(self), line)
         except CommandError as exc:
-            self.toast_overlay.add_toast(Adw.Toast.new(str(exc)))
+            show_error_toast(self, str(exc))
             return False
         return True
 
@@ -178,7 +179,7 @@ class VariablePanelMixin:
             add_variable_value(
                 command_target(self), name, type_name, value, parent_ref)
         except (CommandError, variable_module.VariableError) as exc:
-            self.toast_overlay.add_toast(Adw.Toast.new(str(exc)))
+            show_error_toast(self, str(exc))
             return False
         return True
 
@@ -293,7 +294,7 @@ class VariablePanelMixin:
                     replace_variable_value(
                         command_target(self), reference, new_val, rename)
                 except (CommandError, variable_module.VariableError) as exc:
-                    self.toast_overlay.add_toast(Adw.Toast.new(str(exc)))
+                    show_error_toast(self, str(exc))
                     return
                 return
             self.run_variable_command(

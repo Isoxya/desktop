@@ -28,6 +28,7 @@ from webstudio.actions.ui.dialog_views import (
     SECTION_HINTS, SelectView, SubflowArgumentsView, SwitchView,
     TextEntryView, TextView, VariableView, VariablesView,
 )
+from webstudio.ui.shell.errors import report_status_error
 
 
 class ActionDialog(Adw.Window):
@@ -440,6 +441,7 @@ class ActionDialog(Adw.Window):
             self.collect_action(), is_new=self.is_new)
 
     def _show_error(self, message):
+        report_status_error(self.parent_window, message)
         self.error_label.set_text(message)
         self.error_label.set_visible(True)
         adjustment = self.scrolled.get_vadjustment()

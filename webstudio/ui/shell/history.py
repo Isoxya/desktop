@@ -20,6 +20,7 @@ from webstudio.secrets import redact_text
 from webstudio.command_engine.language import (
     SEPARATOR, CommandError,
 )
+from webstudio.ui.shell.errors import clear_status_error, show_error_toast
 
 
 def _debug_step_mode_for_key(keyval, state):
@@ -108,7 +109,7 @@ class WindowHistoryMixin:
         try:
             message = carry_out(command_target(self), line, context=context)
         except CommandError as exc:
-            self.toast_overlay.add_toast(Adw.Toast.new(str(exc)))
+            show_error_toast(self, str(exc))
             return False
         said = getattr(self, "command_said", None)
         if message and callable(said):
@@ -164,6 +165,8 @@ class WindowHistoryMixin:
         self._trim_command_history()
         self._update_command_status(entry)
         self._append_command_history_row(entry)
+        # A successful command is newer than the error it followed.
+        clear_status_error(self)
 
     def _trim_command_history(self):
         """Drop the oldest entries when the console reaches its cap."""

@@ -41,11 +41,13 @@ class WindowRunnerMixin:
             add_status(status, text)
 
     def _sync_status_bar_mode(self):
-        """Show command text while idle and run/AI status while busy."""
+        """Show command text while idle and run/AI/error status while busy."""
         running = bool(getattr(self, "is_running", False))
         ai_status = bool(str(getattr(self, "_ai_status_text", "") or "").strip())
-        log_visible = running or ai_status
-        action_visible = not running and not ai_status
+        error_status = bool(
+            str(getattr(self, "_status_error_text", "") or "").strip())
+        log_visible = running or ai_status or error_status
+        action_visible = not running and not ai_status and not error_status
         log_label = getattr(self, "status_label", None)
         action_label = getattr(self, "command_status_label", None)
         if log_label is not None:
@@ -141,6 +143,7 @@ class WindowRunnerMixin:
                     self._apply_debug_pause(event)
                 elif isinstance(event, RunStarted):
                     self.debug_paused_path = None
+                    self._status_error_text = ""
                     self._hide_debug_controls()
                     set_status_bar_outcome(
                         getattr(self, "status_bar_box", None), RUNNING)
@@ -723,6 +726,8 @@ class WindowRunnerMixin:
             getattr(self, "project_inputs", []))
         self.runtime_variables = copy.deepcopy(initial_variables)
         self.runtime_snapshot = copy.deepcopy(self.runtime_variables)
+        # A new run replaces any idle error that was still on the bar.
+        self._status_error_text = ""
         self.status_label.set_text("Starting automation...")
         set_status_bar_outcome(
             getattr(self, "status_bar_box", None), RUNNING)
