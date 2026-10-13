@@ -13,6 +13,7 @@ from unittest.mock import patch
 from tests.support import REPO_ROOT
 from webstudio.ai.providers import registry
 from webstudio.ai.providers.base import _request_headers
+from webstudio.app import paths as app_paths
 
 
 class CustomProviderRegistryTest(unittest.TestCase):
@@ -135,7 +136,8 @@ class CustomProviderRegistryTest(unittest.TestCase):
                 invalid, directory=self.root / "providers")
 
     def test_user_provider_directory_follows_xdg_config_home(self):
-        with patch.dict(os.environ, {"XDG_CONFIG_HOME": self.folder.name}):
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": self.folder.name}), \
+                patch.object(app_paths, "IS_WINDOWS", False):
             self.assertEqual(
                 registry.user_provider_dir(),
                 self.root / "webstudio" / "ai_providers")
@@ -151,6 +153,10 @@ class CustomProviderRegistryTest(unittest.TestCase):
         environment["XDG_CONFIG_HOME"] = self.folder.name
         environment["PYTHONPATH"] = str(REPO_ROOT)
         code = (
+            "import sys;"
+            f"sys.path.insert(0, {str(REPO_ROOT)!r});"
+            "from webstudio.app import paths as app_paths;"
+            "app_paths.IS_WINDOWS = False;"
             "from webstudio.ai.providers import registry;"
             "print(','.join(registry.provider_ids()));"
             "registry.reload_providers();"

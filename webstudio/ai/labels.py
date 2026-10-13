@@ -25,10 +25,11 @@ TOOL_FALLBACK_NAME = "Tool"
 @lru_cache(maxsize=1)
 def os_user_name():
     """The OS account name, preferring the full name over the login name."""
-    if pwd is not None:
+    getuid = getattr(os, "getuid", None)
+    if pwd is not None and getuid is not None:
         try:
-            entry = pwd.getpwuid(os.getuid())
-        except (KeyError, OSError):
+            entry = pwd.getpwuid(getuid())
+        except (KeyError, OSError, AttributeError):
             entry = None
         if entry is not None:
             full_name = str(getattr(entry, "pw_gecos", "") or "").split(",")[0]

@@ -78,7 +78,8 @@ class AppSettingsStorageTest(unittest.TestCase):
         data = json.loads(Path(self.path).read_text(encoding="utf-8"))
         self.assertEqual(data["webdriver_config"], {"run_timeout": 30})
         self.assertEqual(data["ai_config"], {"provider": "google"})
-        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
+        if os.name != "nt":
+            self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
 
         loaded = storage.load_app_settings()
         self.assertEqual(loaded["run_timeout"], 30)

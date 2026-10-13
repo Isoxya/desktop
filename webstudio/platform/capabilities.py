@@ -8,6 +8,24 @@ IS_WINDOWS = sys.platform == "win32"
 IS_LINUX = sys.platform.startswith("linux")
 
 
+def _detect_wine():
+    """Whether this Windows process is running under Wine.
+
+    Wine's window surface does not blend GTK's client-side shadow the way
+    DWM does on Windows, so a few visual workarounds only apply there.
+    """
+    if not IS_WINDOWS:
+        return False
+    try:
+        import ctypes
+        return hasattr(ctypes.windll.ntdll, "wine_get_version")
+    except Exception:
+        return False
+
+
+IS_WINE = _detect_wine()
+
+
 def _module_available(name):
     try:
         import importlib.util

@@ -3,11 +3,40 @@
 
 from gi.repository import Gtk, Gdk
 
+from webstudio.platform.capabilities import IS_WINDOWS, IS_WINE
 from webstudio.ui.shell.style_core import WINDOW_CSS_CORE
 from webstudio.ui.shell.style_panels import WINDOW_CSS_PANELS
 
 
+WINDOWS_MONO_FONT_CSS = """
+            /* Wine's generic monospace family resolves to a bitmap font at
+               small sizes, which makes command output blocky.  Courier New is
+               scalable in Wine and on Windows. */
+            button.action-id,
+            .code-editor-frame textview,
+            .ai-tool-detail,
+            .command-syntax,
+            .command-status,
+            .log-console,
+            .command-history-time,
+            .command-history-text {
+                font-family: "Courier New", "Liberation Mono", monospace;
+            }
+            """
+
+WINE_WINDOW_CSS = """
+            /* Wine does not blend GTK's client-side shadow, so it paints as
+               an opaque black border around every window. */
+            window.csd {
+                box-shadow: none;
+            }
+            """
+
 WINDOW_CSS = WINDOW_CSS_CORE + WINDOW_CSS_PANELS
+if IS_WINDOWS:
+    WINDOW_CSS += WINDOWS_MONO_FONT_CSS
+if IS_WINE:
+    WINDOW_CSS += WINE_WINDOW_CSS
 
 _CSS_INSTALLED = False
 

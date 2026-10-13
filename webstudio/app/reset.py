@@ -104,7 +104,7 @@ def downloads_dir(environ=None):
         pass
 
     home = str(environ.get("HOME") or os.path.expanduser("~"))
-    return os.path.join(home, "Downloads")
+    return _absolute(os.path.join(home, "Downloads"))
 
 
 def app_directories():

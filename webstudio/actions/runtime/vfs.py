@@ -22,6 +22,7 @@ import threading
 import time
 
 from webstudio.app.paths import app_runtime_dir
+from webstudio.platform.paths import normalize_user_path
 
 VFS_PREFIX = "vfs:///"
 VFS_ROOT = os.path.join(app_runtime_dir(), "run_tmp")
@@ -104,11 +105,12 @@ def home_path(value):
 
     ``/`` means the home directory itself, ``/Documents`` means
     ``~/Documents``, and an absolute path that is already inside the home
-    directory is accepted as written.  Anything that would escape the home
-    directory is rejected.
+    directory is accepted as written.  On Windows a drive path written the
+    way the command palette gives it, ``c/users/alice/Desktop``, is accepted
+    too.  Anything that would escape the home directory is rejected.
     """
     home = os.path.realpath(os.path.expanduser("~"))
-    raw = str(value or "").strip()
+    raw = normalize_user_path(str(value or "").strip())
     if not raw or raw == "/":
         return home
     expanded = os.path.expanduser(raw)

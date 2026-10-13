@@ -110,8 +110,13 @@ def atomic_copy_file(src, dest):
         clone_file(src, tmp_path)
         # The cloned file keeps the source mode, which may be read-only.  An
         # fsync only needs a readable descriptor, so never request write mode.
-        with open(tmp_path, "rb") as copied:
-            os.fsync(copied.fileno())
+        # Windows rejects _commit on some read-only handles; durability is
+        # best effort there, and a failed flush must not lose the copy.
+        try:
+            with open(tmp_path, "rb") as copied:
+                os.fsync(copied.fileno())
+        except OSError:
+            pass
         os.replace(tmp_path, dest)
         tmp_path = None
         _fsync_dir(directory)

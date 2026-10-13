@@ -2,10 +2,35 @@
 """Application paths for Windows, mirroring the XDG helpers."""
 
 import os
+import re
 import sys
 
 IS_WINDOWS = sys.platform == "win32"
 APP_DIRNAME = "webstudio"
+
+# The command palette separates arguments with ``\``, so a Windows path in a
+# command is written with forward slashes: ``c/users/alice/Desktop``.  Match
+# that drive-letter spelling separately from an already absolute ``C:/...``
+# path.  A bare relative path such as ``Documents/report.csv`` is left alone.
+_DRIVE_RELATIVE = re.compile(r"^([A-Za-z])/(.*)$")
+_DRIVE_FORWARD = re.compile(r"^([A-Za-z]):/(.*)$")
+
+
+def normalize_user_path(value):
+    """Normalize a path written in the command palette's forward-slash style.
+
+    Windows paths in the palette use ``c/users/alice/Desktop`` instead of
+    ``c:\\users\\alice\\Desktop`` so the backslash separator does not need
+    escaping.  This turns that spelling into a native absolute path.  Other
+    platforms and untouched spellings are returned unchanged.
+    """
+    text = str(value or "")
+    if not IS_WINDOWS:
+        return text
+    match = _DRIVE_RELATIVE.match(text) or _DRIVE_FORWARD.match(text)
+    if match is None:
+        return text
+    return f"{match.group(1).upper()}:\\" + match.group(2).replace("/", "\\")
 
 
 def _env(name):

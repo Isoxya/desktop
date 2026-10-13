@@ -73,6 +73,14 @@ class CommandParsingTest(unittest.TestCase):
         arguments = split_arguments(r"actions\add\X\url=https://e.test/?a=b")
         self.assertEqual(arguments[-1], ("url", "https://e.test/?a=b"))
 
+    def test_forward_slashes_are_ordinary_value_text(self):
+        command, rest = parse_command(
+            r"actions\edit\a1\path=c/users/alice/Desktop")
+        self.assertEqual(command["id"], "actions/edit")
+        self.assertEqual(
+            split_arguments(rest),
+            ["a1", ("path", "c/users/alice/Desktop")])
+
     def test_parse_command_returns_the_command_and_the_rest(self):
         command, rest = parse_command(r"actions\add\Open_URL")
         self.assertEqual(command["id"], "actions/add")

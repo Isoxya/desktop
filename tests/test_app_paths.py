@@ -23,7 +23,8 @@ class XdgPathsTest(unittest.TestCase):
                 "XDG_STATE_HOME": os.path.join(tmp, "state"),
                 "XDG_RUNTIME_DIR": os.path.join(tmp, "run"),
             }
-            with patch.dict(os.environ, env, clear=False):
+            with patch.dict(os.environ, env, clear=False), \
+                    patch.object(paths, "IS_WINDOWS", False):
                 self.assertEqual(
                     paths.app_config_dir(),
                     os.path.join(tmp, "config", "webstudio"))
@@ -44,12 +45,13 @@ class XdgPathsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             with patch.dict(os.environ, {
                     "HOME": home,
+                    "USERPROFILE": home,
                     "XDG_CONFIG_HOME": "",
                     "XDG_DATA_HOME": "",
                     "XDG_CACHE_HOME": "",
                     "XDG_STATE_HOME": "",
                     "XDG_RUNTIME_DIR": "",
-            }, clear=False):
+            }, clear=False), patch.object(paths, "IS_WINDOWS", False):
                 self.assertEqual(
                     paths.config_home(), os.path.join(home, ".config"))
                 self.assertEqual(
@@ -64,12 +66,13 @@ class XdgPathsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             with patch.dict(os.environ, {
                     "HOME": home,
+                    "USERPROFILE": home,
                     "XDG_CONFIG_HOME": "relative/config",
                     "XDG_DATA_HOME": "relative/data",
                     "XDG_CACHE_HOME": "relative/cache",
                     "XDG_STATE_HOME": "relative/state",
                     "XDG_RUNTIME_DIR": "relative/run",
-            }, clear=False):
+            }, clear=False), patch.object(paths, "IS_WINDOWS", False):
                 self.assertEqual(
                     paths.config_home(), os.path.join(home, ".config"))
                 self.assertEqual(
@@ -93,7 +96,11 @@ class XdgPathsTest(unittest.TestCase):
                 "PYTHONPATH": str(REPO_ROOT),
             })
             script = (
+                "import sys\n"
+                f"sys.path.insert(0, {str(REPO_ROOT)!r})\n"
                 "import json\n"
+                "from webstudio.app import paths as app_paths\n"
+                "app_paths.IS_WINDOWS = False\n"
                 "from webstudio.settings.defaults import APP_SETTINGS_PATH\n"
                 "from webstudio.projects.library import DEFAULT_PROJECTS_DIR\n"
                 "from webstudio.browser.profiles.paths import DATA_ROOT\n"

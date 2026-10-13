@@ -88,7 +88,9 @@ class SenderLabelTest(unittest.TestCase):
             pw_gecos = "Alice Example,,,"
             pw_name = "alice"
 
-        with patch.object(labels, "pwd") as pwd_module:
+        with patch.object(labels, "pwd") as pwd_module, \
+                patch.object(labels.os, "getuid", return_value=1000,
+                             create=True):
             pwd_module.getpwuid.return_value = Entry()
             labels.os_user_name.cache_clear()
             self.assertEqual(labels.os_user_name(), "Alice Example")

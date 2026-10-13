@@ -14,18 +14,18 @@ def stop_process(proc, force=False):
     if proc is None:
         return
     if IS_WINDOWS:
+        command = ["taskkill", "/PID", str(proc.pid), "/T"]
+        if force:
+            command.append("/F")
         try:
-            if force:
-                subprocess.call(
-                    ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            else:
-                proc.terminate()
-            return
+            if subprocess.call(
+                    command, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL) == 0:
+                return
         except OSError:
             pass
         try:
-            proc.kill()
+            proc.kill() if force else proc.terminate()
         except OSError:
             pass
         return
@@ -39,19 +39,33 @@ def stop_process(proc, force=False):
             pass
 
 
+def _windows_process_alive(pid):
+    """Check liveness with ``tasklist``.
+
+    ``os.kill(pid, 0)`` is not a probe on Windows: Python emulates it with
+    ``TerminateProcess``.  Use a read-only query instead, and fail safe (treat
+    the process as alive) when ``tasklist`` itself is unavailable.
+    """
+    pid_text = str(pid)
+    try:
+        completed = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid_text}",
+             "/FO", "CSV", "/NH"],
+            capture_output=True, text=True, timeout=5, check=False)
+    except (OSError, subprocess.SubprocessError, TypeError, ValueError):
+        return True
+    if completed.returncode != 0:
+        return True
+    # CSV output quotes the PID, e.g. "python.exe","4242","Console",...
+    return f'"{pid_text}"' in (completed.stdout or "")
+
+
 def process_alive(pid):
     """Whether ``pid`` is a running process."""
     if pid == os.getpid():
         return True
     if IS_WINDOWS:
-        if hasattr(os, "kill"):
-            try:
-                os.kill(pid, 0)
-                return True
-            except (OSError, PermissionError):
-                # Windows returns an access error for a live privileged pid.
-                return True
-        return False
+        return _windows_process_alive(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
