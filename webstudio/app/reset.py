@@ -23,6 +23,11 @@ from webstudio.app import paths
 BACKUP_PREFIX = "webstudio-backup-"
 BACKUP_EXTENSION = ".zip"
 
+# The settings file also carries navigation history.  A settings-only reset
+# keeps that history because it is not a preference and its projects still
+# exist on disk.
+PRESERVED_APP_SETTINGS = ("recent_projects",)
+
 # Only these durable directories are copied into the backup.  Cache and
 # runtime data are rebuilt on demand, so backing them up would only make the
 # archive larger without preserving anything the user cannot recreate.
@@ -256,6 +261,24 @@ def clear_app_secrets():
     return cleared
 
 
+def reset_app_settings():
+    """Restore application settings without touching user data.
+
+    Only the preference sections are removed.  Projects, browser profiles,
+    subflows, recent-project history and user provider manifests stay exactly
+    where they are.  Returns ``True`` when the settings file was written.
+    """
+    from webstudio.settings.storage import read_app_settings, write_app_settings
+
+    data = read_app_settings()
+    kept = {
+        key: data[key]
+        for key in PRESERVED_APP_SETTINGS
+        if key in data
+    }
+    return write_app_settings(kept)
+
+
 def reset_app_data(destination_dir=None, directories=None, secrets=True):
     """Back up the durable app data, then delete all app directories.
 
@@ -274,7 +297,8 @@ def reset_app_data(destination_dir=None, directories=None, secrets=True):
 
 
 __all__ = [
-    "BACKUP_EXTENSION", "BACKUP_PREFIX", "ResetResult", "app_directories",
-    "backup_app_data", "clear_app_secrets", "delete_app_data",
-    "downloads_dir", "durable_directories", "reset_app_data",
+    "BACKUP_EXTENSION", "BACKUP_PREFIX", "PRESERVED_APP_SETTINGS",
+    "ResetResult", "app_directories", "backup_app_data", "clear_app_secrets",
+    "delete_app_data", "downloads_dir", "durable_directories",
+    "reset_app_data", "reset_app_settings",
 ]

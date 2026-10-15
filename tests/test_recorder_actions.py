@@ -34,6 +34,9 @@ class RecorderPreferencesPageTest(unittest.TestCase):
         self.addCleanup(self.patch.stop)
 
     def test_toggling_a_recorder_filter_saves_an_app_preference(self):
+        from webstudio.settings.recorder_preferences import (
+            save_recorder_ignore_actions,
+        )
         from webstudio.settings.ui.pages.recorder import RecorderPage
 
         class Parent:
@@ -43,6 +46,9 @@ class RecorderPreferencesPageTest(unittest.TestCase):
             def run_edit_command(self, *args, **kwargs):
                 self.commands.append((args, kwargs))
 
+        # Start from an explicit "record everything" list so this test covers
+        # direct persistence rather than the installation defaults.
+        save_recorder_ignore_actions([])
         parent = Parent()
         page = RecorderPage(parent)
         page.build_page()
@@ -60,6 +66,25 @@ class RecorderPreferencesPageTest(unittest.TestCase):
         data = json.loads(Path(self.path).read_text(encoding="utf-8"))
         self.assertEqual(
             data["recorder_preferences"]["ignore_actions"], ["Type_Text"])
+
+    def test_page_starts_with_the_installation_filters(self):
+        from webstudio.settings.ui.pages.recorder import RecorderPage
+
+        class Parent:
+            pass
+
+        page = RecorderPage(Parent())
+        page.build_page()
+        self.assertTrue(
+            page.recorder_ignored["Hover_Over_Element"].get_active())
+        self.assertTrue(
+            page.recorder_ignored["Scroll_by_Pixels"].get_active())
+
+        page.recorder_ignored["Hover_Over_Element"].set_active(False)
+        data = json.loads(Path(self.path).read_text(encoding="utf-8"))
+        self.assertEqual(
+            data["recorder_preferences"]["ignore_actions"],
+            ["Scroll_by_Pixels"])
 
 
 class RecorderActionsTest(unittest.TestCase):

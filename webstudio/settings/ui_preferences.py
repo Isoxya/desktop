@@ -31,9 +31,11 @@ def load_ui_preferences(default_config=None):
     merged.update(stored)
     if not isinstance(merged.get("show_variable_thumbnails"), bool):
         merged["show_variable_thumbnails"] = base.get(
-            "show_variable_thumbnails", True)
+            "show_variable_thumbnails",
+            DEFAULT_UI_PREFERENCES["show_variable_thumbnails"])
     if not isinstance(merged.get("debug_options"), bool):
-        merged["debug_options"] = base.get("debug_options", True)
+        merged["debug_options"] = base.get(
+            "debug_options", DEFAULT_UI_PREFERENCES["debug_options"])
     return merged
 
 
@@ -44,11 +46,17 @@ def save_ui_preferences(ui_preferences):
     Returns ``True`` on success; a write failure is reported but never fatal.
     """
     clean = copy.deepcopy(ui_preferences) if isinstance(ui_preferences, dict) else {}
-    value = clean.get("show_variable_thumbnails", True)
-    clean["show_variable_thumbnails"] = value if isinstance(value, bool) else True
-    debug_options = clean.get("debug_options", True)
-    clean["debug_options"] = debug_options if isinstance(
-        debug_options, bool) else True
+    value = clean.get(
+        "show_variable_thumbnails",
+        DEFAULT_UI_PREFERENCES["show_variable_thumbnails"])
+    clean["show_variable_thumbnails"] = (
+        value if isinstance(value, bool)
+        else DEFAULT_UI_PREFERENCES["show_variable_thumbnails"])
+    debug_options = clean.get(
+        "debug_options", DEFAULT_UI_PREFERENCES["debug_options"])
+    clean["debug_options"] = (
+        debug_options if isinstance(debug_options, bool)
+        else DEFAULT_UI_PREFERENCES["debug_options"])
     data = read_app_settings()
     data["ui_preferences"] = clean
     return write_app_settings(data)

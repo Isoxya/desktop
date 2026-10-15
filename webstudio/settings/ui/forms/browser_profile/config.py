@@ -14,6 +14,7 @@ from webstudio.command_engine.builders import settings_command
 from webstudio.project.subflows import (
     SUBFLOW_TAB_SAME, normalize_subflow_tab_mode,
 )
+from webstudio.settings.defaults import DEFAULT_UI_PREFERENCES
 from webstudio.settings.encoding import canonical_selector
 from webstudio.ui.dialog_helpers import (
     _call_on_saved,
@@ -195,12 +196,14 @@ class BrowserProfileConfigMixin:
             ui_live = getattr(parent, "ui_preferences", None)
             thumbnail_switch = getattr(self, "thumbnail_switch", None)
             if thumbnail_switch is not None and isinstance(ui_live, dict):
-                thumbnail_switch.set_active(bool(
-                    ui_live.get("show_variable_thumbnails", True)))
+                thumbnail_switch.set_active(bool(ui_live.get(
+                    "show_variable_thumbnails",
+                    DEFAULT_UI_PREFERENCES["show_variable_thumbnails"])))
             debug_switch = getattr(self, "debug_options_row", None)
             if debug_switch is not None and isinstance(ui_live, dict):
-                debug_switch.set_active(bool(
-                    ui_live.get("debug_options", True)))
+                debug_switch.set_active(bool(ui_live.get(
+                    "debug_options",
+                    DEFAULT_UI_PREFERENCES["debug_options"])))
         finally:
             self._loading = False
 
@@ -220,6 +223,28 @@ class BrowserProfileConfigMixin:
         # Return a snapshot, never the live dict: the save handler owns the live
         # one and must not have it mutated out from under it mid-write.
         return copy.deepcopy(cfg)
+
+    def on_reset_settings_clicked(self, button):
+        confirm_dialog = Adw.MessageDialog(
+            transient_for=self,
+            heading="Restore Default Settings?",
+            body="This resets AI, execution, recorder, and interface settings "
+                 "and removes saved AI API keys. Projects, browser profiles, "
+                 "subflows, recent projects, and custom provider files are "
+                 "kept."
+        )
+        confirm_dialog.add_response("cancel", "Cancel")
+        confirm_dialog.add_response("restore", "Restore Settings")
+        confirm_dialog.set_response_appearance(
+            "restore", Adw.ResponseAppearance.DESTRUCTIVE)
+
+        def on_response(dialog, response_id):
+            if response_id == "restore" and callable(self.on_reset_settings):
+                self.on_reset_settings()
+                self._sync_from_window()
+
+        confirm_dialog.connect("response", on_response)
+        confirm_dialog.present()
 
     def on_reset_clicked(self, button):
         confirm_dialog = Adw.MessageDialog(

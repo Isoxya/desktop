@@ -39,6 +39,18 @@ class AIProviderKeyMixin:
         self._api_key_cache[provider] = key
         return key
 
+    def _discard_api_key_changes(self):
+        """Forget a pending key write without touching the keyring."""
+        source = self._api_key_save_source
+        self._api_key_save_source = None
+        if source is not None:
+            try:
+                GLib.source_remove(source)
+            except Exception:
+                pass
+        self._pending_api_key = None
+        self._api_key_cache.clear()
+
     def _on_api_key_changed(self, *_args):
         """Coalesce keyring writes while the user is typing."""
         if getattr(self, "_loading", False):

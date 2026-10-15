@@ -63,7 +63,7 @@ DEFAULT_AI_CONFIG = {
     "system_prompt": "",
     "system_prompt_build": "",
     "system_prompt_agent": "",
-    "temperature": 0.7,
+    "temperature": 0.3,
     "top_p": 0.9,
     "top_k": 40,
     "num_predict": -1,

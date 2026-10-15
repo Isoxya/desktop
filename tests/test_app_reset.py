@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 """Reset Application to Defaults backs up, then deletes every app root."""
 
+import json
 import os
 import tempfile
 import unittest
 import zipfile
+from pathlib import Path
 from unittest import mock
 
 from webstudio.app import paths
@@ -81,6 +83,44 @@ class ResetTest(unittest.TestCase):
         # Cache and runtime are disposable, so they are deleted but not kept.
         self.assertNotIn("cache/browser_profiles/Default/cache", names)
         self.assertNotIn("runtime/run_tmp/scratch", names)
+
+    def test_settings_reset_keeps_recent_projects_and_user_data(self):
+        from webstudio.settings import storage
+
+        files = self._make_data()
+        settings_path = os.path.join(
+            paths.app_config_dir(), "app_settings.json")
+        Path(settings_path).write_text(json.dumps({
+            "webdriver_config": {"run_timeout": 30},
+            "ai_config": {"provider": "google", "temperature": 1.2},
+            "ui_preferences": {"debug_options": True},
+            "recorder_preferences": {
+                "ignore_actions": ["Press_Key"],
+            },
+            "recent_projects": ["/tmp/Demo.webstudio"],
+        }), encoding="utf-8")
+
+        with mock.patch.object(storage, "APP_SETTINGS_PATH", settings_path):
+            self.assertTrue(reset.reset_app_settings())
+
+        data = json.loads(Path(settings_path).read_text(encoding="utf-8"))
+        self.assertEqual(data, {"recent_projects": ["/tmp/Demo.webstudio"]})
+        for path in files:
+            if path.endswith("app_settings.json"):
+                continue
+            self.assertTrue(os.path.exists(path), path)
+        self.assertTrue(os.path.isdir(paths.app_config_dir()))
+
+    def test_settings_reset_reports_a_write_failure(self):
+        from webstudio.settings import storage
+
+        self._make_data()
+        settings_path = os.path.join(
+            paths.app_config_dir(), "app_settings.json")
+        with mock.patch.object(storage, "APP_SETTINGS_PATH", settings_path), \
+                mock.patch.object(storage, "write_app_settings",
+                                  return_value=False):
+            self.assertFalse(reset.reset_app_settings())
 
     def test_backup_failure_aborts_before_anything_is_deleted(self):
         self._make_data()

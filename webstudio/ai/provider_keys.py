@@ -56,7 +56,31 @@ def delete_provider_api_key(provider):
         pass
 
 
+def clear_provider_api_keys(providers=None):
+    """Remove the API key for every known provider.
+
+    Returns ``(provider, error)`` pairs for keys that could not be removed.
+    Project secret variables use other keyring names and are never touched.
+    """
+    if providers is None:
+        from webstudio.ai.providers.registry import provider_ids
+        providers = provider_ids()
+
+    errors = []
+    seen = set()
+    for provider in providers:
+        provider = str(provider or "").strip()
+        if not provider or provider in seen:
+            continue
+        seen.add(provider)
+        try:
+            delete_provider_api_key(provider)
+        except Exception as exc:
+            errors.append((provider, str(exc)))
+    return errors
+
+
 __all__ = [
-    "SECRET_PREFIX", "delete_provider_api_key", "get_provider_api_key",
-    "secret_name", "set_provider_api_key",
+    "SECRET_PREFIX", "clear_provider_api_keys", "delete_provider_api_key",
+    "get_provider_api_key", "secret_name", "set_provider_api_key",
 ]

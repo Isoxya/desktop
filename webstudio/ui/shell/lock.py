@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Project locking, interactive state and runtime resets."""
 
-from gi.repository import Adw
+from gi.repository import Adw, GLib
 
 from webstudio.app import reset as app_reset
 from webstudio.app.application_state import ApplicationState
@@ -141,6 +141,73 @@ class WindowLockMixin:
 
         dialog.connect("response", on_response)
         dialog.present()
+
+    def reset_app_settings(self):
+        """Restore application-wide settings without deleting user data.
+
+        Projects, browser profiles, subflows, recent-project history and user
+        provider manifests stay in place.  Saved AI API keys are removed, but
+        project secret variables use different keyring entries and are kept.
+        """
+        if getattr(self, "_reset_in_progress", False):
+            return
+        if self.is_running:
+            self.toast_overlay.add_toast(Adw.Toast.new(
+                "Stop the automation before restoring settings."))
+            return
+
+        settings_window = getattr(self, "_settings_window", None)
+        discard_key = getattr(
+            settings_window, "discard_pending_api_key", None)
+        if callable(discard_key):
+            discard_key()
+
+        # A queued interface write would otherwise recreate the old
+        # preferences after the reset file has been written.
+        flush_preferences = getattr(self, "_flush_ui_preferences_now", None)
+        if callable(flush_preferences):
+            try:
+                flush_preferences()
+            except Exception as exc:
+                print(f"Could not flush preferences before reset: {exc}")
+
+        if not app_reset.reset_app_settings():
+            report_status_error(
+                self,
+                "WebStudio could not write the application settings. "
+                "Nothing was changed.",
+                heading="Could Not Restore Settings",
+            )
+            return
+
+        self.application_state.reset_to_defaults()
+
+        # Remove only AI provider keys.  The keyring also holds project secret
+        # variable values, which belong to user data and must survive.
+        from webstudio.ai.provider_keys import clear_provider_api_keys
+        key_errors = clear_provider_api_keys()
+        if key_errors:
+            providers = ", ".join(provider for provider, _error in key_errors)
+            report_status_error(
+                self,
+                "Settings were restored, but WebStudio could not remove the "
+                f"saved API keys for: {providers}. Clear them in AI Settings.",
+                heading="Could Not Remove AI Keys",
+            )
+
+        if hasattr(self, "var_list_box"):
+            self.rebuild_var_list()
+        apply_debug = getattr(self, "apply_debug_options", None)
+        if callable(apply_debug):
+            try:
+                apply_debug()
+            except Exception as exc:
+                print(f"Could not apply debug preferences after reset: {exc}")
+
+        # Cached Settings pages still show the values from before the reset.
+        reload_pages = getattr(settings_window, "reload_pages", None)
+        if callable(reload_pages):
+            GLib.idle_add(reload_pages)
 
     def reset_app_data(self):
         """Delete every WebStudio file after keeping a backup in Downloads.

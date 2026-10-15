@@ -2,11 +2,16 @@
 """Live GTK coverage for per-provider API key switching."""
 
 import unittest
+from unittest import mock
 
 from tests.support import require_gtk
 from webstudio.ai.config import normalize_config
-from webstudio.ai.provider_keys import get_provider_api_key, set_provider_api_key
-from webstudio.secrets import MemorySecretStore, set_secret_store
+from webstudio.ai.provider_keys import (
+    clear_provider_api_keys, get_provider_api_key, set_provider_api_key,
+)
+from webstudio.secrets import (
+    MemorySecretStore, get_secret, set_secret, set_secret_store,
+)
 
 
 @require_gtk
@@ -53,6 +58,31 @@ class ProviderKeySwitchingLiveTest(unittest.TestCase):
         self.assertTrue(saved)
         self.assertTrue(all(not item.get("api_key") for item in saved))
         self.assertEqual(config["api_key"], "")
+
+
+class ClearProviderKeysTest(unittest.TestCase):
+    def setUp(self):
+        self.store = MemorySecretStore()
+        previous = set_secret_store(self.store)
+        self.addCleanup(set_secret_store, previous)
+
+    def test_clears_each_provider_without_touching_project_secrets(self):
+        set_provider_api_key("groq", "groq-key")
+        set_provider_api_key("google", "google-key")
+        set_secret("project_secret", "project-value")
+
+        self.assertEqual(
+            clear_provider_api_keys(["groq", "google"]), [])
+        self.assertEqual(get_provider_api_key("groq"), "")
+        self.assertEqual(get_provider_api_key("google"), "")
+        self.assertEqual(get_secret("project_secret"), "project-value")
+
+    def test_reports_a_key_that_could_not_be_removed(self):
+        with mock.patch(
+                "webstudio.ai.provider_keys.delete_provider_api_key",
+                side_effect=RuntimeError("keyring locked")):
+            errors = clear_provider_api_keys(["groq"])
+        self.assertEqual(errors, [("groq", "keyring locked")])
 
 
 if __name__ == "__main__":

@@ -10,13 +10,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from webstudio.ai.config import DEFAULT_AI_CONFIG
 from webstudio.settings import (
     ai_settings, recorder_preferences, storage, ui_preferences,
 )
 from webstudio.settings.defaults import (
     APP_SETTINGS_PATH, DEFAULT_EXECUTION_CONFIG, DEFAULT_PROJECT_CONFIG,
-    DEFAULT_SELECTORS, DEFAULT_UI_PREFERENCES, DEFAULT_VARIABLES,
-    DEFAULT_WEBDRIVER_CONFIG,
+    DEFAULT_RECORDER_IGNORE_ACTIONS, DEFAULT_SELECTORS,
+    DEFAULT_UI_PREFERENCES, DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
 )
 from webstudio.settings.execution import strip_execution_settings
 
@@ -41,7 +42,12 @@ class DefaultsTest(unittest.TestCase):
         self.assertTrue(APP_SETTINGS_PATH.endswith("app_settings.json"))
         self.assertTrue(
             DEFAULT_UI_PREFERENCES["show_variable_thumbnails"])
-        self.assertTrue(DEFAULT_UI_PREFERENCES["debug_options"])
+        self.assertFalse(DEFAULT_UI_PREFERENCES["debug_options"])
+        self.assertEqual(DEFAULT_AI_CONFIG["provider"], "ollama")
+        self.assertEqual(DEFAULT_AI_CONFIG["temperature"], 0.3)
+        self.assertEqual(
+            set(DEFAULT_RECORDER_IGNORE_ACTIONS),
+            {"Hover_Over_Element", "Scroll_by_Pixels"})
 
 
 class AppSettingsStorageTest(unittest.TestCase):
@@ -175,11 +181,11 @@ class AppSettingsStorageTest(unittest.TestCase):
             encoding="utf-8")
         loaded = ui_preferences.load_ui_preferences()
         self.assertTrue(loaded["show_variable_thumbnails"])
-        self.assertTrue(loaded["debug_options"])
+        self.assertFalse(loaded["debug_options"])
 
-    def test_debug_options_default_to_visible(self):
-        self.assertTrue(ui_preferences.debug_options_enabled(None))
-        self.assertTrue(ui_preferences.debug_options_enabled({}))
+    def test_debug_options_default_to_hidden(self):
+        self.assertFalse(ui_preferences.debug_options_enabled(None))
+        self.assertFalse(ui_preferences.debug_options_enabled({}))
         self.assertFalse(ui_preferences.debug_options_enabled(
             {"debug_options": False}))
         self.assertTrue(ui_preferences.debug_options_enabled(
@@ -190,6 +196,23 @@ class AppSettingsStorageTest(unittest.TestCase):
         self.assertTrue(ui_preferences.variable_thumbnails_enabled({}))
         self.assertFalse(ui_preferences.variable_thumbnails_enabled(
             {"show_variable_thumbnails": False}))
+
+    def test_recorder_filters_use_defaults_when_missing(self):
+        self.assertEqual(
+            recorder_preferences.load_recorder_ignore_actions(),
+            sorted(DEFAULT_RECORDER_IGNORE_ACTIONS))
+        Path(self.path).write_text(
+            json.dumps({"recorder_preferences": {}}),
+            encoding="utf-8")
+        self.assertEqual(
+            recorder_preferences.load_recorder_ignore_actions(),
+            sorted(DEFAULT_RECORDER_IGNORE_ACTIONS))
+
+    def test_explicitly_empty_recorder_filters_are_kept(self):
+        self.assertTrue(
+            recorder_preferences.save_recorder_ignore_actions([]))
+        self.assertEqual(
+            recorder_preferences.load_recorder_ignore_actions(), [])
 
     def test_recorder_filters_are_application_preferences(self):
         self.assertTrue(recorder_preferences.save_recorder_ignore_actions(
