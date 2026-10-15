@@ -50,11 +50,21 @@ def start_driver(parent_window, driver):
     if driver:
         _configure_downloads(parent_window, driver)
         return driver
+    from webstudio.browser.backends import (
+        WEBKIT, select_backend, unavailable_message,
+    )
+    backend = select_backend()
+    if not backend.available:
+        raise RuntimeError(unavailable_message(backend))
+    if backend.name != WEBKIT:
+        raise RuntimeError(
+            f"The {backend.label} browser backend is not wired into the "
+            "action driver yet.")
     from webstudio.browser.builtin import create_builtin_driver
     driver = create_builtin_driver(parent_window)
     if not driver:
         raise RuntimeError(
-            "Failed to initialize the browser. Check that WebKitGTK is installed.")
+            f"Failed to initialize the {backend.label} browser.")
     _configure_downloads(parent_window, driver)
     parent_window.active_driver = driver
     if getattr(parent_window, "stop_requested", False):

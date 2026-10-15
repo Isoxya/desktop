@@ -8,24 +8,6 @@ IS_WINDOWS = sys.platform == "win32"
 IS_LINUX = sys.platform.startswith("linux")
 
 
-def _detect_wine():
-    """Whether this Windows process is running under Wine.
-
-    Wine's window surface does not blend GTK's client-side shadow the way
-    DWM does on Windows, so a few visual workarounds only apply there.
-    """
-    if not IS_WINDOWS:
-        return False
-    try:
-        import ctypes
-        return hasattr(ctypes.windll.ntdll, "wine_get_version")
-    except Exception:
-        return False
-
-
-IS_WINE = _detect_wine()
-
-
 def _module_available(name):
     try:
         import importlib.util
@@ -50,11 +32,31 @@ def webkit_available():
         return False
 
 
-def webview2_available():
-    """Whether the Windows WebView2 binding is available."""
+def webview2_runtime_available():
+    """Whether the Microsoft Edge WebView2 Evergreen Runtime is installed."""
     if not IS_WINDOWS:
         return False
-    return _module_available("webstudio.browser.webview2")
+    try:
+        from webstudio.browser.webview2.runtime import runtime_available
+        return bool(runtime_available())
+    except Exception:
+        return False
+
+
+def webview2_binding_available():
+    """Whether WebStudio can create a WebView2 controller."""
+    if not IS_WINDOWS:
+        return False
+    try:
+        from webstudio.browser.webview2 import binding_available
+        return bool(binding_available())
+    except Exception:
+        return False
+
+
+def webview2_available():
+    """Whether the Windows WebView2 backend can actually run a browser."""
+    return webview2_runtime_available() and webview2_binding_available()
 
 
 def browser_available():
