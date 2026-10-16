@@ -95,6 +95,56 @@ class StatusBarStyleTest(unittest.TestCase):
 
 
 @require_gtk
+class FailedRunStatusTest(unittest.TestCase):
+    def test_failure_message_stays_on_the_status_bar_without_a_toast(self):
+        from gi.repository import Gtk
+
+        from webstudio.ui.shell.runner import WindowRunnerMixin
+
+        class ToastOverlay:
+            def __init__(self):
+                self.toasts = []
+
+            def add_toast(self, toast):
+                self.toasts.append(toast)
+
+        class Host(WindowRunnerMixin):
+            def __init__(self):
+                self.is_running = False
+                self.run_complete = True
+                self.run_failed_pending = False
+                self.failed_run_index = None
+                self.failed_run_snapshot = None
+                self.failed_run_error = None
+                self.pause_btn = Gtk.Button()
+                self.play_again_btn = Gtk.Button()
+                self.play_btn = Gtk.Button()
+                self.recovery_box = Gtk.Box()
+                self.debug_box = Gtk.Box()
+                self.status_bar_box = Gtk.Box()
+                self.status_label = Gtk.Label()
+                self.status_bar_box.status_label = self.status_label
+                self.toast_overlay = ToastOverlay()
+                self.current_running_action = None
+
+            def refresh_journal_view(self):
+                pass
+
+        host = Host()
+        host._enter_failed_state(
+            0, {"name": "Click"}, None, RuntimeError("boom"),
+            "Execution failed: boom")
+
+        self.assertEqual(
+            host.status_label.get_text(), "Execution failed: boom")
+        self.assertEqual(
+            host._status_error_text, "Execution failed: boom")
+        self.assertTrue(host.status_label.get_visible())
+        self.assertTrue(host.status_bar_box.has_css_class("run-failed"))
+        self.assertEqual(host.toast_overlay.toasts, [])
+
+
+@require_gtk
 class StatusBarOutcomeTest(unittest.TestCase):
     def _bar(self):
         from gi.repository import Gtk

@@ -29,6 +29,7 @@ from webstudio.app.run_outcome import (
     FAILED, RUNNING, outcome_for_failed_event, outcome_for_finished,
 )
 from webstudio.app.workers import start_daemon_thread
+from webstudio.ui.shell.errors import report_status_error
 from webstudio.ui.shell.status_bar import (
     clear_status_bar_outcome, set_status_bar_outcome,
 )
@@ -322,18 +323,16 @@ class WindowRunnerMixin:
         self.play_btn.add_css_class("destructive-action")
         self._set_recovery_buttons(not timed_out)
         self._hide_debug_controls()
-        set_status_bar_outcome(
-            getattr(self, "status_bar_box", None), FAILED)
         if action is not None:
             self.current_running_action = action
-        # A failure can quote a resolved secret.  Status text and toasts are
-        # an output boundary just like a report or the journal.
+        # A failure can quote a resolved secret.  The shared status error
+        # helper redacts and leaves the full message on the bar, where it
+        # remains visible while the failed action waits for Retry or Skip.
+        # Do not also raise a toast: the status bar is the single failure
+        # surface for an automation run.
         message = redact_text(str(message or ""))
-        first_line = message.splitlines()[0] if message else ""
-        self.status_label.set_text(first_line)
-        self._sync_status_bar_mode()
+        report_status_error(self, message, heading="Execution Failed")
         self.refresh_journal_view()
-        self.toast_overlay.add_toast(Adw.Toast.new(message))
         notify = getattr(self, "_notify_run_ui_observer", None)
         if callable(notify):
             notify()

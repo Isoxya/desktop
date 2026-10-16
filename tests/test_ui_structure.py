@@ -102,10 +102,12 @@ class WindowStructureTest(unittest.TestCase):
                 self.assertNotIn(text, source, f"{name} still toasts {text!r}")
         self.assertIn(
             'if "clipboard" not in text.lower():', sources["palette"])
-        # Only the failure path keeps a direct run toast; success and return
-        # to edit mode are visible in the status bar and the play button.
-        self.assertEqual(
-            sources["runner"].count("Adw.Toast.new(message)"), 1)
+        # A failed run is reported in the status bar only.  Success and return
+        # to edit mode stay visible in the status bar and the play button.
+        self.assertNotIn("Adw.Toast.new(message)", sources["runner"])
+        self.assertIn(
+            'report_status_error(self, message, heading="Execution Failed")',
+            sources["runner"])
 
     def test_application_reset_runs_in_the_background(self):
         lock = (REPO_ROOT / "webstudio" / "ui" / "shell" /
