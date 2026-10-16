@@ -26,6 +26,7 @@ class BackendImportTest(unittest.TestCase):
             PACKAGE_ROOT / "browser" / "webview2" / "__init__.py",
             PACKAGE_ROOT / "browser" / "webview2" / "runtime.py",
             PACKAGE_ROOT / "browser" / "webview2" / "environment.py",
+            PACKAGE_ROOT / "browser" / "webview2" / "loader.py",
         )
         for path in paths:
             names = module_level_imports(path)

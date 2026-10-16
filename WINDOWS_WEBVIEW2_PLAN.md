@@ -7,16 +7,18 @@ libadwaita, PyGObject, and the WebStudio core launch under Flatpak Wine,
 including docking and undocking. A Wine-only font override keeps text
 readable; the black client-side-shadow border is treated as a Wine artifact
 and left alone. The WebView2 foundation is started: backend selection,
-Evergreen Runtime detection, user-data options, a null/placeholder path, and
-the WebKit import guards. Phase 2
+Evergreen Runtime detection, user-data options, a null/placeholder path, the
+WebKit import guards, the official `WebView2Loader.dll` discovery/binding
+layer, and a GTK host that obtains its Win32 HWND and keeps the injected
+controller's bounds, DPI, focus, and teardown in sync. Phase 2
 platform abstraction is complete except the Windows notifications/background/
 tray backend; a safe fallback disables background mode and skips the Linux
 portal on Windows. Windows path, process, result-channel, shell, secret,
 file/Downloads, and single-instance layers are in place and covered by mocked
 platform tests; the named-mutex and command-palette path behavior are also
 exercised under Flatpak Wine. The NSIS script, WebKit import guards, and
-capability tests remain. The WebView2 host/driver and the borrowed-Windows
-Phase 0 spike are still outstanding.
+capability tests remain. The WebView2 COM binding, CDP driver, and the
+borrowed-Windows Phase 0 spike are still outstanding.
 
 This plan is separate from `GRAPH_EDITOR_PLAN.md`. It covers the Windows port,
 the embedded WebView2 browser, and the Windows installer. It does not change
@@ -212,21 +214,27 @@ compatibility. The UI label can say `Built-in Browser (WebView2)` on Windows.
 
 ### 5.3 WebView2 host
 
-`host.py` owns a GTK widget and a WebView2 controller.
+`host.py` owns a GTK widget and an injected WebView2 controller.
 
-- Create a `Gtk.Widget` or `Gtk.DrawingArea` host.
-- On realize, get the `Gdk.Surface`.
-- On Windows, get the `HWND` through `Gdk.Win32Surface.get_handle()`.
+- Create a `Gtk.Box` with a `Gtk.DrawingArea` host.
+- On realize, get the toplevel `Gdk.Surface`.
+- On Windows, get the `HWND` through `Gdk.Win32Surface.get_handle()` when
+  PyGObject exposes it. MSYS2's PyGObject does not, so the host reads the
+  `__gpointer__` capsule and calls `gdk_win32_surface_get_handle` from
+  `libgtk-4-1.dll` through `ctypes`.
 - Create the WebView2 controller with that `HWND` as parent.
-- Set bounds from the widget size multiplied by the GTK scale factor.
-- Update bounds on resize and scale changes.
+- Set bounds from the widget size multiplied by the GTK scale factor. GTK4
+  has no width/height notify property on `Gtk.Widget`; the host uses the
+  `resize` signal and `notify::scale-factor`. The first realize can report a
+  zero-sized allocation, so bounds are refreshed as soon as layout lands.
 - Move focus into the controller when the host is focused.
 - Close the controller on unrealize/destroy.
 - Provide a hidden-host mode for manager runs.
 - Provide a placeholder when the WebView2 runtime is missing.
 
-If `Gdk.Win32Surface` is not exposed by PyGObject, call the GTK Win32 surface
-function through `ctypes`.
+The host is testable with a fake controller. The smoke script
+`tools/windows/webview2-host-smoke.py` verifies the HWND, resize, navigation,
+and teardown under Wine.
 
 ### 5.4 Environment and profiles
 
@@ -342,7 +350,10 @@ Linux keeps the existing XDG, libsecret, portal, and process behavior.
 
 - [ ] W0.1 Arrange the borrowed Windows 10/11 x64 machine.
 - [ ] W0.2 Run a minimal GTK4/libadwaita/PyGObject window.
-- [ ] W0.3 Create a GTK host widget and obtain its Win32 `HWND`.
+- [x] W0.3 Create a GTK host widget and obtain its Win32 `HWND`.
+  `WebView2Host` reads the toplevel GDK surface and calls
+  `gdk_win32_surface_get_handle` through `ctypes`; validated under Flatpak
+  Wine with the host smoke test. Re-check on real Windows.
 - [ ] W0.4 Create a WebView2 controller parented to that `HWND`.
 - [ ] W0.5 Navigate to a local test page and resize the window.
 - [ ] W0.6 Inject a script and receive a web message.
@@ -402,9 +413,14 @@ Satisfied under Flatpak Wine 11.0 on 2026-12-03; the browser is still absent.
 
 ### Phase 4: WebView2 host and UI
 
-- [ ] W4.1 Add the in-house WebView2 binding.
-- [ ] W4.2 Add `WebView2Host` with HWND parenting, resize, DPI, focus,
-  and teardown.
+- [ ] W4.1 Add the in-house WebView2 binding. Loader discovery and typed
+  `CreateCoreWebView2EnvironmentWithOptions`, version, and comparison entry
+  points are in `webview2/loader.py`; the COM interfaces and controller host
+  are still pending.
+- [x] W4.2 Add `WebView2Host` with HWND parenting, resize, DPI, focus,
+  and teardown. The controller is injected; the host owns the GTK widget,
+  toplevel HWND, bounds, scale, focus and teardown. The real COM controller
+  still arrives with W4.1.
 - [x] W4.3 Add backend selection and the null backend. `browser/backends.py`
   reports WebKitGTK, WebView2, or no backend without importing GTK.
 - [ ] W4.4 Wire tabs, navigation, title, and load state.
@@ -417,7 +433,9 @@ Satisfied under Flatpak Wine 11.0 on 2026-12-03; the browser is still absent.
 - [x] W4.8 Add WebView2 runtime detection and the placeholder. Evergreen
   detection checks the environment override, the EdgeUpdate registry, and the
   Program Files layout; the panel and tab view show the runtime/host state.
-- [ ] W4.9 Add host/UI tests.
+- [x] W4.9 Add host/UI tests. `tests/test_webview2_host.py` covers the host
+  lifecycle under Wine with a fake controller; the tab/driver wiring tests
+  remain with W4.4 and Phase 5.
 
 ### Phase 5: CDP driver
 
