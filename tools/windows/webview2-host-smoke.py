@@ -63,7 +63,7 @@ def main():
         application_id="com.github.allaeddineomc.WebStudio.WebView2HostSmoke")
     state = {"controller": None, "factory": None, "window": None}
 
-    def controller_factory(hwnd, bounds, scale, profile_name):
+    def controller_factory(hwnd, bounds, scale, profile_name, host):
         state["factory"] = (hwnd, bounds, scale, profile_name)
         controller = FakeController()
         state["controller"] = controller

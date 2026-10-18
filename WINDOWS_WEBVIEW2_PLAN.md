@@ -9,16 +9,17 @@ readable; the black client-side-shadow border is treated as a Wine artifact
 and left alone. The WebView2 foundation is started: backend selection,
 Evergreen Runtime detection, user-data options, a null/placeholder path, the
 WebKit import guards, the official `WebView2Loader.dll` discovery/binding
-layer, and a GTK host that obtains its Win32 HWND and keeps the injected
-controller's bounds, DPI, focus, and teardown in sync. Phase 2
+layer, the COM environment/controller binding, and a GTK host that obtains its
+Win32 HWND and keeps the controller's bounds, DPI, focus, and teardown in
+sync. Phase 2
 platform abstraction is complete except the Windows notifications/background/
 tray backend; a safe fallback disables background mode and skips the Linux
 portal on Windows. Windows path, process, result-channel, shell, secret,
 file/Downloads, and single-instance layers are in place and covered by mocked
 platform tests; the named-mutex and command-palette path behavior are also
 exercised under Flatpak Wine. The NSIS script, WebKit import guards, and
-capability tests remain. The WebView2 COM binding, CDP driver, and the
-borrowed-Windows Phase 0 spike are still outstanding.
+capability tests remain. The COM environment/controller binding is implemented;
+the CDP driver and the borrowed-Windows Phase 0 spike are still outstanding.
 
 This plan is separate from `GRAPH_EDITOR_PLAN.md`. It covers the Windows port,
 the embedded WebView2 browser, and the Windows installer. It does not change
@@ -184,6 +185,10 @@ webstudio/browser/webview2/
     __init__.py
     runtime.py
     environment.py
+    events.py
+    loader.py
+    com.py
+    controller.py
     host.py
     cdp.py
     driver.py
@@ -355,6 +360,8 @@ Linux keeps the existing XDG, libsecret, portal, and process behavior.
   `gdk_win32_surface_get_handle` through `ctypes`; validated under Flatpak
   Wine with the host smoke test. Re-check on real Windows.
 - [ ] W0.4 Create a WebView2 controller parented to that `HWND`.
+  The in-house environment/controller binding is implemented; it still needs
+  the real-Windows spike to prove the COM vtable and parenting work.
 - [ ] W0.5 Navigate to a local test page and resize the window.
 - [ ] W0.6 Inject a script and receive a web message.
 - [ ] W0.7 Call CDP `Page.navigate`, `Runtime.evaluate`, and
@@ -413,22 +420,25 @@ Satisfied under Flatpak Wine 11.0 on 2026-12-03; the browser is still absent.
 
 ### Phase 4: WebView2 host and UI
 
-- [ ] W4.1 Add the in-house WebView2 binding. Loader discovery and typed
-  `CreateCoreWebView2EnvironmentWithOptions`, version, and comparison entry
-  points are in `webview2/loader.py`; the COM interfaces and controller host
-  are still pending.
+- [x] W4.1 Add the in-house WebView2 binding. Loader discovery, typed
+  `CreateCoreWebView2EnvironmentWithOptions`, COM callbacks, environment
+  creation, controller creation, bounds, visibility, focus, navigation,
+  history, source, title, and load-state events are in `webview2/loader.py`,
+  `com.py`, and `controller.py`. Real-Windows validation is still pending.
 - [x] W4.2 Add `WebView2Host` with HWND parenting, resize, DPI, focus,
-  and teardown. The controller is injected; the host owns the GTK widget,
-  toplevel HWND, bounds, scale, focus and teardown. The real COM controller
-  still arrives with W4.1.
+  and teardown. The host owns the GTK widget, toplevel HWND, bounds, scale,
+  focus, teardown, and the asynchronous controller request.
 - [x] W4.3 Add backend selection and the null backend. `browser/backends.py`
   reports WebKitGTK, WebView2, or no backend without importing GTK.
-- [ ] W4.4 Wire tabs, navigation, title, and load state.
+- [x] W4.4 Wire tabs, navigation, title, and load state. The editor creates a
+  `WebView2Host`, connects URI/title/load signals, and the controller forwards
+  title, source, content-loading, and navigation-completed events.
 - [ ] W4.5 Wire new-window, download, dialog, permission, and process-failure
   events.
 - [ ] W4.6 Add named profiles and incognito. The WebView2 user-data folder,
-  named-profile mapping, and private-mode options are in place; the COM
-  environment is not.
+  named-profile mapping, private-mode options, and COM environment are in
+  place; the controller-options interfaces that apply the profile name and
+  private mode are still pending.
 - [ ] W4.7 Add hidden hosts for manager runs.
 - [x] W4.8 Add WebView2 runtime detection and the placeholder. Evergreen
   detection checks the environment override, the EdgeUpdate registry, and the

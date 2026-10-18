@@ -470,24 +470,25 @@ class BrowserPanelMixin:
 
     def on_web_load_changed(self, web_view, load_event):
         try:
-            from gi.repository import WebKit
+            from webstudio.browser.webview2.events import LoadEvent
             is_active = web_view is getattr(self, "web_view", None)
-            if load_event == WebKit.LoadEvent.STARTED:
+            is_webkit = hasattr(web_view, "get_user_content_manager")
+            if load_event == LoadEvent.STARTED:
                 if is_active:
                     self.browser_status_lbl.set_text("Loading page...")
-            elif load_event == WebKit.LoadEvent.COMMITTED:
+            elif load_event == LoadEvent.COMMITTED:
                 # Every new document starts with capture disabled.  Re-arm as
                 # soon as the document exists instead of waiting for FINISHED,
                 # which can be delayed by slow or long-polling subresources.
-                if (is_active
+                if (is_webkit and is_active
                         and (getattr(self, "is_recording", False)
                              or getattr(self, "eyedropper_active", False))):
                     self._apply_browser_capture_mode(web_view)
-            elif load_event == WebKit.LoadEvent.FINISHED:
+            elif load_event == LoadEvent.FINISHED:
                 if is_active:
                     self.browser_status_lbl.set_text("Page load complete")
                     self.update_browser_nav_buttons()
-                if (is_active
+                if (is_webkit and is_active
                         and (getattr(self, "is_recording", False)
                              or getattr(self, "eyedropper_active", False))):
                     self._apply_browser_capture_mode(web_view)
@@ -496,7 +497,7 @@ class BrowserPanelMixin:
                 # archive once the page settles, so those changes are kept
                 # even if the app is killed later.  Never during a run: the
                 # automation owns the profile until it finishes.
-                if (not self.is_running
+                if (is_webkit and not self.is_running
                         and not getattr(self, "_shutting_down", False)):
                     self._schedule_profile_autosave()
         except Exception as e:
