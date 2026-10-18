@@ -14,6 +14,9 @@ from webstudio.settings.defaults import (
 )
 from webstudio.project.subflows import is_library_path
 from webstudio.settings.ui.forms.browser_profile import WebDriverConfigDialog
+from webstudio.ui.graph.view import GraphView
+from webstudio.ui.key_handling import ShortcutController
+from webstudio.ui.shell import shortcut_actions
 from webstudio.ui.shell.status_bar import build_run_status_bar
 from webstudio.ui.shell.styles import install_window_css
 from webstudio.ui.dnd import attach_edge_autoscroll
@@ -31,6 +34,9 @@ class WindowBuildMixin:
             self, "default_project_config", DEFAULT_PROJECT_CONFIG)
         self.webdriver_config = copy.deepcopy(project_config)
         self.subflows = []
+        self.local_subflows = []
+        self.extension_section = None
+        self.reset_local_context()
         self.project_inputs = []
         self.project_outputs = []
         self.subflow_inputs = None
@@ -164,9 +170,9 @@ class WindowBuildMixin:
         self._applied_builtin_profile = self.builtin_profile_name()
 
     def _build_window_header(self):
-        key_controller = Gtk.EventControllerKey.new()
-        key_controller.connect("key-pressed", self.on_key_pressed)
-        self.add_controller(key_controller)
+        # Every keyboard shortcut is a registry entry the user can change.
+        self.shortcut_controller = ShortcutController(
+            self, shortcut_actions.HANDLERS)
 
         self.setup_variables_sidebar()
         self.main_split_view.set_sidebar(self.var_sidebar_toolbar)
@@ -213,7 +219,7 @@ class WindowBuildMixin:
 
         # The command palette: a field to write in, over the window.
         self.search_btn = Gtk.Button(icon_name="system-search-symbolic")
-        self.search_btn.set_tooltip_text("Search Commands (Ctrl+K)")
+        self.search_btn.set_tooltip_text("Search Commands")
         self.search_btn.add_css_class("flat")
         self.search_btn.connect("clicked", lambda b: self.toggle_command_palette())
 
@@ -221,10 +227,6 @@ class WindowBuildMixin:
         action_palette.connect("activate",
                                lambda _action, _parameter: self.toggle_command_palette())
         self.add_action(action_palette)
-        application = self.get_application()
-        if application is not None:
-            application.set_accels_for_action(
-                "win.open_command_palette", ["<Ctrl>k"])
 
         # The palette itself lies over the window, ready to be called up.
         self.setup_command_palette(self.window_overlay)
@@ -266,6 +268,27 @@ class WindowBuildMixin:
 
         # The command palette sits on the end side, beside the browser button.
         self.header_bar.pack_end(self.search_btn)
+
+
+    def start_interface_tour(self, on_finish=None, on_skip=None):
+        """Show the editor controls tour over this window."""
+        from webstudio.ui.onboarding import editor_steps, show_tour
+
+        existing = getattr(self, "_interface_tour", None)
+        if existing is not None:
+            return existing
+        tour = show_tour(
+            self.window_overlay, editor_steps(self),
+            on_finish=on_finish, on_skip=on_skip,
+            on_closed=lambda: setattr(self, "_interface_tour", None))
+        self._interface_tour = tour
+        return tour
+
+    def _schedule_view_tutorial(self, view):
+        """Explain ``view`` on the next idle if it is opened for the first time."""
+        from webstudio.ui.view_tutorials import show_view_tutorial
+
+        GLib.idle_add(show_view_tutorial, self, view)
 
     def _build_window_content(self):
         self.center_add_btn = Gtk.Button(label="Add Action")
@@ -473,6 +496,11 @@ class WindowBuildMixin:
             self.configure_view, "configure", "Configure")
         self.center_view_stack.add_titled(
             self.actions_view, "actions", "Edit")
+        # The project as cards and wires; it follows every change to the
+        # action list and only draws while it is on screen.
+        self.graph_view = GraphView(self)
+        self.center_view_stack.add_titled(
+            self.graph_view, "graph", "Graph")
         self.center_view_stack.add_titled(
             self._build_ai_view(), "ai", "Prompt")
         self.center_view_stack.set_visible_child_name("actions")
@@ -496,20 +524,30 @@ class WindowBuildMixin:
         self.view_edit_btn.connect(
             "toggled",
             lambda button: self._on_view_switcher_toggled(button, "actions"))
+        self.view_graph_btn = Gtk.ToggleButton(label="Graph")
+        self.view_graph_btn.set_tooltip_text("Arrange and connect actions")
+        self.view_graph_btn.connect(
+            "toggled",
+            lambda button: self._on_view_switcher_toggled(button, "graph"))
         self.view_prompt_btn = Gtk.ToggleButton(label="Prompt")
         self.view_prompt_btn.set_tooltip_text("Prompt the AI")
         self.view_prompt_btn.connect(
             "toggled",
             lambda button: self._on_view_switcher_toggled(button, "ai"))
         self.view_edit_btn.set_group(self.view_prompt_btn)
+        self.view_graph_btn.set_group(self.view_prompt_btn)
         self.view_configure_btn.set_group(self.view_prompt_btn)
         self.view_edit_btn.set_active(True)
         self.center_view_switcher.append(self.view_configure_btn)
         self.center_view_switcher.append(self.view_edit_btn)
+        self.center_view_switcher.append(self.view_graph_btn)
         self.center_view_switcher.append(self.view_prompt_btn)
 
         self.header_bar.set_title_widget(self.center_view_switcher)
         self.header_bar.pack_end(self.ai_clear_btn)
+        # Says so when a subflow is open instead of the workflow, in every
+        # view, with the way back.
+        main_content_box.append(self.build_subflow_banner())
         main_content_box.append(self.center_view_stack)
         self._sync_center_view_controls()
 
@@ -558,8 +596,8 @@ class WindowBuildMixin:
     def _build_configure_view(self):
         """Create the project settings form and detach its standalone page."""
         win = self
-        proj_name = win.project_name()
-        is_subflow = is_library_path(getattr(win, "state_file_path", None))
+        proj_name = win.subflow_title()
+        is_subflow = win.editing_subflow()
         dlg = WebDriverConfigDialog(
             parent=win,
             # The form must not change the live project until its command has
@@ -631,6 +669,7 @@ class WindowBuildMixin:
         return button
 
     def _finish_window_setup(self):
+        shortcut_actions.watch_tooltips(self)
         # Both sidebars and both close buttons exist now: put the buttons in
         # step with the current (possibly already collapsed) state.
         self._sync_sidebar_back_buttons()

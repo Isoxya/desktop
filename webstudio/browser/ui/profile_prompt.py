@@ -10,6 +10,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gtk
 
+from webstudio.ui.key_handling import close_on_escape
 from webstudio.browser import profiles
 
 
@@ -33,6 +34,8 @@ def prompt_bundle_extras(parent, profile, subflows, on_choice,
     browser = profiles.token_to_label(token) if token else "browser"
 
     dialog = Adw.Window(transient_for=parent, modal=True)
+
+    close_on_escape(dialog)
     dialog.set_default_size(540, 400)
     dialog.set_title("Project Extras")
     toolbar = Adw.ToolbarView()
@@ -171,6 +174,8 @@ def choose_installed_profile(parent, token, on_selected):
         labels = [item["name"] for item in records]
 
     dialog = Adw.Window(transient_for=parent, modal=True)
+
+    close_on_escape(dialog)
     dialog.set_default_size(480, 260)
     dialog.set_title("Choose a Browser Profile")
     toolbar = Adw.ToolbarView()

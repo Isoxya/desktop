@@ -226,6 +226,14 @@ class RecorderActionsTest(unittest.TestCase):
         ):
             self.assertIn(marker, frame_scripts.FRAME_SCRIPT)
 
+    def test_frame_script_restores_eyedropper_highlight_at_pointer(self):
+        script = frame_scripts.FRAME_SCRIPT
+        self.assertIn("pointerX", script)
+        self.assertIn("pointerY", script)
+        self.assertIn("document.addEventListener('mousemove'", script)
+        self.assertIn("document.elementFromPoint(pointerX, pointerY)", script)
+        self.assertIn("highlightAtPointer()", script)
+
     def test_frame_script_supports_new_event_types(self):
         for marker in (
             "type: 'dblclick'",
@@ -274,6 +282,14 @@ class RecorderActionsTest(unittest.TestCase):
         self.assertIn("UserScriptInjectionTime.END", source)
         self.assertIn("content_manager.add_script(frame_script)", source)
         self.assertIn("flush=False", source)
+
+    def test_committed_loads_reapply_capture_mode(self):
+        panel_path = REPO_ROOT / "webstudio" / "browser" / "ui" / "panel.py"
+        source = panel_path.read_text(encoding="utf-8")
+        committed = source.index("LoadEvent.COMMITTED")
+        finished = source.index("LoadEvent.FINISHED", committed)
+        self.assertIn("_apply_browser_capture_mode",
+                      source[committed:finished])
 
     def test_recorder_uses_frame_switches_and_ignores_stale_events(self):
         recorder_path = REPO_ROOT / "webstudio" / "browser" / "ui" / "recorder.py"

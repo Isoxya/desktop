@@ -28,8 +28,8 @@ from webstudio.browser.profiles.library import (
 )
 from webstudio.browser.profiles.names import (
     DEFAULT_PROFILE, INCOGNITO_PROFILE, KNOWN_TOKENS, ProfileSessionError,
-    browser_token, is_incognito, parse_wsp_filename, sanitize_profile_name,
-    token_to_label, wsp_filename,
+    browser_token, incognito_scope, is_incognito, parse_wsp_filename,
+    sanitize_profile_name, scoped_incognito, token_to_label, wsp_filename,
 )
 from webstudio.browser.profiles.paths import (
     CACHE_DIR_NAMES, COPIES_DIRNAME, LOCK_FILE_NAMES,
@@ -71,10 +71,11 @@ __all__ = [
     "duplicate_profile", "ensure_profile", "export_to_bundle",
     "export_to_file", "extract_wsp", "forget_profile", "incognito_dirs",
     "incognito_record", "incognito_root", "import_from_bundle",
-    "import_from_file", "is_incognito", "library_root",
+    "import_from_file", "incognito_scope", "is_incognito", "library_root",
     "list_library_profiles", "list_profile_choices", "mark_dirty",
     "parse_wsp_filename", "prepare_working_dir", "profile_dirs",
     "read_manifest", "rename_profile", "reset_incognito",
-    "sanitize_profile_name", "sync_dirty_profiles", "token_to_label",
+    "sanitize_profile_name", "scoped_incognito", "sync_dirty_profiles",
+    "token_to_label",
     "working_root", "wsp_filename", "wsp_path", "zip_working_dir",
 ]

@@ -1,7 +1,7 @@
 {
   "id": "google",
   "label": "Google Gemini",
-  "order": 20,
+  "order": 40,
   "protocol": "openai",
   "default_url": "https://generativelanguage.googleapis.com/v1beta/openai",
   "description": "Google's hosted Gemini models, using the OpenAI-compatible API.",

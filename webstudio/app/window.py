@@ -17,7 +17,10 @@ from webstudio.ai.ui.panel import AIPanelMixin
 from webstudio.ui.panels.actions import ActionPanelMixin
 from webstudio.ui.panels.variables import VariablePanelMixin
 from webstudio.ui.shell.build import WindowBuildMixin
+from webstudio.ui.shell.closing import WindowClosingMixin
 from webstudio.ui.shell.layout import WindowLayoutMixin
+from webstudio.ui.shell.library_panel import WindowLibraryPanelMixin
+from webstudio.ui.shell.local_subflows import WindowLocalSubflowsMixin
 from webstudio.ui.shell.lock import WindowLockMixin
 from webstudio.ui.shell.session import WindowSessionMixin
 from webstudio.ui.shell.subflow_settings import WindowSubflowSettingsMixin
@@ -41,6 +44,9 @@ class MyAppWindow(
         WindowBuildMixin,
         WindowLayoutMixin,
         WindowSessionMixin,
+        WindowClosingMixin,
+        WindowLocalSubflowsMixin,
+        WindowLibraryPanelMixin,
         WindowSubflowSettingsMixin,
         WindowStatusMixin,
         WindowLockMixin,

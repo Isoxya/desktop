@@ -366,13 +366,14 @@ def _rewrite_project(path, renames, profile_renames=None):
      inputs, outputs, subflow_inputs,
      subflow_protected, subflow_description,
      subflow_input_descriptions, subflow_tab_mode,
-     subflow_tab_profile) = load_app_state(
+     subflow_tab_profile, local_subflows, extension) = load_app_state(
         path, DEFAULT_VARIABLES, DEFAULT_PROJECT_CONFIG,
         include_run=True, include_mode=True, include_project=True,
         include_subflow_inputs=True, include_subflow_protected=True,
         include_subflow_description=True,
         include_subflow_input_descriptions=True,
-        include_subflow_tab=True)
+        include_subflow_tab=True, include_local_subflows=True,
+        include_extension=True)
     changed = _rewrite_calls(actions, renames or {})
     folded_profiles = {str(key).lower(): value
                        for key, value in (profile_renames or {}).items()}
@@ -398,7 +399,8 @@ def _rewrite_project(path, renames, profile_renames=None):
         subflow_description=subflow_description,
         subflow_input_descriptions=subflow_input_descriptions,
         subflow_tab_mode=subflow_tab_mode,
-        subflow_tab_profile=subflow_tab_profile)
+        subflow_tab_profile=subflow_tab_profile,
+        local_subflows=local_subflows, extension=extension)
 
 
 def install_bundle_extras(path, subflow_directory=None, project_path=None,
@@ -514,13 +516,14 @@ def set_project_profile(path, profile_name, token=None, replace_profile=None):
      inputs, outputs, subflow_inputs,
      subflow_protected, subflow_description,
      subflow_input_descriptions, subflow_tab_mode,
-     subflow_tab_profile) = load_app_state(
+     subflow_tab_profile, local_subflows, extension) = load_app_state(
         path, DEFAULT_VARIABLES, DEFAULT_PROJECT_CONFIG,
         include_run=True, include_mode=True, include_project=True,
         include_subflow_inputs=True, include_subflow_protected=True,
         include_subflow_description=True,
         include_subflow_input_descriptions=True,
-        include_subflow_tab=True)
+        include_subflow_tab=True, include_local_subflows=True,
+        include_extension=True)
     old_profile = str(config.get("builtin_profile") or "").strip()
     replaced = str(replace_profile or old_profile or "").strip()
     changed = False
@@ -543,7 +546,8 @@ def set_project_profile(path, profile_name, token=None, replace_profile=None):
             subflow_description=subflow_description,
             subflow_input_descriptions=subflow_input_descriptions,
             subflow_tab_mode=subflow_tab_mode,
-            subflow_tab_profile=subflow_tab_profile):
+            subflow_tab_profile=subflow_tab_profile,
+            local_subflows=local_subflows, extension=extension):
         raise ValueError("The project's profile selection could not be saved.")
     return True
 

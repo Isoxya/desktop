@@ -1,5 +1,7 @@
 # The only Meson build file in the tree.
 #
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # GNOME Builder opens this project directly, and the Flatpak manifest
 # (com.github.allaeddineomc.webstudio.yml) builds from the repository root with
 # this same file.  There is no second copy to keep in sync.
@@ -16,6 +18,7 @@ project(
     check: true,
   ).stdout().strip(),
   meson_version: '>= 0.60.0',
+  license: 'GPL-3.0-or-later',
 )
 
 app_source = 'webstudio'
@@ -23,7 +26,7 @@ datadir = join_paths(get_option('prefix'), get_option('datadir'))
 bindir = join_paths(get_option('prefix'), get_option('bindir'))
 package_dir = join_paths(get_option('datadir'), 'webstudio', 'webstudio')
 
-package_dirs = ['actions', 'ai', 'app', 'browser', 'command_engine', 'command_palette', 'project', 'projects', 'secrets', 'settings', 'ui', 'utils', 'variables']
+package_dirs = ['actions', 'ai', 'app', 'browser', 'command_engine', 'command_palette', 'extensions', 'graph', 'project', 'projects', 'runs', 'secrets', 'settings', 'ui', 'utils', 'variables']
 foreach directory : package_dirs
   install_subdir(
     join_paths(app_source, directory),
@@ -72,6 +75,19 @@ install_data(
     'scalable',
     'apps',
   ),
+)
+
+# The About page reads this copy from the installed package.
+install_data(
+  join_paths(app_source, 'build-assets', 'COPYING'),
+  install_dir: join_paths(package_dir, 'build-assets'),
+)
+
+# Packaging tools and system license directories expect the project license
+# alongside the other installed files.
+install_data(
+  'COPYING',
+  install_dir: join_paths(datadir, 'licenses', 'webstudio'),
 )
 
 conf = configuration_data()

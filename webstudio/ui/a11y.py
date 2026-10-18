@@ -19,6 +19,10 @@ from gi.repository import Gtk
 # so a rebuilt row does not keep its old buttons alive.
 _WATCHED = weakref.WeakSet()
 
+# Looked up once: every ``Gtk.X`` access goes through the gi module's
+# __getattr__, which is slow when it runs for every widget of every row.
+_ICON_TYPES = (Gtk.Button, Gtk.MenuButton)
+
 
 def _label_for(widget):
     """The name a screen reader should read for ``widget``, or ``None``."""
@@ -48,11 +52,11 @@ def _has_visible_text(widget):
 
 
 def _is_icon_only(widget):
-    if _has_visible_text(widget):
+    # Check the type first: asking every other widget for a label raises and
+    # catches an AttributeError, which dominated the cost of building rows.
+    if not isinstance(widget, _ICON_TYPES):
         return False
-    if isinstance(widget, (Gtk.Button, Gtk.MenuButton)):
-        return True
-    return False
+    return not _has_visible_text(widget)
 
 
 def _apply(widget):

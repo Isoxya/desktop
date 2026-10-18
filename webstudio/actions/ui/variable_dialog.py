@@ -11,6 +11,7 @@ gi.require_version("GdkPixbuf", "2.0")
 
 from gi.repository import Gtk, Adw, GLib, Gio, GdkPixbuf
 
+from webstudio.ui.key_handling import close_on_escape
 from webstudio import variables as variable_module
 from webstudio.actions.ui.rows import (
     _NEW_ROW, _row_text, _row_value,
@@ -47,6 +48,7 @@ class AddOrEditVariableDialog(Adw.Window):
                  on_saved=None, is_container_item=False, name_exists=None,
                  allow_type_change=False, on_saved_type=None):
         super().__init__(transient_for=parent, modal=True)
+        close_on_escape(self)
         self.old_name = var_name
         self.on_saved = on_saved
         self.on_saved_type = on_saved_type

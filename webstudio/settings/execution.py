@@ -24,6 +24,10 @@ BROWSER_SETTING_KEYS = (
     "profile",
     "builtin_profile",
     "default_selector",
+    # A project's failure behavior travels with the project file; it is not
+    # an installation preference, so it never belongs in app settings.
+    "on_run_end_fail",
+    "failure_wait",
 )
 
 # Settings from older releases that no longer have a meaning.  They are

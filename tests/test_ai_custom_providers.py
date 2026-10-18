@@ -41,12 +41,12 @@ class CustomProviderRegistryTest(unittest.TestCase):
         return path
 
     def test_user_manifests_extend_the_builtin_provider_list(self):
-        first = self._write("one.json", id="custom-openai", order=40)
+        first = self._write("one.json", id="custom-openai", order=2000)
         second = self._write(
             "two.json", **{
                 "id": "custom-anthropic",
                 "label": "Custom Anthropic",
-                "order": 50,
+                "order": 2001,
                 "protocol": "anthropic",
                 "default_url": "https://anthropic.example/v1",
                 "auth": {"type": "header", "name": "x-api-key"},

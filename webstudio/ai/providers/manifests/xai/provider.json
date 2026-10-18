@@ -1,0 +1,22 @@
+{
+  "id": "xai",
+  "label": "xAI (Grok)",
+  "order": 70,
+  "protocol": "openai",
+  "default_url": "https://api.x.ai/v1",
+  "description": "xAI's Grok models, using the OpenAI-compatible API.",
+  "api_key": true,
+  "api_key_env": ["XAI_API_KEY"],
+  "api_key_label": "xAI API Key",
+  "api_key_tooltip": "The xAI API key. Stored securely in the system keyring.",
+  "auth": {"type": "bearer"},
+  "url_label": "API Base URL",
+  "url_tooltip": "The xAI API base URL, usually https://api.x.ai/v1",
+  "models": {"path": "/models"},
+  "chat": {"path": "/chat/completions"},
+  "generate": {"path": "/chat/completions"},
+  "options": {
+    "top_k": false,
+    "max_tokens": true
+  }
+}

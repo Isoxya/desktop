@@ -11,6 +11,9 @@ from webstudio.project.subflows import (
     input_names, normalize_subflow_tab_mode,
 )
 from webstudio.settings.defaults import DEFAULT_SELECTORS
+from webstudio.settings.failure import (
+    FAILURE_BEHAVIORS, FAILURE_LABELS, failure_behavior, failure_wait,
+)
 
 
 def current_project_setting(palette, key, choices=None):
@@ -40,6 +43,10 @@ def current_project_setting(palette, key, choices=None):
     if key == "default_selector":
         return str(config.get("default_selector")
                    or DEFAULT_SELECTORS[0])
+    if key == "on_run_end_fail":
+        return failure_behavior(config)
+    if key == "failure_wait":
+        return str(failure_wait(config))
     if key == "subflow_description":
         return str(getattr(palette, "subflow_description", "") or "")
     if key == "subflow_protected":
@@ -119,6 +126,21 @@ def project_setting_value_entries(palette, provided, key, value, more):
                       + (" · now" if option == current else ""))
                 for option in DEFAULT_SELECTORS
                 if needle in option.lower()]
+
+    if key == "on_run_end_fail":
+        current = current_project_setting(palette, key)
+        entries = []
+        for behavior in FAILURE_BEHAVIORS:
+            label = FAILURE_LABELS[behavior]
+            if needle and (needle not in behavior.lower()
+                           and needle not in label.lower()):
+                continue
+            detail = f"On run end fail: {label}"
+            if behavior == current:
+                detail += " · now"
+            entries.append((behavior, detail,
+                            f"{key}={escape_piece(behavior)}{SEPARATOR}"))
+        return entries
 
     if key == "subflow_protected":
         current = current_project_setting(palette, key)

@@ -36,6 +36,10 @@ AGENT_COMMAND_IDS = (
     "settings/set",
     "subflows/switch_to",
     "subflows/switch_back",
+    "subflows/new",
+    "subflows/extract",
+    "subflows/rename",
+    "subflows/delete",
 )
 _AGENT_COMMAND_SET = set(AGENT_COMMAND_IDS)
 

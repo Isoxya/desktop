@@ -21,11 +21,7 @@ MAX_SUBFLOW_DEPTH = 32
 _CALL_STACK = []
 
 
-def _call_arguments(ctx, subflow):
-    try:
-        raw = parse_argument_lines(ctx.action.get("arguments", ""))
-    except ValueError as exc:
-        raise ValueError(str(exc)) from exc
+def _call_arguments(ctx, subflow, raw):
     problems = call_argument_problems(subflow, raw)
     if problems:
         raise ValueError(" ".join(problems))
@@ -38,8 +34,24 @@ def _call_subflow(ctx):
     subflow = find_subflow(subflows, reference)
     if subflow is None:
         raise ValueError(
-            f'The subflow "{reference}" is missing from the subflow library. '
-            "Import its project file again or choose another subflow.")
+            f'The subflow "{reference}" is missing from this project. '
+            "Choose another subflow, or make one from the actions you want "
+            "to reuse.")
+    try:
+        raw = parse_argument_lines(ctx.action.get("arguments", ""))
+    except ValueError as exc:
+        raise ValueError(str(exc)) from exc
+    return run_subflow_record(ctx, subflow, raw, reference)
+
+
+def run_subflow_record(ctx, subflow, raw_arguments, reference=""):
+    """Run a subflow's body for the action in ``ctx``.
+
+    ``raw_arguments`` maps an input name to the text it was given (a literal
+    or an ``@variable``).  The returned dictionary goes into the action's
+    ``save_to`` variable.  Both ``Call_Subflow`` and the actions an extension
+    provides run through here.
+    """
     subflow = ensure_subflow_loaded(subflow)
     name = str(subflow.get("name") or subflow.get("id") or reference)
 
@@ -48,7 +60,8 @@ def _call_subflow(ctx):
         raise RuntimeError(
             f"Subflow recursion limit ({MAX_SUBFLOW_DEPTH}) reached: {stack}. "
             "Check that the subflow does not call itself without a stop.")
-    local = resolve_secret_refs(_call_arguments(ctx, subflow))
+    local = resolve_secret_refs(
+        _call_arguments(ctx, subflow, raw_arguments))
     scope = RuntimeScope(local, ctx.runtime_vars, name=name)
     mode, profile = _subflow_tab_settings(subflow)
 
@@ -255,11 +268,11 @@ SPEC = ActionSpec(
     (
         Param("subflow", "Subflow to Call", ParamType.SELECT,
               options_from="subflows",
-              help="The subflow project file to call, chosen from the "
-                   "application subflow library. Manage imports in Settings. "
-                   "The selected name must still exist in the library when "
-                   "the action runs, or the call fails before its body "
-                   "starts."),
+              help="The subflow to call: one stored in this project, or one "
+                   "from the application subflow library (manage imports in "
+                   "Settings). A subflow of this project hides a library one "
+                   "with the same name. The name must still exist when the "
+                   "action runs, or the call fails before its body starts."),
         Param("arguments", "Input Values", ParamType.MULTILINE,
               required=False, default="", widget="subflow_arguments",
               placeholder="user_id=@id\ncount=3",

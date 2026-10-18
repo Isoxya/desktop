@@ -20,6 +20,9 @@ from webstudio.project.subflows import (
     normalize_subflow_tab_profile,
 )
 from webstudio.settings.encoding import canonical_selector
+from webstudio.settings.failure import (
+    normalize_failure_behavior, normalize_failure_wait,
+)
 
 
 def _check_project_settings(provided, project, command):
@@ -54,6 +57,15 @@ def _check_project_settings(provided, project, command):
                 if not normalize_subflow_tab_profile(value):
                     return False
             except Exception:
+                return False
+        elif key == "on_run_end_fail":
+            try:
+                if normalize_failure_behavior(value, None) is None:
+                    return False
+            except Exception:
+                return False
+        elif key == "failure_wait":
+            if normalize_failure_wait(value, None) is None:
                 return False
         elif not str(value or "").strip():
             return False

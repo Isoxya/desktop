@@ -44,18 +44,23 @@ def _openai_arguments(arguments):
     return json.dumps(arguments, ensure_ascii=False, separators=(",", ":"))
 
 
-def _openai_messages(messages):
+def _openai_messages(messages, system_role="system"):
     """Translate the provider-neutral conversation to OpenAI's wire shape.
 
     Internally tool arguments are dictionaries and tool results carry an
     ``id``.  OpenAI-compatible services require ``function.arguments`` to be a
-    JSON string and require ``tool_call_id`` on the result message.
+    JSON string and require ``tool_call_id`` on the result message.  A few
+    compatible services call the system role ``developer`` instead; their
+    manifests set ``system_role``.
     """
     clean = []
+    system_role = str(system_role or "system").strip() or "system"
     for message in messages or []:
         if not isinstance(message, dict):
             continue
         role = str(message.get("role") or "user").strip().lower()
+        if role == "system":
+            role = system_role
         item = {"role": role}
         if "content" in message:
             item["content"] = message.get("content")
@@ -130,7 +135,8 @@ def openai_chat_request(cfg, info, messages, tools=None, stream=False,
 
     payload = {
         "model": model,
-        "messages": _openai_messages(messages),
+        "messages": _openai_messages(
+            messages, info.get("system_role") or "system"),
         "stream": bool(stream),
     }
     if tools:
@@ -175,6 +181,23 @@ def _openai_int(value):
     return number if number > 0 else None
 
 
+def _openai_context_window(entry):
+    """A context limit, including Ollama's ``arch.context_length`` keys."""
+    for source in ("context_window", "context_length", "max_context_length",
+                   "max_input_tokens", "context"):
+        value = _openai_int(entry.get(source))
+        if value:
+            return value
+    lengths = []
+    for key, value in entry.items():
+        if not str(key or "").lower().endswith(".context_length"):
+            continue
+        number = _openai_int(value)
+        if number:
+            lengths.append(number)
+    return max(lengths) if lengths else None
+
+
 def _openai_model_entry(entry):
     """Normalize one model object, keeping the limits the provider sent."""
     if isinstance(entry, dict):
@@ -186,16 +209,15 @@ def _openai_model_entry(entry):
         return {}
     item = {"id": name}
     if isinstance(entry, dict):
-        for source, target in (
-                ("name", "name"),
-                ("owned_by", "owned_by"),
-                ("description", "description")):
+        for source in ("name", "owned_by", "description", "family",
+                       "parameter_size"):
             value = str(entry.get(source) or "").strip()
             if value:
-                item[target] = value
+                item[source] = value
+        context = _openai_context_window(entry)
+        if context:
+            item["context_window"] = context
         for sources, target in (
-                (("context_window", "context_length", "context"),
-                 "context_window"),
                 (("max_completion_tokens", "max_output_length",
                   "max_output_tokens", "max_tokens"), "max_output_tokens"),
                 (("max_tokens_per_minute", "tokens_per_minute", "tpm",
@@ -268,11 +290,60 @@ def list_openai_model_catalog(cfg, info):
         _openai_models_payload(cfg, info))
 
 
+def _openai_details_entry(payload, model, spec):
+    """Flatten a provider's native metadata object into the shared shape."""
+    entry = dict(payload)
+    flatten = spec.get("flatten")
+    if isinstance(flatten, str):
+        flatten = [flatten]
+    for key in flatten or []:
+        nested = payload.get(key)
+        if not isinstance(nested, dict):
+            continue
+        for name, value in nested.items():
+            entry.setdefault(name, value)
+    entry.setdefault("id", model)
+    return _openai_model_entry(entry)
+
+
+def _openai_native_details(cfg, info, model, spec):
+    url = provider_endpoint_url(cfg, info, "details", model=model)
+    method = str(spec.get("method") or "GET").strip().upper() or "GET"
+    data = None
+    if method == "POST":
+        field = str(spec.get("model_field") or "model").strip() or "model"
+        data = json.dumps({field: model}).encode("utf-8")
+    request = urllib.request.Request(
+        url, data=data, headers=_request_headers(cfg), method=method)
+    try:
+        with urllib.request.urlopen(
+                request, timeout=_timeout(cfg)) as response:
+            body = response.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(
+            f"{_http_error_message(exc)} (from {url})") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"Could not reach {url}: {exc.reason}") from exc
+    try:
+        payload = json.loads(body)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"{url} did not return JSON: {body[:200]}") from exc
+    if not isinstance(payload, dict):
+        return {}
+    error = _response_error(payload)
+    if error:
+        raise RuntimeError("The provider reported an error: " + error)
+    return _openai_details_entry(payload, model, spec)
+
+
 def openai_model_details(cfg, info, model):
     """Ask for one model's metadata, when the endpoint supports it."""
     model = str(model or "").strip()
     if not model:
         return {}
+    details = info.get("details")
+    if isinstance(details, dict) and details.get("path"):
+        return _openai_native_details(cfg, info, model, details)
     spec = info.get("model") if isinstance(info.get("model"), dict) else {}
     if spec.get("path"):
         url = provider_endpoint_url(cfg, info, "model", model=model)

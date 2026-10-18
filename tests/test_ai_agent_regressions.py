@@ -308,9 +308,9 @@ class ChatViewSourceTest(unittest.TestCase):
         self.assertIn("_ai_status_text", sync)
         self.assertIn("not running and not ai_status", sync)
 
-    def test_subflow_destination_icon_is_an_installed_adwaita_icon(self):
+    def test_extensions_destination_icon_is_an_installed_adwaita_icon(self):
         icons = {item[0]: item[3] for item in DESTINATIONS}
-        self.assertEqual(icons["subflows"], "view-list-symbolic")
+        self.assertEqual(icons["extensions"], "application-x-addon-symbolic")
         self.assertNotIn("branch-arrow-symbolic", icons.values())
 
 

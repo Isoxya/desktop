@@ -4,7 +4,7 @@
 import atexit
 
 from webstudio.browser.profiles.names import (
-    BUILTIN_TOKEN, INCOGNITO_PROFILE,
+    BUILTIN_TOKEN, INCOGNITO_PROFILE, scoped_incognito,
 )
 from webstudio.browser.profiles.paths import (
     cleanup_incognito_paths, reset_incognito_paths,
@@ -12,10 +12,13 @@ from webstudio.browser.profiles.paths import (
 from webstudio.browser.profiles.sync import forget_profile
 
 
-def reset_incognito():
-    """Start a new temporary session, discarding the old one."""
-    forget_profile(INCOGNITO_PROFILE, BUILTIN_TOKEN)
-    reset_incognito_paths()
+def reset_incognito(scope=""):
+    """Start a new temporary session, discarding the old one.
+
+    ``scope`` picks a run's own session; the default is the shared one.
+    """
+    forget_profile(scoped_incognito(scope), BUILTIN_TOKEN)
+    reset_incognito_paths(scope)
 
 
 def cleanup_incognito():

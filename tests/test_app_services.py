@@ -6,7 +6,6 @@ import time
 import unittest
 
 from webstudio.app.timestamps import command_timestamp, log_timestamp
-from webstudio.app.shortcuts import edit_command_for_key
 from webstudio.app.workers import start_daemon_thread
 
 
@@ -15,13 +14,6 @@ class AppServiceTest(unittest.TestCase):
         clock = time.strftime("%H:%M:%S")
         self.assertEqual(command_timestamp(), clock)
         self.assertEqual(log_timestamp(), f"[{clock}] ")
-
-    def test_shortcuts_only_fire_with_control(self):
-        self.assertEqual(edit_command_for_key(ord("z"), True), "edit\\undo")
-        self.assertEqual(edit_command_for_key(ord("Y"), True), "edit\\redo")
-        self.assertEqual(edit_command_for_key(ord("s"), True), "edit\\save")
-        self.assertIsNone(edit_command_for_key(ord("z"), False))
-        self.assertIsNone(edit_command_for_key(ord("a"), True))
 
     def test_worker_helper_runs_a_daemon_thread(self):
         seen = []

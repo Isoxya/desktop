@@ -13,7 +13,7 @@ that holds an equals sign is a key and a value; the others are plain words.
 """
 
 from webstudio import variables as variable_module
-from webstudio.actions.registry import ACTION_CATALOG
+from webstudio.actions.registry import ACTION_CATALOG, subscribe
 from webstudio.command_engine.definitions import (
     KINDS, command_steps, find_command,
 )
@@ -25,6 +25,15 @@ SEPARATOR = "\\"
 
 # The names of the actions that can be added.
 ACTION_NAMES = [name for group in ACTION_CATALOG.values() for name, _ in group]
+
+
+def _refresh_action_names():
+    """Follow extensions that add or take away actions."""
+    ACTION_NAMES[:] = [
+        name for group in ACTION_CATALOG.values() for name, _ in group]
+
+
+subscribe(_refresh_action_names)
 
 
 class CommandError(Exception):

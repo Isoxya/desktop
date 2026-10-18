@@ -23,6 +23,7 @@ from webstudio.secrets import (
     contains_secret, decode_secret_values, encode_secret_values,
     redact_value,
 )
+from webstudio.project.local_subflows import from_storage, to_storage
 from webstudio.project.subflows import (
     normalize_project_inputs, normalize_project_outputs,
     normalize_subflow_description, normalize_subflow_input_descriptions,
@@ -82,7 +83,8 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
                    subflow_inputs=None, subflow_protected=None,
                    subflow_description=None,
                    subflow_input_descriptions=None,
-                   subflow_tab_mode=None, subflow_tab_profile=None):
+                   subflow_tab_mode=None, subflow_tab_profile=None,
+                   local_subflows=None, extension=None):
     """Write the project archive atomically.  Returns ``True`` on success.
 
     Serialization happens *before* the destination is touched, so a variable
@@ -107,12 +109,18 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
     ``subflow_input_descriptions`` document a subflow for people and AI tools.
     ``subflow_tab_mode`` and ``subflow_tab_profile`` choose whether a called
     subflow runs in the caller's tab or a temporary separate tab, and which
-    profile that separate tab uses.
+    profile that separate tab uses.  ``local_subflows`` are the in-memory
+    records of the subflows stored inside this project (see
+    :mod:`webstudio.project.local_subflows`).  ``extension`` is the section
+    that makes the file an extension (see :mod:`webstudio.extensions`); a
+    project that is being edited as one keeps it.
     """
     if not state_file_path:
         print("Error saving app state: no project file path is set")
         return False
-    if contains_secret(actions) or contains_secret(project_inputs):
+    if (contains_secret(actions) or contains_secret(project_inputs)
+            or any(contains_secret(item.get("actions"))
+                   for item in local_subflows or [])):
         # Variables are encoded as references, but an action or input
         # default is ordinary JSON.  Refuse rather than write a value.
         print(
@@ -180,6 +188,14 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
         except StateLoadError as exc:
             print(f"Error saving app state: {exc}")
             return False
+    if local_subflows:
+        try:
+            state_data["local_subflows"] = to_storage(local_subflows)
+        except StateLoadError as exc:
+            print(f"Error saving app state: {exc}")
+            return False
+    if isinstance(extension, dict) and extension:
+        state_data["extension"] = copy.deepcopy(extension)
     if isinstance(ai_run, dict) and ai_run:
         state_data["ai_run"] = redact_value(ai_run)
     if ai_mode in ("build", "agent"):
@@ -254,7 +270,8 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
                    include_subflow_protected=False,
                    include_subflow_description=False,
                    include_subflow_input_descriptions=False,
-                   include_subflow_tab=False):
+                   include_subflow_tab=False, include_local_subflows=False,
+                   include_extension=False):
     """Read a project file.
 
     Raises :class:`StateLoadError` when the file exists but cannot be decoded.
@@ -271,6 +288,9 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
     ``include_subflow_input_descriptions`` append the optional descriptions.
     ``include_subflow_tab`` appends the saved tab mode and separate-tab
     profile, each ``None`` when the project predates them.
+    ``include_local_subflows`` appends the list of subflow records stored
+    inside the project, empty when it has none.  ``include_extension``
+    appends the file's ``extension`` section, or ``None``.
     """
     if not state_file_path or not os.path.exists(state_file_path):
         variables = variable_module.as_variable_lists(
@@ -294,6 +314,10 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
             result += (None,)
         if include_subflow_tab:
             result += (None, None)
+        if include_local_subflows:
+            result += ([],)
+        if include_extension:
+            result += (None,)
         return result
 
     try:
@@ -355,6 +379,10 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
     subflow_tab_profile = normalize_subflow_tab_profile(
         data.get("subflow_tab_profile"))
 
+    local_subflows = (
+        from_storage(data.get("local_subflows"), _validate_actions)
+        if include_local_subflows else [])
+
     locked = bool(data.get("locked"))
 
     # The AI conversation and an unfinished agent run are only in newer
@@ -384,4 +412,9 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
         result += (subflow_input_descriptions,)
     if include_subflow_tab:
         result += (subflow_tab_mode, subflow_tab_profile)
+    if include_local_subflows:
+        result += (local_subflows,)
+    if include_extension:
+        extension = data.get("extension")
+        result += (extension if isinstance(extension, dict) else None,)
     return result

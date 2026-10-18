@@ -23,6 +23,16 @@ FRAME_SCRIPT = r"""
     window.__recorderBy = DEFAULT_METHOD;
     window.__eyedropperEnabled = false;
 
+    // Remember the pointer so re-applying the eyedropper mode (after a tab
+    // switch, reload, or iframe ready message) can restore its highlight
+    // without waiting for the next mouseover.
+    var pointerX = null;
+    var pointerY = null;
+    document.addEventListener('mousemove', function(e) {
+        pointerX = e.clientX;
+        pointerY = e.clientY;
+    }, true);
+
     function getFramePath() {
         var path = [];
         var win = window;
@@ -111,6 +121,20 @@ FRAME_SCRIPT = r"""
         } catch (e) {}
     }
 
+    function highlightAtPointer() {
+        if (pointerX === null || pointerY === null) return;
+        try {
+            var hovered = document.elementFromPoint(pointerX, pointerY);
+            if (!hovered || hovered === document.documentElement ||
+                hovered === document.body) {
+                return;
+            }
+            clearHighlight();
+            window.__webstudioLastHovered = hovered;
+            hovered.classList.add('webstudio-highlight');
+        } catch (e) {}
+    }
+
     function applyMode(mode) {
         mode = mode || {};
         var wasRecorder = !!window.__recorderActive;
@@ -139,6 +163,7 @@ FRAME_SCRIPT = r"""
             clearHighlight();
         } else if (window.__webstudioEnsureEyedropperStyle) {
             try { window.__webstudioEnsureEyedropperStyle(); } catch (e) {}
+            highlightAtPointer();
         }
         if (currentMode.recorder && !wasRecorder &&
             window.__webstudioRecorderResetScroll) {
@@ -394,7 +419,13 @@ FRAME_SCRIPT = r"""
         function ensureStyle() {
             if (document.getElementById('__webstudio_style')) return;
             var parent = document.head || document.documentElement;
-            if (!parent) return;
+            if (!parent) {
+                // Capture can be armed at COMMITTED, before the parser has
+                // created <head>.  Retry once the document is ready.
+                document.addEventListener(
+                    'DOMContentLoaded', ensureStyle, { once: true });
+                return;
+            }
             var style = document.createElement('style');
             style.id = '__webstudio_style';
             style.textContent = '.webstudio-highlight {' +

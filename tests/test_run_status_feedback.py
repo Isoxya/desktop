@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """UX-22: the run status bar uses a theme colour for each outcome."""
 
+import threading
 import unittest
 
 from tests.support import REPO_ROOT, require_gtk
@@ -78,13 +79,17 @@ class StatusBarStyleTest(unittest.TestCase):
         self.assertNotIn("@accent_color", block)
         self.assertIn("rgba(0, 0, 0, 0.06)", block)
 
-    def test_editor_and_manager_use_the_shared_helper(self):
-        root = REPO_ROOT / "webstudio"
-        for relative in (
-                "ui/shell/runner.py",
-                "projects/ui/run_view.py"):
-            source = (root / relative).read_text(encoding="utf-8")
-            self.assertIn("set_status_bar_outcome", source, relative)
+    def test_the_editor_uses_the_shared_helper(self):
+        source = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+                  "runner.py").read_text(encoding="utf-8")
+        self.assertIn("set_status_bar_outcome", source)
+
+    def test_the_manager_has_no_status_bar_of_its_own(self):
+        # Each project card shows its own run instead.
+        source = (REPO_ROOT / "webstudio" / "projects" / "ui" /
+                  "run_cards.py").read_text(encoding="utf-8")
+        self.assertNotIn("build_run_status_bar", source)
+        self.assertNotIn("set_status_bar_outcome", source)
 
     def test_editor_resets_the_outcome_when_a_run_starts(self):
         source = (REPO_ROOT / "webstudio" / "ui" / "shell" /
@@ -126,6 +131,8 @@ class FailedRunStatusTest(unittest.TestCase):
                 self.status_bar_box.status_label = self.status_label
                 self.toast_overlay = ToastOverlay()
                 self.current_running_action = None
+                self.pause_cond = threading.Condition()
+                self.is_paused = False
 
             def refresh_journal_view(self):
                 pass

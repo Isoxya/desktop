@@ -223,6 +223,12 @@ def build_agent_messages(chat, system_prompt="",
             continue
         role = str(entry.get("role") or "").strip().lower()
         content = str(entry.get("content") or "")
+        if entry.get("compaction") and content.strip():
+            # A compacted conversation keeps the summary visible, but the
+            # model should read it as context supplied by the user rather
+            # than as something it said before.
+            messages.append({"role": "user", "content": content})
+            continue
         if role == "tool":
             status = str(entry.get("status") or "done").strip().lower()
             if status in ("pending", "awaiting_approval", "awaiting_answer",

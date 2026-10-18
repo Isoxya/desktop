@@ -142,9 +142,9 @@ def tool_specs(mode="build"):
             "function": {
                 "name": "list_subflows",
                 "description": (
-                    "List every installed library subflow with its "
-                    "description, protection state, and documented inputs. "
-                    "Use this to choose a subflow to call or edit."
+                    "List the subflows of this project with their "
+                    "description and documented inputs and outputs. Use "
+                    "this to choose a subflow to call or edit."
                 ),
                 "parameters": {"type": "object", "properties": {}},
             },
@@ -382,6 +382,42 @@ def tool_specs(mode="build"):
                         },
                     },
                     "required": ["text"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "test_run",
+                "description": (
+                    "Test run one action, one block, or the whole open "
+                    "document in the editor's visible run bar. Use it to "
+                    "probe a selector, check a condition, or confirm that a "
+                    "change works before telling the user it is done. Pass "
+                    "an action id to run that action or block with its "
+                    "children; leave the id out to run the entire open "
+                    "project or subflow. A block that is an If or Try also "
+                    "runs its Else/Catch/Finally siblings. The run is shown "
+                    "to the user and needs approval the first time; it does "
+                    "not edit the project. The result says whether it "
+                    "succeeded, stopped, or which action failed and why. "
+                    "Do not use it while the user is already running the "
+                    "automation."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "id": {
+                            "type": "string",
+                            "description": (
+                                "The action id to test, such as \"a3\". A "
+                                "block id tests the block and everything "
+                                "inside it. Omit it to test the whole open "
+                                "document."
+                            ),
+                        },
+                    },
+                    "required": [],
                 },
             },
         },

@@ -269,6 +269,25 @@ class CommandEngineTest(unittest.TestCase):
         self.run_line(r"settings\set\lock=false")
         self.assertFalse(self.target.project_locked)
 
+    def test_run_end_failure_behavior_is_a_project_setting(self):
+        self.run_line(r"settings\set\on_run_end_fail=skip")
+        self.assertEqual(
+            self.target.webdriver_config["on_run_end_fail"], "skip")
+        self.run_line(r"settings\set\on_run_end_fail=End the run")
+        self.assertEqual(
+            self.target.webdriver_config["on_run_end_fail"], "end")
+        with self.assertRaises(CommandError):
+            self.run_line(r"settings\set\on_run_end_fail=sometimes")
+
+    def test_the_wait_for_a_decision_is_a_project_setting(self):
+        self.run_line(r"settings\set\failure_wait=90")
+        self.assertEqual(self.target.webdriver_config["failure_wait"], 90)
+        self.run_line(r"settings\set\failure_wait=0")
+        self.assertEqual(self.target.webdriver_config["failure_wait"], 0)
+        for bad in ("soon", "-5", "1.5", "99999999", ""):
+            with self.assertRaises(CommandError, msg=bad):
+                self.run_line(rf"settings\set\failure_wait={bad}")
+
     def test_settings_do_not_accept_subflow_metadata_on_a_normal_project(self):
         for line in (
                 r"settings\set\subflow_description=Adds numbers",

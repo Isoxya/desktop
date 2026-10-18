@@ -26,7 +26,7 @@ KIND_INFO = (
     {"id": "settings",
      "summary": "The open project's name, lock, browser and subflow settings."},
     {"id": "subflows",
-     "summary": "Open a library subflow in the editor, or return to your project."},
+     "summary": "Make, open, rename or delete this project's subflows, or move actions into one."},
 )
 
 PLACEMENT_LABELS = {
@@ -39,6 +39,7 @@ PLACEMENT_LABELS = {
 # Configure view offers, so the two paths cannot drift apart.
 PROJECT_SETTING_KEYS = (
     "project_name", "lock", "browser", "profile", "default_selector",
+    "on_run_end_fail", "failure_wait",
 )
 PROJECT_SETTING_LABELS = {
     "project_name": "Project name",
@@ -46,6 +47,8 @@ PROJECT_SETTING_LABELS = {
     "browser": "Browser",
     "profile": "Profile",
     "default_selector": "Default selector",
+    "on_run_end_fail": "On run end fail",
+    "failure_wait": "Wait for a decision",
 }
 
 # Subflow projects are ordinary project files, but they also carry metadata

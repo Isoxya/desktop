@@ -224,7 +224,9 @@ def _load():
 
 _load()
 
-ACTION_SPECS = tuple(_REGISTERED[name].spec for name in ORDER)
+# A list, changed in place when an extension adds or drops actions, so every
+# module that imported it sees the change.
+ACTION_SPECS = [_REGISTERED[name].spec for name in ORDER]
 ACTION_SCHEMA = {spec.name: spec for spec in ACTION_SPECS}
 
 _CATALOG_GROUPS = {}
@@ -249,6 +251,77 @@ ACTION_CATALOG = {
 
 ACTION_GROUPS = {spec.name: spec.group for spec in ACTION_SPECS}
 BLOCK_ACTIONS = [spec.name for spec in ACTION_SPECS if spec.is_block]
+
+
+# -- actions that an extension brings ------------------------------------------ #
+# The built-in actions above are fixed.  An extension adds its own while it is
+# installed and enabled; they are kept in these tables so they can go again.
+EXTENSION_GROUP = "Extensions"
+_EXTENSION_OF = {}
+_TITLES = {}
+_LISTENERS = []
+
+
+def subscribe(callback):
+    """Call ``callback()`` whenever extension actions come or go, so a module
+    that keeps its own list of action names can refresh it."""
+    if callback not in _LISTENERS:
+        _LISTENERS.append(callback)
+
+
+def _notify():
+    for callback in list(_LISTENERS):
+        try:
+            callback()
+        except Exception as exc:
+            print(f"An action-list listener failed: {exc}")
+
+
+def register_extension_action(spec, run, extension_id, title=""):
+    """Add one action that an extension provides."""
+    if spec.name in _REGISTERED:
+        raise ValueError(f'An action called "{spec.name}" already exists.')
+    _REGISTERED[spec.name] = ActionDefinition(spec=spec, run=run)
+    ACTION_SCHEMA[spec.name] = spec
+    ACTION_SPECS.append(spec)
+    ACTION_GROUPS[spec.name] = spec.group
+    ACTION_CATALOG.setdefault(spec.group, []).append(
+        (spec.name, spec.catalog_summary or spec.summary))
+    _EXTENSION_OF[spec.name] = str(extension_id)
+    if title:
+        _TITLES[spec.name] = str(title)
+    _notify()
+
+
+def unregister_extension(extension_id):
+    """Take away every action an extension provided.  Returns their names."""
+    gone = [name for name, owner in _EXTENSION_OF.items()
+            if owner == str(extension_id)]
+    for name in gone:
+        spec = _REGISTERED.pop(name).spec
+        ACTION_SCHEMA.pop(name, None)
+        ACTION_GROUPS.pop(name, None)
+        if spec in ACTION_SPECS:
+            ACTION_SPECS.remove(spec)
+        entries = ACTION_CATALOG.get(spec.group, [])
+        entries[:] = [entry for entry in entries if entry[0] != name]
+        if not entries and spec.group == EXTENSION_GROUP:
+            ACTION_CATALOG.pop(spec.group, None)
+        _EXTENSION_OF.pop(name, None)
+        _TITLES.pop(name, None)
+    if gone:
+        _notify()
+    return gone
+
+
+def extension_of(name):
+    """The id of the extension that provides an action, or ``""``."""
+    return _EXTENSION_OF.get(str(name or ""), "")
+
+
+def display_title(name):
+    """The title an extension gave an action, or ``""`` for the others."""
+    return _TITLES.get(str(name or ""), "")
 
 
 def _param_triple(param: Param) -> tuple:

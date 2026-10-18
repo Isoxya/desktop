@@ -21,10 +21,37 @@ class ProfileSessionError(RuntimeError):
     """A built-in profile could not be opened without risking the wrong data."""
 
 
+# A run can have an Incognito session of its own, so two runs never share (or
+# wipe) each other's.  It is the same profile with a scope after the colon:
+# ``Incognito:<run id>``.  Without a scope it is the one session the editor
+# and the command line use.
+INCOGNITO_SCOPE_SEPARATOR = ":"
+
+
 def is_incognito(name):
-    """True for the built-in temporary profile (case-insensitive)."""
-    return (sanitize_profile_name(name).casefold()
-            == INCOGNITO_PROFILE.casefold())
+    """True for the built-in temporary profile (case-insensitive), scoped or
+    not."""
+    base = sanitize_profile_name(name).casefold()
+    incognito = INCOGNITO_PROFILE.casefold()
+    return (base == incognito
+            or base.startswith(incognito + INCOGNITO_SCOPE_SEPARATOR))
+
+
+def incognito_scope(name):
+    """The scope of an Incognito profile name; ``""`` for the shared one."""
+    if not is_incognito(name):
+        return ""
+    _head, _sep, scope = sanitize_profile_name(name).partition(
+        INCOGNITO_SCOPE_SEPARATOR)
+    return scope
+
+
+def scoped_incognito(scope):
+    """The Incognito profile name for ``scope`` (shared when empty)."""
+    scope = str(scope or "").strip()
+    if not scope:
+        return INCOGNITO_PROFILE
+    return f"{INCOGNITO_PROFILE}{INCOGNITO_SCOPE_SEPARATOR}{scope}"
 
 
 def sanitize_profile_name(name):

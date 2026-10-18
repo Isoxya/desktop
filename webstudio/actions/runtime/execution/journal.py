@@ -18,6 +18,7 @@ import os
 import threading
 import time
 
+from webstudio.actions.tree import COSMETIC_KEYS
 from webstudio.app.paths import app_state_dir
 from webstudio.secrets import (
     decode_secret_values, encode_secret_values, redact_value,
@@ -97,7 +98,7 @@ def _canonical_actions(actions):
             result.append(action)
             continue
         copy = {key: value for key, value in action.items()
-                if key != "collapsed"}
+                if key not in COSMETIC_KEYS}
         if isinstance(copy.get("children"), list):
             copy["children"] = _canonical_actions(copy["children"])
         result.append(copy)

@@ -48,11 +48,12 @@ class CommandTableSnapshotTest(unittest.TestCase):
                                              "settings", "subflows"})
         self.assertTrue(all(descriptions.values()))
 
-    def test_subflow_commands_open_and_leave_a_library_subflow(self):
+    def test_subflow_commands_open_make_change_and_remove_subflows(self):
         self.assertEqual(
             [command["id"] for command in COMMANDS
              if command["id"].startswith("subflows/")],
-            ["subflows/switch_to", "subflows/switch_back"])
+            ["subflows/switch_to", "subflows/switch_back", "subflows/new",
+             "subflows/extract", "subflows/rename", "subflows/delete"])
 
 
 class CommandParsingTest(unittest.TestCase):

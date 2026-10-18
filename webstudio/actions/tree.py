@@ -5,6 +5,12 @@ import re
 
 _ACTION_ID_RE = re.compile(r"^a(\d+)$")
 
+# Keys an action holds for the editor's sake: whether its row is folded and
+# where its card sits in the graph.  They never change what the action does.
+COSMETIC_KEYS = ("collapsed", "graph_pos")
+# Everything that is not one of the action's own settings.
+STRUCTURAL_KEYS = ("id", "name", "children") + COSMETIC_KEYS
+
 # How an action being added (or pasted) is placed in the workflow.
 ACTION_PLACEMENT_KEYS = ("parent", "under", "above")
 

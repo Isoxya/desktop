@@ -11,7 +11,8 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Gtk, Adw
 
-from webstudio.project import backup_state_file, load_app_state
+from webstudio.ui.key_handling import close_on_escape
+from webstudio.project import backup_state_file
 from webstudio.project.naming import is_safe_project_name, strip_project_extension
 from webstudio.project.subflows import import_subflow_file, load_library
 from webstudio.projects import library as project_library
@@ -19,17 +20,15 @@ from webstudio.projects import recent as recent_projects
 from webstudio.projects.ui.confirm_replace import confirm_replace
 from webstudio.projects.ui.export_dialog import ProjectExportDialog
 from webstudio.projects.ui.import_project import open_or_import_project
-from webstudio.projects.ui.run_view import ProjectRunHostMixin
-from webstudio.settings.defaults import (
-    DEFAULT_PROJECT_CONFIG, DEFAULT_VARIABLES,
-)
+from webstudio.projects.ui.run_cards import ProjectRunCardsMixin
+from webstudio.settings.defaults import DEFAULT_PROJECT_CONFIG
 from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui import file_dialogs
 from webstudio.ui.dialog_helpers import _plain_row, _scroll_boxed_list
 from webstudio.ui.shell.errors import report_status_error, show_error_toast
 
 
-class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
+class ProjectsDialog(ProjectRunCardsMixin, Adw.Window):
     def __init__(self, parent, on_project_opened=None, *, standalone=False,
                  application=None):
         # The startup manager opens before the main window exists, so it
@@ -46,23 +45,8 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
         self.parent_window = parent
         self.on_project_opened = on_project_opened
         self._standalone = bool(standalone)
-        # Live run state.  Projects run headlessly, so the manager owns the
-        # run lifecycle instead of borrowing the editor's browser panel.
-        self._run_active = False
-        self._run_in_progress = False
-        self._run_exit_after = False
-        self._close_after_run = False
-        self._run_failed_pending = False
-        self._failed_index = None
-        self._failed_snapshot = None
-        self._failed_error = None
-        self._run_deadline = None
-        self._headless_window = None
-        self._current_project_path = None
-        self._run_poll_id = None
-        # A successful run leaves a marker on its project row until the list
-        # is refreshed or that project starts another run.
-        self._last_run_outcomes = {}
+        # Runs belong to the application; each project card shows its own.
+        self._follow_runs()
         self.set_default_size(720, 720)
         # At launch this window represents the application itself, so it shows
         # the app name.  Reopening it from the headerbar is a project action,
@@ -71,14 +55,17 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
         self.set_title(self._base_title)
 
         self.toast_overlay = Adw.ToastOverlay()
-        self.set_content(self.toast_overlay)
+        # The tour is an overlay child of the whole manager, so it can dim the
+        # header and the Create/Open bar together.
+        self.root_overlay = Gtk.Overlay()
+        self.root_overlay.set_child(self.toast_overlay)
+        self.set_content(self.root_overlay)
 
-        # The manager is one column: the project list, with a bottom stack
-        # that switches between Create/Open and the live headless run surface.
+        # The manager is one column: the project list and the Create/Open bar.
         self.toast_overlay.set_child(self._build_project_content())
 
         header_bar = Adw.HeaderBar()
-        self._build_run_header(header_bar)
+        self._build_manager_header(header_bar)
         if self._standalone:
             self._build_settings_button(header_bar)
         self.project_toolbar.add_top_bar(header_bar)
@@ -98,10 +85,7 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
             "Open a project file, or import a copy into your library")
         self.btn_open_file.connect("clicked", self.on_open_file_clicked)
 
-        # One full-width bottom stack: Create/Open while browsing, the live
-        # run controls while a project is playing.  It sits outside the split
-        # view so it also stays visible when the browser overlays the list.
-        self.manager_body.append(self._build_bottom_stack())
+        self.manager_body.append(self.build_bottom_bar())
         self.connect("close-request", self._on_run_close_request)
 
         self.refresh_projects_list()
@@ -125,6 +109,23 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
             [Gtk.AccessibleProperty.LABEL], ["Settings"])
         self.settings_btn.connect("clicked", lambda _button: self.open_settings())
         header_bar.pack_start(self.settings_btn)
+
+    def start_interface_tour(self, include_welcome=True, on_finish=None,
+                             on_skip=None):
+        """Show the welcome/project tour over this manager window."""
+        from webstudio.ui.onboarding import manager_steps, show_tour
+
+        existing = getattr(self, "_interface_tour", None)
+        if existing is not None:
+            return existing
+        steps = manager_steps(self)
+        if not include_welcome:
+            steps = steps[1:]
+        tour = show_tour(
+            self.root_overlay, steps, on_finish=on_finish, on_skip=on_skip,
+            on_closed=lambda: setattr(self, "_interface_tour", None))
+        self._interface_tour = tour
+        return tour
 
     def open_settings(self):
         """Show the application settings without requiring a visible editor."""
@@ -242,11 +243,6 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
         self.refresh_projects_list()
 
     def refresh_projects_list(self):
-        # A refresh discards transient run markers; the stored outcome is
-        # only meant to survive the switch back from the run surface.
-        outcomes = getattr(self, "_last_run_outcomes", None)
-        if outcomes is not None:
-            outcomes.clear()
         while child := self.list_box.get_first_child():
             self.list_box.remove(child)
 
@@ -282,12 +278,12 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
             proj_name = project_library.project_name(filepath)
 
             row = _plain_row(title=proj_name, subtitle=filepath)
-            # Lets the run surface pulse the row of the project being run.
+            # Lets a run find the card of its project.
             row._ws_project_path = filepath
+            self._decorate_run_card(row, filepath)
 
             play_btn = self._icon_button(
-                "media-playback-start-symbolic",
-                "Run this project in the browser panel",
+                "media-playback-start-symbolic", "Run this project",
                 lambda _b, path=filepath: self.on_play_project(path))
             row._ws_play_button = play_btn
             row.add_suffix(play_btn)
@@ -346,8 +342,8 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
 
             describe_icon_controls(row)
             self.list_box.append(row)
-            self._apply_project_run_badge(
-                filepath, self._last_run_outcomes.get(filepath))
+            # A run that was going before this list was built shows again.
+            self._render_card(row, self._registry.get(filepath))
 
     @staticmethod
     def _icon_button(icon, tooltip, callback):
@@ -402,17 +398,7 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
             callback()
         self.close()
 
-    def _blocked_by_run(self):
-        """True when a headless run must finish before switching projects."""
-        if getattr(self, "_run_active", False):
-            show_error_toast(
-                self, "Stop the current run before switching projects.")
-            return True
-        return False
-
     def on_edit_project(self, filepath):
-        if self._blocked_by_run():
-            return
         parent = self._host()
         if parent is None:
             show_error_toast(
@@ -426,31 +412,6 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
         parent.request_open_project(
             filepath, on_loaded=loaded, transient_for=self._dialog_parent()
         )
-
-    def on_play_project(self, filepath):
-        if getattr(self, "_run_active", False):
-            show_error_toast(
-                self, "Stop the current run before starting another project.")
-            return
-        # Load the project to get its actions, then run headlessly.
-        try:
-            actions, project_vars, config, _locked, _chat = load_app_state(
-                filepath, DEFAULT_VARIABLES, DEFAULT_PROJECT_CONFIG)
-        except Exception as exc:
-            self._show_error(
-                "Could Not Open Project",
-                f"WebStudio could not read:\n{filepath}\n\n{exc}",
-                transient_for=self._dialog_parent(),
-            )
-            return
-        if not actions:
-            name = project_library.project_name(filepath)
-            show_error_toast(self, f"'{name}' has no actions to run.")
-            return
-        self._current_project_path = filepath
-        self._enter_run_mode(
-            project_library.project_name(filepath),
-            loaded_state=(actions, project_vars, config, _chat))
 
     def on_open_file_clicked(self, button):
         def on_picked(path):
@@ -539,7 +500,7 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
             f"Saved '{proj_name}' to Subflows as '{saved_as}'.")
 
     def on_delete_project(self, filepath, proj_name):
-        if self._blocked_by_run():
+        if self._refuse_while_running(filepath, "delete"):
             return
         active = getattr(self._host(), "state_file_path", None)
         if active and os.path.abspath(filepath) == os.path.abspath(active):
@@ -600,9 +561,10 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
         dialog.present()
 
     def on_rename_project(self, old_filepath, old_name):
-        if self._blocked_by_run():
+        if self._refuse_while_running(old_filepath, "rename"):
             return
         dialog = Adw.Window(transient_for=self._dialog_parent(), modal=True)
+        close_on_escape(dialog)
         dialog.set_default_size(360, 200)
         dialog.set_title("Rename Project")
 
@@ -690,6 +652,7 @@ class ProjectsDialog(ProjectRunHostMixin, Adw.Window):
 
     def on_create_new_project(self, button):
         dialog = Adw.Window(transient_for=self._dialog_parent(), modal=True)
+        close_on_escape(dialog)
         dialog.set_default_size(360, 200)
         dialog.set_title("New Project")
 

@@ -10,7 +10,7 @@ from webstudio.browser.profiles.archive import (
 )
 from webstudio.browser.profiles.names import (
     BUILTIN_TOKEN, DEFAULT_PROFILE, INCOGNITO_PROFILE, KNOWN_TOKENS,
-    is_incognito, parse_wsp_filename,
+    incognito_scope, is_incognito, parse_wsp_filename,
     sanitize_profile_name, token_to_label,
 )
 from webstudio.browser.profiles.paths import (
@@ -370,7 +370,7 @@ def clear_profile_data(name, token=BUILTIN_TOKEN):
     name = sanitize_profile_name(name)
     if is_incognito(name):
         from webstudio.browser.profiles.incognito import reset_incognito
-        reset_incognito()
+        reset_incognito(incognito_scope(name))
         return True
     archive = wsp_path(name, token)
     root = working_root(name, token)

@@ -259,6 +259,10 @@ class CommandPaletteMixin(CommandRowsMixin, CommandCompletionsMixin):
             refresh()
         else:
             self.rebuild_list_box()
+        # A command may have made, renamed or removed a subflow.
+        invalidate = getattr(self, "invalidate_subflow_panel", None)
+        if callable(invalidate):
+            invalidate()
         # The workflow is what the command was about.  When the last action
         # is gone, show its empty page instead of leaving a blank list.
         page = "list" if self.actions else "empty"

@@ -34,7 +34,9 @@ class WindowSidebarMixin:
 
             detached_tb = Adw.ToolbarView()
             detached_hb = Adw.HeaderBar()
-            detached_hb.set_title_widget(Gtk.Label(label="Project Library"))
+            # The switcher goes with the panel into its own window.
+            self.var_sidebar_header.set_title_widget(None)
+            detached_hb.set_title_widget(self.library_switcher)
             detached_hb.set_show_end_title_buttons(False)
             # Move the detach button to the detached header
             parent = self.var_detach_btn.get_parent()
@@ -42,6 +44,7 @@ class WindowSidebarMixin:
                 parent.remove(self.var_detach_btn)
             detached_hb.pack_end(self.var_detach_btn)
             detached_tb.add_top_bar(detached_hb)
+            self._detached_var_header = detached_hb
 
             # Move the *existing* variables widget across instead of building a
             # fresh one: this keeps the populated list, the search text, the
@@ -60,6 +63,10 @@ class WindowSidebarMixin:
             # Adw.ToolbarView.set_content refuses an already-parented widget.
             self.detached_var_toolbar.set_content(None)
             self.detached_var_toolbar = None
+            # The switcher comes back to the panel's own header.
+            self._detached_var_header.set_title_widget(None)
+            self._detached_var_header = None
+            self.var_sidebar_header.set_title_widget(self.library_switcher)
 
             self.detached_var_window.destroy()
             self.detached_var_window = None
@@ -106,6 +113,7 @@ class WindowSidebarMixin:
             and self.get_width() < self.WIDTH_ALL_THREE
         )
         self._apply_panel_layout("toggle")
+        self._schedule_view_tutorial("library")
 
     def on_detach_toggle_clicked(self, button):
         if self.detached_browser_window is None:
@@ -207,6 +215,7 @@ class WindowSidebarMixin:
                 self.overlay_split_view.set_sidebar(stack)
             stack.set_visible_child_name("browser")
         self._apply_panel_layout("toggle")
+        self._schedule_view_tutorial("browser")
         return
 
     def _show_panel(self, name):
@@ -229,3 +238,5 @@ class WindowSidebarMixin:
         stack.set_visible_child_name(name)
         self._browser_shown = True
         self._apply_panel_layout("toggle")
+        if name == "browser":
+            self._schedule_view_tutorial("browser")

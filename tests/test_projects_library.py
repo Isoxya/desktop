@@ -220,6 +220,8 @@ class SettingsModuleLayoutTest(unittest.TestCase):
             "webstudio/settings/ui/forms/ai_provider.py",
             "webstudio/settings/ui/pages/shortcuts.py",
             "webstudio/settings/ui/pages/about.py",
+            "webstudio/settings/onboarding.py",
+            "webstudio/ui/onboarding.py",
             "webstudio/browser/ui/profile_manager.py",
             "webstudio/actions/ui/user_prompt.py",
             "webstudio/actions/ui/rows.py",
@@ -311,6 +313,18 @@ class SettingsModuleLayoutTest(unittest.TestCase):
             encoding="utf-8")
         self.assertIn("__version__", source)
         self.assertIn("com.github.allaeddineomc.webstudio", source)
+        self.assertIn("GNU General Public License", source)
+        self.assertIn("GPL-3.0-or-later", source)
+
+    def test_the_gpl3_license_text_is_bundled(self):
+        bundled = (PACKAGE_ROOT / "build-assets" / "COPYING").read_text(
+            encoding="utf-8")
+        self.assertIn("GNU GENERAL PUBLIC LICENSE", bundled)
+        self.assertIn("Version 3, 29 June 2007", bundled)
+        self.assertTrue((REPO_ROOT / "COPYING").is_file())
+        meson = (REPO_ROOT / "meson.build").read_text(encoding="utf-8")
+        self.assertIn("GPL-3.0-or-later", meson)
+        self.assertIn("build-assets', 'COPYING", meson)
 
     def test_settings_window_does_not_keep_dialog_registry(self):
         source = (PACKAGE_ROOT / "settings" / "ui" / "window.py").read_text(

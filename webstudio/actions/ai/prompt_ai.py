@@ -30,9 +30,8 @@ SPEC = ActionSpec(
                   help="Provider used for this call, overriding AI Settings. "
                        "Leave empty to use the provider in AI Settings; the "
                        "options come from the installed provider manifests "
-                       "(Ollama, Google Gemini, and OpenAI-compatible "
-                       "services such as Groq, plus user-added OpenAI- or "
-                       "Anthropic-compatible services).",
+                       "(local and hosted providers, plus user-added OpenAI- "
+                       "or Anthropic-compatible services).",
                   section="AI", empty_label="Use AI Settings"),
             Param("model", "Model", ParamType.SELECT,
                   options_from="ai.models", required=False,

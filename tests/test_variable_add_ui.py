@@ -58,12 +58,14 @@ class VariableAddUiSourceTest(unittest.TestCase):
             self.panel_source)
 
     def test_panel_is_named_project_library(self):
-        self.assertIn(
-            'Gtk.Label(label="Project Library")', self.panel_source)
+        # The header holds the Library | Subflows switcher; the panel's name
+        # is on its window when detached and on the button that shows it.
+        self.assertIn("set_title_widget(self.library_switcher)",
+                      self.panel_source)
         self.assertIn(
             'set_title("Project Library")', self.sidebar_source)
-        self.assertIn(
-            'Gtk.Label(label="Project Library")', self.sidebar_source)
+        self.assertIn("set_title_widget(self.library_switcher)",
+                      self.sidebar_source)
         self.assertIn(
             '"Show or Hide the Project Library"', self.build_source)
 

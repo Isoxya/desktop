@@ -25,6 +25,9 @@ from webstudio.project.subflows import (
 )
 from webstudio.settings.encoding import canonical_selector
 from webstudio.settings.defaults import DEFAULT_SELECTORS
+from webstudio.settings.failure import (
+    MAX_FAILURE_WAIT, normalize_failure_behavior, normalize_failure_wait,
+)
 
 
 def _browser_token(config):
@@ -172,6 +175,22 @@ def set_project_settings(target, tail, context=None):
                 + "\" is not a default selector. Use one of: "
                 + ", ".join(DEFAULT_SELECTORS) + ".")
         new_config["default_selector"] = selector
+
+    if "on_run_end_fail" in values:
+        behavior = normalize_failure_behavior(
+            values["on_run_end_fail"], None)
+        if behavior is None:
+            raise CommandError(
+                "on_run_end_fail must be ask, end, skip, or retry.")
+        new_config["on_run_end_fail"] = behavior
+
+    if "failure_wait" in values:
+        seconds = normalize_failure_wait(values["failure_wait"], None)
+        if seconds is None:
+            raise CommandError(
+                "failure_wait must be a whole number of seconds from 0 to "
+                f"{MAX_FAILURE_WAIT}; 0 waits until you decide.")
+        new_config["failure_wait"] = seconds
 
     subflow_changes = {}
     subflow_previous = {}

@@ -10,6 +10,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gtk
 
+from webstudio.ui.key_handling import close_on_escape
 from webstudio.browser.profiles.names import browser_token, is_incognito
 from webstudio.project import load_project_actions
 from webstudio.project.bundle import export_bundle
@@ -25,6 +26,7 @@ class ProjectExportDialog(Adw.Window):
 
     def __init__(self, parent, filepath, project_name, on_exported=None):
         super().__init__(transient_for=parent, modal=True)
+        close_on_escape(self)
         # ``parent`` is the Projects window; the address book for the app
         # state (the active project, subflows, settings) lives on its parent.
         self.parent_window = getattr(parent, "parent_window", parent)

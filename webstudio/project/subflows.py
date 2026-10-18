@@ -250,8 +250,13 @@ def missing_subflow_references(actions, subflows):
 
 def subflow_names(subflows):
     """The names of every subflow, for a chooser."""
-    return [str(item.get("name") or "") for item in subflows or []
-            if str(item.get("name") or "").strip()]
+    names = []
+    for item in subflows or []:
+        name = str(item.get("name") or "")
+        # A project subflow hides a library one of the same name.
+        if name.strip() and name not in names:
+            names.append(name)
+    return names
 
 
 def unique_subflow_name(subflows, wanted):

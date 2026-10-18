@@ -4,7 +4,7 @@
 import base64
 import json
 
-from webstudio.actions.tree import walk_actions
+from webstudio.actions.tree import STRUCTURAL_KEYS, walk_actions
 from webstudio.command_engine.language import CommandError
 from webstudio.secrets import redact_value
 from webstudio.utils.text import natural_sort_key
@@ -54,6 +54,7 @@ def _project_overview(window):
             "id": str(subflow.get("id") or ""),
             "name": str(subflow.get("name") or ""),
             "path": str(subflow.get("path") or ""),
+            "storage": "project" if subflow.get("local") else "library",
             "description": str(subflow.get("subflow_description") or ""),
             "protected": bool(subflow.get("subflow_protected")),
             "inputs": [
@@ -67,7 +68,8 @@ def _project_overview(window):
     config = getattr(window, "webdriver_config", {}) or {}
     settings = {}
     if isinstance(config, dict):
-        for key in ("browser", "profile", "default_selector"):
+        for key in ("browser", "profile", "default_selector",
+                    "on_run_end_fail", "failure_wait"):
             if key in config:
                 settings[key] = config[key]
 
@@ -130,7 +132,7 @@ def _get_action(window, arguments):
     settings = {
         key: value
         for key, value in action.items()
-        if key not in ("id", "name", "children", "collapsed")
+        if key not in STRUCTURAL_KEYS
     }
     return {
         "id": str(action.get("id") or ""),
@@ -199,6 +201,7 @@ def _list_subflows(window):
             "id": str(subflow.get("id") or ""),
             "name": str(subflow.get("name") or ""),
             "path": str(subflow.get("path") or ""),
+            "storage": "project" if subflow.get("local") else "library",
             "description": str(subflow.get("subflow_description") or ""),
             "protected": bool(subflow.get("subflow_protected")),
             "call": subflow_call_settings(subflow),
@@ -211,8 +214,10 @@ def _list_subflows(window):
         "subflows": result,
         "current_context": str(getattr(window, "editor_context", "project")),
         "hint": (
-            "Open an unprotected subflow with subflows\\switch_to\\<name>. "
-            "Use get_subflow_documentation before editing or calling one."),
+            "Open a subflow with subflows\\switch_to\\<name>. Use "
+            "get_subflow_documentation before editing or calling one. Make "
+            "a new one with subflows\\new\\<name>, or move existing "
+            "actions into one with subflows\\extract."),
     }
 
 
@@ -240,15 +245,18 @@ def _get_subflow_documentation(window, arguments):
         "arguments": "\n".join(
             f"{item['name']}=" for item in documentation["inputs"]),
     }
+    local = bool(subflow.get("local"))
+    documentation["storage"] = "project" if local else "library"
+    protected = documentation["protected"] and not local
     documentation["switch_command"] = (
-        None if documentation["protected"]
-        else f"subflows\\switch_to\\{name}")
+        None if protected else f"subflows\\switch_to\\{name}")
     documentation["notes"] = (
         "This subflow is protected. The command engine and AI cannot open "
         "it; the user can still open and edit it manually in the library."
-        if documentation["protected"] else
-        "After editing, return with subflows\\switch_back."
-    )
+        if protected else
+        "It is part of this project. While it is open, every command "
+        "changes the subflow. After editing, return with "
+        "subflows\\switch_back.")
     return documentation
 
 
@@ -517,7 +525,7 @@ def _search_project(window, arguments):
             action_type = str(action.get("name") or "")
             fields = []
             for key, value in action.items():
-                if key in ("id", "name", "children", "collapsed"):
+                if key in STRUCTURAL_KEYS:
                     continue
                 text = _search_text(value)
                 if needle in text.casefold():

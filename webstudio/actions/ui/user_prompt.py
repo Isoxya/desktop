@@ -7,11 +7,13 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
 from gi.repository import Gtk, Adw
+from webstudio.ui.key_handling import close_on_escape
 
 
 class UserPromptDialog(Adw.Window):
     def __init__(self, parent, prompt_title, prompt_message, on_submitted):
         super().__init__(transient_for=parent, modal=True)
+        close_on_escape(self)
         self.on_submitted = on_submitted
         self._submitted = False
         self.connect("close-request", self._on_close_request)

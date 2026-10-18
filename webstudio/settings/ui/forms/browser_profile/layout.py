@@ -18,6 +18,11 @@ from webstudio.project.subflows import (
     SUBFLOW_TAB_SEPARATE, normalize_subflow_tab_mode,
 )
 from webstudio.settings.defaults import DEFAULT_SELECTORS, DEFAULT_UI_PREFERENCES
+from webstudio.settings.failure import (
+    FAILURE_BEHAVIORS, FAILURE_LABELS, MAX_FAILURE_WAIT, failure_wait,
+    normalize_failure_behavior,
+)
+from webstudio.settings.onboarding import onboarding_done
 
 
 class BrowserProfileLayoutMixin:
@@ -112,6 +117,7 @@ class BrowserProfileLayoutMixin:
         # *this project* as a whole read as a single, coherent block.
         self.name_entry = None
         self.lock_switch = None
+        self.project_group = None
         if self.mode == self.MODE_PROJECT:
             project_group = Adw.PreferencesGroup()
             project_group.set_title(
@@ -120,6 +126,7 @@ class BrowserProfileLayoutMixin:
                 "Applies only to this subflow's own project file."
                 if self.is_subflow
                 else "Applies only to the project that is currently open.")
+            self.project_group = project_group
 
             name_row = Adw.EntryRow()
             name_row.set_title("Name")
@@ -238,6 +245,46 @@ class BrowserProfileLayoutMixin:
         elif self.mode == self.MODE_PROJECT:
             self.browser_group.add(selector_row)
 
+        # What the visible run does when an action fails.  This is a project
+        # choice, so it is absent from Preferences and travels with the file.
+        failure_row = Adw.ComboRow()
+        failure_row.set_title("On Run End Fail")
+        failure_row.set_subtitle(
+            "Ask, end the run, skip the action, or retry it when an action "
+            "fails")
+        failure_row.set_use_subtitle(True)
+        self.failure_values = list(FAILURE_BEHAVIORS)
+        self.failure_model = Gtk.StringList.new(
+            [FAILURE_LABELS[value] for value in self.failure_values])
+        self.failure_row = failure_row
+        failure_row.set_model(self.failure_model)
+        current_failure = normalize_failure_behavior(
+            self.config_dict.get("on_run_end_fail"))
+        try:
+            failure_row.set_selected(
+                self.failure_values.index(current_failure))
+        except ValueError:
+            failure_row.set_selected(0)
+        failure_row.connect("notify::selected", self._on_setting_changed)
+        if self.is_subflow:
+            self.selector_group.add(failure_row)
+        elif self.mode == self.MODE_PROJECT:
+            (self.project_group or self.browser_group).add(failure_row)
+
+            # How long a failed run started from the project manager waits
+            # for Retry or Skip before it ends.  The editor always waits.
+            wait_row = Adw.SpinRow.new_with_range(0, MAX_FAILURE_WAIT, 5)
+            wait_row.set_digits(0)
+            wait_row.set_title("Wait for a Decision (seconds)")
+            wait_row.set_subtitle(
+                "How long a run started from the project manager waits for "
+                "Retry or Skip before it ends as failed; 0 waits until you "
+                "decide")
+            wait_row.set_value(failure_wait(self.config_dict))
+            wait_row.connect("notify::value", self._on_setting_changed)
+            self.failure_wait_row = wait_row
+            (self.project_group or self.browser_group).add(wait_row)
+
         self.execution_group = None
         if self.mode == self.MODE_APP:
             execution_group = Adw.PreferencesGroup()
@@ -301,6 +348,23 @@ class BrowserProfileLayoutMixin:
             execution_group.add(self.failure_snapshots_row)
             page.add(execution_group)
 
+        if self.mode == self.MODE_APP:
+            getting_group = Adw.PreferencesGroup()
+            getting_group.set_title("Getting Started")
+            tour_row = Adw.SwitchRow()
+            tour_row.set_title("Interface Tour")
+            tour_row.set_subtitle(
+                "Guide me through the project manager, editor and settings. "
+                "Turns itself off when the tour is finished.")
+            self._tour_syncing = True
+            tour_row.set_active(not onboarding_done())
+            self._tour_syncing = False
+            tour_row.connect("notify::active", self._on_tour_toggled)
+            getting_group.add(tour_row)
+            page.add(getting_group)
+            self.tour_row = tour_row
+            self._watch_tour_stage(tour_row)
+
         if self.mode == self.MODE_APP and self.ui_config is not None:
             variables_group = Adw.PreferencesGroup()
             variables_group.set_title("Variables")
@@ -341,6 +405,25 @@ class BrowserProfileLayoutMixin:
             self.debug_options_row = debug_row
             debug_group.add(debug_row)
             page.add(debug_group)
+
+            background_group = Adw.PreferencesGroup()
+            background_group.set_title("Background")
+            self.background_group = background_group
+            background_row = Adw.SwitchRow()
+            background_row.set_title("Keep Running in the Background")
+            background_row.set_subtitle(
+                "Closing the last window leaves WebStudio running, so it "
+                "opens at once when you start it again. Quit it for good "
+                "from its notification, with Ctrl+Q, or from the desktop's "
+                "list of background apps.")
+            background_row.set_active(bool(self.ui_config.get(
+                "run_in_background",
+                DEFAULT_UI_PREFERENCES["run_in_background"])))
+            background_row.connect(
+                "notify::active", self._on_background_toggled)
+            self.background_row = background_row
+            background_group.add(background_row)
+            page.add(background_group)
 
         if self.mode == self.MODE_APP:
             # Only the application-wide defaults can be reset; a single project
@@ -722,6 +805,14 @@ class BrowserProfileLayoutMixin:
         if getattr(self, "_loading", False) or self.ui_config is None:
             return
         self.ui_config["show_variable_thumbnails"] = bool(row.get_active())
+        if callable(self.on_ui_saved):
+            self.on_ui_saved(copy.deepcopy(self.ui_config), None)
+
+    def _on_background_toggled(self, row, _pspec):
+        """Save whether closing the last window keeps the app running."""
+        if getattr(self, "_loading", False) or self.ui_config is None:
+            return
+        self.ui_config["run_in_background"] = bool(row.get_active())
         if callable(self.on_ui_saved):
             self.on_ui_saved(copy.deepcopy(self.ui_config), None)
 

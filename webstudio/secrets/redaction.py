@@ -15,6 +15,7 @@ The registry is process-wide and thread-safe because a run can read a secret
 on a worker thread while the UI writes a report or transcript.
 """
 
+import functools
 import threading
 
 from webstudio.secrets.values import SecretRef, SecretStr, is_secret
@@ -31,10 +32,20 @@ _known_values = set()
 _lock = threading.RLock()
 
 
+@functools.lru_cache(maxsize=4096)
+def _name_is_secret(name):
+    lowered = name.lower()
+    return any(marker in lowered for marker in _SECRET_MARKERS)
+
+
 def is_secret_name(name):
     """Whether a variable or detail name should never be written to disk."""
-    lowered = str(name or "").lower()
-    return any(marker in lowered for marker in _SECRET_MARKERS)
+    return _name_is_secret(str(name or ""))
+
+
+# The replacement list is read for every string of every redacted value, so
+# it is sorted once per change instead of once per call.
+_replacements_cache = None
 
 
 def remember_secret(value):
@@ -47,24 +58,36 @@ def remember_secret(value):
     text = str(value)
     if len(text) < MIN_REGISTERED_LENGTH:
         return
+    global _replacements_cache
     with _lock:
         _known_values.add(text)
+        _replacements_cache = None
 
 
 def forget_secret(value):
+    global _replacements_cache
     with _lock:
         _known_values.discard(str(value))
+        _replacements_cache = None
 
 
 def clear_known_secrets():
     """Forget registered values; intended for tests and project switches."""
+    global _replacements_cache
     with _lock:
         _known_values.clear()
+        _replacements_cache = None
 
 
 def _replacements():
+    global _replacements_cache
+    cached = _replacements_cache
+    if cached is not None:
+        return cached
     with _lock:
-        return sorted(_known_values, key=len, reverse=True)
+        cached = tuple(sorted(_known_values, key=len, reverse=True))
+        _replacements_cache = cached
+        return cached
 
 
 def redact_text(text):
@@ -77,20 +100,54 @@ def redact_text(text):
     return text
 
 
+# Types that can never be a FileValue or a secret.  Values of exactly these
+# types skip the slower checks, which matters for a transcript with tens of
+# thousands of strings.
+_PLAIN = (int, float, bool, type(None))
+
+
 def redact_value(value, key=None):
     """A recursively redacted copy of a JSON-like value."""
     from webstudio.variables.file_value import FileValue
-    if isinstance(value, FileValue):
+
+    return _redact(value, key, FileValue, _replacements())
+
+
+def _redact(value, key, file_value, known):
+    kind = type(value)
+    if kind is str:
+        if key is not None and is_secret_name(key):
+            return REDACTED
+        if not known:
+            return value
+        for secret in known:
+            if secret in value:
+                value = value.replace(secret, REDACTED)
+        return value
+    if kind is dict:
+        if key is not None and is_secret_name(key):
+            return REDACTED
+        return {str(name): _redact(item, name, file_value, known)
+                for name, item in value.items()}
+    if kind is list:
+        if key is not None and is_secret_name(key):
+            return REDACTED
+        return [_redact(item, None, file_value, known) for item in value]
+    if kind in _PLAIN:
+        return REDACTED if key is not None and is_secret_name(key) else value
+    # Anything else (a FileValue, a secret, a tuple, a subclass) takes the
+    # general path.
+    if isinstance(value, file_value):
         return value.to_descriptor()
     if isinstance(value, (SecretRef, SecretStr)) or is_secret(value):
         return REDACTED
     if key is not None and is_secret_name(key):
         return REDACTED
     if isinstance(value, dict):
-        return {str(name): redact_value(item, name)
+        return {str(name): _redact(item, name, file_value, known)
                 for name, item in value.items()}
     if isinstance(value, (list, tuple)):
-        return [redact_value(item) for item in value]
+        return [_redact(item, None, file_value, known) for item in value]
     if isinstance(value, str):
         return redact_text(value)
     return value

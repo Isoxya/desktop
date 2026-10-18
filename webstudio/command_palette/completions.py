@@ -158,7 +158,8 @@ class CommandCompletionsMixin:
 
         if source == "subflow_ref":
             return subflows.subflow_choice_entries(
-                self, typing, insert_separator=more)
+                self, typing, insert_separator=more,
+                local_only=bool(step.get("local_only")))
 
         if source in ("choice", "value"):
             options = options_for(step, provided)

@@ -7,7 +7,6 @@ panel update just the row that changed and fall back to a full rebuild for
 moves or structural changes.
 """
 
-import json
 from collections import namedtuple
 
 
@@ -16,14 +15,16 @@ RenderDiff = namedtuple(
 
 
 def action_signature(action):
-    """The action's own settings, without its children's contents."""
-    action = action if isinstance(action, dict) else {}
-    payload = {
-        key: value for key, value in action.items() if key != "children"
-    }
-    payload["__has_children"] = isinstance(action.get("children"), list)
-    return json.dumps(
-        payload, sort_keys=True, default=str, ensure_ascii=False)
+    """The action's own settings, without its children's contents.
+
+    ``repr`` of plain data depends only on its content, and is several times
+    faster than encoding JSON, which matters because every edit compares the
+    signature of every action in the project.
+    """
+    payload = dict(action) if isinstance(action, dict) else {}
+    payload.pop("graph_pos", None)
+    has_children = isinstance(payload.pop("children", None), list)
+    return repr(payload) + ("+" if has_children else "-")
 
 
 def render_state(actions):

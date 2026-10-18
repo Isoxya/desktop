@@ -126,6 +126,8 @@ class WindowStructureTest(unittest.TestCase):
                     "window.py").read_text(encoding="utf-8")
         session = (REPO_ROOT / "webstudio" / "ui" / "shell" /
                    "session.py").read_text(encoding="utf-8")
+        closing = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+                   "closing.py").read_text(encoding="utf-8")
         app = (REPO_ROOT / "webstudio" / "main.py").read_text(encoding="utf-8")
         manager = (REPO_ROOT / "webstudio" / "projects" / "ui" /
                    "manager.py").read_text(encoding="utf-8")
@@ -148,17 +150,21 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("application=self", app)
         self.assertIn("_on_project_manager_close_request", app)
         self.assertIn("standalone=False", manager)
-        # The manager is the root window: closing the editor returns to it,
-        # and only closing the manager ends the application.
+        # Closing the editor ends the application when no other window is
+        # open, and returns to the project manager when one is.
+        self.assertIn("def close_editor", app)
+        self.assertIn("def _other_windows_open", app)
         self.assertIn("def return_to_project_manager", app)
         self.assertIn("editor.set_visible(False)", app)
         self.assertIn("manager.attach_parent_window(None)", app)
         self.assertIn("self._on_window_destroyed(editor)", app)
         self.assertIn("if not self._main_window_is_visible():", app)
-        self.assertIn("GLib.idle_add(self.quit)", app)
-        self.assertIn("def _return_to_project_manager", session)
-        self.assertIn("self._return_to_project_manager()", session)
-        self.assertIn("return_to_project_manager", session)
+        self.assertIn("GLib.idle_add(self._leave_application)", app)
+        self.assertIn("def _leave_application", app)
+        self.assertIn("self.quit()", app)
+        self.assertIn("def _return_to_project_manager", closing)
+        self.assertIn("self._return_to_project_manager()", closing)
+        self.assertIn("return_to_project_manager", closing)
         self.assertIn("def attach_parent_window", manager)
         self.assertIn("def _host", manager)
         self.assertIn("projects_btn", lock)
@@ -193,55 +199,39 @@ class WindowStructureTest(unittest.TestCase):
             "parent._adopt_project(new_filepath, [], variables, config)",
             create)
 
-    def test_project_manager_plays_in_place_with_the_live_run_surface(self):
-        manager = (REPO_ROOT / "webstudio" / "projects" / "ui" /
-                   "manager.py").read_text(encoding="utf-8")
-        run_view = (REPO_ROOT / "webstudio" / "projects" / "ui" /
-                    "run_view.py").read_text(encoding="utf-8")
-        self.assertIn("ProjectRunHostMixin", manager)
+    def test_project_manager_shows_each_run_on_its_own_card(self):
+        root = REPO_ROOT / "webstudio" / "projects" / "ui"
+        manager = (root / "manager.py").read_text(encoding="utf-8")
+        cards = (root / "run_cards.py").read_text(encoding="utf-8")
+        self.assertIn("ProjectRunCardsMixin", manager)
         self.assertIn(
             'self._base_title = "WebStudio" if standalone else "Manage Projects"',
             manager)
-        self.assertIn("_base_title", run_view)
         self.assertIn("self._build_project_content()", manager)
-        self.assertIn("self._build_bottom_stack()", manager)
-        self.assertIn("self.manager_body.append(self._build_bottom_stack())",
+        self.assertIn("self.manager_body.append(self.build_bottom_bar())",
                       manager)
-        self.assertIn(
-            "loaded_state=(actions, project_vars, config, _chat)", manager)
+        self.assertIn("self._decorate_run_card(row, filepath)", manager)
+        self.assertIn("_registry.start(filepath)", cards)
 
-        play_source = manager[
-            manager.index("    def on_play_project"):
-            manager.index("    def on_open_file_clicked")]
-        self.assertNotIn("_finish_project_switch", play_source)
-        self.assertNotIn("request_open_project", play_source)
-        self.assertIn("load_app_state", play_source)
+        # Playing runs in the background: it neither opens the project nor
+        # reads it in the window.
+        self.assertNotIn("_finish_project_switch", cards)
+        self.assertNotIn("request_open_project", cards)
+        self.assertNotIn("load_app_state", cards)
 
-        self.assertIn("def _enter_run_mode", run_view)
-        self.assertIn("def _restore_run_mode", run_view)
-        self.assertIn("HeadlessWindow", run_view)
-        self.assertIn("execute_actions", run_view)
-        self.assertIn("cleanup_run", run_view)
-        self.assertIn("load_app_state", run_view)
-        self.assertIn("normalize_project_config", run_view)
-        self.assertIn("strip_execution_settings", run_view)
-        self.assertIn("journal_timeline", run_view)
-        self.assertIn("_append_journal", run_view)
-        self.assertNotIn("_build_run_actions_list", run_view)
-        self.assertIn("running-action", run_view)
-        self.assertIn("on_retry_failed_clicked", run_view)
-        self.assertIn("on_skip_failed_clicked", run_view)
-        self.assertIn("GLib.idle_add", run_view)
-        # No browser panel in the manager.
-        self.assertNotIn("browser_toggle_btn", run_view)
-        self.assertNotIn("_borrow_browser_panel", run_view)
-        self.assertNotIn("_return_browser_panel", run_view)
-        self.assertNotIn("_sync_browser_toggle", run_view)
-        self.assertNotIn("run_split_view", run_view)
-        self.assertNotIn("browser_slot", run_view)
-        self.assertNotIn("detach_browser_panel", run_view)
-        self.assertNotIn("attach_browser_panel", run_view)
-        self.assertNotIn("overlay_split_view", run_view)
+        # The run itself lives in the session, not in the window.
+        session = (REPO_ROOT / "webstudio" / "runs" /
+                   "session.py").read_text(encoding="utf-8")
+        launch = (REPO_ROOT / "webstudio" / "runs" /
+                  "launch.py").read_text(encoding="utf-8")
+        self.assertIn("HeadlessWindow", session)
+        self.assertIn("execute_actions", session)
+        self.assertIn("cleanup_run", session)
+        self.assertIn("load_app_state", launch)
+        self.assertIn("normalize_project_config", launch)
+        self.assertIn("strip_execution_settings", launch)
+        self.assertIn("_render_card", cards)
+        self.assertNotIn("_build_run_actions_list", cards)
 
     def test_browser_panel_recreates_its_last_tab(self):
         tabs = (REPO_ROOT / "webstudio" / "browser" / "ui" /
@@ -511,11 +501,11 @@ class WindowStructureTest(unittest.TestCase):
         layout = (REPO_ROOT / "webstudio" / "settings" / "ui" / "forms" /
                   "browser_profile" / "layout.py").read_text(
                       encoding="utf-8")
-        session = (REPO_ROOT / "webstudio" / "ui" / "shell" / "session.py"
-                   ).read_text(encoding="utf-8")
+        session = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+                   "subflow_settings.py").read_text(encoding="utf-8")
         pages = (REPO_ROOT / "webstudio" / "settings" / "ui" / "pages" /
                  "subflows.py").read_text(encoding="utf-8")
-        self.assertIn("is_library_path(getattr(win, \"state_file_path\"", build)
+        self.assertIn("win.editing_subflow()", build)
         self.assertIn("is_subflow=is_subflow", build)
         self.assertIn("on_subflow_inputs_saved", build)
         self.assertIn("Subflow Inputs", layout)

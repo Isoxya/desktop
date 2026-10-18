@@ -5,6 +5,8 @@
 from gi.repository import Gtk, Adw, Gdk, GLib, Gio
 
 from webstudio.ai import labels as ai_labels
+from webstudio.ai.ui import chat_pages
+from webstudio.ai.ui.markdown_view import MarkdownView
 from webstudio.secrets import redact_text
 from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui.shell.errors import clear_status_error
@@ -22,27 +24,22 @@ class AIChatViewMixin:
             return
         while child := log.get_first_child():
             log.remove(child)
+        chat_pages.clear_history(self)
         self.ai_status_row = None
         self.ai_status_label = None
+        self.ai_earlier_row = None
         self.ai_rows = {}
 
         if not self.ai_chat:
             self.ai_stack.set_visible_child_name("empty")
         else:
             self.ai_stack.set_visible_child_name("messages")
-            for message in self.ai_chat:
-                role = str(message.get("role") or "user")
-                if role == "tool":
-                    self._add_ai_tool_message(message)
-                else:
-                    self._add_ai_message(
-                        role,
-                        str(message.get("content") or ""),
-                        str(message.get("time") or ""),
-                        message=message,
-                    )
+            chat_pages.build_window(self)
             self._ai_scroll_soon()
         self._ai_update_send_button()
+        update_context = getattr(self, "_ai_update_context_meter", None)
+        if callable(update_context):
+            update_context()
 
     def _show_ai_messages(self):
         """The conversation is what the window shows, once there is one.
@@ -152,16 +149,14 @@ class AIChatViewMixin:
                 header.append(more)
         column.append(header)
 
-        text = Gtk.Label(label=str(content))
-        text.set_wrap(True)
-        text.set_wrap_mode(Gtk.WrapMode.WORD)
-        # The text is not allowed to run the whole width of the window: it
-        # would be a hard line to read.
-        text.set_max_width_chars(56)
-        text.set_selectable(True)
-        text.set_xalign(0.0)
-        text.set_yalign(0.0)
-        text.add_css_class("ai-text")
+        text = MarkdownView(self._on_ai_link_activated)
+        text.set_markdown(content)
+        # The model's answer uses the full message column, so prose and tables
+        # share the same edges.  The user's own message stays compact on the
+        # right, the way a conversation reads.
+        text.set_halign(Gtk.Align.START if mine else Gtk.Align.FILL)
+        text.set_hexpand(not mine)
+        text.set_valign(Gtk.Align.START)
 
         bubble = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         bubble.add_css_class("ai-bubble")
@@ -170,8 +165,8 @@ class AIChatViewMixin:
             # There is nothing to show yet, so no bubble is drawn.
             bubble.add_css_class("ai-bubble-empty")
         bubble.append(text)
-        bubble.set_halign(Gtk.Align.END if mine else Gtk.Align.START)
-        bubble.set_hexpand(False)
+        bubble.set_halign(Gtk.Align.END if mine else Gtk.Align.FILL)
+        bubble.set_hexpand(not mine)
         column.append(bubble)
 
         body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -191,7 +186,7 @@ class AIChatViewMixin:
         # Capture this before appending: a new row makes the old bottom look
         # like the reader had scrolled up.
         follow_view = follow or self._ai_view_at_bottom()
-        self.ai_log.append(row)
+        self._ai_append_row(row)
         self._ai_keep_status_last()
         # A user turn should always be brought into view.  Assistant text that
         # starts streaming later must not yank a reader back down if they have
@@ -208,6 +203,17 @@ class AIChatViewMixin:
             "shown": False,
         }
         return row, text
+
+    def _on_ai_link_activated(self, _label, uri):
+        """Open a link from an AI answer without trusting every URL scheme."""
+        uri = str(uri or "").strip()
+        if not uri.lower().startswith(("http://", "https://", "mailto:")):
+            return True
+        try:
+            Gtk.UriLauncher.new(uri).launch(self, None, None)
+        except Exception as exc:
+            print(f"Could not open AI message link: {exc}")
+        return True
 
     def _ai_row_for_message(self, message):
         """The row that shows a message, found by identity."""
@@ -270,8 +276,19 @@ class AIChatViewMixin:
         return (adjustment.get_value() + page
                 >= adjustment.get_upper() - 24)
 
+    def _ai_append_row(self, row):
+        """Add a row at the end of the log, or collect it while earlier
+        messages are being built to go above the ones already there."""
+        staging = getattr(self, "_ai_staging", None)
+        if staging is not None:
+            staging.append(row)
+        else:
+            self.ai_log.append(row)
+
     def _ai_scroll_soon(self, force=True):
         """Scroll after the new row has been measured by the list."""
+        if getattr(self, "_ai_staging", None) is not None:
+            return
         GLib.idle_add(self._scroll_ai_to_end, force)
 
     def _scroll_ai_to_end(self, force=True):
@@ -310,6 +327,9 @@ class AIChatViewMixin:
         stop action on the same button.
         """
         text = self._ai_input_text()
+        compaction_active = getattr(self, "_ai_compaction_active", None)
+        if callable(compaction_active) and compaction_active():
+            return
         if text and getattr(self, "is_running", False):
             self._set_ai_status(
                 "Stop the running automation before sending a message.")
@@ -326,6 +346,9 @@ class AIChatViewMixin:
         message = {"role": "user", "content": text, "time": stamp}
         self.ai_chat.append(message)
         self._add_ai_message("user", text, stamp, message=message)
+        schedule_context = getattr(self, "_ai_schedule_context_meter", None)
+        if callable(schedule_context):
+            schedule_context()
         if self.ai_busy:
             # The active run will pick this up before its next model call.
             self._ai_queue_user_message(message)
@@ -351,10 +374,13 @@ class AIChatViewMixin:
         if not self._ai_chat_ready():
             return
         button = getattr(self, "ai_send_btn", None)
+        compaction_active = getattr(self, "_ai_compaction_active", None)
+        compacting = bool(
+            callable(compaction_active) and compaction_active())
         if button is not None:
             has_text = bool(self._ai_input_text())
             run_mode = bool(getattr(self, "is_running", False))
-            stopping = self.ai_busy and not has_text
+            stopping = self.ai_busy and not has_text and not compacting
             if stopping:
                 button.set_icon_name("media-playback-stop-symbolic")
                 button.set_tooltip_text("Stop the answer")
@@ -362,7 +388,10 @@ class AIChatViewMixin:
                 button.add_css_class("destructive-action")
             else:
                 button.set_icon_name(self._ai_send_icon())
-                if run_mode:
+                if compacting:
+                    button.set_tooltip_text(
+                        "Summarizing older messages to free context…")
+                elif run_mode:
                     button.set_tooltip_text(
                         "Stop the running automation to send a message")
                 elif self.ai_busy:
@@ -372,10 +401,19 @@ class AIChatViewMixin:
                     button.set_tooltip_text("Send")
                 button.remove_css_class("destructive-action")
                 button.add_css_class("suggested-action")
+            if not compacting:
+                context_tooltip = getattr(
+                    self, "_ai_context_tooltip", None)
+                note = context_tooltip() if callable(context_tooltip) else ""
+                if note:
+                    button.set_tooltip_text(
+                        f"{button.get_tooltip_text()}\n{note}")
             # Run mode is read-only for the project.  Keep the same button
             # available as Stop while the AI is answering, but do not let a
             # new message reach the model during the automation.
             button.set_sensitive(stopping or not run_mode)
+            if compacting:
+                button.set_sensitive(False)
         resume = getattr(self, "_ai_update_resume_button", None)
         if callable(resume):
             resume()
@@ -383,21 +421,31 @@ class AIChatViewMixin:
         if clear is not None:
             # Clearing while the model is writing would lose the answer, and
             # there is nothing to clear when the conversation is empty.
-            clear.set_sensitive(not self.ai_busy and bool(self.ai_chat))
+            clear.set_sensitive(
+                not self.ai_busy and not compacting and bool(self.ai_chat))
         mode = getattr(self, "ai_mode_btn", None)
         if mode is not None:
             # The tools and instructions for a run are fixed when it starts.
             # Changing modes mid-run would make the visible mode disagree
             # with what the model was given, so wait for the run to finish.
-            mode.set_sensitive(not self.ai_busy
-                               and not self._ai_has_active_run())
-        for parts in getattr(self, "ai_rows", {}).values():
+            mode.set_sensitive(
+                not self.ai_busy and not compacting
+                and not self._ai_has_active_run())
+        # The per-message buttons only change with the run state or the rows
+        # themselves, so a meter tick during streaming skips the loop.
+        rows = getattr(self, "ai_rows", {})
+        state = (bool(self.ai_busy), compacting, id(rows), len(rows))
+        if state == getattr(self, "_ai_more_state", None):
+            return
+        self._ai_more_state = state
+        for parts in rows.values():
             button = parts.get("more")
             if button is not None:
                 # A message cannot be written again while the model is
                 # writing an answer of its own.
                 button.set_sensitive(
-                    bool(parts.get("shown")) and not self.ai_busy)
+                    bool(parts.get("shown")) and not self.ai_busy
+                    and not compacting)
 
     def on_ai_clear_clicked(self, button):
         """Ask before throwing the conversation away."""
@@ -424,6 +472,10 @@ class AIChatViewMixin:
             self.ai_clear_dialog = None
         if response != "clear":
             return
+        cancel_compaction = getattr(
+            self, "_ai_cancel_context_compaction", None)
+        if callable(cancel_compaction):
+            cancel_compaction(quiet=True)
         self._ai_run_id = getattr(self, "_ai_run_id", 0) + 1
         if getattr(self, "ai_busy", False):
             self.ai_cancel.set()
@@ -437,6 +489,7 @@ class AIChatViewMixin:
         self._ai_close_fallback_question()
         self.ai_chat = []
         self.ai_auto_approve_edits = False
+        self.ai_auto_approve_runs = False
         self._ai_browser_anchor = None
         self._ai_approval_waiters.clear()
         getattr(self, "_ai_answer_waiters", {}).clear()

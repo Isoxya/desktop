@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Command history, undo, redo, clipboard and keyboard shortcuts."""
+"""Command history, undo, redo and the clipboard."""
 
 import copy
 
@@ -7,13 +7,13 @@ from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
 from webstudio.actions.runtime.execution.journal import discard_journal
 from webstudio.actions.tree import walk_actions
+from webstudio.app.clone import clone_data
 from webstudio.app.command_history import (
     UNDO_SIZE_KEY, batch_undo_needed, estimate_state_size,
     trim_command_history, trim_undo_stack,
 )
 from webstudio.app.document_sessions import DocumentSessions
 from webstudio.app.timestamps import command_timestamp
-from webstudio.app.shortcuts import edit_command_for_key
 from webstudio.app.session import command_target
 from webstudio.command_engine.engine import carry_out
 from webstudio.secrets import redact_text
@@ -21,19 +21,6 @@ from webstudio.command_engine.language import (
     SEPARATOR, CommandError,
 )
 from webstudio.ui.shell.errors import clear_status_error, show_error_toast
-
-
-def _debug_step_mode_for_key(keyval, state):
-    """The debug command for a paused-run shortcut, if any."""
-    if keyval == Gdk.KEY_F5:
-        return "continue"
-    if keyval == Gdk.KEY_F10:
-        return "over"
-    if keyval == Gdk.KEY_F11:
-        if state & Gdk.ModifierType.SHIFT_MASK:
-            return "out"
-        return "into"
-    return None
 
 
 def _collapsed_by_id(actions):
@@ -48,7 +35,7 @@ def _collapsed_by_id(actions):
 
 def _history_actions(actions):
     """A copy of the workflow for undo/redo, without cosmetic collapse state."""
-    snapshot = copy.deepcopy(actions)
+    snapshot = clone_data(actions)
     for action, _parent, _depth in walk_actions(snapshot):
         action.pop("collapsed", None)
     return snapshot
@@ -382,6 +369,9 @@ class WindowHistoryMixin:
                 getattr(self, "project_inputs", [])),
             "project_outputs": copy.deepcopy(
                 getattr(self, "project_outputs", [])),
+            # The subflows stored in the project change together with the
+            # workflow (extracting actions makes one), so they share a step.
+            "local_subflows": self.local_subflow_snapshot(),
         }
         state[UNDO_SIZE_KEY] = estimate_state_size(state)
         return state
@@ -398,39 +388,6 @@ class WindowHistoryMixin:
         self.undo_stack.append(state)
         self.redo_stack.clear()
         self.has_unsaved_changes = True
-
-    def on_key_pressed(self, controller, keyval, _keycode, state):
-        if self.is_running:
-            # Debug shortcuts only act while paused, so normal running keys
-            # (and typing in prompts) keep their usual behavior.
-            mode = _debug_step_mode_for_key(keyval, state)
-            if mode and getattr(self, "debug_paused_path", None) is not None:
-                self._debug_step(mode)
-                return True
-            return False
-
-        is_ctrl = (state & Gdk.ModifierType.CONTROL_MASK) != 0
-
-        command = edit_command_for_key(keyval, is_ctrl)
-        if command is not None:
-            self.run_edit_command(command)
-            return True
-        if is_ctrl and keyval in [ord('c'), ord('C')]:
-            action = self.last_focused_action
-            action_id = str(action.get("id") or "") if action else ""
-            if action_id:
-                line = SEPARATOR.join(
-                    ("edit", "copy_to_clipboard", action_id))
-                self.run_edit_command(line)
-            return True
-        elif is_ctrl and keyval in [ord('v'), ord('V')]:
-            target_list = (self.active_parent_list
-                           if self.active_parent_list is not None
-                           else self.actions)
-            self.run_edit_command(
-                "edit\\paste", context={"target_list": target_list})
-            return True
-        return False
 
     def perform_undo(self, announce=True):
         if self.refuse_edit():
@@ -465,6 +422,7 @@ class WindowHistoryMixin:
             self, "project_inputs", []))
         self.project_outputs = prev_state.get("project_outputs", getattr(
             self, "project_outputs", []))
+        self.restore_local_subflows(prev_state.get("local_subflows"))
         self.runtime_variables = dict(self.variables)
 
         self.rebuild_var_list(animate=True)
@@ -506,6 +464,7 @@ class WindowHistoryMixin:
             self, "project_inputs", []))
         self.project_outputs = next_state.get("project_outputs", getattr(
             self, "project_outputs", []))
+        self.restore_local_subflows(next_state.get("local_subflows"))
         self.runtime_variables = dict(self.variables)
 
         if history_entry is not None and self._command_history_index(history_id) is None:

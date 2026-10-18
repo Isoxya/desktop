@@ -8,7 +8,7 @@ from webstudio.browser.profiles.archive import (
     _should_skip_arcname, zip_working_dir,
 )
 from webstudio.browser.profiles.names import (
-    BUILTIN_TOKEN, is_incognito, sanitize_profile_name,
+    BUILTIN_TOKEN, incognito_scope, is_incognito, sanitize_profile_name,
 )
 from webstudio.browser.profiles.paths import (
     _DIRTY, _DIRTY_LOCK, _LOCK, _SESSIONS, incognito_root, profile_dirs,
@@ -74,13 +74,19 @@ def forget_profile(name, token=BUILTIN_TOKEN):
     if is_incognito(name):
         # Never create a fresh throwaway root just to forget the old one.
         # Match every spelling: a project may store "incognito" while the
-        # canonical selector name is "Incognito".
-        root = incognito_root(create=False)
+        # canonical selector name is "Incognito".  Only the named session is
+        # dropped: a run's own Incognito session does not touch another's.
+        scope = incognito_scope(name)
+
+        def same_session(key):
+            return is_incognito(key[0]) and incognito_scope(key[0]) == scope
+
+        root = incognito_root(create=False, scope=scope)
         with _LOCK:
-            for key in [k for k in _SESSIONS if is_incognito(k[0])]:
+            for key in [k for k in _SESSIONS if same_session(k)]:
                 _SESSIONS.pop(key, None)
         with _DIRTY_LOCK:
-            for key in [k for k in _DIRTY if is_incognito(k[0])]:
+            for key in [k for k in _DIRTY if same_session(k)]:
                 _DIRTY.discard(key)
         with _FINGERPRINT_LOCK:
             if root:

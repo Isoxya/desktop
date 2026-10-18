@@ -48,6 +48,7 @@ class AIStructureTest(unittest.TestCase):
             "webstudio/ai/__init__.py",
             "webstudio/ai/config.py",
             "webstudio/ai/client.py",
+            "webstudio/ai/context.py",
             "webstudio/ai/transport.py",
             "webstudio/ai/attachments.py",
             "webstudio/ai/prompts.py",
@@ -56,8 +57,20 @@ class AIStructureTest(unittest.TestCase):
             "webstudio/ai/providers/openai.py",
             "webstudio/ai/providers/registry.py",
             "webstudio/ai/providers/manifests/ollama/provider.json",
+            "webstudio/ai/providers/manifests/lmstudio/provider.json",
+            "webstudio/ai/providers/manifests/openai/provider.json",
+            "webstudio/ai/providers/manifests/anthropic/provider.json",
             "webstudio/ai/providers/manifests/google/provider.json",
             "webstudio/ai/providers/manifests/groq/provider.json",
+            "webstudio/ai/providers/manifests/mistral/provider.json",
+            "webstudio/ai/providers/manifests/xai/provider.json",
+            "webstudio/ai/providers/manifests/deepseek/provider.json",
+            "webstudio/ai/providers/manifests/cohere/provider.json",
+            "webstudio/ai/providers/manifests/qwen/provider.json",
+            "webstudio/ai/providers/manifests/moonshot/provider.json",
+            "webstudio/ai/providers/manifests/zai/provider.json",
+            "webstudio/ai/providers/manifests/perplexity/provider.json",
+            "webstudio/ai/providers/manifests/meta/provider.json",
             "webstudio/ai/agent/loop.py",
             "webstudio/ai/agent/prompts.py",
             "webstudio/ai/agent/tools/common.py",
@@ -66,10 +79,12 @@ class AIStructureTest(unittest.TestCase):
             "webstudio/ai/agent/tools/commands.py",
             "webstudio/ai/agent/tools/browser.py",
             "webstudio/ai/agent/tools/interaction.py",
+            "webstudio/ai/agent/tools/run.py",
             "webstudio/ai/agent/tools/registry.py",
             "webstudio/ai/agent/tools/specs.py",
             "webstudio/ai/ui/panel.py",
             "webstudio/ai/ui/chat_view.py",
+            "webstudio/ai/ui/context.py",
             "webstudio/ai/ui/tools.py",
             "webstudio/ai/ui/approvals.py",
             "webstudio/ai/ui/editing.py",
@@ -93,9 +108,10 @@ class AIStructureTest(unittest.TestCase):
                  if isinstance(base, ast.Name)]
         self.assertEqual(bases[0], "AICommonMixin")
         for name in (
-            "AIChatViewMixin", "AIEditingMixin", "AIToolsMixin",
-            "AIApprovalsMixin", "AIRunMixin", "AIModelMixin",
-            "AIResumeMixin", "AIToolRunnerMixin", "AITranscriptMixin",
+            "AIChatViewMixin", "AIContextMixin", "AIEditingMixin",
+            "AIToolsMixin", "AIApprovalsMixin", "AIRunMixin",
+            "AIModelMixin", "AIResumeMixin", "AIToolRunnerMixin",
+            "AITranscriptMixin",
         ):
             self.assertIn(name, bases)
 
@@ -107,6 +123,16 @@ class AIStructureTest(unittest.TestCase):
         self.assertIn("self._ai_cancel_now()", chat_view)
         self.assertIn("def _ai_cancel_now", resume)
         self.assertIn("clear_cancel=False", resume)
+
+    def test_the_context_ring_wraps_the_send_button(self):
+        panel = (REPO_ROOT / "webstudio" / "ai" / "ui" /
+                 "panel.py").read_text(encoding="utf-8")
+        context = (REPO_ROOT / "webstudio" / "ai" / "ui" /
+                   "context.py").read_text(encoding="utf-8")
+        self.assertIn("ContextMeter(self.ai_send_btn)", panel)
+        self.assertNotIn("ai_compact_btn", panel)
+        self.assertIn("_AUTO_COMPACT_RATIO = 0.80", context)
+        self.assertIn("_ai_schedule_auto_compact", context)
 
     def test_ai_files_stay_readable(self):
         for path in (REPO_ROOT / "webstudio" / "ai").rglob("*.py"):
@@ -302,17 +328,74 @@ class AIProviderTest(unittest.TestCase):
         self.assertEqual(
             config["url"],
             "https://generativelanguage.googleapis.com/v1beta/openai")
-        self.assertEqual(
-            provider_ids(), [PROVIDER_OLLAMA, PROVIDER_GOOGLE, PROVIDER_GROQ])
+        self.assertEqual(provider_ids(), [
+            "ollama", "lmstudio", "openai", "anthropic", "google", "groq",
+            "mistral", "xai", "deepseek", "cohere", "qwen", "moonshot",
+            "zai", "perplexity", "meta",
+        ])
 
-    def test_builtin_providers_are_openai_compatible_manifests(self):
-        for provider in (PROVIDER_OLLAMA, PROVIDER_GOOGLE, PROVIDER_GROQ):
+    def test_builtin_providers_are_manifest_driven(self):
+        for provider in provider_ids():
             info = provider_info(provider)
-            self.assertEqual(info["protocol"], "openai")
+            self.assertIn(info["protocol"], {"openai", "anthropic"})
             self.assertTrue(info["chat"]["path"])
-            self.assertFalse(
-                (REPO_ROOT / "webstudio" / "ai" / "providers" /
-                 f"{provider}.py").exists())
+            # ``openai`` and ``anthropic`` name the two generic protocol
+            # adapters, not per-provider subclasses.
+            if provider not in ("openai", "anthropic"):
+                self.assertFalse(
+                    (REPO_ROOT / "webstudio" / "ai" / "providers" /
+                     f"{provider}.py").exists())
+
+    def test_major_chat_providers_are_bundled(self):
+        expected = {
+            "ollama", "lmstudio", "openai", "anthropic", "google", "groq",
+            "mistral", "xai", "deepseek", "cohere", "qwen", "moonshot",
+            "zai", "perplexity", "meta",
+        }
+        self.assertEqual(set(provider_ids()), expected)
+        for provider in expected:
+            info = provider_info(provider)
+            self.assertTrue(info["default_url"].startswith(("http://", "https://")))
+            self.assertTrue(info["chat"]["path"])
+
+    def test_bundled_provider_urls_match_their_official_apis(self):
+        expected = {
+            "lmstudio": "http://localhost:1234/v1",
+            "openai": "https://api.openai.com/v1",
+            "anthropic": "https://api.anthropic.com/v1",
+            "google":
+                "https://generativelanguage.googleapis.com/v1beta/openai",
+            "groq": "https://api.groq.com/openai/v1",
+            "mistral": "https://api.mistral.ai/v1",
+            "xai": "https://api.x.ai/v1",
+            "deepseek": "https://api.deepseek.com/v1",
+            "cohere": "https://api.cohere.ai/compatibility/v1",
+            "qwen":
+                "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+            "moonshot": "https://api.moonshot.ai/v1",
+            "zai": "https://api.z.ai/api/paas/v4",
+            "perplexity": "https://api.perplexity.ai/orchestrator/v1",
+            "meta": "https://api.meta.ai/v1",
+        }
+        for provider, url in expected.items():
+            self.assertEqual(provider_info(provider)["default_url"], url)
+
+    def test_lm_studio_is_a_local_openai_provider(self):
+        info = provider_info("lmstudio")
+        self.assertEqual(info["protocol"], "openai")
+        self.assertEqual(info["default_url"], "http://localhost:1234/v1")
+        self.assertFalse(info["api_key"])
+        self.assertEqual(info["auth"]["type"], "none")
+        self.assertEqual(info["models"]["path"], "/models")
+
+    def test_anthropic_is_a_builtin_messages_provider(self):
+        info = provider_info("anthropic")
+        self.assertEqual(info["protocol"], "anthropic")
+        self.assertEqual(info["default_url"], "https://api.anthropic.com/v1")
+        self.assertEqual(info["chat"]["path"], "/messages")
+        self.assertEqual(info["auth"],
+                         {"type": "header", "name": "x-api-key"})
+        self.assertEqual(info["headers"]["anthropic-version"], "2023-06-01")
 
     def test_groq_is_a_manifest_driven_openai_provider(self):
         info = provider_info(PROVIDER_GROQ)
@@ -630,6 +713,50 @@ class AIProviderTest(unittest.TestCase):
         self.assertEqual(
             url, "https://api.groq.com/openai/v1/chat/completions")
 
+    def test_anthropic_manifest_builds_a_messages_request(self):
+        from webstudio.ai.providers.anthropic import anthropic_chat_request
+
+        config = normalize_config({
+            "provider": "anthropic",
+            "model": "claude-test",
+            "api_key": "anthropic-key",
+        })
+        _cfg, url, request = anthropic_chat_request(
+            config, provider_info("anthropic"),
+            [
+                {"role": "system", "content": "be brief"},
+                {"role": "user", "content": "hello"},
+            ],
+            None,
+            False,
+        )
+        self.assertEqual(url, "https://api.anthropic.com/v1/messages")
+        self.assertEqual(request.headers.get("X-api-key"), "anthropic-key")
+        self.assertEqual(
+            request.headers.get("Anthropic-version"), "2023-06-01")
+        body = json.loads(request.data)
+        self.assertEqual(body["system"], "be brief")
+        self.assertEqual(body["max_tokens"], 4096)
+
+    def test_a_manifest_can_rename_the_openai_system_role(self):
+        config = normalize_config({
+            "provider": "cohere",
+            "model": "command-a-plus-05-2026",
+            "api_key": "cohere-key",
+        })
+        _cfg, _url, request = openai_chat_request(
+            config, provider_info("cohere"),
+            [
+                {"role": "system", "content": "be brief"},
+                {"role": "user", "content": "hello"},
+            ],
+            None,
+            False,
+        )
+        messages = json.loads(request.data)["messages"]
+        self.assertEqual(messages[0]["role"], "developer")
+        self.assertEqual(messages[1]["role"], "user")
+
     def test_openai_response_text_reads_chat_completions(self):
         answer = openai_response_text({
             "choices": [{"message": {"content": "hello"}}],
@@ -887,6 +1014,8 @@ class AgentLoopTest(unittest.TestCase):
         build_names = {spec["function"]["name"]
                        for spec in tool_specs("build")}
         self.assertIn("run_command", build_names)
+        self.assertIn("test_run", build_names)
+        self.assertNotIn("test_run", names)
         self.assertIn("project_overview", build_names)
         self.assertIn("get_execution_journal", build_names)
         self.assertIn("get_subflow", build_names)

@@ -163,7 +163,8 @@ class AppSettingsStorageTest(unittest.TestCase):
         data = json.loads(Path(self.path).read_text(encoding="utf-8"))
         self.assertEqual(
             data["ui_preferences"],
-            {"show_variable_thumbnails": False, "debug_options": False})
+            {"show_variable_thumbnails": False, "debug_options": False,
+             "run_in_background": False})
         self.assertEqual(data["ai_config"], {"provider": "google"})
         self.assertFalse(
             ui_preferences.load_ui_preferences()["show_variable_thumbnails"])
@@ -182,6 +183,32 @@ class AppSettingsStorageTest(unittest.TestCase):
         loaded = ui_preferences.load_ui_preferences()
         self.assertTrue(loaded["show_variable_thumbnails"])
         self.assertFalse(loaded["debug_options"])
+
+    def test_running_in_the_background_is_off_until_chosen(self):
+        self.assertFalse(ui_preferences.background_mode_enabled(None))
+        self.assertFalse(ui_preferences.background_mode_enabled({}))
+        self.assertFalse(ui_preferences.load_ui_preferences()[
+            "run_in_background"])
+
+    def test_the_background_choice_is_saved_and_read_back(self):
+        self.assertTrue(ui_preferences.save_ui_preferences(
+            {"run_in_background": True}))
+        loaded = ui_preferences.load_ui_preferences()
+        self.assertTrue(loaded["run_in_background"])
+        self.assertTrue(ui_preferences.background_mode_enabled(loaded))
+        # Other preferences are untouched by it.
+        self.assertTrue(loaded["show_variable_thumbnails"])
+
+    def test_a_damaged_background_choice_falls_back_to_off(self):
+        Path(self.path).write_text(
+            json.dumps({"ui_preferences": {"run_in_background": "yes"}}),
+            encoding="utf-8")
+        self.assertFalse(
+            ui_preferences.load_ui_preferences()["run_in_background"])
+        self.assertTrue(ui_preferences.save_ui_preferences(
+            {"run_in_background": "yes"}))
+        data = json.loads(Path(self.path).read_text(encoding="utf-8"))
+        self.assertIs(data["ui_preferences"]["run_in_background"], False)
 
     def test_debug_options_default_to_hidden(self):
         self.assertFalse(ui_preferences.debug_options_enabled(None))
