@@ -30,6 +30,7 @@ class BackendImportTest(unittest.TestCase):
             PACKAGE_ROOT / "browser" / "webview2" / "loader.py",
             PACKAGE_ROOT / "browser" / "webview2" / "com.py",
             PACKAGE_ROOT / "browser" / "webview2" / "controller.py",
+            PACKAGE_ROOT / "browser" / "webview2" / "cdp.py",
         )
         for path in paths:
             names = module_level_imports(path)

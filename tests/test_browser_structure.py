@@ -43,6 +43,7 @@ class BrowserStructureTest(unittest.TestCase):
             "webstudio/browser/webview2/loader.py",
             "webstudio/browser/webview2/com.py",
             "webstudio/browser/webview2/controller.py",
+            "webstudio/browser/webview2/cdp.py",
             "webstudio/browser/webview2/host.py",
             "webstudio/browser/compat.py",
             "webstudio/browser/locators.py",

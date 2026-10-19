@@ -18,8 +18,9 @@ portal on Windows. Windows path, process, result-channel, shell, secret,
 file/Downloads, and single-instance layers are in place and covered by mocked
 platform tests; the named-mutex and command-palette path behavior are also
 exercised under Flatpak Wine. The NSIS script, WebKit import guards, and
-capability tests remain. The COM environment/controller binding is implemented;
-the CDP driver and the borrowed-Windows Phase 0 spike are still outstanding.
+capability tests remain. The COM environment/controller binding and the
+synchronous CDP command/event client are implemented; the CDP driver and the
+borrowed-Windows Phase 0 spike are still outstanding.
 
 This plan is separate from `GRAPH_EDITOR_PLAN.md`. It covers the Windows port,
 the embedded WebView2 browser, and the Windows installer. It does not change
@@ -450,7 +451,10 @@ Satisfied under Flatpak Wine 11.0 on 2026-12-03; the browser is still absent.
 ### Phase 5: CDP driver
 
 - [ ] W5.1 Inventory the action catalog's browser operations.
-- [ ] W5.2 Implement the CDP command/event client.
+- [x] W5.2 Implement the CDP command/event client. `cdp.py` queues commands on
+  the GTK main loop, waits with per-call timeouts/cancellation, decodes JSON
+  results and typed protocol errors, and manages `GetDevToolsProtocolEventReceiver`
+  subscriptions. The controller exposes the raw CDP vtable entry points.
 - [ ] W5.3 Implement navigation and history.
 - [ ] W5.4 Implement DOM lookup and element handles.
 - [ ] W5.5 Implement click, type, clear, and submit.

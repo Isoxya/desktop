@@ -58,9 +58,18 @@ IID_ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler = guid(
 IID_ICoreWebView2CreateCoreWebView2ControllerCompletedHandler = guid(
     0x6C4819F3, 0xC9B7, 0x4260,
     (0x81, 0x27, 0xC9, 0xF5, 0xBD, 0xE7, 0xF6, 0x8C))
+IID_ICoreWebView2CallDevToolsProtocolMethodCompletedHandler = guid(
+    0x5C4889F0, 0x5EF6, 0x4C5A,
+    (0x95, 0x2C, 0xD8, 0xF1, 0xB9, 0x2D, 0x05, 0x74))
 IID_ICoreWebView2ContentLoadingEventHandler = guid(
     0x364471E7, 0xF2BE, 0x4910,
     (0xBD, 0xBA, 0xD7, 0x20, 0x77, 0xD5, 0x1C, 0x4B))
+IID_ICoreWebView2DevToolsProtocolEventReceivedEventHandler = guid(
+    0xE2FDA4BE, 0x5456, 0x406C,
+    (0xA2, 0x61, 0x3D, 0x45, 0x21, 0x38, 0x36, 0x2C))
+IID_ICoreWebView2DevToolsProtocolEventReceiver = guid(
+    0xB32CA51A, 0x8371, 0x45E9,
+    (0x93, 0x17, 0xAF, 0x02, 0x1D, 0x08, 0x03, 0x67))
 IID_ICoreWebView2DocumentTitleChangedEventHandler = guid(
     0xF5F2B923, 0x953E, 0x4042,
     (0x9F, 0x95, 0xF3, 0xA1, 0x18, 0xE1, 0xAF, 0xD4))
@@ -311,16 +320,28 @@ def co_task_mem_free(value):
         pass
 
 
+def take_string(pointer):
+    """Read and free a ``LPWSTR`` returned by a COM property or callback."""
+    if not pointer:
+        return ""
+    text = ctypes.cast(pointer, ctypes.c_wchar_p).value or ""
+    co_task_mem_free(pointer)
+    return text
+
+
 __all__ = [
     "CALLBACK", "COINIT_APARTMENTTHREADED", "ComCallback", "ComError",
     "ComEventHandler", "ComPtr", "E_FAIL", "E_NOINTERFACE", "E_POINTER",
     "EventRegistrationToken", "GUID", "HRESULT",
+    "IID_ICoreWebView2CallDevToolsProtocolMethodCompletedHandler",
     "IID_ICoreWebView2ContentLoadingEventHandler",
     "IID_ICoreWebView2CreateCoreWebView2ControllerCompletedHandler",
     "IID_ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler",
+    "IID_ICoreWebView2DevToolsProtocolEventReceivedEventHandler",
+    "IID_ICoreWebView2DevToolsProtocolEventReceiver",
     "IID_ICoreWebView2DocumentTitleChangedEventHandler",
     "IID_ICoreWebView2NavigationCompletedEventHandler",
     "IID_ICoreWebView2SourceChangedEventHandler", "IID_IUnknown", "RECT",
     "RPC_E_CHANGED_MODE", "S_OK", "ULONG", "check_hresult",
-    "co_initialize", "co_task_mem_free", "guid", "guid_equal",
+    "co_initialize", "co_task_mem_free", "guid", "guid_equal", "take_string",
 ]
