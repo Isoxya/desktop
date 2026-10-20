@@ -97,9 +97,17 @@ WINDOW_CSS_PANELS = """
             .tour-floating label {
                 color: #ffffff;
                 text-shadow:
-                    0 1px 2px rgba(0, 0, 0, 0.95),
-                    0 2px 8px rgba(0, 0, 0, 0.9),
-                    0 0 2px rgba(0, 0, 0, 1);
+                    0 1px 3px rgba(0, 0, 0, 1),
+                    0 3px 12px rgba(0, 0, 0, 1),
+                    0 0 5px rgba(0, 0, 0, 1),
+                    0 0 50px rgba(0, 0, 0, 0.95);
+            }
+            /* Icons are not text, so text-shadow leaves them without the
+               same halo.  Two drop shadows keep them readable over the
+               dimmed screen without looking like a second outline. */
+            .tour-floating image {
+                filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 1))
+                        drop-shadow(0 0 50px rgba(0, 0, 0, 0.95));
             }
             .tour-title {
                 font-size: 24px;
@@ -224,8 +232,45 @@ WINDOW_CSS_PANELS = """
                 border-top-color: alpha(@warning_color, 0.55);
                 color: @warning_color;
             }
-            button.run-success {
+            /* The project card's last-run timestamp: click it for the
+               journal.  The colour is the same signal as the status bar.
+               GtkMenuButton supplies its own internal button, so the badge
+               owns the surface and the inner button stays invisible. */
+            .last-run-badge {
+                min-height: 32px;
+                padding: 0 9px;
+                border-radius: 8px;
+                border: 1px solid alpha(currentColor, 0.28);
+                background-color: alpha(currentColor, 0.14);
+                background-image: none;
+                box-shadow: none;
+                font-size: 11px;
+                font-weight: 600;
+            }
+            .last-run-badge button {
+                min-width: 0;
+                min-height: 0;
+                padding: 0;
+                border: none;
+                background-color: transparent;
+                background-image: none;
+                box-shadow: none;
+                color: inherit;
+            }
+            .last-run-badge:hover {
+                background-color: alpha(currentColor, 0.24);
+            }
+            .last-run-badge:active {
+                background-color: alpha(currentColor, 0.30);
+            }
+            .last-run-badge.run-success {
                 color: @success_color;
+            }
+            .last-run-badge.run-failed {
+                color: @error_color;
+            }
+            .last-run-badge.run-stopped {
+                color: @warning_color;
             }
             .command-status {
                 font-family: monospace;
@@ -466,6 +511,24 @@ WINDOW_CSS_PANELS = """
             .variables-sidebar .boxed-list {
                 box-shadow: none;
             }
+            /* Variables, subflows and actions outside the flow are all
+               library cards: one raised surface, one hover treatment.  The
+               surrounding list stays flat so the cards cast the shadow. */
+            .library-list {
+                background-color: transparent;
+                box-shadow: none;
+            }
+            .library-list .library-card {
+                margin: 2px 0;
+                border-radius: 12px;
+                background-color: alpha(currentColor, 0.035);
+                border: 1px solid alpha(currentColor, 0.09);
+                box-shadow: 0 1px 4px alpha(black, 0.16);
+            }
+            .library-list .library-card:hover {
+                background-color: alpha(currentColor, 0.075);
+                box-shadow: 0 2px 8px alpha(black, 0.22);
+            }
             /* A failed save: the message sits in a banner that uses the
                theme's error colors. */
             banner.action-dialog-error * {
@@ -534,6 +597,15 @@ WINDOW_CSS_PANELS = """
                             opacity 160ms ease, border-color 160ms ease;
                 border-radius: 10px;
             }
+            /* An entry list is only a structural wrapper; the card or the
+               tinted nested frame behind it supplies the surface.  Rows stay
+               transparent so they cannot paint square blocks over the card's
+               rounded corners. */
+            .var-entry,
+            .var-entry > row,
+            .var-entry .var-row {
+                background-color: transparent;
+            }
             /* Keep the row content inset without shrinking the row itself, so
                the hover and drop feedback fills the list row instead of
                looking like a smaller box inside it. */
@@ -543,9 +615,9 @@ WINDOW_CSS_PANELS = """
             .action-row:hover {
                 background-color: alpha(currentColor, 0.05);
             }
-            /* A Call_Subflow whose project file is no longer in the library
-               keeps its input/output settings, but says clearly that it
-               cannot run until the project is imported again. */
+            /* A Call_Subflow whose subflow is missing keeps its input/output
+               settings, but says clearly that it cannot run until the
+               subflow is added back to the project. */
             .action-row.missing-subflow {
                 background-color: alpha(@error_color, 0.10);
                 border: 1px solid alpha(@error_color, 0.45);
@@ -617,7 +689,7 @@ WINDOW_CSS_PANELS = """
                     color: #6fd3e5;
                 }
             }
-            list row.var-row:hover, .boxed-list row.var-row:hover {
+            .var-row:hover {
                 background-color: alpha(currentColor, 0.05);
             }
             .action-row.dragging, .var-row.dragging {
@@ -694,7 +766,7 @@ WINDOW_CSS_PANELS = """
                 transition: opacity 160ms ease;
             }
             .action-row:hover .drag-handle,
-            list row.var-row:hover .drag-handle {
+            .var-row:hover .drag-handle {
                 opacity: 1.0;
             }
 

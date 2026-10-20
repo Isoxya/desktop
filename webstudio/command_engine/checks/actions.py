@@ -1,13 +1,10 @@
 # -*- coding: utf-8 -*-
 """Readiness checks for the action commands."""
 
-from webstudio.actions.registry import get_spec, validate_action
+from webstudio.actions.registry import get_spec
 from webstudio.actions.tree import (
     STRUCTURAL_KEYS, ActionTreeError, action_path, action_placement_target,
     holds, is_block_action, split_action_placement,
-)
-from webstudio.command_engine.builders import (
-    action_with_settings, setting_keys,
 )
 from webstudio.command_engine.checks.common import (
     project_is_locked, settings_of,
@@ -33,7 +30,12 @@ def check_action_settings(name, settings):
 
 
 def _check_action_add(provided, project, command):
-    """Whether the action described by the line is one that can run."""
+    """Whether the action can be added.
+
+    Value validation happens at editor run time.  Here only the action name,
+    lock state and placement matter, so an unfinished card can be created and
+    wired up in the graph.
+    """
     if project is not None and project_is_locked(project):
         return False
     name = canonical_action_name(provided.get("action"))
@@ -41,7 +43,7 @@ def _check_action_add(provided, project, command):
         return False
 
     settings = settings_of(command, provided)
-    settings, placement = split_action_placement(settings)
+    _settings, placement = split_action_placement(settings)
     if placement:
         if project is None:
             return False
@@ -49,29 +51,18 @@ def _check_action_add(provided, project, command):
             action_placement_target(project.actions, placement)
         except ActionTreeError:
             return False
-
-    action = action_with_settings(
-        project, {"name": name}, settings)
-    return not validate_action(
-        action, variables=getattr(project, "variables", None),
-        subflows=getattr(project, "subflows", None))
+    return True
 
 
 def _check_action_edit(provided, project, command):
-    """Whether the action, changed as the line says, could run."""
+    """Whether the action exists and can be edited; values are checked at run."""
     if project is None or project_is_locked(project):
         return False
     try:
-        _path, action = action_path(project.actions,
-                                    provided.get("action"))
+        action_path(project.actions, provided.get("action"))
     except ActionTreeError:
         return False
-    settings = settings_of(command, provided)
-    merged = action_with_settings(project, action, settings)
-    keys = setting_keys(str(action.get("name") or ""), settings)
-    return not validate_action(
-        merged, only=keys, variables=getattr(project, "variables", None),
-        subflows=getattr(project, "subflows", None))
+    return True
 
 
 def _check_action_parent(provided, project, command):
@@ -97,6 +88,9 @@ def _check_action_move(provided, project, command):
     try:
         _path, action = action_path(project.actions,
                                     provided.get("action"))
+    except ActionTreeError:
+        return False
+    try:
         _target_path, target = action_path(project.actions,
                                            provided.get("target"))
     except ActionTreeError:

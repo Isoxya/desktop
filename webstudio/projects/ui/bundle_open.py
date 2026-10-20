@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Ask about and install a bundle's embedded extras before opening it."""
 
-from webstudio.project.bundle import bundle_extras, install_bundle_extras
+from webstudio.project.bundle import bundle_profile, install_bundle_extras
 
 
 def open_bundle_project(parent, filepath, on_ready, on_error=None):
@@ -10,8 +10,8 @@ def open_bundle_project(parent, filepath, on_ready, on_error=None):
     ``on_ready(choice)`` receives ``None`` when the prompt is cancelled, or a
     choice dictionary with ``profile_name`` and ``profile_token`` resolved.
     """
-    subflows, profile = bundle_extras(filepath)
-    if not subflows and profile is None:
+    profile = bundle_profile(filepath)
+    if profile is None:
         on_ready(_empty_choice())
         return None
 
@@ -21,13 +21,11 @@ def open_bundle_project(parent, filepath, on_ready, on_error=None):
         if choice is None:
             on_ready(None)
             return
-        if choice["install_profile"] or choice["install_subflows"]:
+        if choice["install_profile"]:
             try:
                 installed = install_bundle_extras(
                     filepath,
-                    install_subflows=choice["install_subflows"],
                     install_profile=choice["install_profile"],
-                    reuse_existing_subflows=True,
                 )
             except Exception as exc:
                 if callable(on_error):
@@ -41,13 +39,12 @@ def open_bundle_project(parent, filepath, on_ready, on_error=None):
                                            or (profile or {}).get("token"))
         on_ready(choice)
 
-    return prompt_bundle_extras(parent, profile, subflows, on_choice)
+    return prompt_bundle_extras(parent, profile, on_choice)
 
 
 def _empty_choice():
     return {
         "install_profile": False,
-        "install_subflows": False,
         "profile_name": None,
         "profile_token": None,
     }

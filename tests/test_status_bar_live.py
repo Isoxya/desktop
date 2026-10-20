@@ -62,6 +62,15 @@ class StatusBarCopyLiveTest(unittest.TestCase):
 
         return Display()
 
+    def test_the_bar_has_no_separate_outcome_icon(self):
+        self.assertFalse(hasattr(self.host, "status_outcome_icon"))
+        self.assertFalse(hasattr(self.bar, "status_outcome_icon"))
+
+    def test_play_again_uses_the_replay_icon(self):
+        self.assertEqual(
+            self.host.play_again_btn.get_icon_name(),
+            "view-refresh-symbolic")
+
     def test_visible_run_status_is_copied(self):
         from webstudio.ui.shell.status_bar import (
             copy_status_text, current_status_text,
@@ -115,7 +124,7 @@ class StatusBarCopyLiveTest(unittest.TestCase):
         self.assertIn(
             "Copied status to clipboard", self.host.toast_overlay.messages)
 
-    def test_a_user_facing_error_uses_the_failed_outcome(self):
+    def test_a_user_facing_error_keeps_the_status_bar_neutral(self):
         from webstudio.ui.shell.errors import report_status_error
 
         report_status_error(
@@ -124,16 +133,25 @@ class StatusBarCopyLiveTest(unittest.TestCase):
         self.assertEqual(
             self.host.status_label.get_text(),
             "Save Failed: Could not save the project")
-        self.assertTrue(self.host.status_bar_box.has_css_class("run-failed"))
+        self.assertFalse(self.host.status_bar_box.has_css_class("run-failed"))
         self.assertTrue(self.host.status_label.get_visible())
         self.assertFalse(self.host.command_status_label.get_visible())
+
+    def test_a_run_failure_still_tints_the_status_bar(self):
+        from webstudio.ui.shell.errors import report_status_error
+
+        report_status_error(
+            self.host, "Execution failed: boom",
+            heading="Execution Failed", run_failure=True)
+
+        self.assertTrue(self.host.status_bar_box.has_css_class("run-failed"))
 
     def test_error_toast_reports_and_shows_the_message(self):
         from webstudio.ui.shell.errors import show_error_toast
 
         show_error_toast(self.host, "Could not delete the variable")
 
-        self.assertTrue(self.host.status_bar_box.has_css_class("run-failed"))
+        self.assertFalse(self.host.status_bar_box.has_css_class("run-failed"))
         self.assertIn(
             "Could not delete the variable", self.host.toast_overlay.messages)
 

@@ -51,8 +51,8 @@ PROJECT_SETTING_LABELS = {
     "failure_wait": "Wait for a decision",
 }
 
-# Subflow projects are ordinary project files, but they also carry metadata
-# only meaningful while one is open in the editor.
+# Subflows live inside their project, but they also carry metadata only
+# meaningful while one is open in the editor.
 SUBFLOW_SETTING_KEYS = (
     "subflow_description", "subflow_protected", "subflow_inputs",
     "subflow_input_description", "subflow_tab_mode",
@@ -69,17 +69,8 @@ SUBFLOW_SETTING_LABELS = {
 
 
 def subflow_is_open(project):
-    """Whether the editor is showing a library subflow.
-
-    The context records an explicit switch, while the path also covers a
-    library project loaded directly.  Keeping both means ``settings\\set`` and
-    the palette agree even when only one of them is available.
-    """
-    if str(getattr(project, "editor_context", "") or "") == "subflow":
-        return True
-    from webstudio.project.subflows import is_library_path
-
-    return is_library_path(getattr(project, "state_file_path", None))
+    """Whether the editor is showing one of the project's subflows."""
+    return str(getattr(project, "editor_context", "") or "") == "subflow"
 
 
 def setting_keys_for(project):

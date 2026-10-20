@@ -14,7 +14,6 @@ from gi.repository import Gtk, Adw
 from webstudio.ui.key_handling import close_on_escape
 from webstudio.project import backup_state_file
 from webstudio.project.naming import is_safe_project_name, strip_project_extension
-from webstudio.project.subflows import import_subflow_file, load_library
 from webstudio.projects import library as project_library
 from webstudio.projects import recent as recent_projects
 from webstudio.projects.ui.confirm_replace import confirm_replace
@@ -26,6 +25,8 @@ from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui import file_dialogs
 from webstudio.ui.dialog_helpers import _plain_row, _scroll_boxed_list
 from webstudio.ui.shell.errors import report_status_error, show_error_toast
+
+from webstudio.ui.icons import Icon
 
 
 class ProjectsDialog(ProjectRunCardsMixin, Adw.Window):
@@ -101,7 +102,7 @@ class ProjectsDialog(ProjectRunCardsMixin, Adw.Window):
     def _build_settings_button(self, header_bar):
         """Open Settings from the manager when it is the root window."""
         self.settings_btn = Gtk.Button(
-            icon_name="preferences-other-symbolic")
+            icon_name=Icon.APP_SETTINGS)
         self.settings_btn.set_tooltip_text("Settings")
         self.settings_btn.add_css_class("flat")
         self.settings_btn.set_accessible_role(Gtk.AccessibleRole.BUTTON)
@@ -214,7 +215,7 @@ class ProjectsDialog(ProjectRunCardsMixin, Adw.Window):
         list_scroller.set_vexpand(True)
 
         self.project_empty_page = Adw.StatusPage(
-            icon_name="folder-symbolic",
+            icon_name=Icon.PROJECTS,
             title="No Projects Yet",
             description=("Create a new project or open an existing project "
                          "file to get started."),
@@ -259,12 +260,12 @@ class ProjectsDialog(ProjectRunCardsMixin, Adw.Window):
         if not files:
             if query and all_files:
                 self.project_empty_page.set_icon_name(
-                    "system-search-symbolic")
+                    Icon.SEARCH)
                 self.project_empty_page.set_title("No Projects Found")
                 self.project_empty_page.set_description(
                     f"Nothing matches '{query}'.")
             else:
-                self.project_empty_page.set_icon_name("folder-symbolic")
+                self.project_empty_page.set_icon_name(Icon.PROJECTS)
                 self.project_empty_page.set_title("No Projects Yet")
                 self.project_empty_page.set_description(
                     "Create a new project or open an existing project file "
@@ -278,20 +279,22 @@ class ProjectsDialog(ProjectRunCardsMixin, Adw.Window):
             proj_name = project_library.project_name(filepath)
 
             row = _plain_row(title=proj_name, subtitle=filepath)
-            # Lets a run find the card of its project.
+            # The card itself is the edit control: clicking anywhere that is
+            # not an action button opens the project.  Lets a run find the
+            # card of its project too.  _decorate_run_card inserts the play
+            # button after the journal/log so that the log keeps the leftmost
+            # action slot in every run state.
             row._ws_project_path = filepath
-            self._decorate_run_card(row, filepath)
-
+            row.set_activatable(True)
+            row.connect(
+                "activated",
+                lambda _row, path=filepath: self.on_edit_project(path))
             play_btn = self._icon_button(
-                "media-playback-start-symbolic", "Run this project",
+                Icon.RUN, "Run this project",
                 lambda _b, path=filepath: self.on_play_project(path))
             row._ws_play_button = play_btn
-            row.add_suffix(play_btn)
 
-            edit_btn = self._icon_button(
-                "document-edit-symbolic", "Open and Edit Project",
-                lambda _b, path=filepath: self.on_edit_project(path))
-            row.add_suffix(edit_btn)
+            self._decorate_run_card(row, filepath)
 
             popover = Gtk.Popover()
             popover_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -309,15 +312,6 @@ class ProjectsDialog(ProjectRunCardsMixin, Adw.Window):
                     pop.popdown(), self.on_export_project(p, n)])
             popover_box.append(export_btn)
 
-            subflow_btn = Gtk.Button(label="Save to Subflows")
-            subflow_btn.add_css_class("flat")
-            subflow_btn.set_halign(Gtk.Align.FILL)
-            subflow_btn.connect(
-                "clicked",
-                lambda b, p=filepath, n=proj_name, pop=popover: [
-                    pop.popdown(), self.on_save_to_subflows(p, n)])
-            popover_box.append(subflow_btn)
-
             ren_btn = Gtk.Button(label="Rename Project")
             ren_btn.add_css_class("flat")
             ren_btn.set_halign(Gtk.Align.FILL)
@@ -334,7 +328,7 @@ class ProjectsDialog(ProjectRunCardsMixin, Adw.Window):
             popover.set_child(popover_box)
 
             menu_btn = Gtk.MenuButton()
-            menu_btn.set_icon_name("open-menu-symbolic")
+            menu_btn.set_icon_name(Icon.MENU)
             menu_btn.set_valign(Gtk.Align.CENTER)
             menu_btn.set_tooltip_text("Project Actions")
             menu_btn.set_popover(popover)
@@ -348,7 +342,6 @@ class ProjectsDialog(ProjectRunCardsMixin, Adw.Window):
     @staticmethod
     def _icon_button(icon, tooltip, callback):
         button = Gtk.Button(icon_name=icon)
-        button.add_css_class("flat")
         button.set_valign(Gtk.Align.CENTER)
         button.set_tooltip_text(tooltip)
         button.set_accessible_role(Gtk.AccessibleRole.BUTTON)
@@ -437,67 +430,6 @@ class ProjectsDialog(ProjectRunCardsMixin, Adw.Window):
                 f"Exported '{proj_name}' to {os.path.basename(path)}.")
         ProjectExportDialog(self._dialog_parent(), filepath, proj_name,
                             on_exported=exported).present()
-
-    def on_save_to_subflows(self, filepath, proj_name):
-        from webstudio.project.bundle import bundle_extras
-
-        subflows, profile = bundle_extras(filepath)
-        if not subflows and profile is None:
-            self._save_to_subflows(filepath, proj_name)
-            return
-
-        from webstudio.browser.ui.profile_prompt import prompt_bundle_extras
-
-        def on_choice(choice):
-            if choice is None:
-                return
-            self._save_to_subflows(
-                filepath, proj_name,
-                install_embedded_profile=choice["install_profile"],
-                install_embedded_subflows=choice["install_subflows"],
-                profile_name=choice["profile_name"],
-                profile_token=choice["profile_token"],
-            )
-
-        prompt_bundle_extras(
-            self._dialog_parent(), profile, subflows, on_choice)
-
-    def _save_to_subflows(self, filepath, proj_name,
-                          install_embedded_profile=True,
-                          install_embedded_subflows=True,
-                          profile_name=None, profile_token=None):
-        parent = self._host()
-        if parent is None:
-            show_error_toast(
-                self, "The editor is still starting. Try again in a moment.")
-            return
-        active = getattr(parent, "state_file_path", None)
-        if active and os.path.abspath(active) == os.path.abspath(filepath):
-            if not parent.save_app_state():
-                return
-        try:
-            subflow = import_subflow_file(
-                filepath,
-                install_embedded_profile=install_embedded_profile,
-                install_embedded_subflows=install_embedded_subflows,
-                profile_name=profile_name,
-                profile_token=profile_token,
-            )
-        except Exception as exc:
-            self._show_error(
-                "Could Not Save to Subflows",
-                f"The project could not be copied into the subflow library:"
-                f"\n\n{exc}")
-            return
-
-        parent.subflows = load_library()
-        settings_window = getattr(parent, "_settings_window", None)
-        refresh = getattr(settings_window, "refresh_subflows", None)
-        if callable(refresh):
-            refresh()
-        saved_as = str(subflow.get("name") or proj_name)
-        self._toast(
-            f"Saved '{proj_name}' to Subflows as '{saved_as}'.")
 
     def on_delete_project(self, filepath, proj_name):
         if self._refuse_while_running(filepath, "delete"):

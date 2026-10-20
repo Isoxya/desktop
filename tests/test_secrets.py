@@ -104,9 +104,11 @@ class SecretProjectTest(unittest.TestCase):
         encoded = json.dumps(project, ensure_ascii=False)
         self.assertNotIn("sk-live-project-value", encoded)
         self.assertIn("__webstudio_secret__", encoded)
+        api_key = next(
+            record["value"] for record in project["variables"]
+            if record.get("name") == "api_key")
         self.assertEqual(
-            project["variables"]["api_key"]["__webstudio_secret__"]["key"],
-            "api_key")
+            api_key["__webstudio_secret__"]["key"], "api_key")
 
         # Every archive member, including the separate chat member, is safe.
         with zipfile.ZipFile(self.path) as archive:

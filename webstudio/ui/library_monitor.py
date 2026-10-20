@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
 """Watch a library directory and refresh a list when files appear.
 
-The project and subflow managers are long-lived windows.  A file copied into
-one of their directories by another program should show up without closing and
-reopening the window, so each manager watches its own directory and asks for a
-throttled refresh.
+The project manager is a long-lived window.  A file copied into its directory
+by another program should show up without closing and reopening the window, so
+it watches the directory and asks for a throttled refresh.
 """
 
 import gi

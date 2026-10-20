@@ -311,8 +311,7 @@ class BrowserProfileConfigMixin:
             heading="Restore Default Settings?",
             body="This resets AI, execution, recorder, and interface settings "
                  "and removes saved AI API keys. Projects, browser profiles, "
-                 "subflows, recent projects, and custom provider files are "
-                 "kept."
+                 "recent projects, and custom provider files are kept."
         )
         confirm_dialog.add_response("cancel", "Cancel")
         confirm_dialog.add_response("restore", "Restore Settings")
@@ -331,10 +330,10 @@ class BrowserProfileConfigMixin:
         confirm_dialog = Adw.MessageDialog(
             transient_for=self,
             heading="Reset Application?",
-            body="This permanently deletes all WebStudio data: subflows, "
-                 "imported projects, browser profiles, settings, and saved "
-                 "secrets. A backup of your WebStudio data is saved to "
-                 "Downloads first."
+            body="This permanently deletes all WebStudio data: imported "
+                 "projects and their subflows, browser profiles, settings, "
+                 "and saved secrets. A backup of your WebStudio data is saved "
+                 "to Downloads first."
         )
         confirm_dialog.add_response("cancel", "Cancel")
         confirm_dialog.add_response("reset", "Reset Everything")

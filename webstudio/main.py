@@ -4,7 +4,8 @@ import sys
 
 # Inside the Flatpak sandbox only the document portal can reach the user's
 # files.  This must be set before ``gi`` loads GTK's repository.
-os.environ.setdefault("GTK_USE_PORTAL", "1")
+if sys.platform.startswith("linux"):
+    os.environ.setdefault("GTK_USE_PORTAL", "1")
 
 import gi
 
@@ -12,11 +13,14 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gio, GLib
+
 from webstudio.ui.a11y import describe_icon_controls
+from webstudio.ui.icons import APP_ID, install_icon_theme
+
 
 class WebStudioApp(Adw.Application):
     def __init__(self):
-        super().__init__(application_id="com.github.allaeddineomc.webstudio")
+        super().__init__(application_id=APP_ID)
         self._main_window = None
         self._project_manager_window = None
         # Running with no window, so the application can be brought back at
@@ -469,6 +473,8 @@ class WebStudioApp(Adw.Application):
             GLib.idle_add(self._leave_application)
 
     def do_activate(self):
+        # Select the bundled icon theme before any window is built.
+        install_icon_theme()
         # Install the stylesheet before the manager is built.  The editor also
         # installs it, but the manager is now the first window on screen.
         from webstudio.ui.shell.styles import install_window_css

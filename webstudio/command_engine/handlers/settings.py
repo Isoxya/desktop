@@ -315,7 +315,7 @@ def set_project_settings(target, tail, context=None):
         raise CommandError(
             "The project settings could not be saved.")
     if subflow_keys:
-        refresh = getattr(target, "refresh_subflows", None)
+        refresh = getattr(target, "refresh_subflow_state", None)
         if callable(refresh):
             refresh()
 

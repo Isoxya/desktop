@@ -11,7 +11,6 @@ from unittest.mock import patch
 
 from tests.support import PACKAGE_ROOT, REPO_ROOT, python_files
 from webstudio.project import load_app_state, save_app_state
-from webstudio.project import subflows as subflow_library
 from webstudio.project.archive import read_archive
 from webstudio.project.bundle import export_bundle
 from webstudio.projects import library, recent
@@ -83,8 +82,7 @@ class ProjectsLibraryTest(unittest.TestCase):
                     subflow_tab_profile="Embedded"))
                 bundle = os.path.join(tmp, "bundle.webstudio")
                 export_bundle(
-                    source, bundle, (),
-                    ("Embedded", profiles.BUILTIN_TOKEN))
+                    source, bundle, ("Embedded", profiles.BUILTIN_TOKEN))
                 profiles.delete_profile(profiles.BUILTIN_TOKEN, "Embedded")
 
                 destination = os.path.join(tmp, "in.webstudio")
@@ -109,7 +107,7 @@ class ProjectsLibraryTest(unittest.TestCase):
             self.assertTrue(library.create_project(path, [], {}))
             data, _manifest = read_archive(path)
             self.assertEqual(data["actions"], [])
-            self.assertEqual(data["variables"], {})
+            self.assertEqual(data["variables"], [])
             self.assertEqual(data["webdriver_config"]["browser"], "Builtin")
 
     def test_new_project_defaults_to_builtin_browser_and_profile(self):
@@ -143,29 +141,20 @@ class RecentProjectsTest(unittest.TestCase):
         self.settings_patch.start()
         self.addCleanup(self.settings_patch.stop)
 
-        self.subflow_dir = os.path.join(self.root, "subflows")
-        os.makedirs(self.subflow_dir)
-        self.subflow_patch = patch.object(
-            subflow_library, "SUBFLOW_LIBRARY_DIR", self.subflow_dir)
-        self.subflow_patch.start()
-        self.addCleanup(self.subflow_patch.stop)
-
     def _write(self, name, directory=None):
         path = os.path.join(directory or self.root, name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         Path(path).write_text("{}", encoding="utf-8")
         return path
 
-    def test_recent_projects_are_newest_first_and_exclude_subflows(self):
+    def test_recent_projects_are_newest_first(self):
         first = self._write("first.webstudio")
         second = self._write("second.webstudio")
         managed = self._write(
             "managed.webstudio", os.path.join(self.root, "projects"))
-        hidden = self._write("hidden.webstudio", self.subflow_dir)
 
         self.assertTrue(recent.remember_project(first))
         self.assertTrue(recent.remember_project(second))
-        self.assertFalse(recent.remember_project(hidden))
 
         self.assertEqual(recent.recent_projects(), [second, first])
         self.assertEqual(
@@ -174,14 +163,12 @@ class RecentProjectsTest(unittest.TestCase):
 
         os.remove(first)
         self.assertEqual(recent.recent_projects(), [second])
-        self.assertNotIn(hidden, recent.recent_projects())
 
-    def test_recent_projects_ignore_stale_and_subflow_paths(self):
+    def test_recent_projects_ignore_stale_paths(self):
         visible = self._write("visible.webstudio")
-        hidden = self._write("hidden.webstudio", self.subflow_dir)
         missing = os.path.join(self.root, "missing.webstudio")
         data = {
-            "recent_projects": [hidden, missing, visible],
+            "recent_projects": [missing, visible],
             "unrelated": {"kept": True},
         }
         Path(self.settings_path).write_text(
@@ -237,11 +224,11 @@ class SettingsModuleLayoutTest(unittest.TestCase):
         ):
             self.assertTrue((REPO_ROOT / relative).is_file(), relative)
 
-    def test_project_manager_opens_files_and_saves_to_subflows(self):
+    def test_project_manager_opens_files_and_exports_projects(self):
         source = (PACKAGE_ROOT / "projects" / "ui" /
                   "manager.py").read_text(encoding="utf-8")
         self.assertIn("Open File", source)
-        self.assertIn("Save to Subflows", source)
+        self.assertNotIn("Save to Subflows", source)
         self.assertIn("visible_projects", source)
         self.assertIn("project_search_entry = Gtk.SearchEntry()", source)
         self.assertIn("Search projects...", source)
@@ -249,7 +236,8 @@ class SettingsModuleLayoutTest(unittest.TestCase):
         self.assertIn("No Projects Yet", source)
         self.assertIn("No Projects Found", source)
         self.assertIn("project_empty_page = Adw.StatusPage(", source)
-        self.assertIn("document-edit-symbolic", source)
+        self.assertNotIn("Icon.EDIT", source)
+        self.assertIn("row.set_activatable(True)", source)
         self.assertIn("open_or_import_project", source)
         self.assertIn("Export Project", source)
         self.assertIn("ProjectExportDialog", source)
@@ -262,37 +250,6 @@ class SettingsModuleLayoutTest(unittest.TestCase):
         self.assertIn("def open_or_import_project", source)
         self.assertIn("Open in Place", source)
         self.assertIn("Import into Library", source)
-
-    def test_subflow_settings_has_no_project_io_editor(self):
-        source = (PACKAGE_ROOT / "settings" / "ui" / "pages" /
-                  "subflows.py").read_text(encoding="utf-8")
-        self.assertNotIn("Project Inputs and Outputs", source)
-        self.assertNotIn("ProjectIODialog", source)
-        self.assertIn("document-edit-symbolic", source)
-        self.assertIn('"Edit subflow"', source)
-        self.assertFalse(
-            (PACKAGE_ROOT / "settings" / "ui" / "forms" /
-             "project_io.py").exists())
-
-    def test_subflow_settings_dialogs_use_settings_parent(self):
-        source = (PACKAGE_ROOT / "settings" / "ui" / "pages" /
-                  "subflows.py").read_text(encoding="utf-8")
-        self.assertIn("def _dialog_parent", source)
-        self.assertIn(
-            "file_dialogs.open_file(\n            self._dialog_parent()", source)
-        self.assertIn(
-            "file_dialogs.save_file(\n            self._dialog_parent()",
-            source)
-
-    def test_subflow_settings_manages_the_app_library_directly(self):
-        source = (PACKAGE_ROOT / "settings" / "ui" / "pages" /
-                  "subflows.py").read_text(encoding="utf-8")
-        self.assertNotIn("command_engine", source)
-        self.assertNotIn("run_edit_command", source)
-        self.assertNotIn("edits_locked", source)
-        for helper in ("create_subflow", "delete_subflow", "export_subflow",
-                       "import_subflow_file", "load_library"):
-            self.assertIn(helper, source)
 
     def test_source_files_stay_under_1000_lines(self):
         for path in python_files():
@@ -312,7 +269,8 @@ class SettingsModuleLayoutTest(unittest.TestCase):
         source = (PACKAGE_ROOT / "settings" / "ui" / "pages" / "about.py").read_text(
             encoding="utf-8")
         self.assertIn("__version__", source)
-        self.assertIn("com.github.allaeddineomc.webstudio", source)
+        self.assertIn("from webstudio.ui.icons import APP_ID, Icon", source)
+        self.assertIn("subtitle=APP_ID", source)
         self.assertIn("GNU General Public License", source)
         self.assertIn("GPL-3.0-or-later", source)
 

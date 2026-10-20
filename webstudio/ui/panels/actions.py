@@ -24,6 +24,8 @@ from webstudio.ui.editor.actions import populate_action_level
 from webstudio.ui.animation import scroll_child_into_view
 from webstudio.ui.shell.errors import show_error_toast
 
+from webstudio.ui.icons import Icon
+
 
 def _detach_widget(widget):
     """Remove a widget from a list box row or a plain container."""
@@ -685,6 +687,6 @@ class ActionPanelMixin:
 
         btn = holder.get("btn")
         if btn is not None:
-            btn.set_icon_name("pan-end-symbolic" if collapsed else "pan-down-symbolic")
+            btn.set_icon_name(Icon.COLLAPSED if collapsed else Icon.EXPANDED)
 
         self.save_app_state()

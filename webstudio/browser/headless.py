@@ -25,9 +25,18 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-gi.require_version("WebKit", "6.0")
 
-from gi.repository import Gtk, Adw, WebKit
+try:
+    gi.require_version("WebKit", "6.0")
+    from gi.repository import WebKit
+    HAS_WEBKIT = True
+except Exception:
+    # Windows and machines without WebKitGTK must still be able to import the
+    # CLI and report a clear capability error when a browser run is requested.
+    WebKit = None
+    HAS_WEBKIT = False
+
+from gi.repository import Gtk, Adw
 
 from webstudio.browser.ui.session import network_session
 
@@ -41,6 +50,10 @@ class HeadlessWindow:
     """
 
     def __init__(self):
+        if not HAS_WEBKIT:
+            raise RuntimeError(
+                "Browser runs need WebKitGTK (WebKit 6.0), which is not "
+                "available on this platform.")
         # Offscreen mode avoids needing an X11/Wayland compositor on servers
         # and CI.  WebKitGTK still renders pages and runs JavaScript; it just
         # never composites to a visible surface.

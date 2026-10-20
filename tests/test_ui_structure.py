@@ -71,8 +71,6 @@ class WindowStructureTest(unittest.TestCase):
                           "variables.py"),
             "recorder": (REPO_ROOT / "webstudio" / "browser" / "ui" /
                          "recorder.py"),
-            "subflows": (REPO_ROOT / "webstudio" / "settings" / "ui" /
-                         "pages" / "subflows.py"),
             "manager": (REPO_ROOT / "webstudio" / "projects" / "ui" /
                         "manager.py"),
             "runner": (REPO_ROOT / "webstudio" / "ui" / "shell" /
@@ -106,7 +104,7 @@ class WindowStructureTest(unittest.TestCase):
         # to edit mode stay visible in the status bar and the play button.
         self.assertNotIn("Adw.Toast.new(message)", sources["runner"])
         self.assertIn(
-            'report_status_error(self, message, heading="Execution Failed")',
+            'heading="Execution Failed", run_failure=True',
             sources["runner"])
 
     def test_application_reset_runs_in_the_background(self):
@@ -135,7 +133,7 @@ class WindowStructureTest(unittest.TestCase):
                 "lock.py").read_text(encoding="utf-8")
 
         self.assertIn("self.projects_btn = Gtk.Button", build)
-        self.assertIn('icon_name="folder-symbolic"', build)
+        self.assertIn('icon_name=Icon.PROJECTS', build)
         self.assertLess(
             build.index("self.header_bar.pack_start(self.settings_btn)"),
             build.index("self.header_bar.pack_start(self.projects_btn)"))
@@ -173,7 +171,7 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("self._standalone = bool(standalone)", manager)
         self.assertIn("if self._standalone:", manager)
         self.assertIn("def _build_settings_button", manager)
-        self.assertIn('icon_name="preferences-other-symbolic"', manager)
+        self.assertIn('icon_name=Icon.APP_SETTINGS', manager)
         self.assertIn("header_bar.pack_start(self.settings_btn)", manager)
         self.assertNotIn("header_bar.pack_end(self.settings_btn)", manager)
         self.assertIn("opener(transient_for=self)", manager)
@@ -281,10 +279,11 @@ class WindowStructureTest(unittest.TestCase):
         export = (REPO_ROOT / "webstudio" / "projects" / "ui" /
                   "export_dialog.py").read_text(encoding="utf-8")
         self.assertIn("def _export_to(self, path):", export)
+        self.assertIn("profile = (self._profile_pair()", export)
         self.assertIn(
-            "for row, subflow_path in self.subflow_checks", export)
-        self.assertNotIn(
-            "[path for row, path in self.subflow_checks", export)
+            "export_bundle(\n                self.filepath, path, profile,",
+            export)
+        self.assertNotIn("subflow_checks", export)
 
     def test_profile_selection_syncs_after_the_dropdown_event(self):
         config = (REPO_ROOT / "webstudio" / "settings" / "ui" / "forms" /
@@ -336,7 +335,7 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("if not run_mode:", editor)
         self.assertIn("drag_handle = None", editor)
         self.assertIn("if drag_handle is not None:", editor)
-        self.assertIn("user-trash-symbolic", editor)
+        self.assertIn("Icon.DELETE", editor)
         self.assertIn("r.set_reveal_child(True)", editor)
 
     def test_ai_send_button_is_disabled_in_run_mode(self):
@@ -386,12 +385,22 @@ class WindowStructureTest(unittest.TestCase):
         settings = (REPO_ROOT / "webstudio" / "settings" / "ui" /
                     "window.py").read_text(encoding="utf-8")
         self.assertIn(
-            'icon_name="applications-system-symbolic"', build)
+            'self.settings_btn = Gtk.Button(icon_name=Icon.APP_SETTINGS)',
+            build)
+        self.assertIn('icon_name=Icon.SETTINGS', build)
         self.assertLess(
             build.index("append(self.view_configure_btn)"),
             build.index("append(self.view_edit_btn)"))
         self.assertIn('self.show_center_view("configure")', build)
         self.assertNotIn('"project_settings", "Project Settings"', settings)
+
+    def test_center_view_switcher_uses_feature_icons(self):
+        build = (REPO_ROOT / "webstudio" / "ui" / "shell" / "build.py"
+                 ).read_text(encoding="utf-8")
+        for name in ("Icon.SETTINGS", "Icon.ACTIONS", "Icon.GRAPH", "Icon.AI"):
+            self.assertIn(f"icon_name={name}", build)
+        for label in ("Edit", "Graph", "Prompt"):
+            self.assertNotIn(f'Gtk.ToggleButton(label="{label}")', build)
 
     def test_journal_and_history_are_shared_by_both_center_views(self):
         build = (REPO_ROOT / "webstudio" / "ui" / "shell" / "build.py"
@@ -503,8 +512,6 @@ class WindowStructureTest(unittest.TestCase):
                       encoding="utf-8")
         session = (REPO_ROOT / "webstudio" / "ui" / "shell" /
                    "subflow_settings.py").read_text(encoding="utf-8")
-        pages = (REPO_ROOT / "webstudio" / "settings" / "ui" / "pages" /
-                 "subflows.py").read_text(encoding="utf-8")
         self.assertIn("win.editing_subflow()", build)
         self.assertIn("is_subflow=is_subflow", build)
         self.assertIn("on_subflow_inputs_saved", build)
@@ -515,7 +522,6 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("_build_subflow_description_row", layout)
         self.assertIn("Gtk.TextView", layout)
         self.assertIn("subflow_description_buffer", layout)
-        self.assertIn("Protected", pages)
         self.assertIn("on_subflow_protected_saved", build)
         self.assertIn("subflow_description", build)
         self.assertIn("on_subflow_description_saved", build)

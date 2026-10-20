@@ -84,6 +84,39 @@ class StatusBarStyleTest(unittest.TestCase):
                   "runner.py").read_text(encoding="utf-8")
         self.assertIn("set_status_bar_outcome", source)
 
+    def test_the_status_bar_does_not_show_an_outcome_icon(self):
+        source = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+                  "status_bar.py").read_text(encoding="utf-8")
+        self.assertNotIn("status_outcome_icon", source)
+        self.assertNotIn("_OUTCOME_ICONS", source)
+
+    def test_play_again_uses_a_replay_icon_instead_of_play(self):
+        source = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+                  "status_bar.py").read_text(encoding="utf-8")
+        self.assertIn(
+            'host.play_again_btn.set_icon_name(Icon.REFRESH)', source)
+        self.assertNotIn(
+            'host.play_again_btn.set_icon_name(Icon.RUN)', source)
+
+    def test_success_clears_the_run_button_icon(self):
+        source = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+                  "runner.py").read_text(encoding="utf-8")
+        self.assertIn('self.play_btn.set_icon_name("")', source)
+        self.assertNotIn(
+            'self.play_btn.set_icon_name(Icon.SUCCESS)', source)
+
+    def test_command_history_uses_its_own_glyph(self):
+        source = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+                  "status_bar.py").read_text(encoding="utf-8")
+        history = source[source.index("host.history_btn"):
+                         source.index(
+                             "host.status_bar_box.append(host.history_btn)")]
+        self.assertIn("icon_name=Icon.HISTORY", history)
+        report = source[source.index("host.report_btn"):
+                        source.index(
+                            "host.status_bar_box.append(host.report_btn)")]
+        self.assertIn("icon_name=Icon.RECENT", report)
+
     def test_the_manager_has_no_status_bar_of_its_own(self):
         # Each project card shows its own run instead.
         source = (REPO_ROOT / "webstudio" / "projects" / "ui" /

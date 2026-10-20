@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Headless orchestration for project and subflow imports.
+"""Headless orchestration for project imports.
 
 The GTK windows stay thin: they supply toasts, dialogs and a background
 runner, while this module decides what to validate, ask and copy.  Keeping the
@@ -7,14 +7,12 @@ flow here means import failures are testable without a display, and every
 failure path reports through the same callbacks.
 """
 
-from webstudio.project.bundle import bundle_extras
+from webstudio.project.bundle import bundle_profile
 from webstudio.project.chat_archive import project_has_chat
-from webstudio.project.subflows import import_subflow_file
 from webstudio.projects import library as project_library
 
 
 CORRUPT_PROJECT_TOAST = "Could not import this file as a project."
-CORRUPT_SUBFLOW_TOAST = "Could not import this file as a subflow."
 
 
 def _run_inline(worker, on_ok, on_err):
@@ -30,7 +28,6 @@ def _run_inline(worker, on_ok, on_err):
 def _empty_choice():
     return {
         "install_profile": False,
-        "install_subflows": False,
         "profile_name": None,
         "profile_token": None,
         "include_chat": True,
@@ -118,12 +115,12 @@ class ProjectImporter:
 
     def _ask_extras(self, source, destination):
         try:
-            subflows, profile = bundle_extras(source)
+            profile = bundle_profile(source)
             has_chat = project_has_chat(source)
         except Exception as exc:
             self._fail(exc)
             return
-        if not subflows and profile is None and not has_chat:
+        if profile is None and not has_chat:
             self._write(source, destination, _empty_choice())
             return
         if self.prompt_extras is None:
@@ -135,15 +132,13 @@ class ProjectImporter:
                 self._write(source, destination, choice)
 
         self.prompt_extras(
-            self.dialog_parent, profile, subflows, on_choice,
-            has_chat=has_chat)
+            self.dialog_parent, profile, on_choice, has_chat=has_chat)
 
     def _write(self, source, destination, choice):
         self.show_progress()
         self.run_background(
             lambda: self.copy_project(
                 source, destination,
-                install_subflows=choice["install_subflows"],
                 install_profile=choice["install_profile"],
                 profile_name=choice["profile_name"],
                 profile_token=choice["profile_token"],
@@ -158,68 +153,3 @@ class ProjectImporter:
     def _write_failed(self, exc):
         self.close_progress()
         self._fail(exc)
-
-
-class SubflowImporter:
-    """Add a project file to the application-level subflow library."""
-
-    def __init__(self, *, toast, on_error, on_imported, prompt_extras=None,
-                 import_file=None, load_extras=None):
-        self.toast = toast
-        self.on_error = on_error
-        self.on_imported = on_imported
-        self.prompt_extras = prompt_extras
-        self.import_file = import_file or import_subflow_file
-        self.load_extras = load_extras or bundle_extras
-
-    def _fail(self, exc, heading="Could Not Import Subflow"):
-        self.toast(CORRUPT_SUBFLOW_TOAST)
-        self.on_error(
-            heading,
-            f"The file could not be read as a WebStudio project:\n\n{exc}")
-
-    def start(self, path):
-        try:
-            project_library.validate_project_file(path)
-        except ValueError as exc:
-            self._fail(exc)
-            return
-        try:
-            subflows, profile = self.load_extras(path)
-        except Exception as exc:
-            self._fail(exc)
-            return
-        if not subflows and profile is None:
-            self._import(path)
-            return
-        if self.prompt_extras is None:
-            self._import(path)
-            return
-
-        def on_choice(choice):
-            if choice is None:
-                return
-            self._import(
-                path,
-                install_embedded_profile=choice["install_profile"],
-                install_embedded_subflows=choice["install_subflows"],
-                profile_name=choice["profile_name"],
-                profile_token=choice["profile_token"])
-
-        self.prompt_extras(profile, subflows, on_choice)
-
-    def _import(self, path, install_embedded_profile=True,
-                install_embedded_subflows=True, profile_name=None,
-                profile_token=None):
-        try:
-            subflow = self.import_file(
-                path,
-                install_embedded_profile=install_embedded_profile,
-                install_embedded_subflows=install_embedded_subflows,
-                profile_name=profile_name,
-                profile_token=profile_token)
-        except Exception as exc:
-            self._fail(
-                exc, heading="Could Not Import Subflow")
-            return
-        self.on_imported(subflow)

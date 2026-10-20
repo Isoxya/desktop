@@ -21,10 +21,16 @@ def install_window_css():
     global _CSS_INSTALLED
     if _CSS_INSTALLED:
         return
+    display = Gdk.Display.get_default()
+    if display is None:
+        # Activation without a display cannot build a window anyway, but it
+        # should fail in the GUI layer rather than raising while the
+        # stylesheet is installed.
+        return
     provider = Gtk.CssProvider()
     provider.load_from_data(WINDOW_CSS)
     Gtk.StyleContext.add_provider_for_display(
-        Gdk.Display.get_default(),
+        display,
         provider,
         Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
     )

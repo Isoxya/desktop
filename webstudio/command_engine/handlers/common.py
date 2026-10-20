@@ -46,7 +46,40 @@ def guard(target):
             "This project is locked, so nothing was changed.")
 
 
+def confirm_transient_reuse(target, before_actions, after_actions=None):
+    """Ask before an edit gives a transient value a second reader.
+
+    ``after_actions`` is the proposed tree; it defaults to the live one.
+    Returns False when the user keeps the value transient, in which case the
+    caller must not commit its change.  Accepting promotes the value through
+    the ordinary ``variables/promote`` command, so the change is undoable and
+    appears in command history like any other edit.
+    """
+    from webstudio.variables import library
+    registry = getattr(target, "variable_meta", None) or []
+    if not registry:
+        registry = library.reconcile(
+            before_actions, [], getattr(target, "variables", None) or {})
+    actions = target.actions if after_actions is None else after_actions
+    names = library.names_needing_promotion(
+        registry, before_actions, actions)
+    if not names:
+        return True
+    confirm = getattr(target, "confirm_transient_reuse", None)
+    if not callable(confirm):
+        # Headless command targets have no one to ask.  The library still
+        # marks the value for promotion, so the UI can ask next time.
+        return True
+    if not confirm(names):
+        return False
+    from webstudio.command_engine.builders import variable_promote_command
+    from webstudio.command_engine.engine import carry_out
+    for name in names:
+        carry_out(target, variable_promote_command(name))
+    return True
+
+
 __all__ = [
-    "arguments", "check_action_settings", "guard", "no_arguments",
-    "settings_only", "words_only",
+    "arguments", "check_action_settings", "confirm_transient_reuse", "guard",
+    "no_arguments", "settings_only", "words_only",
 ]

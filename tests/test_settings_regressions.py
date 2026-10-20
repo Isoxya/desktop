@@ -16,9 +16,9 @@ class DestinationOrderTest(unittest.TestCase):
             ["preferences", "ai_settings", "profile_manager", "extensions",
              "recorder", "shortcuts", "about"])
 
-    def test_extensions_icon_uses_an_installed_adwaita_icon(self):
+    def test_extensions_icon_uses_the_bundled_addon_glyph(self):
         icons = {item[0]: item[3] for item in DESTINATIONS}
-        # An icon the theme does not ship shows as a broken-image mark.
+        # The glyph is part of the app's bundled icon theme.
         self.assertEqual(icons["extensions"], "application-x-addon-symbolic")
 
     def test_default_page_is_preferences(self):

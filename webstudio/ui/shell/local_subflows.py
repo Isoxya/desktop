@@ -23,24 +23,20 @@ from webstudio.graph.edit import GraphEditError
 from webstudio.project.local_subflows import (
     find_local, is_local, unique_name, visible_subflows,
 )
-from webstudio.project.subflows import find_subflow, is_library_path
+from webstudio.project.subflows import find_subflow
 
 
 class WindowLocalSubflowsMixin:
     # -- what a call can name ---------------------------------------------------- #
     @property
     def subflows(self):
-        """This project's own subflows, then the library's."""
-        return visible_subflows(
-            getattr(self, "local_subflows", None),
-            getattr(self, "_library_subflows", None))
+        """This project's own subflows."""
+        return visible_subflows(getattr(self, "local_subflows", None))
 
     @subflows.setter
     def subflows(self, value):
-        # Assigning the list that was read from the library replaces only the
-        # library part.
-        self._library_subflows = [
-            item for item in (value or []) if not is_local(item)]
+        self.local_subflows = [
+            item for item in (value or []) if is_local(item)]
 
     @property
     def active_local_subflow(self):
@@ -48,9 +44,8 @@ class WindowLocalSubflowsMixin:
         return str(getattr(self, "_active_local", "") or "")
 
     def editing_subflow(self):
-        """Whether the editor shows a subflow (library or local)."""
-        return bool(self.active_local_subflow) or is_library_path(
-            getattr(self, "state_file_path", None))
+        """Whether the editor shows one of the project's subflows."""
+        return bool(self.active_local_subflow)
 
     def subflow_title(self):
         """The name shown for what is being edited."""
@@ -73,8 +68,13 @@ class WindowLocalSubflowsMixin:
             if self.subflow_inputs is not None else None)
         record["subflow_description"] = str(
             getattr(self, "subflow_description", "") or "")
+        record["subflow_protected"] = bool(
+            getattr(self, "subflow_protected", False))
         record["subflow_input_descriptions"] = dict(
             getattr(self, "subflow_input_descriptions", {}) or {})
+        record["subflow_tab_mode"] = getattr(self, "subflow_tab_mode", None)
+        record["subflow_tab_profile"] = getattr(
+            self, "subflow_tab_profile", None)
 
     def main_document(self):
         """The workflow of the project itself, even while a subflow is open."""
@@ -86,8 +86,11 @@ class WindowLocalSubflowsMixin:
             "variables": self.variables,
             "subflow_inputs": getattr(self, "subflow_inputs", None),
             "subflow_description": getattr(self, "subflow_description", ""),
+            "subflow_protected": getattr(self, "subflow_protected", None),
             "subflow_input_descriptions": getattr(
                 self, "subflow_input_descriptions", {}),
+            "subflow_tab_mode": getattr(self, "subflow_tab_mode", None),
+            "subflow_tab_profile": getattr(self, "subflow_tab_profile", None),
         }
 
     def local_subflow_snapshot(self):
@@ -137,8 +140,13 @@ class WindowLocalSubflowsMixin:
                 "subflow_inputs": getattr(self, "subflow_inputs", None),
                 "subflow_description": getattr(
                     self, "subflow_description", ""),
+                "subflow_protected": getattr(
+                    self, "subflow_protected", None),
                 "subflow_input_descriptions": getattr(
                     self, "subflow_input_descriptions", {}),
+                "subflow_tab_mode": getattr(self, "subflow_tab_mode", None),
+                "subflow_tab_profile": getattr(
+                    self, "subflow_tab_profile", None),
                 "undo": self.undo_stack,
                 "redo": self.redo_stack,
                 "context": self.editor_context,
@@ -153,6 +161,9 @@ class WindowLocalSubflowsMixin:
         self.subflow_description = record.get("subflow_description") or ""
         self.subflow_input_descriptions = dict(
             record.get("subflow_input_descriptions") or {})
+        self.subflow_protected = bool(record.get("subflow_protected"))
+        self.subflow_tab_mode = record.get("subflow_tab_mode")
+        self.subflow_tab_profile = record.get("subflow_tab_profile")
         self.undo_stack = []
         self.redo_stack = []
         self._after_document_swap()
@@ -171,6 +182,9 @@ class WindowLocalSubflowsMixin:
         self.subflow_inputs = stash["subflow_inputs"]
         self.subflow_description = stash["subflow_description"]
         self.subflow_input_descriptions = stash["subflow_input_descriptions"]
+        self.subflow_protected = stash["subflow_protected"]
+        self.subflow_tab_mode = stash["subflow_tab_mode"]
+        self.subflow_tab_profile = stash["subflow_tab_profile"]
         self.undo_stack = stash["undo"]
         self.redo_stack = stash["redo"]
         self.editor_context = stash["context"]
@@ -208,15 +222,9 @@ class WindowLocalSubflowsMixin:
         if getattr(self, "is_running", False):
             return False
         subflow = find_subflow(self.subflows, reference)
-        if subflow is None:
+        if subflow is None or not is_local(subflow):
             return False
-        if is_local(subflow):
-            return self.open_local_subflow(subflow["name"])
-        if self.active_local_subflow:
-            self.leave_local_subflow()
-        if getattr(self, "has_unsaved_changes", False):
-            self.save_app_state()
-        return bool(self.switch_to_subflow(reference))
+        return self.open_local_subflow(subflow["name"])
 
     def back_from_subflow(self):
         """Return to the project from whichever subflow is open."""
@@ -249,10 +257,6 @@ class WindowLocalSubflowsMixin:
         banner.set_revealed(bool(name))
 
     # -- making, renaming, extracting ------------------------------------------------- #
-    def _library_subflow_names(self):
-        return [item.get("name") for item in self.subflows
-                if not is_local(item)]
-
     def new_subflow(self):
         """Ask for a name, then make an empty subflow and open it."""
         from webstudio.ui.graph.dialogs import ask_text
@@ -283,8 +287,7 @@ class WindowLocalSubflowsMixin:
         target = command_target(self)
         suggestion = unique_name(target.local_subflows, "Subflow")
         try:
-            result, _pieces = extract.plan(
-                target, ids, suggestion, self._library_subflow_names())
+            result, _pieces = extract.plan(target, ids, suggestion)
         except GraphEditError as exc:
             self._subflow_toast(exc)
             return
@@ -301,8 +304,7 @@ class WindowLocalSubflowsMixin:
         def run(name):
             try:
                 done, call = extract.extract_to_local(
-                    command_target(self), ids, name,
-                    self._library_subflow_names())
+                    command_target(self), ids, name)
             except GraphEditError as exc:
                 self._subflow_toast(exc)
                 return

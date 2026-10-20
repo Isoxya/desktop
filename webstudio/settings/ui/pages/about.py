@@ -12,9 +12,9 @@ from gi.repository import Gtk, Adw
 
 from webstudio import __version__
 from webstudio.ui.dialog_helpers import _plain_row
+from webstudio.ui.icons import APP_ID, Icon
 
 APP_NAME = "WebStudio"
-APP_ID = "com.github.allaeddineomc.webstudio"
 APP_DESCRIPTION = "Web Automation & Scraping Studio"
 
 LICENSE_NAME = "GNU General Public License v3.0 or later"
@@ -171,4 +171,4 @@ class AboutPage:
         )
         if icon_path.is_file():
             return Gtk.Image.new_from_file(str(icon_path))
-        return Gtk.Image.new_from_icon_name(APP_ID)
+        return Gtk.Image.new_from_icon_name(Icon.APP)

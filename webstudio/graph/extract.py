@@ -138,7 +138,7 @@ def _default_for(root, project, graph):
     return ""
 
 
-def plan(target, action_ids, name, library_names=()):
+def plan(target, action_ids, name):
     """Work out the extraction without changing anything.
 
     Returns ``(Extraction, pieces)`` where ``pieces`` holds what the change
@@ -150,11 +150,6 @@ def plan(target, action_ids, name, library_names=()):
     name = clean_name(name)
     if find_local(target.local_subflows, name) is not None:
         raise ExtractError(f'This project already has a subflow "{name}".')
-    if name.lower() in {str(item).lower() for item in library_names}:
-        raise ExtractError(
-            f'A library subflow is called "{name}"; a project subflow with '
-            "the same name would hide it for every caller. Choose another "
-            "name.")
     holding, start, end = _selection(target, action_ids)
     chosen = holding[start:end]
     _check_flow(chosen)
@@ -226,14 +221,14 @@ def _result_variable(name, graph, project):
     return candidate
 
 
-def extract_to_local(target, action_ids, name, library_names=()):
+def extract_to_local(target, action_ids, name):
     """Move the actions into a new local subflow and call it.
 
     Returns the :class:`Extraction` and the ``Call_Subflow`` action that now
     stands where they were.
     """
     _guard(target)
-    result, pieces = plan(target, action_ids, name, library_names)
+    result, pieces = plan(target, action_ids, name)
     holding, start, end = pieces["holding"], pieces["start"], pieces["end"]
     graph, project = pieces["graph"], pieces["project"]
 

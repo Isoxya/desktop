@@ -19,6 +19,8 @@ from webstudio.actions.ui.variable_dialog import AddOrEditVariableDialog
 from webstudio.ui.panels.variables import VariablePanelMixin
 from webstudio.ui.shell.errors import report_status_error, show_error_toast
 
+from webstudio.ui.icons import Icon
+
 
 def _accepts_value(value, allowed_types):
     if not allowed_types:
@@ -137,7 +139,7 @@ class VariableSelectorPopup(VariablePanelMixin, Adw.Window):
                 f"{variable_module.type_label(value)} variables cannot be "
                 "used for this field")
             row.set_tooltip_text(reason)
-            warning = Gtk.Image.new_from_icon_name("dialog-warning-symbolic")
+            warning = Gtk.Image.new_from_icon_name(Icon.WARNING)
             warning.set_valign(Gtk.Align.CENTER)
             warning.set_tooltip_text(reason)
             row.add_suffix(warning)

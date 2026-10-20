@@ -137,7 +137,7 @@ class StartTest(RegistryCase):
 
 
 class TickTest(RegistryCase):
-    def test_a_good_run_ends_with_its_result_kept(self):
+    def test_a_good_run_is_archived_with_its_result_kept(self):
         self.patch_worker()
         registry = self.make()
         session = registry.start("/p/a.webstudio")
@@ -148,8 +148,9 @@ class TickTest(RegistryCase):
         self.assertEqual(session.outcome, SUCCESS)
         self.assertTrue(session.torn_down)
         self.assertEqual(registry.active(), [])
-        # The card can still show how it went.
-        self.assertIs(registry.get("/p/a.webstudio"), session)
+        # The run is no longer current, but its timestamp and journal remain.
+        self.assertIsNone(registry.get("/p/a.webstudio"))
+        self.assertIs(registry.last_result("/p/a.webstudio"), session)
         # And the timer stopped by itself.
         self.assertEqual(self.scheduler.timers, {})
 
@@ -243,13 +244,17 @@ class FailureTest(RegistryCase):
         self.assertTrue(session.active)
         self.assertIsNotNone(session.headless)
         self.assertEqual(registry.active(), [session])
+        self.assertIs(registry.get("/p/a.webstudio"), session)
+        self.assertIsNone(registry.last_result("/p/a.webstudio"))
 
-    def test_ending_makes_the_failure_the_result(self):
+    def test_ending_archives_the_failure_result(self):
         registry, session, _calls = self.failing({"on_run_end_fail": "end"})
         registry.tick()
         self.assertEqual(session.outcome, FAILED)
         self.assertTrue(session.torn_down)
         self.assertEqual(registry.active(), [])
+        self.assertIsNone(registry.get("/p/a.webstudio"))
+        self.assertIs(registry.last_result("/p/a.webstudio"), session)
 
     def test_retry_resumes_automatically_once(self):
         registry, session, calls = self.failing({"on_run_end_fail": "retry"})
@@ -405,12 +410,16 @@ class SharedProfileTest(RegistryCase):
 
 
 class ControlTest(RegistryCase):
-    def test_stopping_a_working_run_asks_the_worker_to_stop(self):
+    def test_stopping_a_working_run_ends_it_at_once(self):
         registry = self.make()
         session = registry.start("/p/a.webstudio")
+        headless = session.headless
         self.assertTrue(registry.stop("/p/a.webstudio"))
-        self.assertTrue(session.headless.stop_requested)
-        self.assertIsNone(session.outcome)
+        self.assertTrue(headless.stop_requested)
+        self.assertEqual(session.outcome, STOPPED)
+        self.assertTrue(session.torn_down)
+        self.assertIsNone(registry.get("/p/a.webstudio"))
+        self.assertIs(registry.last_result("/p/a.webstudio"), session)
 
     def test_stopping_a_waiting_run_ends_it_as_stopped(self):
         self.patch_worker(execute=mock.Mock(side_effect=Failure("x")))
@@ -421,6 +430,7 @@ class ControlTest(RegistryCase):
         self.assertTrue(registry.stop("/p/a.webstudio"))
         self.assertEqual(session.outcome, STOPPED)
         self.assertTrue(session.torn_down)
+        self.assertIs(registry.last_result("/p/a.webstudio"), session)
 
     def test_stopping_something_else_does_nothing(self):
         registry = self.make()

@@ -30,7 +30,8 @@ FAILURE_DESCRIPTIONS = {
     FAILURE_SKIP: (
         "Skip the failed top-level action and continue with the next one."),
     FAILURE_RETRY: (
-        "Retry the failed action once from the state saved just before it."),
+        "Retry the failed action once from the state saved just before it, "
+        "then end if it fails again."),
 }
 
 # Human spellings accepted from a command line or an older saved file.

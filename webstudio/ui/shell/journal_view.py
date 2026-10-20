@@ -15,19 +15,21 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Gtk, Pango
 
+from webstudio.ui.icons import Icon
+
 _ACTION_ICONS = {
-    "completed": "object-select-symbolic",
-    "skipped": "media-skip-forward-symbolic",
-    "running": "media-playback-start-symbolic",
-    "failed": "dialog-warning-symbolic",
-    "stopped": "media-playback-stop-symbolic",
+    "completed": Icon.SUCCESS,
+    "skipped": Icon.SKIP,
+    "running": Icon.RUN,
+    "failed": Icon.FAILURE,
+    "stopped": Icon.STOP,
 }
 
 _STATUS_ICONS = {
-    "running": "media-playback-start-symbolic",
-    "success": "object-select-symbolic",
-    "failed": "dialog-warning-symbolic",
-    "stopped": "media-playback-stop-symbolic",
+    "running": Icon.RUN,
+    "success": Icon.SUCCESS,
+    "failed": Icon.FAILURE,
+    "stopped": Icon.STOP,
 }
 
 _STATUS_TEXT = {
@@ -106,7 +108,7 @@ class JournalActionRow(Gtk.ListBoxRow):
         self.add_css_class(f"journal-entry-{state}")
         self._state = state
         self.icon.set_from_icon_name(
-            _ACTION_ICONS.get(state, "dialog-information-symbolic"))
+            _ACTION_ICONS.get(state, Icon.INFO))
         index = entry.get("index")
         name = entry.get("name") or "Action"
         self.action_name = name
@@ -142,7 +144,7 @@ class JournalStatusRow(Gtk.ListBoxRow):
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         box.add_css_class("journal-status-content")
         icon = Gtk.Image.new_from_icon_name(
-            _STATUS_ICONS.get(status, "dialog-information-symbolic"))
+            _STATUS_ICONS.get(status, Icon.INFO))
         icon.set_pixel_size(14)
         icon.set_valign(Gtk.Align.START)
         box.append(icon)

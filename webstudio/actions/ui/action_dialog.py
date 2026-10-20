@@ -37,7 +37,7 @@ class ActionDialog(Adw.Window):
     """A schema-built form that saves by running a command."""
 
     def __init__(self, parent, action_item, is_new=False, target_list=None,
-                 **_ignored):
+                 context=None, **_ignored):
         super().__init__(transient_for=parent, modal=True)
         close_on_escape(self)
         self.parent_window = parent
@@ -46,6 +46,7 @@ class ActionDialog(Adw.Window):
         self.is_new = bool(is_new)
         self.target_list = (target_list if target_list is not None
                             else getattr(parent, "active_parent_list", None))
+        self.command_context = dict(context or {})
         name = str(self.action_item.get("name") or "")
         self.spec = get_spec(name)
         if self.spec is None:
@@ -466,8 +467,9 @@ class ActionDialog(Adw.Window):
                 scroll_anchor = capture_host_anchor(self.parent_window)
         try:
             line = self.command_line()
-            context = {"target_list": self.target_list} if self.is_new else {}
+            context = dict(self.command_context)
             if self.is_new:
+                context["target_list"] = self.target_list
                 insert_index = getattr(
                     self.parent_window, "active_insert_index", None)
                 if insert_index is not None:

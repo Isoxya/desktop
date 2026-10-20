@@ -12,6 +12,8 @@ except (ValueError, ImportError):
 
 from gi.repository import Gtk, Adw
 
+from webstudio.ui.icons import Icon
+
 
 def create_browser_sidebar_widget(parent_window):
     """Build the embedded browser panel.
@@ -20,9 +22,11 @@ def create_browser_sidebar_widget(parent_window):
 
         Adw.TabOverview                 -> the "Overview" grid of open tabs
         └── Gtk.Box (vertical)
-            ├── Adw.TabView             -> the web pages themselves
+            ├── Gtk.Paned (vertical)
+            │   ├── Adw.TabView         -> the web pages themselves
+            │   └── DevTools dock       -> hidden until opened; drag to resize
             ├── log console             -> hidden until expanded
-            └── status bar              -> Record + Eyedropper + status
+            └── status bar              -> Record + Eyedropper + status + DevTools
 
     There is deliberately no tab strip: the Adw.TabOverview grid is the only
     place to add, switch between, or close tabs.
@@ -41,7 +45,29 @@ def create_browser_sidebar_widget(parent_window):
 
     body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
     body.add_css_class("browser-sidebar")
-    body.append(tab_view)
+
+    # The inspector is embedded here instead of being left to WebKit's
+    # attached view.  WebKit refuses to dock below 750px wide or 250px tall,
+    # which made DevTools open in a separate window (or not at all) in a small
+    # browser panel.  This pane accepts the inspector view at any size, and
+    # the paned handle lets the user resize the dock.
+    parent_window.browser_devtools_pane = Gtk.Paned(
+        orientation=Gtk.Orientation.VERTICAL)
+    parent_window.browser_devtools_pane.set_start_child(tab_view)
+    parent_window.browser_devtools_pane.set_resize_start_child(True)
+    parent_window.browser_devtools_pane.set_resize_end_child(False)
+    parent_window.browser_devtools_pane.set_shrink_start_child(True)
+    parent_window.browser_devtools_pane.set_shrink_end_child(False)
+    parent_window.browser_devtools_pane.set_vexpand(True)
+    parent_window.browser_devtools_container = Gtk.Box(
+        orientation=Gtk.Orientation.VERTICAL, spacing=0)
+    parent_window.browser_devtools_container.add_css_class(
+        "browser-devtools")
+    parent_window.browser_devtools_container.set_size_request(-1, 200)
+    parent_window.browser_devtools_container.set_visible(False)
+    parent_window.browser_devtools_pane.set_end_child(
+        parent_window.browser_devtools_container)
+    body.append(parent_window.browser_devtools_pane)
 
     if not HAS_WEBKIT:
         fallback_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
@@ -80,13 +106,13 @@ def create_browser_sidebar_widget(parent_window):
     parent_window.browser_status_bar = browser_status_bar
 
     parent_window.record_btn = Gtk.Button(label="Record Actions")
-    parent_window.record_btn.set_icon_name("media-record-symbolic")
+    parent_window.record_btn.set_icon_name(Icon.RECORD)
     parent_window.record_btn.add_css_class("pill")
     parent_window.record_btn.connect("clicked", parent_window.on_record_clicked)
     browser_status_bar.append(parent_window.record_btn)
 
     # The eyedropper sits in the status bar, next to the record button.
-    parent_window.eyedropper_btn = Gtk.Button(icon_name="color-select-symbolic")
+    parent_window.eyedropper_btn = Gtk.Button(icon_name=Icon.EYEDROPPER)
     parent_window.eyedropper_btn.set_tooltip_text("Eyedropper: Click an element to copy its locator")
     parent_window.eyedropper_btn.connect("clicked", parent_window.on_eyedropper_clicked)
     browser_status_bar.append(parent_window.eyedropper_btn)
@@ -97,11 +123,20 @@ def create_browser_sidebar_widget(parent_window):
     parent_window.browser_status_lbl.set_ellipsize(3)
     browser_status_bar.append(parent_window.browser_status_lbl)
 
-    parent_window.browser_expand_log_btn = Gtk.Button(icon_name="go-up-symbolic")
+    parent_window.browser_expand_log_btn = Gtk.Button(icon_name=Icon.UP)
     parent_window.browser_expand_log_btn.add_css_class("flat")
     parent_window.browser_expand_log_btn.set_tooltip_text("Expand Log")
     parent_window.browser_expand_log_btn.connect("clicked", parent_window.on_browser_expand_log_clicked)
     browser_status_bar.append(parent_window.browser_expand_log_btn)
+
+    parent_window.browser_devtools_btn = Gtk.ToggleButton(
+        icon_name=Icon.CODE)
+    parent_window.browser_devtools_btn.add_css_class("flat")
+    parent_window.browser_devtools_btn.set_tooltip_text(
+        "Open Developer Tools (Web Inspector)")
+    parent_window.browser_devtools_btn.connect(
+        "clicked", parent_window.on_browser_devtools_clicked)
+    browser_status_bar.append(parent_window.browser_devtools_btn)
 
     body.append(browser_status_bar)
 

@@ -27,10 +27,9 @@ def call(name):
 class CommandTarget(Target):
     """What the command engine sees of the editor."""
 
-    def __init__(self, actions, locals_=(), library=()):
+    def __init__(self, actions, locals_=()):
         super().__init__(actions)
         self.local_subflows = list(locals_)
-        self.library = list(library)
         self.active_local_subflow = ""
         self.active_subflow_id = None
         self.has_unsaved_changes = False
@@ -40,7 +39,7 @@ class CommandTarget(Target):
 
     @property
     def subflows(self):
-        return visible_subflows(self.local_subflows, self.library)
+        return visible_subflows(self.local_subflows)
 
     def switch_to_subflow(self, reference):
         self.opened.append(reference)
@@ -48,7 +47,7 @@ class CommandTarget(Target):
 
     def switch_back_to_project(self):
         self.returned += 1
-        return True
+        return bool(self.active_local_subflow)
 
 
 def run(target, line):
@@ -145,19 +144,8 @@ class OpenTest(unittest.TestCase):
                          'Opened subflow "Mine".')
         self.assertEqual(t.opened, ["mine"])
 
-    def test_a_library_subflow_still_needs_a_saved_project_and_no_protection(
-            self):
-        library = [
-            {"id": "Lib", "name": "Lib", "path": "/x/Lib.webstudio"},
-            {"id": "Sec", "name": "Sec", "path": "/x/Sec.webstudio",
-             "subflow_protected": True}]
-        t = CommandTarget([], library=library)
-        run(t, r"subflows\switch_to\Lib")
-        with self.assertRaises(CommandError):
-            run(t, r"subflows\switch_to\Sec")
-        t.has_unsaved_changes = True
-        with self.assertRaises(CommandError):
-            run(t, r"subflows\switch_to\Lib")
+    def test_an_unknown_subflow_is_refused(self):
+        t = CommandTarget([], [local_record("Lib")])
         with self.assertRaises(CommandError):
             run(t, r"subflows\switch_to\Nothing")
 
@@ -176,22 +164,19 @@ class OpenTest(unittest.TestCase):
 class PaletteTest(unittest.TestCase):
     def palette(self):
         return SimpleNamespace(subflows=visible_subflows(
-            [local_record("Mine", description="Mine!")],
-            [{"id": "Lib", "name": "Lib", "path": "/x"},
-             {"id": "Sec", "name": "Sec", "path": "/y",
-              "subflow_protected": True}]))
+            [local_record("Mine", description="Mine!")]))
 
-    def test_open_lists_both_kinds_and_change_lists_the_projects(self):
+    def test_open_lists_the_projects_subflows(self):
         entries = subflow_choice_entries(self.palette(), "")
-        self.assertEqual([e[0] for e in entries], ["Mine", "Lib"])
+        self.assertEqual([e[0] for e in entries], ["Mine"])
         self.assertEqual(entries[0][1], "Mine!")
-        self.assertEqual(entries[1][1], "In the library")
         only = subflow_choice_entries(
             self.palette(), "", insert_separator=True, local_only=True)
         self.assertEqual([e[0] for e in only], ["Mine"])
         self.assertEqual(only[0][2], "Mine\\")
-        self.assertEqual(subflow_choice_entries(self.palette(), "li")[0][0],
-                         "Lib")
+        self.assertEqual(subflow_choice_entries(self.palette(), "mi")[0][0],
+                         "Mine")
+        self.assertEqual(subflow_choice_entries(self.palette(), "li"), [])
 
     def test_a_subflow_of_the_project_with_no_description_says_where(self):
         palette = SimpleNamespace(subflows=[local_record("Plain")])
@@ -219,7 +204,7 @@ class AgentTest(unittest.TestCase):
             "Greet", [setv("m = hi")], {"who": "world"}, ["who"],
             "Says hello", {"who": "Whom"})
         return SimpleNamespace(
-            subflows=visible_subflows([record], []),
+            subflows=visible_subflows([record]),
             editor_context="project")
 
     def test_the_agent_sees_a_subflow_of_the_project(self):

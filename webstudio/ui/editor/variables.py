@@ -20,7 +20,10 @@ from webstudio.variables.paging import (
 )
 from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui.animation import enable_revealer_animation
-from webstudio.ui.dnd import attach_drag_handle, attach_row_drop_target
+from webstudio.ui.dnd import attach_drag_handle, drop_place, set_drop_zone
+from webstudio.ui.list_row_icon import row_icon
+
+from webstudio.ui.icons import Icon
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"}
 VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".flv", ".m4v"}
@@ -81,8 +84,132 @@ def style_nested_frame(frame, level):
     frame.add_css_class("var-nested")
     frame.add_css_class(f"var-nested-l{min(level, 6)}")
     frame.set_margin_start(14)
+    frame.set_margin_end(2)
     frame.set_margin_top(2)
     frame.set_margin_bottom(6)
+
+
+def variable_entry(card=False):
+    """One variable and, when it is a container, its expanding children.
+
+    The entry is a list of its own so an ``Adw.ActionRow`` stays a direct
+    child of a list box, and the container's children grow inside the same
+    card as its header instead of appearing as a separate panel below it.
+    """
+    entry = Gtk.ListBox()
+    entry.set_selection_mode(Gtk.SelectionMode.NONE)
+    entry.set_show_separators(False)
+    entry.set_hexpand(True)
+    entry.add_css_class("var-entry")
+    if card:
+        entry.add_css_class("library-card")
+        entry.add_css_class("var-card")
+    return entry
+
+
+def _variable_drop_entries(list_box):
+    entries = getattr(list_box, "_var_drop_entries", None)
+    if entries is None:
+        entries = []
+        list_box._var_drop_entries = entries
+    return entries
+
+
+def register_variable_drop(list_box, row, on_drop, can_hold=False):
+    """Remember a visible row for the list's one drop target."""
+    _variable_drop_entries(list_box).append(
+        (row, on_drop, bool(can_hold)))
+
+
+def _resolve_variable_drop(list_box, y):
+    """The row and zone under ``y``, or None for an empty list."""
+    entries = [
+        (row, handler, can_hold)
+        for row, handler, can_hold in _variable_drop_entries(list_box)
+        if row.get_parent() is not None
+    ]
+    if not entries:
+        return None
+    spans = []
+    for row, handler, can_hold in entries:
+        try:
+            ok, rect = row.compute_bounds(list_box)
+        except Exception:
+            ok = False
+        if ok:
+            top = float(rect.origin.y)
+            bottom = float(rect.origin.y + rect.size.height)
+            spans.append((top, bottom, row, handler, can_hold))
+    if not spans:
+        row, handler, _can_hold = entries[-1]
+        return row, handler, "under"
+    spans.sort(key=lambda span: span[0])
+    if y <= spans[0][0]:
+        return spans[0][2], spans[0][3], "above"
+    for index, (top, bottom, row, handler, can_hold) in enumerate(spans):
+        if top <= y <= bottom:
+            return row, handler, drop_place(can_hold, y - top, bottom - top)
+        if index + 1 < len(spans):
+            next_top = spans[index + 1][0]
+            if bottom < y < next_top:
+                if y - bottom <= next_top - y:
+                    return row, handler, "under"
+                next_row = spans[index + 1][2]
+                next_handler = spans[index + 1][3]
+                return next_row, next_handler, "above"
+    last = spans[-1]
+    return last[2], last[3], "under"
+
+
+def install_variable_list_drop(list_box):
+    """Use one drop target for the whole list.
+
+    A target on every row left the small gaps between cards, and the empty
+    space after the last card, with no destination at all.  One target per
+    list resolves the nearest row from the pointer position instead, so a
+    drop under the last variable always reaches ``variables\\move_under``.
+    """
+    if getattr(list_box, "_var_list_drop", None) is not None:
+        return
+
+    drop = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
+    list_box._var_drop_row = None
+
+    def show_zone(y):
+        result = _resolve_variable_drop(list_box, y)
+        previous = getattr(list_box, "_var_drop_row", None)
+        row = result[0] if result else None
+        if previous is not None and previous is not row:
+            set_drop_zone(previous, None)
+        list_box._var_drop_row = row
+        if result is not None:
+            set_drop_zone(row, result[2])
+        return result
+
+    def on_motion(_target, _x, y):
+        show_zone(y)
+        return Gdk.DragAction.MOVE
+
+    def on_leave(_target, *_args):
+        row = getattr(list_box, "_var_drop_row", None)
+        if row is not None:
+            set_drop_zone(row, None)
+        list_box._var_drop_row = None
+
+    def on_drop(_target, value, _x, y):
+        result = show_zone(y)
+        on_leave(_target)
+        if result is None:
+            return False
+        _row, handler, place = result
+        return handler(value, place)
+
+    drop.connect("motion", on_motion)
+    drop.connect("enter", on_motion)
+    drop.connect("leave", on_leave)
+    drop.connect("drop", on_drop)
+    list_box.add_controller(drop)
+    list_box._var_list_drop = drop
 
 
 def add_type_chip(row, val):
@@ -243,17 +370,106 @@ def _add_show_more_row(window, items, container, list_box, level,
         f"Show {min(remaining, VAR_PAGE_SIZE)} more ({remaining} remaining)")
     row.set_activatable(True)
     row.add_css_class("var-row")
+    row.add_css_class("action-row")
+    entry = variable_entry(card=(level == 0))
 
     def show_more(*_args):
-        parent = row.get_parent()
-        if parent is not None:
-            parent.remove(row)
+        parent = entry.get_parent()
+        if isinstance(parent, Gtk.ListBoxRow):
+            list_box.remove(parent)
+        elif parent is not None:
+            parent.remove(entry)
         populate_var_level(
             window, container, list_box, level=level, path_prefix="",
             path_segments=path_segments, shown=shown, items=items)
 
     row.connect("activated", show_more)
-    list_box.append(row)
+    entry.append(row)
+    list_box.append(entry)
+
+
+def _transient_entry(window, segments):
+    """The transient registry entry for a top-level row, if it has one."""
+    if len(segments) != 1:
+        return None
+    from webstudio.variables import registry as variable_registry
+    entry = variable_registry.find(
+        getattr(window, "variable_meta", None) or [], str(segments[0]))
+    return entry if entry is not None and entry.transient else None
+
+
+def _nearest_declared_target(window, segments, place):
+    """The real variable a drop on a transient row should move beside."""
+    if len(segments) != 1:
+        return None
+    source = getattr(window, "_var_source", None)
+    if not callable(source):
+        return None
+    try:
+        names = list(source())
+    except Exception:
+        return None
+    try:
+        index = names.index(str(segments[0]))
+    except ValueError:
+        return None
+    if str(place or "").lower() == "under":
+        searches = ((range(index + 1, len(names)), "above"),
+                    (range(index - 1, -1, -1), "under"))
+    else:
+        searches = ((range(index - 1, -1, -1), "under"),
+                    (range(index + 1, len(names)), "above"))
+    for positions, target_place in searches:
+        for position in positions:
+            candidate = names[position]
+            if _transient_entry(window, [candidate]) is None:
+                return [candidate], target_place
+    return None
+
+
+def _add_transient_row(window, name, full_path, list_box):
+    """Show a transient value as a read-only row with a Promote command."""
+    row = Adw.ActionRow()
+    row.set_use_markup(False)
+    row.set_title(str(name))
+    row.set_subtitle("Transient value")
+    row.add_css_class("var-row")
+    row.add_css_class("action-row")
+    entry = variable_entry(card=True)
+    row_widgets = getattr(window, "var_row_widgets", None)
+    if row_widgets is not None:
+        row_widgets[full_path] = row
+    transient_drop = None
+    if (not getattr(window, "is_running", False)
+            and not getattr(window, "variable_select_mode", False)):
+        def on_transient_drop(value, place, at=[name]):
+            target = _nearest_declared_target(window, at, place)
+            if target is None:
+                return False
+            segments, target_place = target
+            return handle_drop_action(
+                window, value, segments, target_place)
+
+        transient_drop = on_transient_drop
+    tag = Gtk.Label(label="Transient")
+    tag.add_css_class("chip-blue")
+    tag.set_valign(Gtk.Align.CENTER)
+    row.add_suffix(tag)
+    promote = Gtk.Button(label="Promote")
+    promote.add_css_class("flat")
+    promote.set_valign(Gtk.Align.CENTER)
+    promote.set_tooltip_text("Make this value a normal reusable variable")
+    promote.connect(
+        "clicked", lambda *_:
+        getattr(window, "promote_transient", lambda name: None)(name))
+    row.add_suffix(promote)
+    entry.append(row)
+    list_box.append(entry)
+    if transient_drop is not None:
+        # A transient row cannot be a destination itself, but a drop on it
+        # should still land beside the nearest real variable instead of
+        # doing nothing.
+        register_variable_drop(list_box, row, transient_drop)
 
 
 def populate_var_children(window, holder):
@@ -284,6 +500,9 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="",
 
     if items is None:
         items = _container_items(var_dict)
+    install_variable_list_drop(list_box)
+    if shown == 0:
+        _variable_drop_entries(list_box).clear()
     # A search must scan the whole container to keep the empty state and the
     # match set exactly as they were before paging.
     page, end = page_slice(items, shown, 0 if filter_txt else VAR_PAGE_SIZE)
@@ -295,6 +514,12 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="",
     for idx, (key, val) in enumerate(page, start=shown):
         current_segments = path_segments + [key]
         full_path_str = variable_module.format_path(current_segments)
+        transient = _transient_entry(window, current_segments)
+        if transient is not None:
+            if filter_txt and filter_txt not in str(key).lower():
+                continue
+            _add_transient_row(window, key, full_path_str, list_box)
+            continue
 
         is_secret_val = variable_module.is_secret(val)
         is_file = isinstance(val, variable_module.FileValue)
@@ -322,6 +547,8 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="",
         row.set_use_markup(False)  # titles/previews are user data, not Pango markup
         row.set_title(str(key) if isinstance(var_dict, dict) else f"[{key}]")
         row.add_css_class("var-row")
+        row.add_css_class("action-row")
+        entry = variable_entry(card=(level == 0))
         row_widgets = getattr(window, "var_row_widgets", None)
         if row_widgets is not None:
             row_widgets[full_path_str] = row
@@ -346,24 +573,26 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="",
             # same) but starting a drag is refused.
             if window.edits_locked():
                 return None
-            return Gdk.ContentProvider.new_for_value(payload_json)
+            value = GObject.Value(GObject.TYPE_STRING, payload_json)
+            return Gdk.ContentProvider.new_for_value(value)
 
         drag_handle = None
         if not run_mode:
+            def make_variable_icon():
+                return row_icon(
+                    str(key), shown_val if isinstance(shown_val, str) else "",
+                    Adw.StyleManager.get_default().get_dark())
+
             drag_handle = attach_drag_handle(
-                row, prepare_variable_drag, "Drag to reorder or move")
+                row, prepare_variable_drag, "Drag to reorder or move",
+                make_variable_icon)
 
         def make_drop_handler(segments):
             return lambda value, place: handle_drop_action(
                 window, value, segments, place)
 
-        if not select_mode:
-            attach_row_drop_target(
-                row,
-                GObject.TYPE_STRING,
-                isinstance(val, (dict, list)),
-                make_drop_handler(current_segments),
-            )
+        drop_handler = (make_drop_handler(current_segments)
+                        if not select_mode else None)
 
         subtitle_text = ""
         preview_widget = None
@@ -383,14 +612,14 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="",
                     # Decode off the UI thread; the generic icon stays until
                     # the worker hands back a scaled pixbuf.
                     preview_widget = Gtk.Image.new_from_icon_name(
-                        "image-x-generic-symbolic")
+                        Icon.FILE_IMAGE)
                     preview_widget.set_pixel_size(24)
                     preview_widget.add_css_class("image-thumbnail")
                     _request_thumbnail(preview_widget, val)
             elif ext in video_exts:
                 if show_thumbnails:
                     preview_widget = Gtk.Image.new_from_icon_name(
-                        "video-x-generic-symbolic")
+                        Icon.FILE_VIDEO)
                     preview_widget.set_pixel_size(24)
             elif ext in text_exts:
                 sample = previews.cached(
@@ -400,11 +629,11 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="",
                     subtitle_text = f"{filename} — {sample}..."
                 if show_thumbnails:
                     preview_widget = Gtk.Image.new_from_icon_name(
-                        "text-x-generic-symbolic")
+                        Icon.FILE_TEXT)
                     preview_widget.set_pixel_size(24)
             elif show_thumbnails:
                 preview_widget = Gtk.Image.new_from_icon_name(
-                    "text-x-generic-symbolic")
+                    Icon.FILE_TEXT)
                 preview_widget.set_pixel_size(24)
 
             row.set_activatable(True)
@@ -419,7 +648,7 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="",
             row.connect("activated", lambda r, k=key, v=val, c=var_dict, s=path_segments: window.open_edit_variable_dialog(k, v, c, s))
 
             if not top_level_only:
-                collapse_btn = Gtk.Button(icon_name="pan-down-symbolic" if not is_collapsed else "pan-end-symbolic")
+                collapse_btn = Gtk.Button(icon_name=Icon.EXPANDED if not is_collapsed else Icon.COLLAPSED)
                 collapse_btn.add_css_class("flat")
                 collapse_btn.set_valign(Gtk.Align.CENTER)
                 collapse_btn.set_tooltip_text("Collapse/Expand section")
@@ -428,7 +657,7 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="",
                 row.add_suffix(collapse_btn)
 
             if not select_mode and not top_level_only:
-                add_child_btn = Gtk.Button(icon_name="list-add-symbolic")
+                add_child_btn = Gtk.Button(icon_name=Icon.ADD)
                 add_child_btn.add_css_class("flat")
                 add_child_btn.set_valign(Gtk.Align.CENTER)
                 add_child_btn.set_tooltip_text("Add child item")
@@ -464,7 +693,7 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="",
         # Run mode is read-only for project variables, so the trash control is
         # not built at all; there is nothing to reveal on hover.
         if not run_mode:
-            del_btn = Gtk.Button(icon_name="user-trash-symbolic")
+            del_btn = Gtk.Button(icon_name=Icon.DELETE)
             del_btn.add_css_class("flat")
             del_btn.add_css_class("error")
             # hover-only visibility
@@ -504,7 +733,7 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="",
             configure_row(row, full_path_str, display_val)
 
         describe_icon_controls(row)
-        list_box.append(row)
+        entry.append(row)
 
         target_container = display_val
         if isinstance(target_container, (dict, list)) and not top_level_only:
@@ -528,7 +757,13 @@ def populate_var_level(window, var_dict, list_box, level=0, path_prefix="",
             reveal_holder["populated"] = False
             if expanded:
                 populate_var_children(window, reveal_holder)
-            list_box.append(revealer)
+            entry.append(revealer)
+
+        list_box.append(entry)
+        if drop_handler is not None:
+            register_variable_drop(
+                list_box, row, drop_handler,
+                can_hold=isinstance(val, (dict, list)))
 
     if end < len(items):
         _add_show_more_row(

@@ -3,7 +3,6 @@
 
 import os
 
-from webstudio.project import subflows as subflow_library
 from webstudio.projects.library import PROJECT_EXTENSION, list_projects
 from webstudio.settings import storage
 
@@ -22,8 +21,7 @@ def _available(path):
     """A project file the manager may show right now."""
     return bool(path) \
         and path.lower().endswith(PROJECT_EXTENSION) \
-        and os.path.isfile(path) \
-        and not subflow_library.is_library_path(path)
+        and os.path.isfile(path)
 
 
 def _stored_paths():

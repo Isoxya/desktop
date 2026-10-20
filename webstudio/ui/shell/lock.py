@@ -9,6 +9,8 @@ from webstudio.command_engine.builders import settings_command
 from webstudio.ui.dialog_helpers import _run_bg
 from webstudio.ui.shell.errors import report_status_error
 
+from webstudio.ui.icons import Icon
+
 
 class WindowLockMixin:
     def set_app_interactive(self, interactive):
@@ -59,7 +61,7 @@ class WindowLockMixin:
     def apply_project_lock(self):
         """Reflect the lock state on the header button and editing controls."""
         locked = self.edits_locked()
-        self.lock_btn.set_icon_name("changes-prevent-symbolic" if locked else "changes-allow-symbolic")
+        self.lock_btn.set_icon_name(Icon.LOCKED if locked else Icon.UNLOCKED)
         self.lock_btn.set_tooltip_text(
             "Unlock Editing on This Project" if locked else "Lock Editing on This Project"
         )
@@ -75,13 +77,6 @@ class WindowLockMixin:
                 sync(locked)
             except Exception as exc:
                 print(f"Could not update the Configure lock switch: {exc}")
-        settings_window = getattr(self, "_settings_window", None)
-        refresh = getattr(settings_window, "refresh_subflows", None)
-        if callable(refresh):
-            try:
-                refresh()
-            except Exception as exc:
-                print(f"Could not update the subflow page: {exc}")
         self.set_app_interactive(not self.is_running)
 
     def on_toggle_project_lock_clicked(self, button, use_command=False):
@@ -145,8 +140,8 @@ class WindowLockMixin:
     def reset_app_settings(self):
         """Restore application-wide settings without deleting user data.
 
-        Projects, browser profiles, subflows, recent-project history and user
-        provider manifests stay in place.  Saved AI API keys are removed, but
+        Projects, browser profiles, recent-project history and user provider
+        manifests stay in place.  Saved AI API keys are removed, but
         project secret variables use different keyring entries and are kept.
         """
         if getattr(self, "_reset_in_progress", False):
@@ -212,7 +207,7 @@ class WindowLockMixin:
     def reset_app_data(self):
         """Delete every WebStudio file after keeping a backup in Downloads.
 
-        Subflows, imported projects, browser profiles, settings and saved
+        Projects (with their subflows), browser profiles, settings and saved
         secrets all live in directories owned by the application, so the reset
         removes those roots instead of only clearing the open project.  The
         backup is written first; an unwritable Downloads folder aborts the
@@ -289,7 +284,7 @@ class WindowLockMixin:
         self.undo_stack = []
         self.redo_stack = []
         self._prepare_empty_project()
-        self._refresh_subflow_library()
+        self._refresh_subflow_state()
 
         self.rebuild_var_list(animate=True)
         self.rebuild_list_box()

@@ -1,21 +1,51 @@
 # -*- coding: utf-8 -*-
 """What the action commands do to the workflow."""
 
-from webstudio.actions.registry import get_spec, validate_action
+import copy
+
+from webstudio.actions.registry import get_spec
 from webstudio.actions.tree import (
-    action_list, action_path, action_placement_target, holds, is_block_action,
+    ActionTreeError, OUT_OF_TREE, action_list, action_path,
+    action_placement_target, holds, is_block_action, is_out_of_tree,
     split_action_placement,
 )
-from webstudio.command_engine.builders import (
-    action_with_settings, setting_keys,
-)
+from webstudio.command_engine.builders import action_with_settings
 from webstudio.command_engine.checks.actions import check_action_settings
 from webstudio.command_engine.handlers.common import (
-    guard, settings_only, words_only,
+    confirm_transient_reuse, guard, settings_only, words_only,
 )
 from webstudio.command_engine.language import (
     CommandError, read_action_name,
 )
+
+
+def find_action(target, reference):
+    """Find an action in the tree, with a way to remove it from its list."""
+    wanted = str(reference or "").strip().lstrip("#@")
+    try:
+        path, action = action_path(target.actions, wanted)
+        holding = action_list(target.actions, path)
+        index = path[-1] - 1
+    except ActionTreeError as exc:
+        raise CommandError(f'There is no action with the id "{wanted}".') from exc
+
+    def remove():
+        del holding[index]
+
+    return action, remove
+
+
+def _replace_for_preview(actions, action_id, replacement):
+    """Put ``replacement`` where the action with ``action_id`` sits, in a copy."""
+    for index, item in enumerate(actions):
+        if str(item.get("id") or "") == action_id:
+            actions[index] = replacement
+            return True
+        children = item.get("children")
+        if isinstance(children, list) and _replace_for_preview(
+                children, action_id, replacement):
+            return True
+    return False
 
 
 def add_action(target, tail, context=None):
@@ -41,12 +71,11 @@ def add_action(target, tail, context=None):
         "children": [] if spec.is_block else None,
         "collapsed": False,
     }, settings)
-    problems = validate_action(
-        action, variables=target.variables,
-        subflows=getattr(target, "subflows", None))
-    if problems:
-        raise CommandError(" ".join(problems))
-
+    if (context or {}).get(OUT_OF_TREE):
+        # The detached-actions shelf adds actions that are already outside
+        # the flow.  Tag them before insertion so they are never briefly part
+        # of the execution order, and so one undo removes the whole add.
+        action[OUT_OF_TREE] = True
     placement_target = None
     if placement:
         placement_target = action_placement_target(
@@ -55,7 +84,13 @@ def add_action(target, tail, context=None):
     if destination is None:
         destination = target.actions
 
+    before_actions = copy.deepcopy(target.actions)
+    preview = copy.deepcopy(target.actions)
+    preview.append(copy.deepcopy(action))
     guard(target)
+    if not confirm_transient_reuse(target, before_actions, preview):
+        raise CommandError(
+            "The action was not added; the transient value was kept as it is.")
     target.push_undo_state()
     insert_index = (context or {}).get("insert_index")
     if placement_target is None and insert_index is not None:
@@ -90,19 +125,20 @@ def edit_action(target, tail, context=None):
     if not named:
         raise CommandError("No action id was given.")
 
-    _path, action = action_path(target.actions, named[0])
+    action, _remove = find_action(target, named[0])
     name = str(action.get("name") or "")
     check_action_settings(name, settings)
 
     merged = action_with_settings(target, action, dict(settings))
-    problems = validate_action(
-        merged, only=setting_keys(name, dict(settings)),
-        variables=target.variables,
-        subflows=getattr(target, "subflows", None))
-    if problems:
-        raise CommandError(" ".join(problems))
-
+    before_actions = copy.deepcopy(target.actions)
+    preview = copy.deepcopy(target.actions)
+    if not _replace_for_preview(
+            preview, str(action.get("id") or ""), copy.deepcopy(merged)):
+        preview.append(copy.deepcopy(merged))
     guard(target)
+    if not confirm_transient_reuse(target, before_actions, preview):
+        raise CommandError(
+            "The action was not changed; the transient value was kept as it is.")
     target.push_undo_state()
     # The action keeps its place in the workflow; only its contents change.
     action.clear()
@@ -119,13 +155,27 @@ def delete_action(target, tail, context=None):
     if not named:
         raise CommandError("No action was named.")
 
-    path, action = action_path(target.actions, named[0])
+    action, remove = find_action(target, named[0])
     guard(target)
     target.push_undo_state()
-    holding = action_list(target.actions, path)
-    del holding[path[-1] - 1]
+    remove()
     target.command_changed()
     return f"Deleted \"{action.get('name', 'the action')}\"."
+
+
+def pop_action(target, tail, context=None):
+    """Tag an action as out of the tree, without moving it or changing its id."""
+    named, _settings = words_only(tail, 1)
+    if not named:
+        raise CommandError("No action id was given.")
+    action, _remove = find_action(target, named[0])
+    guard(target)
+    if is_out_of_tree(action):
+        return f'"{action.get("name", "the action")}" is already out of the flow.'
+    target.push_undo_state()
+    action[OUT_OF_TREE] = True
+    target.command_changed()
+    return f'Popped "{action.get("name", "the action")}" out of the workflow.'
 
 
 def parent_action(target, tail, context=None):
@@ -200,9 +250,11 @@ def move_action_beside(target, tail, place, context=None):
 
     guard(target)
     destination = action_list(target.actions, target_path)
-    holding = action_list(target.actions, path)
     target.push_undo_state()
+    holding = action_list(target.actions, path)
     del holding[path[-1] - 1]
+    # Any move into the order makes the action part of it again.
+    action.pop(OUT_OF_TREE, None)
     position = destination.index(target_action)
     if place == "under":
         position += 1
@@ -226,6 +278,7 @@ HANDLERS = {
     "actions/add": add_action,
     "actions/edit": edit_action,
     "actions/delete": delete_action,
+    "actions/pop": pop_action,
     "actions/parent": parent_action,
     "actions/unparent": unparent_action,
     "actions/move_above": move_action_above,

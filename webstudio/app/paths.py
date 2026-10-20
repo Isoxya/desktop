@@ -9,6 +9,9 @@ built from these helpers once, at import time.
 
 import os
 
+from webstudio.platform import paths as platform_paths
+from webstudio.platform.paths import IS_WINDOWS
+
 APP_DIRNAME = "webstudio"
 
 
@@ -28,23 +31,27 @@ def _xdg_home(variable, fallback):
 
 
 def config_home():
-    """``$XDG_CONFIG_HOME`` (or ``~/.config``)."""
-    return _xdg_home("XDG_CONFIG_HOME", "~/.config")
+    """``$XDG_CONFIG_HOME`` (or ``~/.config``); ``%APPDATA%`` on Windows."""
+    return platform_paths.config_home() if IS_WINDOWS else _xdg_home(
+        "XDG_CONFIG_HOME", "~/.config")
 
 
 def data_home():
     """``$XDG_DATA_HOME`` (or ``~/.local/share``)."""
-    return _xdg_home("XDG_DATA_HOME", "~/.local/share")
+    return platform_paths.data_home() if IS_WINDOWS else _xdg_home(
+        "XDG_DATA_HOME", "~/.local/share")
 
 
 def cache_home():
     """``$XDG_CACHE_HOME`` (or ``~/.cache``)."""
-    return _xdg_home("XDG_CACHE_HOME", "~/.cache")
+    return platform_paths.cache_home() if IS_WINDOWS else _xdg_home(
+        "XDG_CACHE_HOME", "~/.cache")
 
 
 def state_home():
     """``$XDG_STATE_HOME`` (or ``~/.local/state``)."""
-    return _xdg_home("XDG_STATE_HOME", "~/.local/state")
+    return platform_paths.state_home() if IS_WINDOWS else _xdg_home(
+        "XDG_STATE_HOME", "~/.local/state")
 
 
 def runtime_home():
@@ -54,6 +61,8 @@ def runtime_home():
     on systems that do not provide a runtime directory.  A relative runtime
     path is invalid under the XDG specification and is ignored.
     """
+    if IS_WINDOWS:
+        return platform_paths.runtime_dir()
     value = os.environ.get("XDG_RUNTIME_DIR", "").strip()
     if value and os.path.isabs(value):
         return os.path.abspath(os.path.expanduser(value))

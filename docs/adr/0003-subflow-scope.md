@@ -1,5 +1,10 @@
 # ADR 0003: Subflows are project files
 
+> **Superseded in part.** The application-wide subflow library described here
+> was removed. Shared reusable behavior is published as an extension; subflows
+> that belong to one project are stored in that project (ADR 0009).
+
+
 Status: accepted
 
 ## Context

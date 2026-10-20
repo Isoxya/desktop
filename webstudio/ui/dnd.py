@@ -21,6 +21,8 @@ from webstudio.ui.autoscroll import (
     clamped_scroll_value,
 )
 
+from webstudio.ui.icons import Icon
+
 DROP_ZONES = ("above", "under", "inside")
 
 # Drag-to-edge scrolling: a narrow band at each edge of the scroller adds
@@ -147,13 +149,15 @@ def set_drop_zone(row, place):
         row.add_css_class(f"drop-{place}")
 
 
-def attach_drag_handle(row, prepare, tooltip="Drag to reorder or move"):
+def attach_drag_handle(row, prepare, tooltip="Drag to reorder or move",
+                       icon=None):
     """Add the standard drag handle to ``row`` and return the button.
 
     ``prepare`` is called when a drag starts and must return a
-    ``Gdk.ContentProvider`` or ``None`` to refuse the drag.
+    ``Gdk.ContentProvider`` or ``None`` to refuse the drag.  ``icon``, when
+    given, returns a paintable used as the drag image (a real card picture).
     """
-    handle = Gtk.Button(icon_name="list-drag-handle-symbolic")
+    handle = Gtk.Button(icon_name=Icon.DRAG_HANDLE)
     handle.add_css_class("flat")
     handle.add_css_class("drag-handle")
     handle.set_valign(Gtk.Align.CENTER)
@@ -163,8 +167,21 @@ def attach_drag_handle(row, prepare, tooltip="Drag to reorder or move"):
     source = Gtk.DragSource.new()
     source.set_actions(Gdk.DragAction.MOVE)
     source.connect("prepare", lambda _source, _x, _y: prepare())
-    source.connect(
-        "drag-begin", lambda _source, _drag, r=row: r.add_css_class("dragging"))
+    def on_drag_begin(_source, drag):
+        row.add_css_class("dragging")
+        if icon is None:
+            return
+        try:
+            paintable = icon()
+        except Exception:
+            paintable = None
+        if paintable is None:
+            return
+        width = paintable.get_width()
+        height = paintable.get_height()
+        source.set_icon(paintable, min(24, width // 2), min(16, height // 2))
+
+    source.connect("drag-begin", on_drag_begin)
     source.connect(
         "drag-end",
         lambda _source, _drag, _delete, r=row: r.remove_css_class("dragging"))
@@ -223,8 +240,12 @@ def attach_row_drop_target(row, value_type, can_hold, on_drop,
     drop_widget = drop_widget or row
     drop_target = Gtk.DropTarget.new(value_type, Gdk.DragAction.MOVE)
 
+    def offset_now():
+        return y_offset() if callable(y_offset) else y_offset
+
     def place_at(y):
-        return drop_place(can_hold_now(), y - y_offset, row.get_height())
+        return drop_place(
+            can_hold_now(), y - offset_now(), row.get_height())
 
     def on_motion(_target, _x, y):
         set_drop_zone(row, place_at(y))

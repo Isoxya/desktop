@@ -26,6 +26,28 @@ class _Target:
         self.changed += 1
 
 
+class AddWithoutSettingsTest(unittest.TestCase):
+    def test_required_settings_may_be_missing_when_adding(self):
+        target = _Target([])
+        add_action(target, "Set_Variable")
+        self.assertEqual(len(target.actions), 1)
+        self.assertEqual(target.actions[0]["name"], "Set_Variable")
+        self.assertNotIn("assignment", target.actions[0])
+
+    def test_blank_required_setting_does_not_block_the_dialog(self):
+        target = _Target([])
+        add_action(target, r"Prompt_AI\prompt=", context={})
+        self.assertEqual(len(target.actions), 1)
+        self.assertEqual(target.actions[0]["name"], "Prompt_AI")
+
+    def test_blank_required_setting_does_not_block_editing(self):
+        target = _Target([{"id": "a1", "name": "String_Operation",
+                           "text": "hello"}])
+        from webstudio.command_engine.handlers.actions import edit_action
+        edit_action(target, r"a1\text=", context={})
+        self.assertEqual(target.actions[0]["text"], "")
+
+
 class InsertIndexCommandTest(unittest.TestCase):
     def test_add_above_inserts_at_index(self):
         existing = {"name": "Wait", "id": "a"}
@@ -117,6 +139,7 @@ class ActionRowButtonsTest(unittest.TestCase):
         self.assertEqual(labels, [
             "Add Action Above", "Add Action Below",
             "Copy Action", "Paste Action", "Extract to Subflow\u2026",
+            "Pop Out of Execution Order",
         ])
 
         delete_btn = self._find_button(container, "Delete Action")
@@ -142,7 +165,7 @@ class ActionRowButtonsTest(unittest.TestCase):
         self.assertIsNone(popover.get_child().get_first_child())
         menu_btn.fill_menu()
         menu_btn.fill_menu()
-        self.assertEqual(len(self._menu_buttons(popover)), 5)
+        self.assertEqual(len(self._menu_buttons(popover)), 6)
 
     def test_menu_actions_target_their_own_row(self):
         from gi.repository import Gtk
@@ -194,6 +217,13 @@ class ActionRowButtonsTest(unittest.TestCase):
         self.assertEqual(calls[-1][0], "below")
         self.assertIs(calls[-1][2], second)
 
+        self._menu_button(
+            menu_btn.get_popover(), "Pop Out of Execution Order").emit(
+                "clicked")
+        self.assertEqual(calls[-1][0], "command")
+        self.assertEqual(calls[-1][1], "actions\\pop\\second")
+        self.assertIs(window.last_focused_action, second)
+
         delete_btn = self._find_button(second_wrapper, "Delete Action")
         delete_btn.emit("clicked")
         self.assertEqual(calls[-1][0], "delete")
@@ -224,7 +254,7 @@ class ActionRowButtonsTest(unittest.TestCase):
             wrapper = window.action_row_widgets[id(action)][0]
             menu_btn = self._find_menu_button(wrapper)
             labels = self._menu_item_labels(menu_btn.get_popover())
-            self.assertEqual(len(labels), 5, action["id"])
+            self.assertEqual(len(labels), 6, action["id"])
             self._menu_button(menu_btn.get_popover(),
                               "Copy Action").emit("clicked")
             self.assertEqual(

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Call_Subflow: run an app-level project file as a reusable subflow."""
+"""Call_Subflow: run one of the project's subflows."""
 
 from webstudio.actions.registry import action
 from webstudio.actions.runtime.errors import ControlFlow, FlowResult
@@ -9,8 +9,7 @@ from webstudio.actions.spec import ActionSpec, Param, ParamType
 from webstudio.secrets import resolve_secret_refs
 from webstudio.project.subflows import (
     SUBFLOW_TAB_SEPARATE, apply_subflow_inputs, call_argument_problems,
-    ensure_subflow_loaded, find_subflow, parse_argument_lines,
-    subflow_call_settings,
+    find_subflow, parse_argument_lines, subflow_call_settings,
 )
 
 MAX_SUBFLOW_DEPTH = 32
@@ -52,7 +51,6 @@ def run_subflow_record(ctx, subflow, raw_arguments, reference=""):
     ``save_to`` variable.  Both ``Call_Subflow`` and the actions an extension
     provides run through here.
     """
-    subflow = ensure_subflow_loaded(subflow)
     name = str(subflow.get("name") or subflow.get("id") or reference)
 
     if len(_CALL_STACK) >= MAX_SUBFLOW_DEPTH:
@@ -253,7 +251,7 @@ def _validate_call(action, wanted, variables, subflows=None):
         return []
     subflow = find_subflow(subflows or [], reference)
     if subflow is None:
-        return [f'The subflow "{reference}" is missing from the library.']
+        return [f'The subflow "{reference}" is missing from this project.']
     try:
         arguments = parse_argument_lines(action.get("arguments", ""))
     except ValueError as exc:
@@ -263,16 +261,14 @@ def _validate_call(action, wanted, variables, subflows=None):
 
 SPEC = ActionSpec(
     "Call_Subflow", "Subflows",
-    "Run an imported subflow project with supplied input values and "
+    "Run one of the project's subflows with supplied input values and "
     "optionally store its returned dictionary in a caller variable.",
     (
         Param("subflow", "Subflow to Call", ParamType.SELECT,
               options_from="subflows",
-              help="The subflow to call: one stored in this project, or one "
-                   "from the application subflow library (manage imports in "
-                   "Settings). A subflow of this project hides a library one "
-                   "with the same name. The name must still exist when the "
-                   "action runs, or the call fails before its body starts."),
+              help="The subflow to call: one stored in this project. The "
+                   "name must still exist when the action runs, or the call "
+                   "fails before its body starts."),
         Param("arguments", "Input Values", ParamType.MULTILINE,
               required=False, default="", widget="subflow_arguments",
               placeholder="user_id=@id\ncount=3",
@@ -280,7 +276,7 @@ SPEC = ActionSpec(
                    "exposed input variables. Names are written without @; values "
                    "may be literals or @variables. Blank lines and lines "
                    "starting with # are ignored. Omit a name to keep the "
-                   "value saved in the subflow project file; unknown or "
+                   "value saved with the subflow; unknown or "
                    "duplicate names fail. Literal values must match the "
                    "variable's type, such as true/false for a boolean and a "
                    "whole number for an integer."),

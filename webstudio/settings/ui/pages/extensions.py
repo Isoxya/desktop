@@ -14,6 +14,8 @@ from webstudio.extensions.store import get_store
 from webstudio.ui import file_dialogs
 from webstudio.ui.key_handling import close_on_escape
 
+from webstudio.ui.icons import Icon
+
 
 class ExtensionsPage:
     """List the installed extensions and manage them."""
@@ -158,7 +160,7 @@ class ExtensionsPage:
             lambda switch, _p, ext=extension: self._on_toggle(
                 ext, switch.get_active()))
         row.add_suffix(enabled)
-        remove = Gtk.Button(icon_name="user-trash-symbolic")
+        remove = Gtk.Button(icon_name=Icon.DELETE)
         remove.add_css_class("flat")
         remove.add_css_class("error")
         remove.set_valign(Gtk.Align.CENTER)

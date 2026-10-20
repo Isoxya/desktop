@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """Per-document command history, undo state and journal view snapshots.
 
-Switching to a library subflow and back is a document switch inside one main
-project: the user expects the console and the run timeline they left behind.
-Opening another main project is not: those histories must not leak into the
-new project.  This module keeps that decision and the saved states headless so
-the window mixin only moves dictionaries around.
+Switching to one of the project's subflows and back is a document switch
+inside one main project: the user expects the console and the run timeline
+they left behind. Opening another main project is not: those histories must
+not leak into the new project.  This module keeps that decision and the saved
+states headless so the window mixin only moves dictionaries around.
 """
 
 import os

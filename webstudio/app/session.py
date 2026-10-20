@@ -7,6 +7,8 @@ handlers never import GTK and the window can later be replaced by a
 ProjectState owner without changing the engine.
 """
 
+from webstudio.actions.tree import ensure_action_ids
+
 
 class WindowCommandTarget:
     """A command target backed by the open window and its project."""
@@ -29,6 +31,40 @@ class WindowCommandTarget:
     @variables.setter
     def variables(self, value):
         self._window.variables = value
+
+    @property
+    def variable_meta(self):
+        """The live registry: the graph, save and undo all read it here."""
+        from webstudio.variables import registry as variable_registry
+        registry = getattr(self._window, "variable_meta", None)
+        if registry is None:
+            registry = variable_registry.from_values(
+                getattr(self._window, "variables", None) or {})
+            self._window.variable_meta = registry
+            # A project opened before transient values were registered can
+            # still hold @__value_N references.  Give them their entries now.
+            from webstudio.graph.wiring import restore_transient_references
+            restore_transient_references(
+                getattr(self._window, "actions", None) or [], registry)
+        return registry
+
+    @variable_meta.setter
+    def variable_meta(self, value):
+        self._window.variable_meta = value
+
+    @property
+    def view_state(self):
+        """The live graph view state, shared with the canvas."""
+        from webstudio.graph.view_state import empty_document
+        state = getattr(self._window, "view_state", None)
+        if state is None:
+            state = empty_document()
+            self._window.view_state = state
+        return state
+
+    @view_state.setter
+    def view_state(self, value):
+        self._window.view_state = value
 
     @property
     def subflows(self):
@@ -203,8 +239,8 @@ class WindowCommandTarget:
     def switch_back_to_project(self):
         return self._window.switch_back_to_project()
 
-    def refresh_subflows(self):
-        refresh = getattr(self._window, "_refresh_subflow_library", None)
+    def refresh_subflow_state(self):
+        refresh = getattr(self._window, "_refresh_subflow_state", None)
         if callable(refresh):
             refresh()
 
@@ -218,7 +254,40 @@ class WindowCommandTarget:
     def push_undo_state(self):
         return self._window.push_undo_state()
 
+    def confirm_transient_reuse(self, names):
+        """Ask the window before a transient value gains another reader."""
+        confirm = getattr(self._window, "confirm_transient_reuse", None)
+        if not callable(confirm):
+            return True
+        return bool(confirm(list(names or ())))
+
+    def sync_variable_library(self, cleanup=True):
+        """Bring the registry in line with the references now in the tree."""
+        from webstudio.graph.wiring import (
+            cleanup_orphans, restore_transient_references,
+        )
+        from webstudio.variables import library
+        registry = getattr(self._window, "variable_meta", None)
+        if registry is None:
+            registry = []
+            self._window.variable_meta = registry
+        actions = getattr(self._window, "actions", None) or []
+        restore_transient_references(actions, registry, cleanup=cleanup)
+        if cleanup:
+            cleanup_orphans(None, registry, actions)
+        registry[:] = library.reconcile(
+            actions, registry, getattr(self._window, "variables", None) or {})
+        return registry
+
     def command_changed(self, variables=False):
+        # Every command is an edit boundary: ids must be stable and unique
+        # before a graph is built or a run starts reading the same tree.
+        ensure_action_ids(self._window.actions)
+        # A batch may briefly create one end of a generated wire before the
+        # other.  Do not treat that half-wire as an orphan between commands;
+        # the matching end arrives later in the same batch.
+        depth = getattr(self._window, "_command_batch_depth", 0)
+        self.sync_variable_library(cleanup=depth <= 0)
         return self._window.command_changed(variables=variables)
 
     def begin_command_batch(self):
@@ -228,6 +297,10 @@ class WindowCommandTarget:
 
     def end_command_batch(self):
         end = getattr(self._window, "end_command_batch", None)
+        depth = getattr(self._window, "_command_batch_depth", 0)
+        if depth <= 1:
+            # The batch is complete: both ends of every generated wire exist.
+            self.sync_variable_library()
         if callable(end):
             end()
 

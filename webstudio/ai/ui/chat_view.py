@@ -11,6 +11,8 @@ from webstudio.secrets import redact_text
 from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui.shell.errors import clear_status_error
 
+from webstudio.ui.icons import Icon
+
 
 
 
@@ -101,7 +103,7 @@ class AIChatViewMixin:
         if message is not None:
             # Writing the message again and taking it back are the two ways
             # out of it, and they sit together under one button.
-            more = Gtk.MenuButton(icon_name="view-more-symbolic")
+            more = Gtk.MenuButton(icon_name=Icon.MORE)
             more.set_tooltip_text("More options")
             more.add_css_class("flat")
             more.add_css_class("ai-more")
@@ -382,7 +384,7 @@ class AIChatViewMixin:
             run_mode = bool(getattr(self, "is_running", False))
             stopping = self.ai_busy and not has_text and not compacting
             if stopping:
-                button.set_icon_name("media-playback-stop-symbolic")
+                button.set_icon_name(Icon.STOP)
                 button.set_tooltip_text("Stop the answer")
                 button.remove_css_class("suggested-action")
                 button.add_css_class("destructive-action")

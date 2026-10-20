@@ -16,6 +16,8 @@ from webstudio.ui.dialog_helpers import (
 )
 from webstudio.ui.shell.errors import report_status_error
 
+from webstudio.ui.icons import Icon
+
 
 # The flat menu button Adwaita renders at 34x34.  The locked Incognito row
 # uses an equally sized slot so its padlock lines up with the menu icons.
@@ -193,7 +195,7 @@ class ProfileManagerDialog(Adw.Window):
             slot.set_valign(Gtk.Align.CENTER)
             slot.set_tooltip_text(
                 "Permanent profile; its data is never saved")
-            lock = Gtk.Image.new_from_icon_name("system-lock-screen-symbolic")
+            lock = Gtk.Image.new_from_icon_name(Icon.PROFILE_LOCKED)
             lock.set_pixel_size(16)
             lock.set_hexpand(True)
             lock.set_halign(Gtk.Align.CENTER)
@@ -243,7 +245,7 @@ class ProfileManagerDialog(Adw.Window):
         popover.set_child(box)
 
         menu_btn = Gtk.MenuButton()
-        menu_btn.set_icon_name("open-menu-symbolic")
+        menu_btn.set_icon_name(Icon.MENU)
         menu_btn.add_css_class("flat")
         menu_btn.set_valign(Gtk.Align.CENTER)
         menu_btn.set_tooltip_text("Profile Actions")
@@ -293,7 +295,7 @@ class ProfileManagerDialog(Adw.Window):
             empty.set_activatable(False)
             empty.set_selectable(False)
             empty.add_prefix(Gtk.Image.new_from_icon_name(
-                "avatar-default-symbolic"))
+                Icon.PROFILE_MANAGER))
             self.profile_list.append(empty)
         if select_row is None and records:
             # Prefer a real, editable profile so the manager does not open

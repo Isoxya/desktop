@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Portable exports: projects, subflow projects and browser profiles."""
+"""Portable exports: projects and browser profiles."""
 
 import io
 import json
@@ -18,6 +18,8 @@ from webstudio.project.chat_archive import (
 )
 from webstudio.utils.files import clone_file
 
+# Legacy bundles may still contain members under ``subflows/``.  Export
+# strips them; import ignores them because subflows now live in the project.
 BUNDLE_SUBFLOWS = "subflows/"
 BUNDLE_PROFILE = "profile/"
 BUNDLE_VERSION = 1
@@ -98,17 +100,8 @@ def _append_file_member(target, name, source):
         shutil.copyfileobj(handle, sink)
 
 
-def _append_extras(target, source, subflow_paths, profile_path, manifest):
-    """Add selected subflow projects and the profile to an open bundle."""
-    for path in subflow_paths or []:
-        path = os.path.abspath(str(path or ""))
-        if not os.path.isfile(path) or path == source:
-            continue
-        filename = os.path.basename(path)
-        _append_file_member(
-            target, BUNDLE_SUBFLOWS + filename, path)
-        manifest["subflows"].append(filename)
-
+def _append_extras(target, profile_path, manifest):
+    """Add the optional browser profile to an open bundle."""
     if profile_path is not None:
         filename = os.path.basename(profile_path)
         _append_file_member(
@@ -116,14 +109,12 @@ def _append_extras(target, source, subflow_paths, profile_path, manifest):
         manifest["profile"] = filename
 
 
-def export_bundle(source, destination, subflow_paths=(), profile=None,
-                  include_chat=True):
-    """Write a zip bundle with the project and the selected extras.
+def export_bundle(source, destination, profile=None, include_chat=True):
+    """Write a zip bundle with the project and the optional profile.
 
-    ``subflow_paths`` are library project files; each is stored as a normal
-    project file under ``subflows/``.  ``profile`` is an optional
-    ``(name, token)`` pair for the browser profile archive.  ``include_chat``
-    controls whether the project's AI conversation is copied into the bundle.
+    ``profile`` is an optional ``(name, token)`` pair for the browser profile
+    archive.  ``include_chat`` controls whether the project's AI conversation
+    is copied into the bundle.
 
     A project that has no old extras is exported by cloning the archive and
     appending a new manifest, so its large asset members are never
@@ -162,7 +153,6 @@ def export_bundle(source, destination, subflow_paths=(), profile=None,
         "format": ARCHIVE_FORMAT,
         "version": ARCHIVE_VERSION,
         "project": os.path.basename(source),
-        "subflows": [],
         "profile": None,
         "bundle": {"version": BUNDLE_VERSION},
     }
@@ -185,8 +175,7 @@ def export_bundle(source, destination, subflow_paths=(), profile=None,
                     target.writestr(
                         CHAT_MEMBER, _json_bytes(chat),
                         compress_type=zipfile.ZIP_DEFLATED)
-                _append_extras(
-                    target, source, subflow_paths, profile_path, manifest)
+                _append_extras(target, profile_path, manifest)
                 manifest["has_chat"] = bool(chat) if include_chat else False
                 with warnings.catch_warnings():
                     warnings.filterwarnings(
@@ -210,8 +199,7 @@ def export_bundle(source, destination, subflow_paths=(), profile=None,
                     target.writestr(
                         CHAT_MEMBER, _json_bytes(chat),
                         compress_type=zipfile.ZIP_DEFLATED)
-                _append_extras(
-                    target, source, subflow_paths, profile_path, manifest)
+                _append_extras(target, profile_path, manifest)
                 manifest["has_chat"] = bool(chat) if include_chat else False
                 target.writestr(
                     MANIFEST_MEMBER,
@@ -255,7 +243,6 @@ def export_profile_bundle(name, token, destination):
         "version": ARCHIVE_VERSION,
         "kind": "profile",
         "project": None,
-        "subflows": [],
         "profile": filename,
         "bundle": {"version": BUNDLE_VERSION},
     }
@@ -284,20 +271,16 @@ def export_profile_bundle(name, token, destination):
     return destination
 
 
-def bundle_members(path):
-    """The subflow and profile member names in a bundle."""
+def bundle_profile_members(path):
+    """The profile member names in a bundle."""
     try:
         with zipfile.ZipFile(path) as archive:
             names = archive.namelist()
     except (OSError, zipfile.BadZipFile):
-        return [], []
-    subflows = [name for name in names
-                if name.startswith(BUNDLE_SUBFLOWS)
-                and name.lower().endswith(".webstudio")]
-    profiles = [name for name in names
-                if name.startswith(BUNDLE_PROFILE)
-                and name.lower().endswith(".wsp")]
-    return subflows, profiles
+        return []
+    return [name for name in names
+            if name.startswith(BUNDLE_PROFILE)
+            and name.lower().endswith(".wsp")]
 
 
 def _profile_member_token(path, member):
@@ -316,7 +299,7 @@ def _profile_member_token(path, member):
 
 def bundle_profile(path):
     """Metadata for the first browser profile embedded in a bundle, or None."""
-    _subflows, members = bundle_members(path)
+    members = bundle_profile_members(path)
     if not members:
         return None
     from webstudio.browser.profiles.names import parse_wsp_filename
@@ -330,32 +313,9 @@ def bundle_profile(path):
     }
 
 
-def bundle_extras(path):
-    """The embedded subflow members and profile metadata in a bundle."""
-    subflows, profiles = bundle_members(path)
-    return subflows, (bundle_profile(path) if profiles else None)
-
-
-def _rewrite_calls(actions, renames):
-    """Point Call_Subflow blocks at the names the import actually installed."""
-    from webstudio.actions.tree import iter_actions
-
-    changed = False
-    folded = {str(key).lower(): value for key, value in renames.items()}
-    for action in iter_actions(actions):
-        if action.get("name") != "Call_Subflow":
-            continue
-        reference = str(action.get("subflow") or "")
-        replacement = folded.get(reference.lower())
-        if replacement and replacement != reference:
-            action["subflow"] = replacement
-            changed = True
-    return changed
-
-
-def _rewrite_project(path, renames, profile_renames=None):
-    """Rewrite subflow and profile references in an imported project."""
-    if not renames and not profile_renames:
+def _rewrite_project(path, profile_renames=None):
+    """Rewrite profile references in an imported project."""
+    if not profile_renames:
         return
     from webstudio.project import load_app_state, save_app_state
     from webstudio.settings.defaults import (
@@ -374,7 +334,7 @@ def _rewrite_project(path, renames, profile_renames=None):
         include_subflow_input_descriptions=True,
         include_subflow_tab=True, include_local_subflows=True,
         include_extension=True)
-    changed = _rewrite_calls(actions, renames or {})
+    changed = False
     folded_profiles = {str(key).lower(): value
                        for key, value in (profile_renames or {}).items()}
     for key in ("profile", "builtin_profile"):
@@ -387,6 +347,12 @@ def _rewrite_project(path, renames, profile_renames=None):
         replacement = folded_profiles.get(str(subflow_tab_profile).lower())
         if replacement:
             subflow_tab_profile = replacement
+            changed = True
+    for record in local_subflows or []:
+        old_profile = str(record.get("subflow_tab_profile") or "")
+        replacement = folded_profiles.get(old_profile.lower())
+        if replacement:
+            record["subflow_tab_profile"] = replacement
             changed = True
     if not changed:
         return
@@ -403,75 +369,33 @@ def _rewrite_project(path, renames, profile_renames=None):
         local_subflows=local_subflows, extension=extension)
 
 
-def install_bundle_extras(path, subflow_directory=None, project_path=None,
-                          install_subflows=True, install_profile=True,
-                          reuse_existing_subflows=False):
-    """Import a bundle's subflow projects and profile into the app library.
-
-    If a subflow name is already taken, the imported copy is given a unique
-    name.  ``project_path`` is then updated, and the imported subflow projects
-    are updated too, so every call keeps pointing at the copy that belongs to
-    this bundle instead of breaking or silently using an older flow.
+def install_bundle_extras(path, project_path=None, install_profile=True):
+    """Import a bundle's browser profile.
 
     ``install_profile`` may be false when the caller asked the user to choose
     an existing profile instead of importing the embedded one.
-    ``reuse_existing_subflows`` keeps an already-installed project under the
-    same name instead of making a renamed copy; use it when the original
-    project is opened and its calls cannot be rewritten.
     """
-    subflow_names, profile_names = bundle_members(path)
-    installed = {"subflows": [], "profile": None}
-    if not ((install_subflows and subflow_names)
-            or (install_profile and profile_names)):
+    profile_names = bundle_profile_members(path)
+    installed = {"profile": None}
+    if not (install_profile and profile_names):
         return installed
-    renamed = {}
     profile_renamed = {}
     with tempfile.TemporaryDirectory(prefix="webstudio-bundle-") as work:
         with zipfile.ZipFile(path) as archive:
-            if install_subflows:
-                from webstudio.project.subflows import (
-                    import_subflow_file, load_library,
-                )
-                existing = {}
-                if reuse_existing_subflows:
-                    existing = {
-                        str(item.get("name") or "").lower(): item
-                        for item in load_library(subflow_directory)
-                    }
-                for name in subflow_names:
-                    original = os.path.splitext(os.path.basename(name))[0]
-                    if (reuse_existing_subflows
-                            and original.lower() in existing):
-                        installed["subflows"].append(
-                            existing[original.lower()])
-                        continue
-                    destination = os.path.join(work, os.path.basename(name))
-                    with archive.open(name) as source, open(destination, "wb") as target:
-                        shutil.copyfileobj(source, target)
-                    record = import_subflow_file(destination, subflow_directory)
-                    installed["subflows"].append(record)
-                    if reuse_existing_subflows:
-                        existing[str(record.get("name") or "").lower()] = record
-                    if record.get("name") != original:
-                        renamed[original] = record.get("name")
-            if install_profile:
-                for name in profile_names:
-                    destination = os.path.join(work, os.path.basename(name))
-                    with archive.open(name) as source, open(destination, "wb") as target:
-                        shutil.copyfileobj(source, target)
-                    from webstudio.browser import profiles
-                    from webstudio.browser.profiles.names import parse_wsp_filename
-                    record = profiles.import_from_file(destination)
-                    installed["profile"] = record
-                    original = parse_wsp_filename(
-                        os.path.basename(name))[0]
-                    if original and record.get("name") != original:
-                        profile_renamed[original] = record.get("name")
-    if renamed or profile_renamed:
-        for record in installed["subflows"]:
-            _rewrite_project(record.get("path"), renamed, profile_renamed)
-        if project_path:
-            _rewrite_project(project_path, renamed, profile_renamed)
+            for name in profile_names:
+                destination = os.path.join(work, os.path.basename(name))
+                with archive.open(name) as source, open(destination, "wb") as target:
+                    shutil.copyfileobj(source, target)
+                from webstudio.browser import profiles
+                from webstudio.browser.profiles.names import parse_wsp_filename
+                record = profiles.import_from_file(destination)
+                installed["profile"] = record
+                original = parse_wsp_filename(
+                    os.path.basename(name))[0]
+                if original and record.get("name") != original:
+                    profile_renamed[original] = record.get("name")
+    if profile_renamed and project_path:
+        _rewrite_project(project_path, profile_renamed)
     return installed
 
 
@@ -484,11 +408,10 @@ def import_profile_bundle(path):
     path = os.path.abspath(str(path or ""))
     if not os.path.isfile(path):
         raise ValueError("File not found.")
-    _subflows, profile_names = bundle_members(path)
+    profile_names = bundle_profile_members(path)
     if not profile_names:
         raise ValueError("This WebStudio file contains no browser profile.")
-    installed = install_bundle_extras(
-        path, install_subflows=False, install_profile=True)
+    installed = install_bundle_extras(path, install_profile=True)
     record = installed.get("profile")
     if not record:
         raise ValueError("The browser profile could not be imported.")
@@ -500,7 +423,7 @@ def set_project_profile(path, profile_name, token=None, replace_profile=None):
 
     The built-in browser is the only backend, so the profile is always stored
     under ``builtin_profile``.  ``replace_profile`` names the bundle's
-    embedded profile being replaced: a separate subflow tab that referenced it
+    embedded profile being replaced: a subflow call tab that referenced it
     is pointed at the chosen installed profile too, so the subflow does not
     fall back to Default when it is called.
     """
@@ -535,6 +458,11 @@ def set_project_profile(path, profile_name, token=None, replace_profile=None):
             == replaced.casefold()):
         subflow_tab_profile = name
         changed = True
+    for record in local_subflows or []:
+        old = str(record.get("subflow_tab_profile") or "").strip()
+        if replaced and old.casefold() == replaced.casefold():
+            record["subflow_tab_profile"] = name
+            changed = True
     if not changed:
         return False
     if not save_app_state(
@@ -553,8 +481,8 @@ def set_project_profile(path, profile_name, token=None, replace_profile=None):
 
 
 __all__ = [
-    "BUNDLE_PROFILE", "BUNDLE_SUBFLOWS", "BUNDLE_VERSION", "bundle_extras",
-    "bundle_members", "bundle_profile", "export_bundle",
+    "BUNDLE_PROFILE", "BUNDLE_SUBFLOWS", "BUNDLE_VERSION",
+    "bundle_profile", "bundle_profile_members", "export_bundle",
     "export_profile_bundle", "import_profile_bundle",
     "install_bundle_extras", "set_project_profile",
 ]

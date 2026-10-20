@@ -15,13 +15,8 @@ from webstudio.app.run_outcome import (
 )
 from webstudio.ui.shell.marquee import marquee_distance, marquee_offset
 
+from webstudio.ui.icons import Icon
 
-_OUTCOME_ICONS = {
-    RUNNING: "media-playback-start-symbolic",
-    SUCCESS: "object-select-symbolic",
-    FAILED: "dialog-error-symbolic",
-    STOPPED: "media-playback-stop-symbolic",
-}
 
 _OUTCOME_TOOLTIPS = {
     RUNNING: "The automation is running.",
@@ -174,17 +169,14 @@ def clear_status_bar_outcome(bar):
     label = getattr(bar, "status_label", None)
     if label is not None:
         label.set_tooltip_text("")
-    icon = getattr(bar, "status_outcome_icon", None)
-    if icon is not None:
-        icon.set_visible(False)
 
 
 def set_status_bar_outcome(bar, outcome):
-    """Paint ``bar`` for ``outcome`` and keep text, icon, and tooltip in sync.
+    """Paint ``bar`` for ``outcome`` and keep its text and tooltip in sync.
 
     The class is always replaced, so a successful run cannot leave the error
-    tint behind.  Colour is only a secondary signal: the icon and tooltip
-    describe the same outcome without relying on it.
+    tint behind.  Colour is only a secondary signal: the tooltip describes
+    the same outcome without relying on it.
     """
     if bar is None:
         return
@@ -194,10 +186,6 @@ def set_status_bar_outcome(bar, outcome):
     label = getattr(bar, "status_label", None)
     if label is not None:
         label.set_tooltip_text(_OUTCOME_TOOLTIPS[outcome])
-    icon = getattr(bar, "status_outcome_icon", None)
-    if icon is not None:
-        icon.set_from_icon_name(_OUTCOME_ICONS[outcome])
-        icon.set_visible(True)
 
 
 def build_run_status_bar(host, *, include_commands=True, include_report=True,
@@ -214,7 +202,7 @@ def build_run_status_bar(host, *, include_commands=True, include_report=True,
     host.status_bar_box.add_css_class("status-bar")
 
     host.play_btn = Gtk.Button(label="Run Automation")
-    host.play_btn.set_icon_name("media-playback-start-symbolic")
+    host.play_btn.set_icon_name(Icon.RUN)
     host.play_btn.set_tooltip_text("Run the automation workflow")
     host.play_btn.add_css_class("suggested-action")
     host.play_btn.add_css_class("pill")
@@ -222,7 +210,7 @@ def build_run_status_bar(host, *, include_commands=True, include_report=True,
     host.status_bar_box.append(host.play_btn)
 
     host.pause_btn = Gtk.Button(
-        icon_name="media-playback-pause-symbolic")
+        icon_name=Icon.PAUSE)
     host.pause_btn.set_tooltip_text("Pause/Resume Execution")
     for css_class in ("flat", "circular", "status-square-button"):
         host.pause_btn.add_css_class(css_class)
@@ -233,11 +221,12 @@ def build_run_status_bar(host, *, include_commands=True, include_report=True,
     host.status_bar_box.append(host.pause_btn)
 
     # After a successful run the pause button is replaced by this one,
-    # while the red stop button turns into the "finish" button.
+    # while the red stop button turns into the "finish" button.  A replay
+    # arrow distinguishes "run again" from the run button's play triangle.
     host.play_again_btn = Gtk.Button(label="Play Again")
-    host.play_again_btn.set_icon_name("media-playback-start-symbolic")
+    host.play_again_btn.set_icon_name(Icon.REFRESH)
     host.play_again_btn.set_tooltip_text(
-        "Run the workflow again from the start")
+        "Replay the workflow from the start")
     host.play_again_btn.add_css_class("pill")
     host.play_again_btn.connect("clicked", host.on_play_again_clicked)
     host.play_again_btn.set_visible(False)
@@ -249,7 +238,7 @@ def build_run_status_bar(host, *, include_commands=True, include_report=True,
         orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     host.recovery_box.set_visible(False)
     host.retry_failed_btn = Gtk.Button(
-        icon_name="view-refresh-symbolic")
+        icon_name=Icon.REFRESH)
     host.retry_failed_btn.set_tooltip_text(
         "Retry from the action that failed")
     for css_class in ("flat", "circular", "status-square-button"):
@@ -260,7 +249,7 @@ def build_run_status_bar(host, *, include_commands=True, include_report=True,
     host.recovery_box.append(host.retry_failed_btn)
 
     host.skip_failed_btn = Gtk.Button(
-        icon_name="media-skip-forward-symbolic")
+        icon_name=Icon.SKIP)
     host.skip_failed_btn.set_tooltip_text(
         "Skip the failed action and continue the run")
     for css_class in ("flat", "circular", "status-square-button"):
@@ -278,23 +267,18 @@ def build_run_status_bar(host, *, include_commands=True, include_report=True,
         host.debug_box.add_css_class("debug-box")
         host.debug_box.set_visible(False)
         host.debug_continue_btn = host._debug_button(
-            "media-playback-start-symbolic", "Continue (F5)", "continue")
+            Icon.RUN, "Continue (F5)", "continue")
         host.debug_box.append(host.debug_continue_btn)
         host.step_over_btn = host._debug_button(
-            "go-down-symbolic", "Step Over (F10)", "over")
+            Icon.STEP_OVER, "Step Over (F10)", "over")
         host.debug_box.append(host.step_over_btn)
         host.step_into_btn = host._debug_button(
-            "go-next-symbolic", "Step Into (F11)", "into")
+            Icon.STEP_INTO, "Step Into (F11)", "into")
         host.debug_box.append(host.step_into_btn)
         host.step_out_btn = host._debug_button(
-            "go-up-symbolic", "Step Out (Shift+F11)", "out")
+            Icon.STEP_OUT, "Step Out (Shift+F11)", "out")
         host.debug_box.append(host.step_out_btn)
         host.status_bar_box.append(host.debug_box)
-
-    host.status_outcome_icon = Gtk.Image()
-    host.status_outcome_icon.set_pixel_size(14)
-    host.status_outcome_icon.set_visible(False)
-    host.status_bar_box.append(host.status_outcome_icon)
 
     host.status_label = Gtk.Label(label="Ready")
     host.status_label.set_halign(Gtk.Align.FILL)
@@ -310,9 +294,8 @@ def build_run_status_bar(host, *, include_commands=True, include_report=True,
         _build_status_marquee(host, host.status_label, "status_marquee"))
 
     # ``set_status_bar_outcome`` receives the bar, not the host, so keep the
-    # pieces it updates reachable from the widget itself.
+    # label it updates reachable from the widget itself.
     host.status_bar_box.status_label = host.status_label
-    host.status_bar_box.status_outcome_icon = host.status_outcome_icon
 
     if include_commands:
         # The newest command is always visible here.  The History button
@@ -340,14 +323,14 @@ def build_run_status_bar(host, *, include_commands=True, include_report=True,
 
     if include_report:
         host.report_btn = Gtk.Button(
-            icon_name="document-open-recent-symbolic")
+            icon_name=Icon.RECENT)
         host.report_btn.add_css_class("flat")
         host.report_btn.set_tooltip_text("Show Run Report")
         host.report_btn.connect(
             "clicked", host.on_show_run_report_clicked)
         host.status_bar_box.append(host.report_btn)
 
-    host.expand_journal_btn = Gtk.Button(icon_name="go-up-symbolic")
+    host.expand_journal_btn = Gtk.Button(icon_name=Icon.JOURNAL)
     host.expand_journal_btn.add_css_class("flat")
     host.expand_journal_btn.set_tooltip_text("Expand Journal")
     host.expand_journal_btn.connect(
@@ -356,7 +339,7 @@ def build_run_status_bar(host, *, include_commands=True, include_report=True,
 
     if include_history:
         host.history_btn = Gtk.Button(
-            icon_name="view-list-ordered-symbolic")
+            icon_name=Icon.HISTORY)
         host.history_btn.add_css_class("flat")
         host.history_btn.set_tooltip_text("Show Command History")
         host.history_btn.connect("clicked", host.on_command_history_clicked)

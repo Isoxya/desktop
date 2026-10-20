@@ -18,8 +18,7 @@ from webstudio.project import (
 )
 from webstudio.project.naming import is_safe_project_name
 from webstudio.project.subflows import (
-    find_subflow, is_library_path, load_library, missing_subflow_references,
-    subflow_name,
+    find_subflow, missing_subflow_references,
 )
 from webstudio.projects.recent import forget_project, remember_project
 from webstudio.settings.defaults import DEFAULT_PROJECT_CONFIG
@@ -41,7 +40,7 @@ class WindowSessionMixin:
         shown = ", ".join(missing)
         toast = Adw.Toast.new(
             f"Missing subflow{'s' if len(missing) > 1 else ''}: {shown}. "
-            "Import the project file in Settings → Subflows.")
+            "Choose an existing subflow in the Call_Subflow action.")
         toast.set_timeout(10)
 
         def show():
@@ -95,6 +94,45 @@ class WindowSessionMixin:
             self.SAVE_DEBOUNCE_MS, self._run_pending_save, reason)
         return True
 
+    def confirm_transient_reuse(self, names):
+        """Ask whether reused transient values should become real variables.
+
+        Commands are synchronous, so this runs a small nested loop until the
+        dialog is answered.  Cancelling leaves the value transient and the
+        caller refuses the edit that would have read it twice.
+        """
+        names = [str(name) for name in (names or ()) if str(name)]
+        if not names:
+            return True
+        if len(names) == 1:
+            subject = f'The transient value "{names[0]}"'
+        else:
+            listed = ", ".join(f'"{name}"' for name in names)
+            subject = f"The transient values {listed}"
+        dialog = Adw.MessageDialog(
+            transient_for=self,
+            heading="Promote Transient Value?",
+            body=(f"{subject} would be read more than once. Promote "
+                  "it to a normal variable so every reader uses one value?"),
+        )
+        dialog.add_response("cancel", "Keep Transient")
+        dialog.add_response("promote", "Promote")
+        dialog.set_response_appearance(
+            "promote", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("promote")
+        dialog.set_close_response("cancel")
+        answer = {"promote": False}
+        loop = GLib.MainLoop()
+
+        def answered(_dialog, response):
+            answer["promote"] = response == "promote"
+            loop.quit()
+
+        dialog.connect("response", answered)
+        dialog.present()
+        loop.run()
+        return answer["promote"]
+
     def _run_pending_save(self, reason="edit"):
         self._save_source = None
         if getattr(self, "_shutting_down", False):
@@ -139,6 +177,11 @@ class WindowSessionMixin:
             "local_subflows": self.local_subflow_snapshot(),
             "extension": copy.deepcopy(
                 getattr(self, "extension_section", None)),
+            "view_state": copy.deepcopy(getattr(self, "view_state", None)),
+            "variable_meta": [
+                item.to_storage() if hasattr(item, "to_storage") else copy.deepcopy(item)
+                for item in (getattr(self, "variable_meta", []) or [])
+            ],
         }
 
     def _write_save_snapshot(self, snapshot, generation=None):
@@ -440,52 +483,31 @@ class WindowSessionMixin:
         return self.save_app_state()
 
     def switch_to_subflow(self, reference):
-        """Open a library subflow in the editor.
-
-        Protection is a command-engine rule, not an editor rule: the user can
-        still open a protected subflow from the library, while
-        ``subflows\\switch_to`` refuses it so AI cannot edit it.
-
-        The project that was open stays remembered so ``switch_back_to_project``
-        can return to it.  The caller is responsible for asking about unsaved
-        changes; commands refuse to switch instead of discarding them.
-        """
+        """Open one of the project's subflows in the editor."""
         if getattr(self, "is_running", False):
             return False
         subflow = find_subflow(getattr(self, "subflows", None) or [], reference)
         if subflow is None:
             return False
-        if subflow.get("local"):
-            return self.open_local_subflow(subflow["name"])
-        path = str(subflow.get("path") or "")
-        if not is_library_path(path):
-            return False
-        current = getattr(self, "state_file_path", None)
-        if current and not is_library_path(current):
-            self._main_project_path = current
-        if not self.load_project_from_path(path):
-            return False
-        return True
+        return self.open_local_subflow(subflow["name"])
 
     def switch_back_to_project(self):
-        """Return the editor from a subflow to the project it was opened from."""
+        """Return the editor from a subflow to the project."""
         if getattr(self, "is_running", False):
             return False
-        if getattr(self, "active_local_subflow", ""):
-            return self.leave_local_subflow()
-        path = getattr(self, "_main_project_path", None)
-        if not path or not os.path.isfile(path):
-            return False
-        if not is_library_path(path) and self.load_project_from_path(path):
-            return True
-        return False
+        return self.leave_local_subflow()
 
-    def _refresh_subflow_library(self):
-        """Reload subflow records after changing one of their files."""
-        self.subflows = load_library()
-        settings_window = getattr(self, "_settings_window", None)
-        if settings_window is not None:
-            settings_window.refresh_subflows()
+    def _refresh_subflow_state(self):
+        """Redraw the parts that show the open subflow."""
+        refresh = getattr(self, "refresh_project_settings", None)
+        if callable(refresh):
+            refresh()
+        invalidate = getattr(self, "invalidate_subflow_panel", None)
+        if callable(invalidate):
+            invalidate()
+        banner = getattr(self, "refresh_subflow_banner", None)
+        if callable(banner):
+            banner()
 
     def rename_current_project(self, new_name):
         """Rename the open project's file, keeping the backup and open path in sync.
@@ -531,13 +553,9 @@ class WindowSessionMixin:
             except Exception as exc:
                 print(f"Could not move project backup: {exc}")
         self.state_file_path = new_path
-        if is_library_path(new_path):
-            self.editor_context = "subflow"
-            self.active_subflow_id = subflow_name(new_path)
-        else:
-            self.editor_context = "project"
-            self.active_subflow_id = None
-            self._main_project_path = new_path
+        self.editor_context = "project"
+        self.active_subflow_id = None
+        self._main_project_path = new_path
         forget_project(old_path)
         remember_project(new_path)
         return True
@@ -597,7 +615,8 @@ class WindowSessionMixin:
                        subflow_description=None,
                        subflow_input_descriptions=None,
                        subflow_tab_mode=None, subflow_tab_profile=None,
-                       local_subflows=None, extension=None):
+                       local_subflows=None, extension=None,
+                       view_state=None, variable_meta=None):
         """Switch the whole editor over to a project that has already loaded."""
         # A pending debounced save belongs to the project being left.
         self._cancel_pending_save()
@@ -612,42 +631,39 @@ class WindowSessionMixin:
             self.on_ai_stop_clicked(None)
         previous_path = getattr(self, "state_file_path", None)
         previous_main = getattr(self, "_main_project_path", None)
-        on_subflow = is_library_path(filepath)
-        if on_subflow:
-            next_main = previous_main
-            if (not next_main and previous_path
-                    and not is_library_path(previous_path)):
-                next_main = previous_path
-        else:
-            next_main = filepath
         plan = switch_plan(
-            previous_path, previous_main, filepath, next_main)
+            previous_path, previous_main, filepath, filepath)
         save_history = getattr(self, "_save_document_history", None)
         if plan.save_document and callable(save_history):
             save_history(plan.save_document)
         forget_main = getattr(self, "_forget_main_project", None)
         if plan.discard_main and callable(forget_main):
             forget_main(plan.discard_main)
-        if on_subflow:
-            self.editor_context = "subflow"
-            self.active_subflow_id = subflow_name(filepath)
-            if (not getattr(self, "_main_project_path", None)
-                    and previous_path
-                    and not is_library_path(previous_path)):
-                self._main_project_path = previous_path
-        else:
-            self.editor_context = "project"
-            self.active_subflow_id = None
-            self._main_project_path = filepath
+        self.editor_context = "project"
+        self.active_subflow_id = None
+        self._main_project_path = filepath
         self.state_file_path = filepath
         remember_project(filepath)
         self.actions = actions
         self.variables = variables
+        from webstudio.graph import view_state as view_state_module
+        from webstudio.variables import registry as variable_registry
+        self.view_state = view_state_module.clean_document(view_state,
+            variable_registry.all_names(variable_meta or [])) \
+            if view_state is not None else view_state_module.empty_document()
+        self.variable_meta = list(variable_meta or [])
+        refresh = getattr(self, "refresh_detached_actions", None)
+        if callable(refresh):
+            refresh()
+        from webstudio.graph.wiring import restore_transient_references
+        from webstudio.variables import library as variable_library
+        restore_transient_references(self.actions, self.variable_meta)
+        self.variable_meta = variable_library.reconcile(
+            self.actions, self.variable_meta, self.variables)
         self.local_subflows = list(local_subflows or [])
         self.extension_section = extension
         self._local_stash = None
         self._active_local = ""
-        self.subflows = load_library()
         self._warn_about_missing_subflows()
         self.project_inputs = list(project_inputs or [])
         self.project_outputs = list(project_outputs or [])
@@ -660,9 +676,6 @@ class WindowSessionMixin:
             subflow_input_descriptions or {})
         self.subflow_tab_mode = subflow_tab_mode
         self.subflow_tab_profile = subflow_tab_profile
-        settings_window = getattr(self, "_settings_window", None)
-        if settings_window is not None:
-            settings_window.refresh_subflows()
         self.webdriver_config = webdriver_config
         self.project_locked = bool(locked)
         # The AI conversation belongs to the project, so it is replaced with
@@ -787,6 +800,8 @@ class WindowSessionMixin:
                 include_subflow_tab=True,
                 include_local_subflows=True,
                 include_extension=True,
+                include_view_state=True,
+                include_detached=True,
             )
 
         def done(value):
@@ -847,7 +862,8 @@ class WindowSessionMixin:
              project_outputs, subflow_inputs,
              subflow_protected, subflow_description,
              subflow_input_descriptions, subflow_tab_mode,
-             subflow_tab_profile, local_subflows, extension) = loaded
+             subflow_tab_profile, local_subflows, extension,
+             view_state, variable_meta, _detached_actions) = loaded
 
             if profile_name:
                 self._apply_profile_choice(
@@ -865,7 +881,9 @@ class WindowSessionMixin:
                                 subflow_tab_mode=subflow_tab_mode,
                                 subflow_tab_profile=subflow_tab_profile,
                                 local_subflows=local_subflows,
-                                extension=extension)
+                                extension=extension,
+                                view_state=view_state,
+                                variable_meta=variable_meta)
         finally:
             self.hide_loading()
         return True

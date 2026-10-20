@@ -22,6 +22,8 @@ from webstudio.command_palette.completions import CommandCompletionsMixin
 from webstudio.command_palette.rows import CommandRowsMixin
 from webstudio.ui.shell.errors import report_status_error
 
+from webstudio.ui.icons import Icon
+
 
 class CommandPaletteMixin(CommandRowsMixin, CommandCompletionsMixin):
     """Builds and drives the command palette."""
@@ -60,8 +62,8 @@ class CommandPaletteMixin(CommandRowsMixin, CommandCompletionsMixin):
         self.command_entry.set_placeholder_text("Search commands…")
         self.command_entry.set_hexpand(True)
         self.command_entry.set_icon_from_icon_name(
-            Gtk.EntryIconPosition.PRIMARY, "system-search-symbolic")
-        self.command_close_icon = "window-close-symbolic"
+            Gtk.EntryIconPosition.PRIMARY, Icon.SEARCH)
+        self.command_close_icon = Icon.CLOSE
         self.command_entry.set_icon_from_icon_name(
             Gtk.EntryIconPosition.SECONDARY, self.command_close_icon)
         self.command_entry.connect("icon-press",
@@ -102,8 +104,8 @@ class CommandPaletteMixin(CommandRowsMixin, CommandCompletionsMixin):
         return panel
 
     # -- opening and closing ------------------------------------------------- #
-    def open_command_palette(self):
-        """Show the palette and put the cursor in the field."""
+    def open_command_palette(self, text=""):
+        """Show the palette with ``text`` written and the cursor in the field."""
         palette = getattr(self, "command_palette", None)
         if palette is None:
             return
@@ -111,7 +113,7 @@ class CommandPaletteMixin(CommandRowsMixin, CommandCompletionsMixin):
         sheet = getattr(self, "command_sheet", None)
         if sheet is not None:
             sheet.set_visible(True)
-        self.command_entry.set_text("")
+        self.command_entry.set_text(str(text or ""))
         self.on_command_palette_search(self.command_entry)
         # The panel has to be on the screen before it can hold the cursor.
         self._focus_command_entry()
@@ -259,6 +261,9 @@ class CommandPaletteMixin(CommandRowsMixin, CommandCompletionsMixin):
             refresh()
         else:
             self.rebuild_list_box()
+        detached = getattr(self, "refresh_detached_actions", None)
+        if callable(detached):
+            detached()
         # A command may have made, renamed or removed a subflow.
         invalidate = getattr(self, "invalidate_subflow_panel", None)
         if callable(invalidate):

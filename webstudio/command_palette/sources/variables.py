@@ -14,6 +14,27 @@ def variable_candidates(palette, accepts=()):
     return found
 
 
+def transient_choice_entries(palette, typing="", insert_separator=False):
+    """The transient registry entries, which have no variables-dict value."""
+    needle = str(typing or "").strip().lstrip("@").lower()
+    entries = []
+    for entry in getattr(palette, "variable_meta", None) or []:
+        name = getattr(entry, "name", None) if not isinstance(entry, dict) \
+            else entry.get("name")
+        transient = (getattr(entry, "transient", False)
+                     if not isinstance(entry, dict)
+                     else entry.get("kind") == "transient"
+                     or bool(entry.get("hidden")))
+        if not name or not transient:
+            continue
+        if needle and needle not in str(name).lower():
+            continue
+        insert = escape_piece(str(name)) + (
+            SEPARATOR if insert_separator else "")
+        entries.append((str(name), "Transient value", insert))
+    return entries
+
+
 def variable_choice_entries(palette, typing="", only_dict=False,
                             only_containers=False, insert_separator=False,
                             exclude=""):

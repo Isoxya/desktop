@@ -15,6 +15,8 @@ import weakref
 
 from gi.repository import Gtk
 
+from webstudio.ui.icons import ICON_SUFFIX
+
 # Controls whose tooltip already updates their accessible name.  A weak set
 # so a rebuilt row does not keep its old buttons alive.
 _WATCHED = weakref.WeakSet()
@@ -30,15 +32,15 @@ def _label_for(widget):
     if tooltip:
         return tooltip
     # No tooltip: fall back to the icon name, which is at least descriptive
-    # ("edit-copy-symbolic" -> "Edit copy") instead of silent.
+    # (the copy glyph -> "Edit copy") instead of silent.
     icon_name = None
     try:
         icon_name = widget.get_icon_name()
     except AttributeError:
         return None
     words = str(icon_name or "")
-    if words.endswith("-symbolic"):
-        words = words[: -len("-symbolic")]
+    if words.endswith(ICON_SUFFIX):
+        words = words[: -len(ICON_SUFFIX)]
     words = words.replace("-", " ").replace("_", " ").strip()
     return words.capitalize() or None
 

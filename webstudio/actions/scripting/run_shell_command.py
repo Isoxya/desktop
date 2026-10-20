@@ -160,8 +160,9 @@ def _command_arguments(command, use_shell):
             raise ActionError(
                 "The shell command is empty.", code="invalid_arguments")
         return command
+    from webstudio.platform.process import IS_WINDOWS
     try:
-        arguments = shlex.split(command, posix=True)
+        arguments = shlex.split(command, posix=not IS_WINDOWS)
     except ValueError as exc:
         raise ActionError(
             f"The shell command could not be split into arguments: {exc}",
@@ -189,12 +190,13 @@ def run(ctx):
         stdin_text = str(stdin_text)
 
     arguments = _command_arguments(command, use_shell)
+    from webstudio.platform.process import popen_kwargs
     options = {
         "stdout": subprocess.PIPE,
         "stderr": subprocess.PIPE,
         "text": True,
-        "start_new_session": True,
     }
+    options.update(popen_kwargs(start_new_session=True))
     if stdin_text:
         options["stdin"] = subprocess.PIPE
     if cwd:

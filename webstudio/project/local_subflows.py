@@ -8,9 +8,9 @@ follows the same rules: inputs in, a ``Return`` dictionary out, a local scope.
 Where it is stored is the only difference, so the project travels with its
 helpers and editing one cannot change another project.
 
-In memory a local subflow is a record shaped like a library record, with
-``local`` set and no ``path``.  Everything that reads library subflows (the
-runtime, the dialogs, the AI tools) therefore reads these too.
+In memory a local subflow is a record with ``local`` set and no ``path``.
+Everything that reads subflows (the runtime, the dialogs, the AI tools) reads
+these.
 """
 
 import copy
@@ -20,7 +20,8 @@ from webstudio.actions.tree import ensure_action_ids
 from webstudio.project.errors import StateLoadError
 from webstudio.project.subflows import (
     normalize_subflow_description, normalize_subflow_input_descriptions,
-    normalize_subflow_inputs,
+    normalize_subflow_inputs, normalize_subflow_tab_mode,
+    normalize_subflow_tab_profile,
 )
 from webstudio.secrets import decode_secret_values, encode_secret_values
 
@@ -45,7 +46,8 @@ def name_problem(name):
 
 
 def local_record(name, actions=None, variables=None, inputs=None,
-                 description="", input_descriptions=None):
+                 description="", input_descriptions=None, tab_mode=None,
+                 tab_profile=None, protected=False):
     """The in-memory record of one local subflow."""
     name = clean_name(name)
     return {
@@ -58,11 +60,11 @@ def local_record(name, actions=None, variables=None, inputs=None,
         "project_locked": False,
         "chat": [],
         "subflow_inputs": inputs,
-        "subflow_protected": False,
+        "subflow_protected": bool(protected),
         "subflow_description": str(description or ""),
         "subflow_input_descriptions": dict(input_descriptions or {}),
-        "subflow_tab_mode": None,
-        "subflow_tab_profile": None,
+        "subflow_tab_mode": tab_mode,
+        "subflow_tab_profile": tab_profile,
         "missing": False,
         "loaded": True,
         "local": True,
@@ -73,13 +75,9 @@ def is_local(subflow):
     return isinstance(subflow, dict) and bool(subflow.get("local"))
 
 
-def visible_subflows(local, library):
-    """What a call can name: this project's subflows, then the library's.
-
-    A local subflow hides a library one of the same name, so the project's
-    own helper is always the one that runs.
-    """
-    return list(local or []) + list(library or [])
+def visible_subflows(local):
+    """The subflows a call can name in this project."""
+    return list(local or [])
 
 
 def find_local(records, name):
@@ -125,6 +123,15 @@ def to_storage(records):
             record.get("subflow_input_descriptions") or None, variables)
         if described:
             entry["input_descriptions"] = described
+        if record.get("subflow_protected"):
+            entry["protected"] = True
+        tab_mode = normalize_subflow_tab_mode(record.get("subflow_tab_mode"))
+        if tab_mode is not None:
+            entry["tab_mode"] = tab_mode
+        tab_profile = normalize_subflow_tab_profile(
+            record.get("subflow_tab_profile"))
+        if tab_profile:
+            entry["tab_profile"] = tab_profile
         stored.append(entry)
     return stored
 
@@ -162,7 +169,10 @@ def from_storage(value, validate_actions=None):
             normalize_subflow_inputs(entry.get("inputs"), variables),
             normalize_subflow_description(entry.get("description")) or "",
             normalize_subflow_input_descriptions(
-                entry.get("input_descriptions"), variables) or {}))
+                entry.get("input_descriptions"), variables) or {},
+            normalize_subflow_tab_mode(entry.get("tab_mode")),
+            normalize_subflow_tab_profile(entry.get("tab_profile")),
+            bool(entry.get("protected"))))
     return records
 
 

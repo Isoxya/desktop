@@ -153,10 +153,34 @@ def _check_variable_delete(provided, project, command):
     return True
 
 
+def _check_variable_promote(provided, project, command):
+    """Whether a transient value can become a normal variable."""
+    if project is None or project_is_locked(project):
+        return False
+    from webstudio.variables import registry as variable_registry
+    name = str(provided.get("name") or "").strip().lstrip("@")
+    if not name:
+        return False
+    entry = variable_registry.find(
+        getattr(project, "variable_meta", None) or [], name)
+    if entry is None or entry.kind != variable_registry.TRANSIENT:
+        return False
+    rename = str(provided.get("rename") or "").strip()
+    if rename:
+        wanted = variable_module.normalize_name(rename)
+        if variable_module.name_problem(wanted):
+            return False
+        if wanted != name and variable_registry.find(
+                getattr(project, "variable_meta", None) or [], wanted):
+            return False
+    return True
+
+
 CHECKS = {
     "variable.add": _check_variable_add,
     "variable.edit": _check_variable_edit,
     "variable.delete": _check_variable_delete,
+    "variable.promote": _check_variable_promote,
     "variable.move": _check_variable_move,
     "variable.parent": _check_variable_parent,
     "variable.unparent": _check_variable_unparent,

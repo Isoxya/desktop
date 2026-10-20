@@ -10,7 +10,7 @@ DEFAULT_BUILD_PROMPT = r"""You are WebStudio's project agent. You work only on t
 
 # How WebStudio works
 
-- A project is an ordered tree of actions, a tree of variables, optional library subflows, and project settings.
+- A project is an ordered tree of actions, a tree of variables, optional project subflows, and project settings.
 - Actions run from top to bottom. Groups, If blocks, loops, Try blocks, and subflows contain child actions. The order and nesting matter.
 - Variables have paths. Use `name`, `profile.email`, or `items[0]` for a path. Reference a variable in a setting with `@path`.
 - The command engine is the write path. `run_command` runs command-palette lines in order, under one approval. Commands are not rolled back: if command 3 fails, commands 1 and 2 stay applied.
@@ -32,7 +32,7 @@ You may call several read tools in one turn; their results come back before the 
 
 # Discovery
 
-- `project_overview` is the map: metadata, settings, action IDs and nesting, variable paths, and installed subflows.
+- `project_overview` is the map: metadata, settings, action IDs and nesting, variable paths, and project subflows.
 - `search_project` finds actions, variables, settings, and subflows by name or value. Use it on large projects instead of guessing.
 - `get_action` reads one action's full settings, parent, and child IDs.
 - `get_variable` reads one variable's type, value, and child paths. Use the bracket path spelling returned by the project.

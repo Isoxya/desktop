@@ -53,8 +53,9 @@ class ContextRingTest(unittest.TestCase):
         from gi.repository import Gtk
 
         from webstudio.ai.ui.context import ContextMeter
+        from webstudio.icon_names import Icon
 
-        button = Gtk.Button(icon_name="package-x-generic-symbolic")
+        button = Gtk.Button(icon_name=Icon.SUBFLOWS)
         meter = ContextMeter(button)
         self.assertIs(meter.get_child(), button)
         self.assertIsInstance(meter.ring, Gtk.DrawingArea)

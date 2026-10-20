@@ -25,6 +25,8 @@ from webstudio.variables.paging import (
     merge_dict_page, merge_list_page, page_slice,
 )
 
+from webstudio.ui.icons import Icon
+
 
 def _fmt_size(num):
     try:
@@ -46,7 +48,7 @@ VARIABLE_DIALOG_PAGE_SIZE = 100
 class AddOrEditVariableDialog(Adw.Window):
     def __init__(self, parent, var_type_idx, var_name="", var_val=None,
                  on_saved=None, is_container_item=False, name_exists=None,
-                 allow_type_change=False, on_saved_type=None):
+                 allow_type_change=False, on_saved_type=None, promote=False):
         super().__init__(transient_for=parent, modal=True)
         close_on_escape(self)
         self.old_name = var_name
@@ -55,24 +57,28 @@ class AddOrEditVariableDialog(Adw.Window):
         self.var_type_idx = var_type_idx
         self.type_name = variable_module.type_from_menu(var_type_idx)
         self.is_container_item = is_container_item
+        self.promote = bool(promote)
         # Callable that reports whether a name would overwrite a sibling.
         self.name_exists = name_exists
         # Type changes are only offered while creating a new top-level
-        # variable.  Editing keeps the stored type fixed.
+        # variable.  Editing keeps the stored type fixed.  Promotion only
+        # names an existing transient, so its type is not chosen here.
         self.allow_type_change = bool(allow_type_change) and not (
-            var_name or is_container_item)
+            var_name or is_container_item or self.promote)
 
         type_names = list(variable_module.TYPE_MENU_LABELS)
         type_label = (type_names[var_type_idx]
                       if 0 <= var_type_idx < len(type_names) else "Variable")
 
-        if self.allow_type_change:
+        if self.promote:
+            mode_str = "Promote Transient Value"
+        elif self.allow_type_change:
             mode_str = "Add Variable"
         elif var_name or is_container_item:
             mode_str = f"Edit Variable ({type_label})"
         else:
             mode_str = f"Add New {type_label} Variable"
-        self.set_default_size(460, 440)
+        self.set_default_size(460, 260 if self.promote else 440)
         self.set_title(mode_str)
 
         toolbar_view = Adw.ToolbarView()
@@ -122,9 +128,19 @@ class AddOrEditVariableDialog(Adw.Window):
             orientation=Gtk.Orientation.VERTICAL, spacing=16)
         content_box.append(self.form_box)
         self._reset_type_form()
-        self._build_type_form(var_val)
+        if not self.promote:
+            self._build_type_form(var_val)
+        else:
+            hint = Gtk.Label(
+                label=("Choose the name for the normal variable. References "
+                       "to this value will keep working."))
+            hint.set_wrap(True)
+            hint.set_xalign(0)
+            hint.add_css_class("dim-label")
+            content_box.append(hint)
 
-        save_btn = Gtk.Button(label="Save Variable")
+        save_btn = Gtk.Button(
+            label="Promote Variable" if self.promote else "Save Variable")
         save_btn.add_css_class("suggested-action")
         save_btn.add_css_class("pill")
         save_btn.set_margin_top(12)
@@ -234,7 +250,7 @@ class AddOrEditVariableDialog(Adw.Window):
             self.list_show_more_btn.set_visible(False)
             box.append(self.list_show_more_btn)
 
-            add_list_row_btn = Gtk.Button(icon_name="list-add-symbolic")
+            add_list_row_btn = Gtk.Button(icon_name=Icon.ADD)
             add_list_row_btn.set_tooltip_text("Add Item")
             add_list_row_btn.set_halign(Gtk.Align.START)
             add_list_row_btn.connect("clicked", lambda b: self.add_list_row(""))
@@ -266,7 +282,7 @@ class AddOrEditVariableDialog(Adw.Window):
             self.dict_show_more_btn.set_visible(False)
             box.append(self.dict_show_more_btn)
 
-            add_dict_row_btn = Gtk.Button(icon_name="list-add-symbolic")
+            add_dict_row_btn = Gtk.Button(icon_name=Icon.ADD)
             add_dict_row_btn.set_tooltip_text("Add Key-Value Pair")
             add_dict_row_btn.set_halign(Gtk.Align.START)
             add_dict_row_btn.connect(
@@ -463,7 +479,7 @@ class AddOrEditVariableDialog(Adw.Window):
         entry._original_value = original
         entry._placeholder_row = placeholder
 
-        del_btn = Gtk.Button(icon_name="user-trash-symbolic")
+        del_btn = Gtk.Button(icon_name=Icon.DELETE)
         del_btn.add_css_class("flat")
         del_btn.connect(
             "clicked",
@@ -492,7 +508,7 @@ class AddOrEditVariableDialog(Adw.Window):
         v_entry._original_value = original
         v_entry._placeholder_row = placeholder
 
-        del_btn = Gtk.Button(icon_name="user-trash-symbolic")
+        del_btn = Gtk.Button(icon_name=Icon.DELETE)
         del_btn.add_css_class("flat")
         del_btn.connect(
             "clicked",
@@ -540,6 +556,12 @@ class AddOrEditVariableDialog(Adw.Window):
                 "Name Already Exists",
                 f"'{name}' already exists here. Choose a different name "
                 "instead of overwriting it.")
+            return
+
+        if self.promote:
+            if self.on_saved is not None:
+                self.on_saved(self.old_name, name, None)
+            self.close()
             return
 
         try:

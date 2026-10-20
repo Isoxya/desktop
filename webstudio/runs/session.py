@@ -82,6 +82,8 @@ class RunSession:
 
         self.started_at = None
         self.finished_at = None
+        # Wall-clock finish time for the timestamp the project card keeps.
+        self.finished_at_wall = None
         # True while a worker thread is executing; False while the run waits
         # for a decision, and once it is over.
         self.in_progress = False
@@ -364,6 +366,7 @@ class RunSession:
             self.failed_error = None
             self.outcome = outcome
             self.finished_at = time.monotonic()
+            self.finished_at_wall = time.time()
             self.note(message, outcome)
             self.journal_status = (outcome, outcome.capitalize())
         elif isinstance(event, StatusUpdate):
@@ -386,7 +389,8 @@ class RunSession:
 
         The project chose it (``on_run_end_fail``).  A run that used up its
         time budget cannot usefully recover, and a retry is automatic only
-        once.
+        once; a second failure ends instead of asking, unless the project
+        itself chose to ask each time.
         """
         behavior = failure_behavior(self.config)
         if behavior == FAILURE_ASK:
@@ -399,7 +403,9 @@ class RunSession:
             return AFTER_FAILURE_SKIP
         if behavior == FAILURE_RETRY:
             if self.auto_retry_used:
-                return AFTER_FAILURE_ASK
+                # A second failure is not another question: only the
+                # project's "ask each time" choice keeps a run waiting.
+                return AFTER_FAILURE_END
             self.auto_retry_used = True
             return AFTER_FAILURE_RETRY
         return AFTER_FAILURE_ASK
@@ -500,6 +506,7 @@ class RunSession:
         self.note(self.status_text, outcome)
         self.journal_status = (outcome, outcome.capitalize())
         self.finished_at = time.monotonic()
+        self.finished_at_wall = time.time()
         self.teardown()
         callback = self.on_event
         if callable(callback):
@@ -539,4 +546,6 @@ class RunSession:
         self.failed_error = None
         if self.finished_at is None:
             self.finished_at = time.monotonic()
+        if self.finished_at_wall is None:
+            self.finished_at_wall = time.time()
 

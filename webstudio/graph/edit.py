@@ -13,13 +13,18 @@ run right after that card, and the cards around its old place join up.
 
 from webstudio.actions.registry import get_spec, normalize_action
 from webstudio.actions.tree import (
-    ActionTreeError, action_list, action_path, holds,
+    ActionTreeError, OUT_OF_TREE, action_list, action_path,
+    ensure_action_ids, find_action_anywhere, holds, is_out_of_tree,
+    iter_actions,
 )
-from webstudio.graph.level import IMPLICIT_ELSE, NEXT, START
+from webstudio.graph.geometry import finite_point
+from webstudio.graph.level import (
+    END, IMPLICIT_ELSE, NEXT, START, binding_key, wire_binding_key,
+)
 from webstudio.graph.refs import Access
 from webstudio.graph.rewire import (
     RewireError, fill_param, output_name, reference_text, rewrite_output,
-    rewrite_param,
+    rewrite_param, write_assignment_reference,
 )
 
 
@@ -62,7 +67,13 @@ def _guard(target):
 
 def _find(target, action_id):
     try:
-        return action_path(target.actions, action_id)
+        action = find_action_anywhere(target, action_id)
+        try:
+            return action_path(target.actions, action_id)
+        except ActionTreeError:
+            # A popped action has no place in the workflow list; it still has
+            # an id and a card, so edits and cosmetic moves can find it.
+            return (1,), action
     except ActionTreeError as exc:
         raise GraphEditError(str(exc)) from exc
 
@@ -89,7 +100,17 @@ def _movable(items, index):
 
 
 def _changed(target):
+    # Every graph edit is a boundary where ids must be stable and unique.
+    # The graph itself never assigns ids while it is being built or read.
+    ensure_action_ids(target.actions)
     target.command_changed()
+
+
+def _cosmetic_changed(target):
+    """Save a view-only change without an undo step or a command record."""
+    changed = getattr(target, "command_changed", None)
+    if callable(changed):
+        changed()
 
 
 # -- order ------------------------------------------------------------------ #
@@ -147,16 +168,23 @@ def _take(target, action_id, where):
         if owner is not None and (owner is member or holds(member, owner)):
             raise GraphEditError("An action cannot be moved inside itself.")
     if not callable(destination) and destination is holding:
-        if anchor is None and index == 0:
-            return False
-        if anchor is not None and _after(destination, anchor) == index:
-            return False
+        # Re-wiring an action that is already in that spot still matters
+        # when it is out of the tree: the wire is what brings it back.
+        returning = any(is_out_of_tree(member) for member in unit)
+        if not returning:
+            if anchor is None and index == 0:
+                return False
+            if anchor is not None and _after(destination, anchor) == index:
+                return False
     target.push_undo_state()
     if callable(destination):
         destination = destination()
         # Making the list may have added an action beside this one.
         index = _index_of(holding, action)
     del holding[index:index + count]
+    # Wiring an action back into the order makes it part of the order again.
+    for member in unit:
+        member.pop(OUT_OF_TREE, None)
     position = 0 if anchor is None else _after(destination, anchor)
     destination[position:position] = unit
     _changed(target)
@@ -283,42 +311,306 @@ def delete_card(target, action_id):
     path, action = _find(target, action_id)
     holding = action_list(target.actions, path)
     index = _index_of(holding, action)
-    count = unit_length(holding, index) if _role(action) == "if" else 1
+    role = _role(action)
+    if role in ("catch", "finally"):
+        raise GraphEditError(
+            "Catch and Finally stay with their Try. Delete the Try instead.")
+    count = unit_length(holding, index)
     target.push_undo_state()
     del holding[index:index + count]
     _changed(target)
     return count
 
 
+def _saved_positions(target):
+    """The live view-state position map, where the canvas reads positions."""
+    state = getattr(target, "view_state", None)
+    if not isinstance(state, dict):
+        return None
+    section = state.setdefault("actions", {})
+    if not isinstance(section, dict):
+        return None
+    positions = section.setdefault("positions", {})
+    return positions if isinstance(positions, dict) else None
+
+
 def set_position(target, action_id, x, y, undo=True):
-    """Remember where a card was put."""
+    """Remember where a card was put, including the Start and End cards."""
     _guard(target)
-    _path, action = _find(target, action_id)
-    value = [int(round(x)), int(round(y))]
-    if action.get("graph_pos") == value:
+    point = finite_point((x, y))
+    if point is None:
+        raise GraphEditError("A card cannot be placed at that position.")
+    terminal = str(action_id) in (START, END)
+    if terminal:
+        action = None
+    else:
+        _path, action = _find(target, action_id)
+    value = [int(round(point[0])), int(round(point[1]))]
+    positions = _saved_positions(target)
+    if positions is not None:
+        if positions.get(str(action_id)) == value:
+            return False
+    elif action is not None and action.get("graph_pos") == value:
         return False
-    if undo:
-        target.push_undo_state()
-    action["graph_pos"] = value
-    _changed(target)
+    if positions is not None:
+        positions[str(action_id)] = value
+    elif action is not None:
+        action["graph_pos"] = value
+    else:
+        raise GraphEditError("This project cannot remember that position.")
+    _cosmetic_changed(target)
     return True
+
+
+def freeze_layout(target, boxes):
+    """Remember the current place of several cards or circles at once.
+
+    Used before an edit that would otherwise change the automatic packing,
+    such as popping an action out of the execution order.  The cards and
+    circles keep the arrangement the user was looking at until Auto Arrange
+    clears it.
+    """
+    _guard(target)
+    positions = _saved_positions(target)
+    if positions is None:
+        return 0
+    changed = 0
+    for card_id, point in (boxes or {}).items():
+        where = finite_point(point)
+        if where is None:
+            continue
+        value = [int(round(where[0])), int(round(where[1]))]
+        if positions.get(str(card_id)) == value:
+            continue
+        positions[str(card_id)] = value
+        changed += 1
+    if changed:
+        _cosmetic_changed(target)
+    return changed
 
 
 def clear_positions(target, action_ids):
     """Let the cards be placed automatically again."""
     _guard(target)
-    actions = []
+    positions = _saved_positions(target)
+    ids = []
     for action_id in action_ids:
         _path, action = _find(target, action_id)
-        if "graph_pos" in action:
-            actions.append(action)
-    if not actions:
+        key = str(action_id)
+        if ((positions is not None and key in positions)
+                or "graph_pos" in action):
+            ids.append((action, key))
+    if not ids:
         return 0
-    target.push_undo_state()
-    for action in actions:
-        del action["graph_pos"]
-    _changed(target)
-    return len(actions)
+    for action, key in ids:
+        if positions is not None:
+            positions.pop(key, None)
+        action.pop("graph_pos", None)
+    _cosmetic_changed(target)
+    return len(ids)
+
+
+def set_variable_card_position(target, card_id, x, y, undo=True):
+    """Move one variable-card instance, leaving the variable's data alone."""
+    _guard(target)
+    point = finite_point((x, y))
+    if point is None:
+        raise GraphEditError("A card cannot be placed at that position.")
+    state = getattr(target, "view_state", None)
+    if not isinstance(state, dict):
+        raise GraphEditError("This project has no variable cards to move.")
+    graph = state.get("graph")
+    cards = graph.get("variable_cards") if isinstance(graph, dict) else None
+    if not isinstance(cards, dict):
+        raise GraphEditError("This project has no variable cards to move.")
+    found = None
+    for entries in cards.values():
+        if not isinstance(entries, list):
+            continue
+        for card in entries:
+            if isinstance(card, dict) and str(card.get("id") or "") \
+                    == str(card_id):
+                found = card
+                break
+        if found is not None:
+            break
+    value = [int(round(point[0])), int(round(point[1]))]
+    if found is None:
+        # A primary card (v:name) is built from the variable registry, not
+        # from a saved instance.  Its position lives with the other cards' in
+        # the view-state position map, which layout reads first.
+        section = state.setdefault("actions", {})
+        if not isinstance(section, dict):
+            raise GraphEditError("This project has no variable cards to move.")
+        positions = section.setdefault("positions", {})
+        if not isinstance(positions, dict):
+            raise GraphEditError("This project has no variable cards to move.")
+        if positions.get(str(card_id)) == value:
+            return False
+        positions[str(card_id)] = value
+        _cosmetic_changed(target)
+        return True
+    if found.get("x") == value[0] and found.get("y") == value[1]:
+        return False
+    found["x"], found["y"] = value
+    _cosmetic_changed(target)
+    return True
+
+
+def set_token_position(target, token_id, x, y):
+    """Move one transient-value circle without touching the workflow."""
+    _guard(target)
+    point = finite_point((x, y))
+    if point is None:
+        raise GraphEditError("A circle cannot be placed at that position.")
+    positions = _saved_positions(target)
+    if positions is None:
+        raise GraphEditError("This project has no circles to move.")
+    key = str(token_id or "")
+    if not key:
+        raise GraphEditError("That value is no longer on the graph.")
+    value = [int(round(point[0])), int(round(point[1]))]
+    if positions.get(key) == value:
+        return False
+    positions[key] = value
+    _cosmetic_changed(target)
+    return True
+
+
+def set_port_binding(target, card_id, side, root, path=(), container_id="",
+                     owner="", port_key=()):
+    """Attach one variable wire to a card instance.
+
+    Moving a wire between two instances of the same variable changes no
+    project data, so this is a view-only change: no undo step and no command
+    record.  Only the canvas binding changes.
+
+    ``owner`` and ``port_key`` name the action at the other end of the wire.
+    They make the binding wire-specific; without them the older variable-wide
+    key is written, which is useful only for old saved documents.
+    """
+    _guard(target)
+    state = getattr(target, "view_state", None)
+    if not isinstance(state, dict):
+        raise GraphEditError("This project has no variable cards to bind.")
+    graph = state.get("graph")
+    if not isinstance(graph, dict):
+        graph = {}
+        state["graph"] = graph
+    bindings = graph.get("port_bindings")
+    if not isinstance(bindings, dict):
+        bindings = {}
+        graph["port_bindings"] = bindings
+    level = str(container_id or "")
+    entries = bindings.get(level)
+    if not isinstance(entries, dict):
+        entries = {}
+        bindings[level] = entries
+    key = (wire_binding_key(side, root, path, owner, port_key)
+           if owner else binding_key(side, root, path))
+    target_id = str(card_id)
+    if entries.get(key) == target_id:
+        return False
+    entries[key] = target_id
+    _cosmetic_changed(target)
+    return True
+
+
+def delete_variable_card(target, card_id, level=""):
+    """Remove one card instance; the variable and its data stay.
+
+    Saved duplicate cards are removed from the view state.  A primary card
+    (``v:<name>``) is rebuilt from the registry on every scene, so it is
+    remembered as hidden for the level it was removed from instead.
+    """
+    _guard(target)
+    card_id = str(card_id)
+    state = getattr(target, "view_state", None)
+    graph = state.get("graph") if isinstance(state, dict) else None
+    if not isinstance(graph, dict):
+        raise GraphEditError("This project has no variable cards to remove.")
+    cards = graph.get("variable_cards")
+    if not isinstance(cards, dict):
+        cards = {}
+        graph["variable_cards"] = cards
+    removed = False
+    for level_id, entries in list(cards.items()):
+        if not isinstance(entries, list):
+            continue
+        kept = [card for card in entries
+                if not (isinstance(card, dict)
+                        and str(card.get("id") or "") == card_id)]
+        if len(kept) != len(entries):
+            cards[level_id] = kept
+            removed = True
+    if card_id.startswith("v:"):
+        hidden = graph.get("hidden_cards")
+        if not isinstance(hidden, dict):
+            hidden = {}
+            graph["hidden_cards"] = hidden
+        level_id = str(level or "")
+        ids = hidden.get(level_id)
+        if not isinstance(ids, list):
+            ids = []
+            hidden[level_id] = ids
+        if card_id not in ids:
+            ids.append(card_id)
+            removed = True
+    if not removed:
+        raise GraphEditError("That variable card is no longer there.")
+    # No wire may keep pointing at a card that is gone.
+    bindings = graph.get("port_bindings")
+    if isinstance(bindings, dict):
+        for level_id, entries in list(bindings.items()):
+            if not isinstance(entries, dict):
+                continue
+            kept = {key: value for key, value in entries.items()
+                    if str(value) != card_id}
+            if kept:
+                bindings[level_id] = kept
+            else:
+                bindings.pop(level_id, None)
+    _cosmetic_changed(target)
+    return True
+
+
+def clear_all_positions(target):
+    """Let every card and transient circle be placed automatically.
+
+    The position map holds action cards, primary variable cards, automatic
+    variable aliases and transient-value circles.  Saved duplicate variable
+    cards keep their coordinates on their view-state entries, so those are
+    cleared too.  One save and no undo step is enough for this view-only
+    change.
+    """
+    _guard(target)
+    positions = _saved_positions(target)
+    count = 0
+    if positions is not None:
+        count += len(positions)
+        positions.clear()
+    for action in iter_actions(target.actions):
+        if "graph_pos" in action:
+            action.pop("graph_pos", None)
+            count += 1
+    state = getattr(target, "view_state", None)
+    graph = state.get("graph") if isinstance(state, dict) else None
+    cards = graph.get("variable_cards") if isinstance(graph, dict) else None
+    if isinstance(cards, dict):
+        for entries in cards.values():
+            if not isinstance(entries, list):
+                continue
+            for card in entries:
+                if not isinstance(card, dict):
+                    continue
+                if "x" in card or "y" in card:
+                    card.pop("x", None)
+                    card.pop("y", None)
+                    count += 1
+    if not count:
+        return 0
+    _cosmetic_changed(target)
+    return count
 
 
 # -- variables ----------------------------------------------------------------- #
@@ -415,7 +707,8 @@ def fill_input(target, action_id, param_key, source_root, source_path=()):
     if param is None:
         raise GraphEditError("That setting does not exist.")
     target.push_undo_state()
-    fill_param(action, param, new)
+    if not write_assignment_reference(action, param_key, new):
+        fill_param(action, param, new)
     _changed(target)
     return new
 

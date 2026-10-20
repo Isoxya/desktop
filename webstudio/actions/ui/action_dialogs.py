@@ -15,6 +15,8 @@ from webstudio.actions.ui.rows import _plain_row
 from webstudio.actions.ui.titles import action_title, matches
 from webstudio.app.scroll_anchor import restore_host_anchor
 
+from webstudio.ui.icons import Icon
+
 
 class EditActionDialog(ActionDialog):
     """The action editor, built from the schema by :class:`ActionDialog`.
@@ -26,22 +28,24 @@ class EditActionDialog(ActionDialog):
     """
 
     def __init__(self, parent, action_item, on_saved=None, is_new=False,
-                 target_list=None):
+                 target_list=None, context=None):
         super().__init__(
             parent=parent,
             action_item=action_item,
             is_new=is_new,
             target_list=target_list,
+            context=context,
         )
 
 class AddActionDialog(Adw.Window):
     """The catalog of actions, grouped by category, with a search field."""
 
-    def __init__(self, parent, on_action_selected):
+    def __init__(self, parent, on_action_selected, context=None):
         super().__init__(transient_for=parent, modal=True)
         close_on_escape(self)
         self.on_action_selected = on_action_selected
         self.parent_window = parent
+        self.add_context = dict(context or {})
 
         self.set_default_size(520, 650)
         self.set_title("Add Action")
@@ -144,7 +148,7 @@ class AddActionDialog(Adw.Window):
             self.list_container.append(group)
         else:
             empty = Adw.StatusPage()
-            empty.set_icon_name("system-search-symbolic")
+            empty.set_icon_name(Icon.SEARCH)
             empty.set_title("No Actions Found")
             empty.set_description("Nothing matches your search.")
             empty.set_vexpand(True)
@@ -188,6 +192,7 @@ class AddActionDialog(Adw.Window):
             parent=self.parent_window,
             action_item=action_obj,
             is_new=True,
+            context=self.add_context,
         )
         edit_dialog.present()
         # The chooser closing briefly returns focus to the main window; make

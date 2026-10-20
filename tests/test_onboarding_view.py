@@ -82,6 +82,32 @@ class TourOverlayTest(unittest.TestCase):
         finally:
             tour.dim = real_dim
 
+    def test_offscreen_targets_do_not_stretch_the_highlight(self):
+        from webstudio.ui.onboarding import TourStep
+
+        def target(x, y, width, height):
+            return SimpleNamespace(
+                get_mapped=lambda: True,
+                compute_bounds=lambda _target: (
+                    True, SimpleNamespace(
+                        origin=SimpleNamespace(x=x, y=y),
+                        size=SimpleNamespace(width=width, height=height))))
+
+        visible = target(40, 40, 160, 50)
+        below = target(100, 900, 40, 40)
+        _host, tour = self._tour([
+            TourStep("One", targets=(visible, below))])
+        real_dim = tour.dim
+        tour.dim = SimpleNamespace(
+            get_width=lambda: 1000, get_height=lambda: 800)
+        try:
+            self.assertEqual(tour._href(), (40.0, 40.0, 200.0, 90.0))
+            tour.steps = (TourStep("Two", targets=(below,)),)
+            tour.index = 0
+            self.assertIsNone(tour._href())
+        finally:
+            tour.dim = real_dim
+
     def test_next_and_back_walk_the_steps(self):
         _host, tour = self._tour(self._steps())
         tour._advance()
@@ -179,7 +205,7 @@ class StepBuilderTest(unittest.TestCase):
         steps = editor_steps(editor)
         self.assertEqual(
             [step.title for step in steps],
-            ["Library, Settings & Projects", "Three ways to work",
+            ["Library, Settings & Projects", "Four ways to work",
              "Browser & Search", "Run Automation",
              "Open anything to learn it"])
         self.assertEqual(
@@ -214,8 +240,11 @@ class ViewTutorialTest(unittest.TestCase):
 
         host = Gtk.Overlay()
         host.set_child(Gtk.Label(label="x"))
+        graph = Gtk.Box()
+        graph.controls = Gtk.Box()
         values = dict(
             window_overlay=host, get_mapped=lambda: True,
+            graph_view=graph,
             configure_view=Gtk.Box(), main_stack=Gtk.Box(),
             center_add_btn=Gtk.Button(), list_add_btn=Gtk.Button(),
             ai_input=Gtk.Box(), ai_send_btn=Gtk.Button(),
@@ -322,6 +351,11 @@ class TextPlacementTest(unittest.TestCase):
                          (318, 80))
         # Highlight fills the area: fall back to center.
         self.assertEqual(place((0, 0, 800, 600), 200, 100, 800, 600),
+                         (300, 250))
+        # A highlight outside the window must not move the card outside it.
+        self.assertEqual(place((100, 900, 300, 940), 200, 100, 800, 600),
+                         (300, 250))
+        self.assertEqual(place((900, 100, 940, 300), 200, 100, 800, 600),
                          (300, 250))
 
     def test_small_movements_do_not_count_as_jumps(self):

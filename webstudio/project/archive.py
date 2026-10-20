@@ -199,8 +199,11 @@ def _prepare_project(data, existing_sizes):
     entries = {}
     sizes = {}
     prepared = dict(data)
+    raw_variables = data.get("variables")
+    if raw_variables is None:
+        raw_variables = {}
     prepared["variables"] = _prepare_file_values(
-        data.get("variables") or {}, existing_sizes, entries, sizes)
+        raw_variables, existing_sizes, entries, sizes)
     raw_inputs = data.get("inputs")
     inputs = (
         [dict(item) if isinstance(item, dict) else item
@@ -550,8 +553,10 @@ def read_archive(path):
                 raise ValueError("The project archive does not contain an object.")
             data["chat"] = read_chat_member(archive, data.get("chat", []))
             source = ProjectBlobStore(path)
-            data["variables"] = decode_file_values(
-                data.get("variables") or {}, source)
+            raw_variables = data.get("variables")
+            if raw_variables is None:
+                raw_variables = {}
+            data["variables"] = decode_file_values(raw_variables, source)
             if "inputs" in data:
                 data["inputs"] = decode_file_values(data["inputs"], source)
             return data, manifest

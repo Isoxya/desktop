@@ -264,9 +264,10 @@ def clear_app_secrets():
 def reset_app_settings():
     """Restore application settings without touching user data.
 
-    Only the preference sections are removed.  Projects, browser profiles,
-    subflows, recent-project history and user provider manifests stay exactly
-    where they are.  Returns ``True`` when the settings file was written.
+    Only the preference sections are removed.  Projects (and the subflows
+    they contain), browser profiles, recent-project history and user provider
+    manifests stay exactly where they are.  Returns ``True`` when the
+    settings file was written.
     """
     from webstudio.settings.storage import read_app_settings, write_app_settings
 

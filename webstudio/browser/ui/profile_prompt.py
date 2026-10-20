@@ -1,7 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Prompts for subflow projects and browser profiles carried in a bundle."""
-
-import os
+"""Prompts for browser profiles and chats carried in a bundle."""
 
 import gi
 
@@ -13,19 +11,18 @@ from gi.repository import Adw, Gtk
 from webstudio.ui.key_handling import close_on_escape
 from webstudio.browser import profiles
 
+from webstudio.ui.icons import Icon
 
-def prompt_bundle_extras(parent, profile, subflows, on_choice,
-                         has_chat=False):
+
+def prompt_bundle_extras(parent, profile, on_choice, has_chat=False):
     """Ask which embedded extras to install.
 
-    ``subflows`` is a list of archive member names.  ``has_chat`` adds an
-    option to keep the project's saved AI conversation.  ``on_choice`` receives
-    ``None`` when cancelled, or a dictionary with ``install_profile``,
-    ``install_subflows``, ``include_chat``, ``profile_name`` and
+    ``has_chat`` adds an option to keep the project's saved AI conversation.
+    ``on_choice`` receives ``None`` when cancelled, or a dictionary with
+    ``install_profile``, ``include_chat``, ``profile_name`` and
     ``profile_token``.
     """
-    names = _subflow_names(subflows)
-    if profile is None and not names and not has_chat:
+    if profile is None and not has_chat:
         on_choice(None)
         return None
 
@@ -55,19 +52,8 @@ def prompt_bundle_extras(parent, profile, subflows, on_choice,
     group = Adw.PreferencesGroup()
     group.set_title("Embedded Content")
     group.set_description(_intro_text(
-        names, profile, browser, profile_name, has_chat))
+        profile, browser, profile_name, has_chat))
     page.add(group)
-
-    subflow_switch = None
-    if names:
-        title = ("Install 1 subflow project" if len(names) == 1
-                 else f"Install {len(names)} subflow projects")
-        subflow_switch = Adw.SwitchRow(
-            title=title, subtitle=_names_summary(names))
-        subflow_switch.add_prefix(Gtk.Image.new_from_icon_name(
-            "view-list-symbolic"))
-        subflow_switch.set_active(True)
-        group.add(subflow_switch)
 
     chat_switch = None
     if has_chat:
@@ -75,7 +61,7 @@ def prompt_bundle_extras(parent, profile, subflows, on_choice,
             title="Import AI chat",
             subtitle="Keep the project's saved AI conversation.")
         chat_switch.add_prefix(Gtk.Image.new_from_icon_name(
-            "chat-message-new-symbolic"))
+            Icon.AI))
         chat_switch.set_active(True)
         group.add(chat_switch)
 
@@ -86,7 +72,7 @@ def prompt_bundle_extras(parent, profile, subflows, on_choice,
             subtitle=(f"{browser} profile, including cookies and site data. "
                       "Turn this off to choose an installed profile instead."))
         profile_switch.add_prefix(Gtk.Image.new_from_icon_name(
-            "web-browser-symbolic"))
+            Icon.BROWSER))
         profile_switch.set_active(True)
         group.add(profile_switch)
 
@@ -119,8 +105,6 @@ def prompt_bundle_extras(parent, profile, subflows, on_choice,
         nonlocal closing
         if finished:
             return
-        install_subflows = bool(
-            subflow_switch is not None and subflow_switch.get_active())
         include_chat = bool(
             chat_switch is None or chat_switch.get_active())
         if profile is not None and not (
@@ -130,7 +114,6 @@ def prompt_bundle_extras(parent, profile, subflows, on_choice,
             choose_installed_profile(
                 parent, token,
                 lambda record: finish(_choice(
-                    install_subflows=install_subflows,
                     include_chat=include_chat,
                     profile_name=record["name"] if record else None,
                     profile_token=record["token"] if record else None,
@@ -138,7 +121,6 @@ def prompt_bundle_extras(parent, profile, subflows, on_choice,
             return
         finish(_choice(
             install_profile=profile is not None,
-            install_subflows=install_subflows,
             include_chat=include_chat,
         ))
         dialog.close()
@@ -239,37 +221,18 @@ def choose_installed_profile(parent, token, on_selected):
     return dialog
 
 
-def _choice(install_profile=False, install_subflows=False, include_chat=True,
+def _choice(install_profile=False, include_chat=True,
             profile_name=None, profile_token=None):
     return {
         "install_profile": bool(install_profile),
-        "install_subflows": bool(install_subflows),
         "include_chat": bool(include_chat),
         "profile_name": profile_name,
         "profile_token": profile_token,
     }
 
 
-def _subflow_names(subflows):
-    names = []
-    for member in subflows or []:
-        base = os.path.splitext(os.path.basename(str(member or "")))[0]
-        if base:
-            names.append(base)
-    return names
-
-
-def _names_summary(names):
-    if len(names) <= 3:
-        return ", ".join(names)
-    return ", ".join(names[:3]) + f", and {len(names) - 3} more"
-
-
-def _intro_text(names, profile, browser, profile_name, has_chat=False):
+def _intro_text(profile, browser, profile_name, has_chat=False):
     included = []
-    if names:
-        label = f"{len(names)} embedded subflow project"
-        included.append(label + ("s" if len(names) != 1 else ""))
     if profile is not None:
         included.append(f"the {browser} profile '{profile_name}'")
     if has_chat:

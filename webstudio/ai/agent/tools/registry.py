@@ -77,7 +77,7 @@ def prepare_tool(window, name, arguments, browser_anchor=None):
                 "summary": f"Subflow {reference}", "arguments": arguments}
     if name == "list_subflows":
         return {"tool": name, "kind": "read",
-                "summary": "Installed subflows", "arguments": arguments}
+                "summary": "Project subflows", "arguments": arguments}
     if name == "get_subflow_documentation":
         reference = str(arguments.get("id") or arguments.get("name")
                         or arguments.get("subflow") or "").strip()

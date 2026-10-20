@@ -117,16 +117,17 @@ class GraphViewEditingTest(unittest.TestCase):
             _spin(250)
 
         self.assertEqual(
-            list(view.level.cards),
+            [card_id for card_id in view.level.cards
+             if not card_id.startswith(("v:", "auto:"))],
             ["@start", "a1", "a2", "a3", "a4", "a6", "a9", "a10", "a11",
-             "@variables"])
+             "@end"])
 
-        # Dragging a card remembers where it was put, as one undo step.
+        # Dragging a card remembers its view-only position.
         before = len(window.undo_stack)
         x, y = card_point("a2")
         drag((x, y), (x + 120, y + 160))
-        self.assertIsNotNone(window.actions[1].get("graph_pos"))
-        self.assertEqual(len(window.undo_stack), before + 1)
+        self.assertIn("a2", window.view_state["actions"]["positions"])
+        self.assertEqual(len(window.undo_stack), before)
         self.assertEqual(ids(), ["a1", "a2", "a3", "a5", "a6", "a9", "a10", "a11"])
 
         # A wire from the pin of one card to another runs it next.
@@ -139,48 +140,25 @@ class GraphViewEditingTest(unittest.TestCase):
         else_block = [a for a in window.actions if a["id"] == "a5"][0]
         self.assertEqual([c["id"] for c in else_block["children"]], ["a6"])
 
-        # A variable wire changes what the action reads.
+        # A variable wire changes what the action reads.  Put the moved
+        # card back on the automatic grid first so its pin is unobstructed.
+        window.view_state["actions"]["positions"].pop("a2", None)
+        view.refresh()
+        _spin(300)
         port = view.level.cards["a9"].inputs[0]
         source = view.level.cards["a2"].outputs[0]
         drag(anchor_point("a2", source.key), anchor_point("a9", port.key))
         url = [a for a in window.actions if a["id"] == "a9"][0]["url"]
         self.assertEqual(url, "https://x/@b")
 
-        # An action's result is wired into a project variable: it saves there.
-        pin = [p for p in view.level.cards["@variables"].inputs
-               if p.root == "total"][0]
-        source = view.level.cards["a2"].outputs[0]
-        drag(anchor_point("a2", source.key),
-             anchor_point("@variables", pin.key))
-        assignment = [a for a in window.actions
-                      if a["id"] == "a2"][0]["assignment"]
-        self.assertTrue(assignment.startswith("total"), assignment)
-        wired = {(e.src, e.dst) for e in view.level.data_edges
-                 if e.dst == "@variables"}
-        self.assertIn(("a2", "@variables"), wired)
-
-        # A variable is one row until it is clicked open.
-        card = view.level.cards["@variables"]
-        cfg = [p for p in card.outputs if p.root == "cfg"][0]
-        self.assertEqual((cfg.parts, cfg.expanded, cfg.children), (1, False, []))
-        row = anchor_point("@variables", cfg.key)
-        view._click(view.hit_at(row[0] - 60, row[1]))
-        _spin(300)
-        cfg = [p for p in view.level.cards["@variables"].outputs
-               if p.root == "cfg"][0]
-        self.assertEqual((cfg.expanded, [c.label for c in cfg.children]),
-                         (True, [".a"]))
-        view.toggle_variable("cfg")
-        _spin(200)
-        self.assertEqual(view.expanded, set())
-
-        # The wires to project variables show for what is pointed at.
-        self.assertTrue(view.level.quiet)
-        pointed = anchor_point("@variables", cfg.key)
-        view._set_hover(view.hit_at(pointed[0] - 60, pointed[1]))
-        view.area.queue_draw()
-        _spin(200)
-        self.assertEqual(view.overlay.hover.kind, "port")
+        # The workflow ends at the End card, and both terminals can move.
+        self.assertTrue(any(edge.dst == "@end"
+                            for edge in view.level.flow_edges))
+        positions = window.view_state["actions"]["positions"]
+        for terminal in ("@start", "@end"):
+            x, y = card_point(terminal)
+            drag((x, y), (x + 40, y + 30))
+            self.assertIn(terminal, positions)
 
         # Delete and undo.
         view._click(view.hit_at(*card_point("a9")))
@@ -202,11 +180,11 @@ class GraphViewEditingTest(unittest.TestCase):
         self.assertEqual(view.level.crumbs, [("", "Project")])
 
         # Menus open and close without trouble.
-        view._on_context(None, 1, 200, 600)
+        x, y = card_point("a1")
+        view._open_card_menu("a1", x, y)
         _spin(150)
         view._close_popover()
-        x, y = card_point("a1")
-        view._on_context(None, 1, x, y)
+        view._open_card_menu("a1", x, y)
         _spin(150)
         view._close_popover()
 
@@ -214,10 +192,11 @@ class GraphViewEditingTest(unittest.TestCase):
         window.action_added_hook = None
         view._place_new(window.actions[0], (500, 500))
         _spin(300)
-        self.assertEqual(window.actions[0]["graph_pos"], [375, 485])
+        positions = window.view_state["actions"]["positions"]
+        self.assertEqual(positions[window.actions[0]["id"]], [375, 485])
         view.arrange()
         _spin(300)
-        self.assertTrue(all("graph_pos" not in a for a in window.actions))
+        self.assertEqual(positions, {})
         self.assertEqual(IMPLICIT_ELSE, "else")
 
 

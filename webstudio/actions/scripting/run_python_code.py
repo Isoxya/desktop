@@ -103,6 +103,11 @@ def _result(payload):
             },
         }
         text = json.dumps(fallback, ensure_ascii=False, default=str)
+    result_file = os.environ.get("WEBSTUDIO_RESULT_FILE", "")
+    if result_file:
+        with open(result_file, "w", encoding="utf-8") as output:
+            output.write(text)
+        return
     handle = int(os.environ.get("WEBSTUDIO_RESULT_FD", "0") or 0)
     if handle <= 0:
         return
@@ -223,20 +228,36 @@ def _run_isolated(ctx, code, variables, timeout, memory_limit):
     meta = dict(getattr(variables, "meta", {}) or {})
     snapshot = {key: variables[key] for key in variables}
     snapshot.update(meta)
-    read_fd, write_fd = os.pipe()
+    from webstudio.platform.process import IS_WINDOWS, popen_kwargs
+
     holder = {}
-    reader = threading.Thread(
-        target=_read_result, args=(os.fdopen(read_fd, "r", encoding="utf-8"),
-                                   holder),
-        daemon=True)
-    reader.start()
+    reader = None
+    result_file = ""
+    write_fd = None
     environment = os.environ.copy()
-    environment["WEBSTUDIO_RESULT_FD"] = str(write_fd)
+    if IS_WINDOWS:
+        # Windows has no pass_fds: the child writes its result to a temporary
+        # file whose path is passed through the environment.
+        import tempfile
+        handle, result_file = tempfile.mkstemp(
+            prefix="webstudio-result-", suffix=".json")
+        os.close(handle)
+        environment["WEBSTUDIO_RESULT_FILE"] = result_file
+    else:
+        read_fd, write_fd = os.pipe()
+        reader = threading.Thread(
+            target=_read_result,
+            args=(os.fdopen(read_fd, "r", encoding="utf-8"), holder),
+            daemon=True)
+        reader.start()
+        environment["WEBSTUDIO_RESULT_FD"] = str(write_fd)
     payload = json.dumps({
         "code": code,
         "variables": snapshot,
         "memory_limit_mb": memory_limit,
     }, ensure_ascii=False, default=str)
+    options = popen_kwargs(start_new_session=True,
+                           pass_fds=(write_fd,) if write_fd else ())
     try:
         proc = subprocess.Popen(
             [sys.executable or "python3", "-I", "-c", _BOOTSTRAP],
@@ -244,21 +265,28 @@ def _run_isolated(ctx, code, variables, timeout, memory_limit):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
-            start_new_session=True,
-            pass_fds=(write_fd,),
             env=environment,
+            **options,
         )
     except OSError as exc:
-        os.close(write_fd)
-        reader.join(timeout=1)
+        if write_fd is not None:
+            os.close(write_fd)
+        if result_file:
+            try:
+                os.remove(result_file)
+            except OSError:
+                pass
+        if reader is not None:
+            reader.join(timeout=1)
         raise ActionError(
             f"The Python process could not start: {exc}",
             code="python_start_failed") from exc
     finally:
-        try:
-            os.close(write_fd)
-        except OSError:
-            pass
+        if write_fd is not None:
+            try:
+                os.close(write_fd)
+            except OSError:
+                pass
 
     ctx.pw.active_process = proc
     try:
@@ -271,7 +299,19 @@ def _run_isolated(ctx, code, variables, timeout, memory_limit):
     finally:
         if getattr(ctx.pw, "active_process", None) is proc:
             ctx.pw.active_process = None
-    reader.join(timeout=2)
+    if reader is not None:
+        reader.join(timeout=2)
+    if result_file:
+        try:
+            with open(result_file, "r", encoding="utf-8") as handle:
+                holder["text"] = handle.read()
+        except OSError:
+            pass
+        finally:
+            try:
+                os.remove(result_file)
+            except OSError:
+                pass
     if stopped:
         return ControlFlow.STOP
     if timed_out:

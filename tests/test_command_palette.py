@@ -19,13 +19,8 @@ class FakePalette(CommandCompletionsMixin):
         self.project_locked = False
         self.state_file_path = "/tmp/demo.webstudio"
         self.subflows = [
-            {"id": "Log in", "name": "Log in", "path": "/tmp/Log in.webstudio",
-             "subflow_description": "Signs the user in.",
-             "subflow_protected": False},
-            {"id": "Secret", "name": "Secret",
-             "path": "/tmp/Secret.webstudio",
-             "subflow_description": "Protected helper.",
-             "subflow_protected": True},
+            {"id": "Log in", "name": "Log in", "local": True,
+             "subflow_description": "Signs the user in."},
         ]
         self.subflow_description = ""
         self.subflow_protected = False
@@ -48,7 +43,7 @@ class CompletionTest(unittest.TestCase):
             ["actions", "variables", "edit", "settings", "subflows"])
         self.assertEqual(
             [entry[0] for entry in self.palette._command_entries(["actions"])],
-            ["add", "edit", "delete", "parent", "unparent",
+            ["add", "edit", "delete", "pop", "parent", "unparent",
              "move_above", "move_under"])
         self.assertEqual(
             [entry[0] for entry in self.palette._command_entries(["subflows"])],
@@ -76,7 +71,7 @@ class CompletionTest(unittest.TestCase):
             [entry[0] for entry in entries],
             ["XPath", "CSS Selector", "ID", "Class Name", "Name", "Tag Name"])
 
-    def test_subflow_switch_commands_list_only_unprotected_subflows(self):
+    def test_subflow_switch_commands_list_the_projects_subflows(self):
         entries = self.palette._command_entries(
             ["subflows", "switch_to"], "subflows\\switch_to\\", "")
         self.assertEqual([entry[0] for entry in entries], ["Log in"])
@@ -97,7 +92,7 @@ class CompletionTest(unittest.TestCase):
         self.assertEqual(visible[-1][0], "item 99")
 
     def test_the_run_row_appears_only_for_a_complete_command(self):
-        self.assertIsNone(self.palette._command_that_can_run(
+        self.assertIsNotNone(self.palette._command_that_can_run(
             "actions\\add\\Open_URL"))
         self.assertIsNotNone(self.palette._command_that_can_run(
             "actions\\add\\Open_URL\\url=https://example.com"))

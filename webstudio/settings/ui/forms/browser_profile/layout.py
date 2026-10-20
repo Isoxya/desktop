@@ -123,7 +123,7 @@ class BrowserProfileLayoutMixin:
             project_group.set_title(
                 "This Subflow" if self.is_subflow else "This Project")
             project_group.set_description(
-                "Applies only to this subflow's own project file."
+                "Saved with the project that owns this subflow."
                 if self.is_subflow
                 else "Applies only to the project that is currently open.")
             self.project_group = project_group

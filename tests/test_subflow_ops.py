@@ -1,20 +1,15 @@
 # -*- coding: utf-8 -*-
 """Renaming, deleting and moving a project's subflows."""
 
-import os
-import tempfile
 import unittest
 
 from webstudio.graph.edit import GraphEditError
 from webstudio.graph.subflow_ops import (
-    calls_of, copy_to_project, create_local, delete_local, delete_unused,
-    promote_local, rename_local, unused,
+    calls_of, create_local, delete_local, delete_unused, move_local,
+    rename_local, unused,
 )
 from webstudio.project.local_subflows import (
     find_local, is_local, local_record, visible_subflows,
-)
-from webstudio.project.subflows import (
-    create_subflow, load_library,
 )
 from tests.test_extract_subflow import Target, setv
 
@@ -25,18 +20,17 @@ def call(name):
 
 
 class OpsTarget(Target):
-    """A target that also knows the library, as the editor's does."""
+    """A target with the project's local subflows."""
 
-    def __init__(self, actions, locals_=(), library=()):
+    def __init__(self, actions, locals_=()):
         super().__init__(actions)
         self.local_subflows = list(locals_)
-        self.library = list(library)
         self.active_local_subflow = ""
         self.active_subflow_id = None
 
     @property
     def subflows(self):
-        return visible_subflows(self.local_subflows, self.library)
+        return visible_subflows(self.local_subflows)
 
 
 def helper(name, *actions):
@@ -53,10 +47,9 @@ class CreateTest(unittest.TestCase):
         self.assertIs(find_local(t.local_subflows, "my helper"), record)
         self.assertEqual((len(t.undo), t.changes), (1, 1))
 
-    def test_bad_taken_and_library_names_are_refused(self):
-        t = OpsTarget([], [helper("Taken")],
-                      [{"name": "Lib", "id": "Lib", "path": "/x"}])
-        for bad in ("", "a=b", "taken", "LIB"):
+    def test_bad_and_taken_names_are_refused(self):
+        t = OpsTarget([], [helper("Taken")])
+        for bad in ("", "a=b", "taken", "TAKEN"):
             with self.assertRaises(GraphEditError, msg=bad):
                 create_local(t, bad)
         t.locked = True
@@ -79,9 +72,8 @@ class RenameTest(unittest.TestCase):
         self.assertEqual(len(t.undo), 1)
 
     def test_refused_names_change_nothing(self):
-        t = OpsTarget([call("A")], [helper("A"), helper("B")],
-                      [{"name": "Lib", "id": "Lib", "path": "/x"}])
-        for bad in ("", "a=b", "b", "lib"):
+        t = OpsTarget([call("A")], [helper("A"), helper("B")])
+        for bad in ("", "a=b", "b"):
             with self.assertRaises(GraphEditError, msg=bad):
                 rename_local(t, "A", bad)
         with self.assertRaises(GraphEditError):
@@ -135,61 +127,24 @@ class DeleteTest(unittest.TestCase):
         self.assertEqual(delete_unused(t), 0)
 
 
-class LibraryTest(unittest.TestCase):
-    def setUp(self):
-        self.directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
+class MoveTest(unittest.TestCase):
+    def test_moving_a_card_above_or_under_is_one_undo_step(self):
+        t = OpsTarget([], [helper("A"), helper("B"), helper("C")])
+        self.assertTrue(move_local(t, "C", "A", "above"))
+        self.assertEqual([r["name"] for r in t.local_subflows],
+                         ["C", "A", "B"])
+        self.assertTrue(move_local(t, "C", "B", "under"))
+        self.assertEqual([r["name"] for r in t.local_subflows],
+                         ["A", "B", "C"])
+        self.assertEqual(len(t.undo), 2)
 
-    def test_promoting_moves_it_to_the_library_and_calls_still_resolve(self):
-        t = OpsTarget([call("Greet")], [helper("Greet", setv("m = hi"))])
-        path = promote_local(t, "Greet", self.directory.name)
-        self.assertTrue(os.path.isfile(path))
-        self.assertEqual(t.local_subflows, [])
-        library = load_library(self.directory.name)
-        self.assertEqual([r["name"] for r in library], ["Greet"])
-        self.assertEqual(library[0]["actions"][0]["assignment"], "m = hi")
-        self.assertEqual(len(t.undo), 1)
-
-    def test_promoting_is_refused_when_it_would_clash_or_break(self):
-        t = OpsTarget([], [helper("Greet")],
-                      [{"name": "greet", "id": "greet", "path": "/x"}])
+    def test_moving_onto_itself_or_a_missing_name_changes_nothing(self):
+        t = OpsTarget([], [helper("A"), helper("B")])
+        self.assertFalse(move_local(t, "A", "A", "above"))
         with self.assertRaises(GraphEditError):
-            promote_local(t, "Greet", self.directory.name)
-        t = OpsTarget([], [helper("A", call("B")), helper("B")])
-        with self.assertRaises(GraphEditError):
-            promote_local(t, "A", self.directory.name)
-        self.assertEqual(len(t.local_subflows), 2)
-        self.assertEqual(load_library(self.directory.name), [])
-
-    def test_copying_a_library_subflow_makes_an_editable_project_copy(self):
-        create_subflow("Shared", [setv("x = 1")], {"who": "all"},
-                       directory=self.directory.name,
-                       subflow_inputs=["who"],
-                       subflow_description="Shared helper")
-        library = load_library(self.directory.name)
-        t = OpsTarget([call("Shared")], library=library)
-        record = copy_to_project(t, "Shared")
-        self.assertTrue(is_local(record))
-        self.assertEqual(record["variables"], {"who": "all"})
-        self.assertEqual(record["subflow_inputs"], ["who"])
-        self.assertEqual(record["subflow_description"], "Shared helper")
-        self.assertEqual(record["actions"][0]["assignment"], "x = 1")
-        # The copy is what a call finds now; the library file is unchanged.
-        from webstudio.project.subflows import find_subflow
-        self.assertIs(find_subflow(t.subflows, "Shared"), record)
-        self.assertEqual(len(load_library(self.directory.name)), 1)
-        record["actions"].append(setv("y = 2"))
-        self.assertEqual(
-            len(load_library(self.directory.name)[0]["actions"]), 1)
-
-    def test_copying_twice_or_a_missing_one_is_refused(self):
-        create_subflow("Shared", [], {}, directory=self.directory.name)
-        t = OpsTarget([], library=load_library(self.directory.name))
-        copy_to_project(t, "Shared")
-        with self.assertRaises(GraphEditError):
-            copy_to_project(t, "Shared")
-        with self.assertRaises(GraphEditError):
-            copy_to_project(t, "Nothing")
+            move_local(t, "A", "Missing", "above")
+        self.assertEqual([r["name"] for r in t.local_subflows], ["A", "B"])
+        self.assertEqual(t.undo, [])
 
 
 if __name__ == "__main__":
