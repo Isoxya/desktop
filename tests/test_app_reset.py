@@ -153,12 +153,14 @@ class ResetTest(unittest.TestCase):
             "XDG_DOWNLOAD_DIR": "$HOME/My Downloads",
         }
         self.assertEqual(
-            reset.downloads_dir(environ), "/home/alice/My Downloads")
+            reset.downloads_dir(environ),
+            os.path.abspath("/home/alice/My Downloads"))
 
     def test_downloads_dir_falls_back_to_the_home_folder(self):
         environ = {"HOME": "/home/alice"}
         self.assertEqual(
-            reset.downloads_dir(environ), "/home/alice/Downloads")
+            reset.downloads_dir(environ),
+            os.path.abspath("/home/alice/Downloads"))
 
     def test_delete_refuses_a_path_outside_the_app(self):
         outside = os.path.join(self.temp.name, "other")

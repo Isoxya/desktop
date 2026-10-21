@@ -2,9 +2,18 @@
 
 Status: execution started, 2026-11-29
 
-Progress: platform abstraction, WebKit import guards, POSIX/Windows process
-helpers, Wine/MSYS2 setup scripts, NSIS script, and capability tests are in
-place. The WebView2 host/driver and borrowed-Windows spike remain.
+Progress: Phase 1's Wine/MSYS2 toolchain is working: UCRT64 GTK4,
+libadwaita, PyGObject, and the WebStudio core launch under Flatpak Wine,
+including docking and undocking. Wine-only font and client-side-shadow
+workarounds keep text readable and remove the opaque black border. Phase 2
+platform abstraction is complete except the Windows notifications/background/
+tray backend; a safe fallback disables background mode and skips the Linux
+portal on Windows. Windows path, process, result-channel, shell, secret,
+file/Downloads, and single-instance layers are in place and covered by mocked
+platform tests; the named-mutex and command-palette path behavior are also
+exercised under Flatpak Wine. The NSIS script, WebKit import guards, and
+capability tests remain. The WebView2 host/driver and the borrowed-Windows
+Phase 0 spike are still outstanding.
 
 This plan is separate from `GRAPH_EDITOR_PLAN.md`. It covers the Windows port,
 the embedded WebView2 browser, and the Windows installer. It does not change
@@ -73,12 +82,24 @@ browser-unavailable state, and keep the editor usable.
 
 MSYS2 UCRT64 currently provides:
 
-- `mingw-w64-gtk4` 4.24.x
-- `mingw-w64-libadwaita` 1.10.x
-- `mingw-w64-pygobject` 3.58.x
-- `mingw-w64-python` 3.14.x
-- `mingw-w64-adwaita-icon-theme` 51.x
-- `mingw-w64-nsis` 3.13.x
+- `mingw-w64-ucrt-x86_64-gtk4` 4.24.x
+- `mingw-w64-ucrt-x86_64-libadwaita` 1.10.x
+- `mingw-w64-ucrt-x86_64-python-gobject` 3.58.x
+- `mingw-w64-ucrt-x86_64-python` 3.14.x
+- `mingw-w64-ucrt-x86_64-adwaita-icon-theme` 51.x
+- `mingw-w64-ucrt-x86_64-nsis` 3.13.x
+
+Under Flatpak Wine 11.0 the MSYS2 installer's final `bash.exe --login` check
+hangs, but `pacman.exe` works directly. `tools/windows/setup-msys2-wine.sh`
+therefore drives pacman without a shell and uses an unsigned local package
+database for this disposable test prefix. The exact package snapshot is in
+`tools/windows/ucrt64-packages.txt`.
+
+Wine's default UI font is bitmap Tahoma 8, which GTK renders blocky and
+clipped. `tools/windows/run-webstudio.py` selects scalable Arial 11 for the
+test run, and the Windows stylesheet maps `monospace` to Courier New. Wine
+also paints GTK's client-side shadow as an opaque black border; the Wine-only
+stylesheet disables that shadow. Real Windows keeps its native font and shadow.
 
 MSYS2 has no WebKitGTK package. WebKitGTK is not a supported Windows stack for
 this app.
@@ -333,28 +354,31 @@ Gate: if embedding or the COM/CDP bridge fails, stop and choose a fallback
 
 ### Phase 1: Wine/MSYS2 build environment
 
-- [ ] W1.1 Install Wine and create a dedicated 64-bit prefix.
-- [ ] W1.2 Install MSYS2 UCRT64 in the prefix.
-- [ ] W1.3 Install GTK4, libadwaita, PyGObject, Python, Adwaita icons,
+- [x] W1.1 Install Wine and create a dedicated 64-bit prefix.
+- [x] W1.2 Install MSYS2 UCRT64 in the prefix.
+- [x] W1.3 Install GTK4, libadwaita, PyGObject, Python, Adwaita icons,
   NSIS, and build tools.
-- [ ] W1.4 Prove a minimal GTK4 window runs under Wine.
-- [ ] W1.5 Launch the WebStudio core under Wine.
-- [ ] W1.6 Script the environment setup and record package versions.
+- [x] W1.4 Prove a minimal GTK4 window runs under Wine.
+- [x] W1.5 Launch the WebStudio core under Wine.
+- [x] W1.6 Script the environment setup and record package versions.
 - [ ] W1.7 Add a WebView2-unavailable placeholder path.
 
 Gate: the core app launches under Wine. WebView2 is not required for this gate.
+Satisfied under Flatpak Wine 11.0 on 2026-12-03; the browser is still absent.
 
 ### Phase 2: Platform abstraction
 
-- [ ] W2.1 Add Windows path helpers and overrides.
-- [ ] W2.2 Add Windows process control and liveness checks.
-- [ ] W2.3 Replace `pass_fds`/`os.pipe` with a Windows-safe result channel.
-- [ ] W2.4 Add Windows shell parsing and command semantics.
-- [ ] W2.5 Add the Windows secret backend or environment fallback.
-- [ ] W2.6 Add Windows notifications/background/tray behavior.
-- [ ] W2.7 Add Windows file opening and Downloads lookup.
-- [ ] W2.8 Add single-instance behavior.
-- [ ] W2.9 Add platform unit tests with mocked `sys.platform`.
+- [x] W2.1 Add Windows path helpers and overrides.
+- [x] W2.2 Add Windows process control and liveness checks.
+- [x] W2.3 Replace `pass_fds`/`os.pipe` with a Windows-safe result channel.
+- [x] W2.4 Add Windows shell parsing and command semantics.
+- [x] W2.5 Add the Windows secret backend or environment fallback.
+- [ ] W2.6 Add Windows notifications/background/tray behavior. A safe fallback
+  is wired: Windows ignores a saved background preference and skips the
+  Linux-only portal until a tray/toast backend exists.
+- [x] W2.7 Add Windows file opening and Downloads lookup.
+- [x] W2.8 Add single-instance behavior.
+- [x] W2.9 Add platform unit tests with mocked `sys.platform`.
 
 ### Phase 3: Core GTK port
 

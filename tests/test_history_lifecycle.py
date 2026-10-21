@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Command history, undo state and the journal view follow their document."""
 
+import os
 import unittest
 
 from tests.support import require_gtk
@@ -69,7 +70,8 @@ class DocumentSessionsTest(unittest.TestCase):
             "/projects/two.webstudio", "/projects/two.webstudio")
         self.assertEqual(plan.save_document, "")
         self.assertEqual(plan.restore_document, "")
-        self.assertEqual(plan.discard_main, "/projects/one.webstudio")
+        self.assertEqual(
+            plan.discard_main, os.path.abspath("/projects/one.webstudio"))
 
     def test_switch_plan_starts_clean_without_a_previous_project(self):
         plan = switch_plan(None, None, "/projects/one.webstudio",

@@ -205,6 +205,7 @@ class HeadlessImportTest(unittest.TestCase):
     def test_domain_imports_with_gi_blocked(self):
         script = (
             "import sys\n"
+            f"sys.path.insert(0, {str(REPO_ROOT)!r})\n"
             "sys.modules['gi'] = None\n"
             "sys.modules['gi.repository'] = None\n"
             f"for name in {self.MODULES!r}:\n"

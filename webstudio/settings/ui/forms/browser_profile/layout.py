@@ -416,6 +416,12 @@ class BrowserProfileLayoutMixin:
                 "opens at once when you start it again. Quit it for good "
                 "from its notification, with Ctrl+Q, or from the desktop's "
                 "list of background apps.")
+            from webstudio.platform.notifications import background_available
+            if not background_available():
+                background_row.set_sensitive(False)
+                background_row.set_subtitle(
+                    "Background mode is not available on this platform yet. "
+                    "The saved preference is kept for when it is.")
             background_row.set_active(bool(self.ui_config.get(
                 "run_in_background",
                 DEFAULT_UI_PREFERENCES["run_in_background"])))

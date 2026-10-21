@@ -60,6 +60,9 @@ class WebStudioApp(Adw.Application):
         A preference toggled a moment ago may still be waiting to be written,
         so it is written first.
         """
+        from webstudio.platform.notifications import (
+            background_preference_supported,
+        )
         from webstudio.settings.ui_preferences import (
             background_mode_enabled, load_ui_preferences,
         )
@@ -72,15 +75,22 @@ class WebStudioApp(Adw.Application):
             except Exception as exc:
                 print(f"Could not save the preferences first: {exc}")
         try:
-            return background_mode_enabled(load_ui_preferences())
+            return background_preference_supported(
+                background_mode_enabled(load_ui_preferences()))
         except Exception as exc:
             print(f"Could not read the background preference: {exc}")
             return False
 
+    @staticmethod
+    def _background_portal_enabled():
+        """Whether this platform uses the freedesktop background portal."""
+        from webstudio.platform.notifications import background_mode
+        return background_mode() == "portal"
+
     def background_mode_changed(self, enabled):
         """The preference was switched: ask the desktop while the user is
         looking, so a permission question appears in context."""
-        if enabled:
+        if enabled and self._background_portal_enabled():
             from webstudio.ui import background_portal
             background_portal.request_background()
 
@@ -106,12 +116,13 @@ class WebStudioApp(Adw.Application):
             self.hold()
             self._held = True
         self._background = True
-        try:
-            from webstudio.ui import background_portal
-            background_portal.request_background()
-            background_portal.set_status("Running in the background")
-        except Exception as exc:
-            print(f"Could not tell the desktop about the background: {exc}")
+        if self._background_portal_enabled():
+            try:
+                from webstudio.ui import background_portal
+                background_portal.request_background()
+                background_portal.set_status("Running in the background")
+            except Exception as exc:
+                print(f"Could not tell the desktop about the background: {exc}")
         self._notify_background()
         self._follow_runs_in_background()
 
@@ -139,10 +150,14 @@ class WebStudioApp(Adw.Application):
             self._held = False
         try:
             self.withdraw_notification("background")
-            from webstudio.ui import background_portal
-            background_portal.set_status("")
         except Exception as exc:
-            print(f"Could not clear the background status: {exc}")
+            print(f"Could not withdraw the background notice: {exc}")
+        if self._background_portal_enabled():
+            try:
+                from webstudio.ui import background_portal
+                background_portal.set_status("")
+            except Exception as exc:
+                print(f"Could not clear the background status: {exc}")
 
     def _runs_summary(self):
         from webstudio.runs.summary import summarize
@@ -154,6 +169,8 @@ class WebStudioApp(Adw.Application):
         """Say that the application is still running, how to get it back or
         end it, and what its flows are doing.  Said again only when that
         changes."""
+        from webstudio.platform.notifications import notifications_available
+
         summary = self._runs_summary()
         body = ("It stays in the background after you closed it. Open it "
                 "again from your apps, or quit it here.")
@@ -164,25 +181,27 @@ class WebStudioApp(Adw.Application):
             return
         self._background_notice = key
         self._notified_background = True
-        note = Gio.Notification.new("WebStudio is still running")
-        note.set_body(body)
-        note.set_priority(
-            Gio.NotificationPriority.NORMAL if summary.attention
-            else Gio.NotificationPriority.LOW)
-        note.set_default_action("app.show")
-        note.add_button("Open", "app.show")
-        note.add_button("Quit", "app.quit-completely")
-        try:
-            self.send_notification("background", note)
-        except Exception as exc:
-            print(f"Could not show the background notice: {exc}")
-        try:
-            from webstudio.ui import background_portal
-            background_portal.set_status(
-                summary.text().capitalize() if summary.total
-                else "Running in the background")
-        except Exception as exc:
-            print(f"Could not update the background status: {exc}")
+        if notifications_available():
+            note = Gio.Notification.new("WebStudio is still running")
+            note.set_body(body)
+            note.set_priority(
+                Gio.NotificationPriority.NORMAL if summary.attention
+                else Gio.NotificationPriority.LOW)
+            note.set_default_action("app.show")
+            note.add_button("Open", "app.show")
+            note.add_button("Quit", "app.quit-completely")
+            try:
+                self.send_notification("background", note)
+            except Exception as exc:
+                print(f"Could not show the background notice: {exc}")
+        if self._background_portal_enabled():
+            try:
+                from webstudio.ui import background_portal
+                background_portal.set_status(
+                    summary.text().capitalize() if summary.total
+                    else "Running in the background")
+            except Exception as exc:
+                print(f"Could not update the background status: {exc}")
 
     def quit_completely(self):
         """End the application whatever the background preference says.
@@ -613,13 +632,25 @@ def _load_extensions():
 
 
 def main():
-    # User provider manifests are runtime data.  Load them once here so the
-    # importable provider registry stays deterministic for tests and tools.
-    from webstudio.ai.providers import registry
-    registry.reload_providers()
-    _load_extensions()
-    app = WebStudioApp()
-    return app.run(sys.argv)
+    # Windows has no application-id activation like GApplication gets from
+    # D-Bus, so guard the GUI with a session-wide mutex before doing the rest
+    # of the startup work.  On Linux this is a no-op.
+    from webstudio.platform.single_instance import SingleInstance
+
+    instance = SingleInstance()
+    if not instance.acquire():
+        print("WebStudio is already running.", file=sys.stderr)
+        return 0
+    try:
+        # User provider manifests are runtime data.  Load them once here so the
+        # importable provider registry stays deterministic for tests and tools.
+        from webstudio.ai.providers import registry
+        registry.reload_providers()
+        _load_extensions()
+        app = WebStudioApp()
+        return app.run(sys.argv)
+    finally:
+        instance.release()
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
 """The two escape hatches are contained: argv shell and isolated Python."""
 
+import os
 import queue
 import shlex
+import subprocess
 import sys
 import tempfile
 import threading
@@ -52,6 +54,8 @@ class ShellSafetyTest(unittest.TestCase):
 
     def _python_command(self, source, *arguments):
         parts = [sys.executable, "-c", source, *arguments]
+        if os.name == "nt":
+            return subprocess.list2cmdline(parts)
         return " ".join(shlex.quote(part) for part in parts)
 
     def test_argv_mode_preserves_quoted_arguments(self):
@@ -74,12 +78,14 @@ class ShellSafetyTest(unittest.TestCase):
         self.assertEqual(self.variables["output"], argument)
 
     def test_shell_mode_is_explicit(self):
+        command = ("echo one&echo two" if os.name == "nt"
+                   else "printf 'one\\ntwo\\n'")
         self.run_actions([
             make("Run_Shell_Command_Script",
-                 command="printf 'one\\ntwo\\n'", shell=True,
+                 command=command, shell=True,
                  save_to="output"),
         ])
-        self.assertEqual(self.variables["output"], "one\ntwo")
+        self.assertEqual(self.variables["output"].splitlines(), ["one", "two"])
 
     def test_cwd_environment_and_stdin(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -151,12 +157,15 @@ class ShellSafetyTest(unittest.TestCase):
             ])
         self.assertEqual(raised.exception.code, "invalid_environment")
 
-        with self.assertRaises(ActionError) as raised:
-            self.run_actions([
-                make("Run_Shell_Command_Script",
-                     command="printf 'unterminated", save_to="output"),
-            ])
-        self.assertEqual(raised.exception.code, "invalid_arguments")
+        if os.name != "nt":
+            # CommandLineToArgvW accepts unmatched quotes; POSIX shlex does
+            # not, so only the POSIX splitter has this structured error.
+            with self.assertRaises(ActionError) as raised:
+                self.run_actions([
+                    make("Run_Shell_Command_Script",
+                         command="printf 'unterminated", save_to="output"),
+                ])
+            self.assertEqual(raised.exception.code, "invalid_arguments")
 
 
 class PythonSafetyTest(unittest.TestCase):

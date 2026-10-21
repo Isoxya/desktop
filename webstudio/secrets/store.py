@@ -62,6 +62,9 @@ def default_store():
     if backend.lower() in ("env", "environment"):
         from webstudio.secrets.env import EnvSecretStore
         return EnvSecretStore()
+    from webstudio.platform import secrets as platform_secrets
+    if platform_secrets.IS_WINDOWS:
+        return platform_secrets.backend()
     from webstudio.secrets.libsecret import LibSecretStore
     return LibSecretStore()
 

@@ -8,6 +8,7 @@ buttons) and ``webstudio.ui.shell.run_notice`` (the editor's own run).
 
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 from tests.test_run_session import FakeHeadless
 from webstudio.app.events import RunFailed, RunFinished, UserPrompt
@@ -321,6 +322,16 @@ class FakeRegistry:
 
 
 class NotifierCase(unittest.TestCase):
+    def setUp(self):
+        # These cases exercise the notifier itself, not whether the host
+        # platform has a notification service.  MissingBackendTest overrides
+        # this to cover the platform gate.
+        patcher = mock.patch(
+            "webstudio.platform.notifications.notifications_available",
+            return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def notifier(self, windows=()):
         from webstudio.ui.run_notifier import RunNotifier
 
@@ -334,6 +345,19 @@ class NotifierCase(unittest.TestCase):
         registry = notifier.registry
         registry.announce(run.project_path, run)
         return app
+
+
+@requires_gi
+class MissingBackendTest(NotifierCase):
+    def test_no_notification_backend_sends_nothing(self):
+        notifier, app, _registry = self.notifier()
+        with mock.patch(
+                "webstudio.platform.notifications.notifications_available",
+                return_value=False):
+            self.show(notifier, app, finished())
+            self.assertFalse(notifier.announce_editor_run(
+                "run-1", "a", NOTICE_SUCCESS))
+        self.assertEqual(app.sent, [])
 
 
 @requires_gi
@@ -506,6 +530,11 @@ class RealRegistryTest(unittest.TestCase):
     """The notifier against the registry it is actually given."""
 
     def setUp(self):
+        patcher = mock.patch(
+            "webstudio.platform.notifications.notifications_available",
+            return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         from tests.test_run_registry import ManualScheduler, builder
         from webstudio.runs.registry import RunRegistry
         from webstudio.ui.run_notifier import RunNotifier

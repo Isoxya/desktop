@@ -61,6 +61,47 @@ class PortalTest(unittest.TestCase):
             self.assertFalse(background_portal.set_status("x"))
 
 
+class PlatformBackgroundTest(unittest.TestCase):
+    @require_gtk
+    def test_windows_does_not_use_the_linux_portal(self):
+        from webstudio.main import WebStudioApp
+
+        app = SimpleNamespace(
+            _background_portal_enabled=WebStudioApp._background_portal_enabled)
+        with mock.patch(
+                "webstudio.platform.notifications.background_mode",
+                return_value="tray"), mock.patch.object(
+                    background_portal, "request_background") as request:
+            WebStudioApp.background_mode_changed(app, True)
+        request.assert_not_called()
+
+    @require_gtk
+    def test_linux_still_asks_the_portal(self):
+        from webstudio.main import WebStudioApp
+
+        app = SimpleNamespace(
+            _background_portal_enabled=WebStudioApp._background_portal_enabled)
+        with mock.patch(
+                "webstudio.platform.notifications.background_mode",
+                return_value="portal"), mock.patch.object(
+                    background_portal, "request_background") as request:
+            WebStudioApp.background_mode_changed(app, True)
+        request.assert_called_once_with()
+
+    @require_gtk
+    def test_an_unavailable_backend_ignores_a_saved_preference(self):
+        from webstudio.main import WebStudioApp
+
+        app = SimpleNamespace(_main_window=None)
+        with mock.patch(
+                "webstudio.platform.notifications."
+                "background_preference_supported",
+                return_value=False), mock.patch(
+                    "webstudio.settings.ui_preferences.load_ui_preferences",
+                    return_value={"run_in_background": True}):
+            self.assertFalse(WebStudioApp._background_enabled(app))
+
+
 class PreferenceHookTest(unittest.TestCase):
     """The editor tells the application when the preference is switched."""
 

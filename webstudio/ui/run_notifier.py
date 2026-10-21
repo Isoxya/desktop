@@ -71,14 +71,17 @@ class RunNotifier:
         if self.in_front():
             self._withdraw(key)
             return False
-        self._send(make_notice(key, name, kind, detail))
-        return True
+        return self._send(make_notice(key, name, kind, detail))
 
     def withdraw_editor_run(self, run_id):
         self._withdraw(f"editor-run-{run_id or 'current'}")
 
     # -- sending ---------------------------------------------------------- #
     def _send(self, notice):
+        from webstudio.platform.notifications import notifications_available
+
+        if not notifications_available():
+            return False
         note = self._new_notification(notice.title)
         note.set_body(notice.body)
         note.set_priority(
@@ -91,8 +94,10 @@ class RunNotifier:
         try:
             self.app.send_notification(notice.key, note)
             self._sent.add(notice.key)
+            return True
         except Exception as exc:
             print(f"Could not show the flow notice: {exc}")
+            return False
 
     def _withdraw(self, key):
         if key not in self._sent:

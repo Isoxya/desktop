@@ -87,12 +87,13 @@ SPEC = ActionSpec(
 
 import json
 import os
-import shlex
 import subprocess
 
 from webstudio.actions.runtime.errors import ControlFlow
 from webstudio.actions.runtime.execution.errors import ActionError
 from webstudio.actions.runtime.process import communicate_interruptibly
+from webstudio.platform.paths import normalize_user_path
+from webstudio.platform.shell import split_command
 from webstudio.secrets import redact_text
 
 
@@ -150,7 +151,7 @@ def _working_directory(ctx, raw):
     if raw in (None, ""):
         return None
     value = ctx.resolve_path(raw)
-    text = str(value or "").strip()
+    text = normalize_user_path(str(value or "").strip())
     return os.path.abspath(os.path.expanduser(text)) if text else None
 
 
@@ -160,9 +161,8 @@ def _command_arguments(command, use_shell):
             raise ActionError(
                 "The shell command is empty.", code="invalid_arguments")
         return command
-    from webstudio.platform.process import IS_WINDOWS
     try:
-        arguments = shlex.split(command, posix=not IS_WINDOWS)
+        arguments = split_command(command)
     except ValueError as exc:
         raise ActionError(
             f"The shell command could not be split into arguments: {exc}",

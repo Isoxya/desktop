@@ -12,11 +12,12 @@ from webstudio.actions.runtime.execution import journal as journal_module
 from webstudio.actions.runtime.execution import report as report_module
 from webstudio.actions.runtime.execution.errors import ActionError
 from webstudio.actions.runtime.execution.report import RunReport
+from webstudio.platform import secrets as platform_secrets
 from webstudio.project import load_app_state, save_app_state
 from webstudio.project.archive import read_project_json
 from webstudio.secrets import (
     EnvSecretStore, MemorySecretStore, SecretNotFound, SecretRef,
-    SecretStoreUnavailable, SecretStr, clear_known_secrets,
+    SecretStoreUnavailable, SecretStr, clear_known_secrets, default_store,
     encode_secret_values, get_secret, redact_text, redact_value,
     resolve_secret_refs, set_secret, set_secret_store,
 )
@@ -44,6 +45,32 @@ class SecretStoreTest(unittest.TestCase):
             store.get("other")
         with self.assertRaises(SecretStoreUnavailable):
             store.set("api_key", "nope")
+
+    def test_windows_session_store_round_trip(self):
+        environ = {}
+        store = platform_secrets.SecretStore(environ=environ)
+        self.assertTrue(store.available())
+        self.assertIn("session-only", store.warning)
+        with self.assertRaises(SecretNotFound):
+            store.get("api.key")
+        store.set("api.key", "sk-session-value")
+        self.assertEqual(store.get("api.key"), "sk-session-value")
+        self.assertEqual(
+            environ["WEBSTUDIO_SECRET_API_KEY"], "sk-session-value")
+        store.delete("api.key")
+        with self.assertRaises(SecretNotFound):
+            store.get("api.key")
+        store.set("first", "1")
+        store.set("second", "2")
+        self.assertTrue(store.clear_all())
+        self.assertEqual(
+            [name for name in environ
+             if name.startswith(platform_secrets.DEFAULT_PREFIX)], [])
+
+    def test_default_store_uses_the_windows_session_backend(self):
+        with mock.patch.object(platform_secrets, "IS_WINDOWS", True):
+            store = default_store()
+        self.assertIsInstance(store, platform_secrets.SecretStore)
 
     def test_redaction_covers_text_names_and_resolved_values(self):
         set_secret("api_key", "sk-live-value")

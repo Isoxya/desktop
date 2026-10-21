@@ -22,15 +22,16 @@ def _finish_process(proc):
         return proc.communicate()
 
 
-def _write_stdin(proc, text):
+def _write_stdin(stream, text):
     """Feed standard input without blocking the Stop/timeout watchdog."""
     try:
-        proc.stdin.write(text)
+        stream.write(text)
+        stream.flush()
     except (BrokenPipeError, OSError, ValueError):
         pass
     finally:
         try:
-            proc.stdin.close()
+            stream.close()
         except (BrokenPipeError, OSError, ValueError):
             pass
 
@@ -49,8 +50,14 @@ def communicate_interruptibly(proc, stop_check=None, timeout=None,
     deadline = time.monotonic() + timeout if timeout else None
     writer = None
     if stdin_text is not None and proc.stdin is not None:
+        # ``communicate()`` flushes and closes ``proc.stdin`` itself, which
+        # races with the writer thread and can fail on an already-closed
+        # stream.  Hand ownership to the writer and hide the stream from
+        # ``communicate()``; the writer closes it to signal EOF.
+        stream = proc.stdin
+        proc.stdin = None
         writer = threading.Thread(
-            target=_write_stdin, args=(proc, stdin_text), daemon=True)
+            target=_write_stdin, args=(stream, stdin_text), daemon=True)
         writer.start()
     try:
         while True:

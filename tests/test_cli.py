@@ -149,6 +149,7 @@ class CliTestCase(unittest.TestCase):
         ])
         code = (
             "import sys\n"
+            f"sys.path.insert(0, {str(REPO_ROOT)!r})\n"
             "from webstudio.cli import main\n"
             "try:\n"
             "    main(['--help'])\n"
