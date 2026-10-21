@@ -184,6 +184,36 @@ class RuntimeTest(unittest.TestCase):
                 found = runtime._from_env()
         self.assertEqual(found.client_path, os.path.abspath(tmp))
 
+    def test_client_folder_can_be_per_user(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = os.path.join(
+                tmp, "Microsoft", "EdgeWebView", "Application", "1.2.3")
+            _touch(os.path.join(folder, "msedgewebview2.exe"))
+            environment = {
+                "ProgramFiles(x86)": "",
+                "ProgramFiles": "",
+                "LOCALAPPDATA": tmp,
+                "APPDATA": "",
+            }
+            with mock.patch.dict(os.environ, environment, clear=False):
+                self.assertEqual(runtime._client_folder("1.2.3"), folder)
+
+    def test_filesystem_fallback_checks_per_user_runtime(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = os.path.join(
+                tmp, "Microsoft", "EdgeWebView", "Application", "1.2.3")
+            _touch(os.path.join(folder, "msedgewebview2.exe"))
+            environment = {
+                "ProgramFiles(x86)": "",
+                "ProgramFiles": "",
+                "LOCALAPPDATA": tmp,
+                "APPDATA": "",
+            }
+            with mock.patch.dict(os.environ, environment, clear=False):
+                found = runtime._from_filesystem()
+        self.assertIsNotNone(found)
+        self.assertEqual(found.client_path, folder)
+
     def test_find_runtime_prefers_the_environment_override(self):
         found = runtime.WebView2Runtime("9.9.9", r"C:\runtime")
         with mock.patch.object(runtime, "IS_WINDOWS", True), \

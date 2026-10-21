@@ -324,13 +324,15 @@ class CDPEventSubscription:
             self._receiver = None
             self._handler = None
             self._token = None
-        if receiver is not None:
-            try:
-                if token is not None:
-                    receiver.remove_handler(token)
-            finally:
-                receiver.close()
-        self.client._unregister_subscription(self)
+        try:
+            if receiver is not None:
+                try:
+                    if token is not None:
+                        receiver.remove_handler(token)
+                finally:
+                    receiver.close()
+        finally:
+            self.client._unregister_subscription(self)
 
     def close(self):
         """Remove the event handler and release the receiver."""

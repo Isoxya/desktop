@@ -166,14 +166,24 @@ class HeadlessWindow:
         return True
 
     def create_browser_webview(self, profile_name=None):
-        """Create a WebKit view bound to one built-in profile's session."""
+        """Create a browser host bound to one built-in profile."""
+        from webstudio.browser.backends import (
+            WEBVIEW2, select_backend, unavailable_message,
+        )
+        from webstudio.browser import profiles
+
+        backend = select_backend()
+        if not backend.available:
+            raise RuntimeError(unavailable_message(backend))
+        name = profiles.sanitize_profile_name(self.scoped_profile_name(
+            profile_name or self.selected_profile_name()))
+        if backend.name == WEBVIEW2:
+            from webstudio.browser.webview2.host import WebView2Host
+            host = WebView2Host(profile_name=name)
+            host._ws_profile_name = name
+            return host
         if not HAS_WEBKIT:
-            from webstudio.browser.backends import (
-                select_backend, unavailable_message,
-            )
-            raise RuntimeError(unavailable_message(select_backend()))
-        name = self.scoped_profile_name(
-            profile_name or self.selected_profile_name())
+            raise RuntimeError(unavailable_message(backend))
         session = network_session(name)
         view = WebKit.WebView(network_session=session)
 
@@ -220,6 +230,16 @@ class HeadlessWindow:
         page.set_tooltip("New Tab")
         if getattr(child, "_ws_profile_name", None):
             page._ws_profile_name = child._ws_profile_name
+
+        if getattr(child, "IS_WEBVIEW2", False):
+            # A WebView2 controller needs a realized Win32 surface.  The
+            # headless window stays transparent and is never presented to the
+            # user, but mapping it gives the host an HWND.
+            try:
+                self.window.set_opacity(0.0)
+                self.window.present()
+            except Exception:
+                pass
 
         child.load_uri(url)
 

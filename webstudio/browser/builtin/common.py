@@ -7,18 +7,18 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-try:
-    gi.require_version("WebKit", "6.0")
-    HAS_WEBKIT = True
-except (ValueError, ImportError):
-    HAS_WEBKIT = False
-
 from gi.repository import GLib
 
-if HAS_WEBKIT:
+try:
+    gi.require_version("WebKit", "6.0")
     from gi.repository import WebKit
-else:  # pragma: no cover - keeps the module importable without WebKit
+    HAS_WEBKIT = True
+except Exception:
+    # Missing typelib, a Windows build, or a broken GTK/WebKit pairing must
+    # all degrade to the capability report instead of breaking the browser
+    # package import.
     WebKit = None
+    HAS_WEBKIT = False
 
 from webstudio.browser.compat import (
     TimeoutException,

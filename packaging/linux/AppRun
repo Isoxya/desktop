@@ -1,0 +1,31 @@
+#!/bin/sh
+# AppImage entry point.  The AppDir is assembled from the GNOME Flatpak
+# runtime plus the app's installed files, so keep every lookup relative to
+# the mount point instead of the build machine's /usr.
+set -e
+
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
+export PATH="$HERE/usr/bin:$PATH"
+export LD_LIBRARY_PATH="$HERE/usr/lib:$HERE/usr/lib/x86_64-linux-gnu:$HERE/usr/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export PYTHONHOME="$HERE/usr"
+export PYTHONPATH="$HERE/usr/share/webstudio${PYTHONPATH:+:$PYTHONPATH}"
+export GI_TYPELIB_PATH="$HERE/usr/lib/x86_64-linux-gnu/girepository-1.0:$HERE/usr/lib/girepository-1.0${GI_TYPELIB_PATH:+:$GI_TYPELIB_PATH}"
+export GSETTINGS_SCHEMA_DIR="$HERE/usr/share/glib-2.0/schemas"
+export XDG_DATA_DIRS="$HERE/usr/share${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
+
+if [ -f "$HERE/usr/etc/fonts/fonts.conf" ]; then
+  export FONTCONFIG_FILE="$HERE/usr/etc/fonts/fonts.conf"
+  export FONTCONFIG_PATH="$HERE/usr/etc/fonts"
+fi
+
+for cache in \
+  "$HERE/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache" \
+  "$HERE/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache"; do
+  if [ -f "$cache" ]; then
+    export GDK_PIXBUF_MODULE_FILE="$cache"
+    break
+  fi
+done
+
+exec "$HERE/usr/bin/python3" -m webstudio.main "$@"

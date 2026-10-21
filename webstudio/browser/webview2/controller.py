@@ -10,23 +10,36 @@ points.  The synchronous CDP facade lives in :mod:`webstudio.browser.webview2.cd
 
 import ctypes
 
+from webstudio.browser import profiles
 from webstudio.browser.webview2.com import (
     ComCallback, ComError, ComEventHandler, ComPtr, EventRegistrationToken,
     HRESULT, IID_ICoreWebView2ContentLoadingEventHandler,
     IID_ICoreWebView2CreateCoreWebView2ControllerCompletedHandler,
     IID_ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,
     IID_ICoreWebView2DocumentTitleChangedEventHandler,
+    IID_ICoreWebView2Environment10,
     IID_ICoreWebView2NavigationCompletedEventHandler,
+    IID_ICoreWebView2NewWindowRequestedEventHandler,
+    IID_ICoreWebView2PermissionRequestedEventHandler,
+    IID_ICoreWebView2ProcessFailedEventHandler,
     IID_ICoreWebView2SourceChangedEventHandler, RECT,
-    check_hresult, co_initialize, co_task_mem_free,
+    check_hresult, co_initialize, co_task_mem_free, take_string,
 )
-from webstudio.browser.webview2.environment import environment_options
+from webstudio.browser.webview2.environment import (
+    browser_executable_folder as env_browser_executable_folder,
+    environment_options,
+)
 from webstudio.browser.webview2.events import LoadEvent
 from webstudio.browser.webview2.loader import load_loader
 
 
 _ENV_CREATE_CONTROLLER = 3
 _ENV_GET_BROWSER_VERSION = 5
+_ENV10_CREATE_CONTROLLER_OPTIONS = 20
+_ENV10_CREATE_CONTROLLER_WITH_OPTIONS = 21
+
+_OPTIONS_PUT_PROFILE_NAME = 4
+_OPTIONS_PUT_IN_PRIVATE_MODE = 6
 
 _CONTROLLER_GET_IS_VISIBLE = 3
 _CONTROLLER_PUT_IS_VISIBLE = 4
@@ -39,11 +52,18 @@ _CONTROLLER_GET_CORE = 25
 _CORE_GET_SOURCE = 4
 _CORE_NAVIGATE = 5
 _CORE_ADD_CONTENT_LOADING = 9
+_SOURCE_GET_IS_NEW_DOCUMENT = 3
 _CORE_REMOVE_CONTENT_LOADING = 10
 _CORE_ADD_SOURCE_CHANGED = 11
 _CORE_REMOVE_SOURCE_CHANGED = 12
 _CORE_ADD_NAVIGATION_COMPLETED = 15
 _CORE_REMOVE_NAVIGATION_COMPLETED = 16
+_CORE_ADD_SCRIPT_DIALOG_OPENING = 21
+_CORE_REMOVE_SCRIPT_DIALOG_OPENING = 22
+_CORE_ADD_PERMISSION_REQUESTED = 23
+_CORE_REMOVE_PERMISSION_REQUESTED = 24
+_CORE_ADD_PROCESS_FAILED = 25
+_CORE_REMOVE_PROCESS_FAILED = 26
 _CORE_RELOAD = 31
 _CORE_CALL_DEVTOOLS_PROTOCOL_METHOD = 36
 _CORE_GET_CAN_GO_BACK = 38
@@ -51,9 +71,23 @@ _CORE_GET_CAN_GO_FORWARD = 39
 _CORE_GO_BACK = 40
 _CORE_GO_FORWARD = 41
 _CORE_GET_DEVTOOLS_PROTOCOL_EVENT_RECEIVER = 42
+_CORE_ADD_NEW_WINDOW_REQUESTED = 44
+_CORE_REMOVE_NEW_WINDOW_REQUESTED = 45
 _CORE_ADD_DOCUMENT_TITLE_CHANGED = 46
 _CORE_REMOVE_DOCUMENT_TITLE_CHANGED = 47
 _CORE_GET_DOCUMENT_TITLE = 48
+
+_NEW_WINDOW_GET_URI = 3
+_NEW_WINDOW_PUT_HANDLED = 6
+_PROCESS_FAILED_GET_KIND = 3
+_PERMISSION_GET_URI = 3
+_PERMISSION_GET_KIND = 4
+_PERMISSION_GET_USER_INITIATED = 5
+_PERMISSION_GET_STATE = 6
+_PERMISSION_PUT_STATE = 7
+
+_PERMISSION_STATE_ALLOW = 1
+_PERMISSION_STATE_DENY = 2
 
 _MOVE_FOCUS_PROGRAMMATIC = 0
 
@@ -91,13 +125,17 @@ class ControllerCompletedCallback(ComCallback):
 
     def __init__(self, on_ready, on_error, environment,
                  on_title_changed=None, on_source_changed=None,
-                 on_load_event=None):
+                 on_load_event=None, on_new_window=None,
+                 on_process_failed=None, on_permission_requested=None):
         self._on_ready = on_ready
         self._on_error = on_error
         self._environment = environment
         self._on_title_changed = on_title_changed
         self._on_source_changed = on_source_changed
         self._on_load_event = on_load_event
+        self._on_new_window = on_new_window
+        self._on_process_failed = on_process_failed
+        self._on_permission_requested = on_permission_requested
         super().__init__()
 
     def handle(self, result, pointer):
@@ -115,6 +153,9 @@ class ControllerCompletedCallback(ComCallback):
             on_title_changed=self._on_title_changed,
             on_source_changed=self._on_source_changed,
             on_load_event=self._on_load_event,
+            on_new_window=self._on_new_window,
+            on_process_failed=self._on_process_failed,
+            on_permission_requested=self._on_permission_requested,
         ))
 
 
@@ -136,8 +177,20 @@ class _SourceChangedHandler(ComEventHandler):
         self._controller = controller
         super().__init__()
 
-    def handle(self, _sender, _args):
+    def handle(self, _sender, args_pointer):
         self._controller._emit_source(self._controller.get_source())
+        if not args_pointer:
+            return
+        # A fragment/history navigation does not reload the document and does
+        # not raise NavigationCompleted.  Finish the load here so automation
+        # waiting for the page does not run into its timeout.
+        try:
+            is_new_document = _arg_bool(
+                ComPtr(args_pointer), _SOURCE_GET_IS_NEW_DOCUMENT)
+        except Exception:
+            is_new_document = True
+        if not is_new_document:
+            self._controller._emit_load(LoadEvent.FINISHED)
 
 
 class _NavigationCompletedHandler(ComEventHandler):
@@ -160,6 +213,103 @@ class _DocumentTitleChangedHandler(ComEventHandler):
 
     def handle(self, _sender, _args):
         self._controller._emit_title(self._controller.get_title())
+
+
+def _arg_string(pointer, index):
+    value = ctypes.c_wchar_p()
+    check_hresult(pointer.invoke(
+        index,
+        HRESULT,
+        [ctypes.POINTER(ctypes.c_wchar_p)],
+        [ctypes.byref(value)],
+    ), "WebView2 event argument string")
+    return take_string(value)
+
+
+def _arg_int(pointer, index):
+    value = ctypes.c_int(0)
+    check_hresult(pointer.invoke(
+        index,
+        HRESULT,
+        [ctypes.POINTER(ctypes.c_int)],
+        [ctypes.byref(value)],
+    ), "WebView2 event argument int")
+    return int(value.value)
+
+
+def _arg_bool(pointer, index):
+    return bool(_arg_int(pointer, index))
+
+
+def _put_bool(pointer, index, value):
+    return check_hresult(pointer.invoke(
+        index,
+        HRESULT,
+        [ctypes.c_int],
+        [1 if value else 0],
+    ), "WebView2 event argument setter")
+
+
+class _NewWindowRequestedHandler(ComEventHandler):
+    IID = IID_ICoreWebView2NewWindowRequestedEventHandler
+
+    def __init__(self, controller):
+        self._controller = controller
+        super().__init__()
+
+    def handle(self, _sender, args_pointer):
+        if not args_pointer:
+            return
+        args = ComPtr(args_pointer)
+        uri = _arg_string(args, _NEW_WINDOW_GET_URI)
+        # Suppress WebView2's separate popup window; the GTK tab view owns
+        # browser windows in WebStudio.
+        try:
+            _put_bool(args, _NEW_WINDOW_PUT_HANDLED, True)
+        except Exception:
+            pass
+        self._controller._emit_new_window(uri)
+
+
+class _ProcessFailedHandler(ComEventHandler):
+    IID = IID_ICoreWebView2ProcessFailedEventHandler
+
+    def __init__(self, controller):
+        self._controller = controller
+        super().__init__()
+
+    def handle(self, _sender, args_pointer):
+        if not args_pointer:
+            return
+        args = ComPtr(args_pointer)
+        try:
+            kind = _arg_int(args, _PROCESS_FAILED_GET_KIND)
+        except Exception:
+            kind = -1
+        self._controller._emit_process_failed(kind)
+
+
+class _PermissionRequestedHandler(ComEventHandler):
+    IID = IID_ICoreWebView2PermissionRequestedEventHandler
+
+    def __init__(self, controller):
+        self._controller = controller
+        super().__init__()
+
+    def handle(self, _sender, args_pointer):
+        if not args_pointer:
+            return
+        args = ComPtr(args_pointer)
+        try:
+            uri = _arg_string(args, _PERMISSION_GET_URI)
+        except Exception:
+            uri = ""
+        try:
+            kind = _arg_int(args, _PERMISSION_GET_KIND)
+        except Exception:
+            kind = 0
+        # State remains DEFAULT, so WebView2 keeps its normal user prompt.
+        self._controller._emit_permission_requested(uri, kind)
 
 
 class WebView2DevToolsProtocolEventReceiver:
@@ -199,6 +349,7 @@ class WebView2Environment:
         self._ptr = ComPtr(pointer)
         self._loader = loader
         self._callbacks = []
+        self._controller_options = []
 
     def browser_version(self):
         value = ctypes.c_wchar_p()
@@ -215,14 +366,24 @@ class WebView2Environment:
 
     def create_controller(self, hwnd, on_ready, on_error,
                           on_title_changed=None, on_source_changed=None,
-                          on_load_event=None):
+                          on_load_event=None, profile_name=None,
+                          is_in_private_mode_enabled=False,
+                          on_new_window=None, on_process_failed=None,
+                          on_permission_requested=None):
         callback = ControllerCompletedCallback(
             on_ready, on_error, self,
             on_title_changed=on_title_changed,
             on_source_changed=on_source_changed,
             on_load_event=on_load_event,
+            on_new_window=on_new_window,
+            on_process_failed=on_process_failed,
+            on_permission_requested=on_permission_requested,
         )
         self._callbacks.append(callback)
+        if profile_name or is_in_private_mode_enabled:
+            self._create_controller_with_options(
+                hwnd, callback, profile_name, is_in_private_mode_enabled)
+            return callback
         result = self._ptr.invoke(
             _ENV_CREATE_CONTROLLER,
             HRESULT,
@@ -232,7 +393,65 @@ class WebView2Environment:
         check_hresult(result, "CreateCoreWebView2Controller")
         return callback
 
+    def _create_controller_with_options(
+            self, hwnd, callback, profile_name, is_in_private_mode_enabled):
+        try:
+            environment10 = self._ptr.query_interface(
+                IID_ICoreWebView2Environment10)
+        except Exception as exc:
+            raise WebView2ControllerError(
+                "This WebView2 Runtime is too old for named profiles or "
+                "private mode (ICoreWebView2Environment10 is unavailable)."
+            ) from exc
+        options = None
+        try:
+            pointer = ctypes.c_void_p()
+            check_hresult(environment10.invoke(
+                _ENV10_CREATE_CONTROLLER_OPTIONS,
+                HRESULT,
+                [ctypes.POINTER(ctypes.c_void_p)],
+                [ctypes.byref(pointer)],
+            ), "CreateCoreWebView2ControllerOptions")
+            if not pointer.value:
+                raise WebView2ControllerError(
+                    "WebView2 returned null controller options.")
+            options = ComPtr(pointer.value)
+            if profile_name:
+                check_hresult(options.invoke(
+                    _OPTIONS_PUT_PROFILE_NAME,
+                    HRESULT,
+                    [ctypes.c_wchar_p],
+                    [str(profile_name)],
+                ), "put_ProfileName")
+            if is_in_private_mode_enabled:
+                check_hresult(options.invoke(
+                    _OPTIONS_PUT_IN_PRIVATE_MODE,
+                    HRESULT,
+                    [ctypes.c_int],
+                    [1],
+                ), "put_IsInPrivateModeEnabled")
+            check_hresult(environment10.invoke(
+                _ENV10_CREATE_CONTROLLER_WITH_OPTIONS,
+                HRESULT,
+                [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p],
+                [ctypes.c_void_p(hwnd), options.pointer, callback.pointer],
+            ), "CreateCoreWebView2ControllerWithOptions")
+            # Keep the options alive until the environment closes; the
+            # controller creation call may hold it asynchronously.
+            self._controller_options.append(options)
+            options = None
+        finally:
+            if options is not None:
+                options.release()
+            environment10.release()
+
     def close(self):
+        for options in self._controller_options:
+            try:
+                options.release()
+            except Exception:
+                pass
+        self._controller_options = []
         self._ptr.release()
 
 
@@ -240,13 +459,18 @@ class WebView2Controller:
     """A ``ICoreWebView2Controller`` plus the base ``ICoreWebView2``."""
 
     def __init__(self, pointer, environment=None, on_title_changed=None,
-                 on_source_changed=None, on_load_event=None):
+                 on_source_changed=None, on_load_event=None,
+                 on_new_window=None, on_process_failed=None,
+                 on_permission_requested=None):
         self._ptr = ComPtr(pointer)
         self._environment = environment
         self._core = None
         self._on_title_changed = on_title_changed
         self._on_source_changed = on_source_changed
         self._on_load_event = on_load_event
+        self._on_new_window = on_new_window
+        self._on_process_failed = on_process_failed
+        self._on_permission_requested = on_permission_requested
         self._events = []
         self._events_installed = False
         self.event_error = None
@@ -280,6 +504,24 @@ class WebView2Controller:
                     _CORE_ADD_DOCUMENT_TITLE_CHANGED,
                     _CORE_REMOVE_DOCUMENT_TITLE_CHANGED,
                     _DocumentTitleChangedHandler(self),
+                )
+            if self._on_new_window is not None:
+                self._add_event(
+                    _CORE_ADD_NEW_WINDOW_REQUESTED,
+                    _CORE_REMOVE_NEW_WINDOW_REQUESTED,
+                    _NewWindowRequestedHandler(self),
+                )
+            if self._on_process_failed is not None:
+                self._add_event(
+                    _CORE_ADD_PROCESS_FAILED,
+                    _CORE_REMOVE_PROCESS_FAILED,
+                    _ProcessFailedHandler(self),
+                )
+            if self._on_permission_requested is not None:
+                self._add_event(
+                    _CORE_ADD_PERMISSION_REQUESTED,
+                    _CORE_REMOVE_PERMISSION_REQUESTED,
+                    _PermissionRequestedHandler(self),
                 )
         except Exception as exc:
             self.event_error = exc
@@ -322,6 +564,18 @@ class WebView2Controller:
     def _emit_title(self, title):
         if self._on_title_changed is not None:
             self._on_title_changed(title)
+
+    def _emit_new_window(self, uri):
+        if self._on_new_window is not None:
+            self._on_new_window(uri)
+
+    def _emit_process_failed(self, kind):
+        if self._on_process_failed is not None:
+            self._on_process_failed(kind)
+
+    def _emit_permission_requested(self, uri, kind):
+        if self._on_permission_requested is not None:
+            self._on_permission_requested(uri, kind)
 
     @property
     def core(self):
@@ -509,7 +763,8 @@ class WebView2ControllerRequest:
 
     def __init__(self, hwnd, profile_name, on_ready, on_error, loader=None,
                  on_title_changed=None, on_source_changed=None,
-                 on_load_event=None):
+                 on_load_event=None, on_new_window=None,
+                 on_process_failed=None, on_permission_requested=None):
         self.hwnd = int(hwnd)
         self.profile_name = str(profile_name or "Default")
         self._on_ready = on_ready
@@ -518,16 +773,21 @@ class WebView2ControllerRequest:
         self._on_title_changed = on_title_changed
         self._on_source_changed = on_source_changed
         self._on_load_event = on_load_event
+        self._on_new_window = on_new_window
+        self._on_process_failed = on_process_failed
+        self._on_permission_requested = on_permission_requested
         self._callbacks = []
         self._environment = None
         self._controller = None
         self._cancelled = False
+        self._environment_options = None
 
     def start(self):
         try:
             co_initialize()
             loader = self._loader or load_loader()
             options = environment_options(self.profile_name)
+            self._environment_options = options
             callback = create_environment(
                 options.user_data_folder,
                 self._on_environment,
@@ -544,6 +804,14 @@ class WebView2ControllerRequest:
             environment.close()
             return
         self._environment = environment
+        options = self._environment_options
+        profile_name = None
+        private_mode = False
+        if options is not None:
+            private_mode = bool(options.is_in_private_mode_enabled)
+            if (private_mode
+                    or options.profile_name != profiles.DEFAULT_PROFILE):
+                profile_name = options.profile_name
         try:
             callback = environment.create_controller(
                 self.hwnd,
@@ -552,6 +820,11 @@ class WebView2ControllerRequest:
                 on_title_changed=self._on_title_changed,
                 on_source_changed=self._on_source_changed,
                 on_load_event=self._on_load_event,
+                profile_name=profile_name,
+                is_in_private_mode_enabled=private_mode,
+                on_new_window=self._on_new_window,
+                on_process_failed=self._on_process_failed,
+                on_permission_requested=self._on_permission_requested,
             )
             self._callbacks.append(callback)
         except Exception as exc:
@@ -586,19 +859,24 @@ class WebView2ControllerRequest:
             self._environment = None
 
 
-def create_environment(user_data_folder, on_ready, on_error, loader=None):
+def create_environment(user_data_folder, on_ready, on_error, loader=None,
+                       browser_executable_folder=None):
     """Start asynchronous environment creation and return the callback."""
     loader = loader or load_loader()
+    if browser_executable_folder is None:
+        browser_executable_folder = env_browser_executable_folder()
     callback = EnvironmentCompletedCallback(on_ready, on_error, loader)
     result = loader.create_environment_with_options(
-        None, user_data_folder, None, callback.pointer)
+        browser_executable_folder, user_data_folder, None, callback.pointer)
     check_hresult(result, "CreateCoreWebView2EnvironmentWithOptions")
     return callback
 
 
 def create_controller_async(
         hwnd, profile_name=None, on_ready=None, on_error=None, loader=None,
-        on_title_changed=None, on_source_changed=None, on_load_event=None):
+        on_title_changed=None, on_source_changed=None, on_load_event=None,
+        on_new_window=None, on_process_failed=None,
+        on_permission_requested=None):
     """Start environment + controller creation for an HWND."""
     on_ready = on_ready or (lambda controller: None)
     on_error = on_error or (lambda error: None)
@@ -607,6 +885,9 @@ def create_controller_async(
         on_title_changed=on_title_changed,
         on_source_changed=on_source_changed,
         on_load_event=on_load_event,
+        on_new_window=on_new_window,
+        on_process_failed=on_process_failed,
+        on_permission_requested=on_permission_requested,
     )
     return request.start()
 

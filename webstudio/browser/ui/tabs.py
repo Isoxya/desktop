@@ -114,6 +114,56 @@ class BrowserTabsMixin:
         except Exception:
             pass
 
+    def on_webview2_new_window(self, host, uri):
+        """Open WebView2 ``window.open``/target=_blank requests as tabs."""
+        GLib.idle_add(self._open_webview2_new_window, host, str(uri or ""))
+
+    def _open_webview2_new_window(self, host, uri):
+        profile_name = getattr(host, "_ws_profile_name", None)
+        try:
+            self.create_browser_tab(
+                uri or "about:blank", select=True,
+                profile_name=profile_name)
+        except Exception as exc:
+            message = f"Could not open the requested browser window: {exc}"
+            print(message)
+            try:
+                self.log_browser_message(message)
+            except Exception:
+                pass
+        return False
+
+    def on_webview2_process_failed(self, _host, kind):
+        names = {
+            0: "browser process exited",
+            1: "render process exited",
+            2: "render process unresponsive",
+            3: "frame render process exited",
+            4: "utility process exited",
+            5: "sandbox helper process exited",
+            6: "GPU process exited",
+            7: "PPAPI plugin process exited",
+            8: "PPAPI broker process exited",
+        }
+        message = "WebView2 process failure: %s" % (
+            names.get(int(kind), "unknown (%s)" % (kind,)))
+        print(message)
+        try:
+            self.log_browser_message(message)
+        except Exception:
+            pass
+        try:
+            self.toast_overlay.add_toast(Adw.Toast.new(message))
+        except Exception:
+            pass
+
+    def on_webview2_permission_requested(self, _host, uri, kind):
+        try:
+            self.log_browser_message(
+                "WebView2 permission request (%s) from %s" % (kind, uri))
+        except Exception:
+            pass
+
     def create_browser_webview(self, profile_name=None):
         """A WebKit view bound to exactly one built-in profile's session.
 
@@ -239,6 +289,19 @@ class BrowserTabsMixin:
             child.connect("notify::uri", self.on_web_uri_changed)
             child.connect("notify::title", self.on_web_title_changed)
             child.connect("load-changed", self.on_web_load_changed)
+            child.connect("new-window-requested", self.on_webview2_new_window)
+            child.connect("process-failed", self.on_webview2_process_failed)
+            child.connect("permission-requested",
+                          self.on_webview2_permission_requested)
+            try:
+                child.set_script_message_handler(
+                    "recorderHandler",
+                    lambda payload: self.on_recorded_event_received(None, payload))
+                child.set_script_message_handler(
+                    "xpathHandler",
+                    lambda payload: self.on_xpath_received(None, payload))
+            except Exception as exc:
+                print(f"Could not register WebView2 script handlers: {exc}")
         else:
             child = Gtk.Label(label=unavailable_message(backend))
             child.set_justify(Gtk.Justification.CENTER)

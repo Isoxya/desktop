@@ -44,6 +44,9 @@ def _pending_dialog(view):
 def _on_main_thread():
     return threading.current_thread() is threading.main_thread()
 
+def _is_webview2(view):
+    return bool(getattr(view, "IS_WEBVIEW2", False))
+
 def pump(seconds=0.1):
     """Let the GTK main loop run for a moment (main thread only)."""
     if not _on_main_thread():
@@ -66,6 +69,24 @@ def evaluate(view, body, timeout=12.0, label="the browser page",
     scheduled on the main loop and the worker waits without touching GTK.
     """
     script = _wrap(_frame_prefix(frame_path) + body)
+    if _is_webview2(view):
+        try:
+            value = view.evaluate_javascript(
+                script, timeout=float(timeout))
+        except Exception as exc:
+            if _pending_dialog(view) is not None:
+                raise DialogOpen(
+                    "A JavaScript dialog is waiting for an answer.") from exc
+            raise BrowserToolError(
+                "Could not read %s: %s" % (label, exc)) from exc
+        try:
+            return _decode(value)
+        except BrowserToolError:
+            raise
+        except Exception as exc:
+            raise BrowserToolError(
+                "The page refused the request: %s"
+                % (str(exc).strip() or exc)) from exc
     state = {}
     done = threading.Event()
 

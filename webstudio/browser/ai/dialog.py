@@ -8,6 +8,72 @@ from webstudio.browser.ai.common import BrowserToolError, _assert_prepared_targe
 from webstudio.browser.ai.target import selected_target
 from webstudio.browser.builtin.common import WebKit
 from webstudio.browser.builtin.dialogs import DialogBroker
+from webstudio.browser.webview2.dialogs import WebView2DialogBroker
+
+
+class _WindowDriverAdapter:
+    """The small driver surface the WebView2 dialog broker reads."""
+
+    def __init__(self, window):
+        self.window = window
+
+
+class WebView2AIDialogBroker(WebView2DialogBroker):
+    """A CDP dialog broker for AI browser tools.
+
+    The automation driver installs its own subscriptions while a run is
+    active.  AI tools use this variant when they own the page instead.
+    """
+
+    def __init__(self, window):
+        super().__init__(_WindowDriverAdapter(window))
+        self.window = window
+        self.subscriptions = {}
+
+    def hook(self, view):
+        key = id(view)
+        try:
+            cdp = view.cdp
+        except Exception as exc:
+            print("Could not watch WebView2 dialogs: %s" % (exc,))
+            return
+        existing = self.subscriptions.get(key)
+        if existing is not None:
+            old_cdp, old_subscriptions = existing
+            if old_cdp is cdp:
+                return
+            # Moving the browser panel between windows replaces the native
+            # controller and its CDP client.  Drop the old subscriptions so
+            # this broker watches the replacement controller too.
+            for subscription in old_subscriptions:
+                try:
+                    subscription.close()
+                except Exception:
+                    pass
+            self.subscriptions.pop(key, None)
+        try:
+            try:
+                cdp.call("Page.enable")
+            except Exception:
+                pass
+            subscriptions = [
+                cdp.subscribe(
+                    "Page.javascriptDialogOpening",
+                    lambda payload, h=view: self.opened(h, payload)),
+                cdp.subscribe(
+                    "Page.javascriptDialogClosed",
+                    lambda payload, h=view: self.closed(h, payload)),
+            ]
+        except Exception as exc:
+            print("Could not watch WebView2 dialogs: %s" % (exc,))
+            return
+        self.subscriptions[key] = (cdp, subscriptions)
+
+    def open_record(self):
+        for record in self.pending:
+            if not record.answered:
+                return record
+        return None
 
 
 def _dialog_types():
@@ -53,21 +119,40 @@ def describe_record(record):
     }
 
 
-def broker_for(window):
+def _current_view(window):
+    view = getattr(window, "web_view", None)
+    if view is not None:
+        return view
+    tab_view = getattr(window, "browser_tab_view", None)
+    if tab_view is None:
+        return None
+    try:
+        page = tab_view.get_selected_page()
+        return page.get_child() if page is not None else None
+    except Exception:
+        return None
+
+
+def broker_for(window, view=None):
     """The window's dialog broker, shared with a running automation."""
     broker = getattr(window, "_ws_dialog_broker", None)
-    if broker is None:
+    if broker is not None:
+        return broker
+    view = view or _current_view(window)
+    if getattr(view, "IS_WEBVIEW2", False):
+        broker = WebView2AIDialogBroker(window)
+    else:
         broker = DialogBroker(window)
-        try:
-            window._ws_dialog_broker = broker
-        except Exception:
-            pass
+    try:
+        window._ws_dialog_broker = broker
+    except Exception:
+        pass
     return broker
 
 
 def arm(window, view):
     """Intercept dialogs while one AI action runs."""
-    broker = broker_for(window)
+    broker = broker_for(window, view)
     broker.hook(view)
     try:
         view._ws_ai_dialog_broker = broker
@@ -124,7 +209,10 @@ def dialog_status(window):
         except Exception:
             alert = None
         if alert is not None:
-            return describe_record(getattr(alert, "_rec", None))
+            record = getattr(alert, "_rec", None)
+            if record is None:
+                record = getattr(alert, "_record", None)
+            return describe_record(record)
     return {"open": False}
 
 

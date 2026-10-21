@@ -8,6 +8,7 @@ The functions here are headless so the runtime and UI share one model.
 
 import copy
 import json
+import os
 
 from webstudio import variables as variable_module
 from webstudio.project.errors import StateLoadError
