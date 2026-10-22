@@ -70,13 +70,42 @@ Requirements:
 
 - `flatpak` and `flatpak-builder`.
 - `org.gnome.Platform//51` and `org.gnome.Sdk//51` from Flathub.
-- `linuxdeploy` (preferred) or `appimagetool`.
+- `appimagetool` (preferred) or `linuxdeploy`.  The AppImage stage copies the
+  complete GNOME runtime into the AppDir, so it does not need linuxdeploy's
+  dependency-deployment pass.
 
 Build both Linux artifacts (Windows is skipped by default):
 
 ```sh
 tools/build-release.sh
 ```
+
+### Fedora container
+
+Flatpak-builder needs a nested mount namespace.  In a rootless Podman
+container that means running the build container with `--privileged`:
+
+```sh
+podman run --rm -it --privileged \
+  -v "$PWD:/work:Z" -w /work \
+  registry.fedoraproject.org/fedora-toolbox:45 bash
+
+dnf install -y flatpak flatpak-builder python3 which tar gzip
+flatpak remote-add --if-not-exists flathub \
+  https://flathub.org/repo/flathub.flatpakrepo
+flatpak install -y --noninteractive flathub \
+  org.gnome.Platform//51 org.gnome.Sdk//51
+
+curl -fL -o /usr/local/bin/appimagetool \
+  https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+chmod +x /usr/local/bin/appimagetool
+
+APPIMAGE_EXTRACT_AND_RUN=1 tools/build-release.sh
+```
+
+`APPIMAGE_EXTRACT_AND_RUN=1` lets appimagetool run without FUSE in the
+container.  The same environment variable is needed if the host cannot mount
+AppImages.
 
 Collect artifacts built on Windows too (copy the Windows `dist\` folder to the
 Linux machine first):

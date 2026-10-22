@@ -71,7 +71,7 @@ Options:
 
 Prerequisites:
   Flatpak: flatpak, flatpak-builder, org.gnome.Platform/Sdk 51
-  AppImage: linuxdeploy (or appimagetool); uses the Flatpak runtime
+  AppImage: appimagetool (preferred) or linuxdeploy; uses the Flatpak runtime
   Windows: build natively with tools\windows\build.bat on Windows, see
            docs/BUILDING.md; --with-wine additionally needs Wine/MSYS2
 
@@ -228,9 +228,12 @@ SOURCE="$WORK/source"
 [[ -f "$SOURCE/$MANIFEST" ]] || die "manifest missing from source snapshot"
 [[ -f "$SOURCE/webstudio/__init__.py" ]] || die "source snapshot is incomplete"
 
-# A quick syntax check; it writes only into the throw-away snapshot.
+# A quick syntax check; it writes only into the throw-away snapshot.  Remove
+# the bytecode cache afterwards so Meson does not install build-machine .pyc
+# files into the Flatpak or AppImage payload.
 if have python3; then
   python3 -m compileall -q "$SOURCE/webstudio" >/dev/null
+  find "$SOURCE" -type d -name __pycache__ -prune -exec rm -rf {} +
 fi
 
 APP_ID="$(sed -n 's/^app-id:[[:space:]]*//p' "$SOURCE/$MANIFEST" | head -n 1)"
@@ -278,8 +281,8 @@ stage_flatpak() {
 
 stage_appimage() {
   build_flatpak_tree
-  have linuxdeploy || have appimagetool \
-    || die "linuxdeploy or appimagetool is required for the AppImage"
+  have appimagetool || have linuxdeploy \
+    || die "appimagetool or linuxdeploy is required for the AppImage"
 
   local runtime_location runtime_files app_files appdir out
   runtime_location="$(flatpak info --show-location \
@@ -305,20 +308,32 @@ stage_appimage() {
     -cf - . | tar -C "$appdir/usr" -xf -
   tar -C "$app_files" -cf - . | tar -C "$appdir/usr" -xf -
 
+  # The GNOME runtime's fontconfig fragment includes /run/host/font-dirs.xml,
+  # which only exists inside a Flatpak sandbox.  Drop it for the AppImage; the
+  # remaining fontconfig files still use the bundled and host font directories.
+  rm -f "$appdir/usr/etc/fonts/conf.d/50-flatpak.conf"
+
   install -m 755 "$SOURCE/packaging/linux/AppRun" "$appdir/AppRun"
   install -m 644 "$SOURCE/packaging/linux/webstudio.desktop" \
     "$appdir/webstudio.desktop"
   install -m 644 \
     "$SOURCE/webstudio/build-assets/com.github.allaeddineomc.webstudio.svg" \
     "$appdir/webstudio.svg"
-  cp "$appdir/webstudio.svg" "$appdir/.DirIcon"
+  install -m 644 "$SOURCE/packaging/linux/webstudio.png" \
+    "$appdir/webstudio.png"
+  # appimagetool expects the AppDir icon to be a PNG.  The SVG is kept for
+  # scalable icon lookups, but .DirIcon must not be SVG.
+  cp "$appdir/webstudio.png" "$appdir/.DirIcon"
+  # The AppDir is assembled from a Flatpak runtime; normalize modes so files
+  # created by the build container are readable by the AppImage's final user.
+  chmod -R a+rX "$appdir"
 
   log "Packaging AppImage"
-  if have linuxdeploy; then
-    ( cd "$out" && ARCH=x86_64 linuxdeploy --appdir "$appdir" --output appimage )
-  else
+  if have appimagetool; then
     ( cd "$out" && ARCH=x86_64 appimagetool "$appdir" \
         "WebStudio-x86_64.AppImage" )
+  else
+    ( cd "$out" && ARCH=x86_64 linuxdeploy --appdir "$appdir" --output appimage )
   fi
   local built
   built="$(find "$out" -maxdepth 1 -type f -name '*.AppImage' | head -n 1)"
