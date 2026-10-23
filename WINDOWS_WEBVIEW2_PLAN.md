@@ -4,8 +4,11 @@ Status: execution started, 2026-11-29
 
 Progress: Phase 1's Wine/MSYS2 toolchain is working: UCRT64 GTK4,
 libadwaita, PyGObject, and the WebStudio core launch under Flatpak Wine,
-including docking and undocking. Wine-only font and client-side-shadow
-workarounds keep text readable and remove the opaque black border. Phase 2
+including docking and undocking. A Wine-only font override keeps text
+readable; the black client-side-shadow border is treated as a Wine artifact
+and left alone. The WebView2 foundation is started: backend selection,
+Evergreen Runtime detection, user-data options, a null/placeholder path, and
+the WebKit import guards. Phase 2
 platform abstraction is complete except the Windows notifications/background/
 tray backend; a safe fallback disables background mode and skips the Linux
 portal on Windows. Windows path, process, result-channel, shell, secret,
@@ -98,8 +101,9 @@ database for this disposable test prefix. The exact package snapshot is in
 Wine's default UI font is bitmap Tahoma 8, which GTK renders blocky and
 clipped. `tools/windows/run-webstudio.py` selects scalable Arial 11 for the
 test run, and the Windows stylesheet maps `monospace` to Courier New. Wine
-also paints GTK's client-side shadow as an opaque black border; the Wine-only
-stylesheet disables that shadow. Real Windows keeps its native font and shadow.
+also paints GTK's client-side shadow as an opaque black border; that is a
+Wine-only artifact and is not worked around. Real Windows keeps its native
+font and shadow.
 
 MSYS2 has no WebKitGTK package. WebKitGTK is not a supported Windows stack for
 this app.
@@ -361,7 +365,7 @@ Gate: if embedding or the COM/CDP bridge fails, stop and choose a fallback
 - [x] W1.4 Prove a minimal GTK4 window runs under Wine.
 - [x] W1.5 Launch the WebStudio core under Wine.
 - [x] W1.6 Script the environment setup and record package versions.
-- [ ] W1.7 Add a WebView2-unavailable placeholder path.
+- [x] W1.7 Add a WebView2-unavailable placeholder path.
 
 Gate: the core app launches under Wine. WebView2 is not required for this gate.
 Satisfied under Flatpak Wine 11.0 on 2026-12-03; the browser is still absent.
@@ -385,9 +389,13 @@ Satisfied under Flatpak Wine 11.0 on 2026-12-03; the browser is still absent.
 - [ ] W3.1 Make `GTK_USE_PORTAL` Linux-only.
 - [ ] W3.2 Route all app paths through the platform layer.
 - [ ] W3.3 Fix profile liveness and ownership checks.
-- [ ] W3.4 Guard all WebKit imports.
-- [ ] W3.5 Make manager/CLI browser runs fail gracefully without a backend.
-- [ ] W3.6 Launch the app under Wine.
+- [x] W3.4 Guard all WebKit imports. The panel, tab view, headless window,
+  and action driver now select a backend before touching WebKit; the remaining
+  WebKit imports are lazy and only reached by the WebKit backend.
+- [x] W3.5 Make manager/CLI browser runs fail gracefully without a backend.
+  `HeadlessWindow` constructs without a browser and only reports the missing
+  backend when a browser action asks for a driver.
+- [x] W3.6 Launch the app under Wine.
 - [ ] W3.7 Open, edit, save, and reopen a project.
 - [ ] W3.8 Run the graph editor and settings.
 - [ ] W3.9 Add Windows core smoke tests.
@@ -397,13 +405,18 @@ Satisfied under Flatpak Wine 11.0 on 2026-12-03; the browser is still absent.
 - [ ] W4.1 Add the in-house WebView2 binding.
 - [ ] W4.2 Add `WebView2Host` with HWND parenting, resize, DPI, focus,
   and teardown.
-- [ ] W4.3 Add backend selection and the null backend.
+- [x] W4.3 Add backend selection and the null backend. `browser/backends.py`
+  reports WebKitGTK, WebView2, or no backend without importing GTK.
 - [ ] W4.4 Wire tabs, navigation, title, and load state.
 - [ ] W4.5 Wire new-window, download, dialog, permission, and process-failure
   events.
-- [ ] W4.6 Add named profiles and incognito.
+- [ ] W4.6 Add named profiles and incognito. The WebView2 user-data folder,
+  named-profile mapping, and private-mode options are in place; the COM
+  environment is not.
 - [ ] W4.7 Add hidden hosts for manager runs.
-- [ ] W4.8 Add WebView2 runtime detection and the placeholder.
+- [x] W4.8 Add WebView2 runtime detection and the placeholder. Evergreen
+  detection checks the environment override, the EdgeUpdate registry, and the
+  Program Files layout; the panel and tab view show the runtime/host state.
 - [ ] W4.9 Add host/UI tests.
 
 ### Phase 5: CDP driver

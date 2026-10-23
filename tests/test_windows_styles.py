@@ -14,10 +14,3 @@ class WindowsStyleTest(unittest.TestCase):
         self.assertIn('"Courier New"', WINDOWS_MONO_FONT_CSS)
         self.assertIn(".command-history-text", WINDOWS_MONO_FONT_CSS)
         self.assertIn(".command-status", WINDOWS_MONO_FONT_CSS)
-
-    @require_gtk
-    def test_wine_disables_the_client_side_shadow(self):
-        from webstudio.ui.shell.styles import WINE_WINDOW_CSS
-
-        self.assertIn("window.csd", WINE_WINDOW_CSS)
-        self.assertIn("box-shadow: none", WINE_WINDOW_CSS)

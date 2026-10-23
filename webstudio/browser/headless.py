@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
-"""Headless WebKitGTK browser window for CLI and unattended runs.
+"""Headless embedded browser window for CLI and unattended runs.
 
-This is a minimal GTK application surface that owns an embedded
-``WebKit.WebView`` inside an ``Adw.TabView``, without any visible window
-decoration or browser chrome.  It satisfies the runtime protocol used by the
-action interpreter and the built-in driver:
+This is a minimal GTK application surface that owns an embedded browser view
+inside an ``Adw.TabView``, without any visible window decoration or browser
+chrome.  On Linux the view is ``WebKit.WebView``; on Windows it will be a
+WebView2 host.  It satisfies the runtime protocol used by the action
+interpreter and the built-in driver:
 
 * ``ui_queue`` — run events are posted here instead of to GTK widgets
 * ``active_driver`` / ``active_process`` — current automation state
@@ -42,7 +43,7 @@ from webstudio.browser.ui.session import network_session
 
 
 class HeadlessWindow:
-    """A display-less GTK window that hosts one or more WebKit views.
+    """A display-less GTK window that hosts one or more browser views.
 
     The window is created hidden and never shown.  It is the browser surface
     for CLI and headless automation runs; it is not the application window
@@ -50,10 +51,10 @@ class HeadlessWindow:
     """
 
     def __init__(self):
-        if not HAS_WEBKIT:
-            raise RuntimeError(
-                "Browser runs need WebKitGTK (WebKit 6.0), which is not "
-                "available on this platform.")
+        # Constructing the headless window must not require a browser backend:
+        # a project with no browser actions still has to run on Windows before
+        # the WebView2 host exists.  A browser action asks for a tab later and
+        # gets a clear backend error there.
         # Offscreen mode avoids needing an X11/Wayland compositor on servers
         # and CI.  WebKitGTK still renders pages and runs JavaScript; it just
         # never composites to a visible surface.
@@ -166,6 +167,11 @@ class HeadlessWindow:
 
     def create_browser_webview(self, profile_name=None):
         """Create a WebKit view bound to one built-in profile's session."""
+        if not HAS_WEBKIT:
+            from webstudio.browser.backends import (
+                select_backend, unavailable_message,
+            )
+            raise RuntimeError(unavailable_message(select_backend()))
         name = self.scoped_profile_name(
             profile_name or self.selected_profile_name())
         session = network_session(name)
@@ -261,9 +267,18 @@ class HeadlessWindow:
 
     # -- lifecycle --------------------------------------------------------- #
     def start(self):
-        """Create the first headless tab and attach the driver protocol."""
+        """Create the first headless tab and attach the driver protocol.
+
+        The tab is only created when a browser backend is available.  A run
+        that never touches the browser therefore works on Windows even before
+        the WebView2 host exists; the first browser action reports the missing
+        backend instead.
+        """
         if self.active_driver is not None:
             return self.active_driver
+        from webstudio.browser.backends import select_backend
+        if not select_backend().available:
+            return self
         self._reset_incognito_session()
         self.create_browser_tab("about:blank", select=True)
         return self

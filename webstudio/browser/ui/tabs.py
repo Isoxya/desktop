@@ -161,12 +161,12 @@ class BrowserTabsMixin:
         if not hasattr(self, "browser_tab_view"):
             return None
 
-        try:
-            from gi.repository import WebKit
-        except Exception:
-            WebKit = None
+        from webstudio.browser.backends import (
+            WEBKIT, WEBVIEW2, select_backend, unavailable_message,
+        )
+        backend = select_backend()
 
-        if WebKit is not None:
+        if backend.name == WEBKIT and backend.available:
             try:
                 child = self.create_browser_webview(profile_name)
             except Exception as exc:
@@ -200,6 +200,7 @@ class BrowserTabsMixin:
                     # frame.  evaluate_javascript() only touches the top
                     # document, which is why iframe contents used to be
                     # invisible to the recorder and eyedropper.
+                    from gi.repository import WebKit
                     frame_script = WebKit.UserScript.new(
                         FRAME_SCRIPT,
                         WebKit.UserContentInjectedFrames.ALL_FRAMES,
@@ -222,12 +223,17 @@ class BrowserTabsMixin:
                     child._ws_network_script = network_script
                 except Exception as exc:
                     print(f"Could not install browser frame hooks: {exc}")
-        else:
+        elif backend.name == WEBVIEW2 and backend.available:
             child = Gtk.Label(
-                label="WebKitGTK (WebKit 6.0) is not available.\n"
-                      "Embedded browser preview requires python3-webkit6."
-            )
+                label="WebView2 is available, but its tab host is not wired "
+                      "into the editor yet.")
             child.set_justify(Gtk.Justification.CENTER)
+            child.set_vexpand(True)
+            child.set_valign(Gtk.Align.CENTER)
+        else:
+            child = Gtk.Label(label=unavailable_message(backend))
+            child.set_justify(Gtk.Justification.CENTER)
+            child.set_wrap(True)
             child.set_vexpand(True)
             child.set_valign(Gtk.Align.CENTER)
 
@@ -240,7 +246,7 @@ class BrowserTabsMixin:
         if getattr(child, "_ws_profile_name", None):
             page._ws_profile_name = child._ws_profile_name
 
-        if url and WebKit is not None:
+        if url and backend.name == WEBKIT and backend.available:
             child.load_uri(url)
 
         if select:

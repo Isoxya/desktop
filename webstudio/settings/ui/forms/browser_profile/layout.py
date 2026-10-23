@@ -178,8 +178,8 @@ class BrowserProfileLayoutMixin:
         browser_group = Adw.PreferencesGroup()
         browser_group.set_title("Built-in Browser")
         browser_group.set_description(
-            "This project uses the embedded WebKitGTK browser. Each profile "
-            "keeps its own cookies and site data.")
+            "This project uses the embedded browser. Each profile keeps its "
+            "own cookies and site data.")
         if self.mode == self.MODE_PROJECT and not self.is_subflow:
             page.add(browser_group)
         self.browser_group = browser_group

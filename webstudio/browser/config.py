@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
 """What identifies the built-in browser.
 
-These constants are shared by the WebKit driver, the profile library and the
-settings UI.  They live here rather than in ``builtin`` so ``profiles`` no
-longer has to import the WebKit module (and a GTK stack) just to name a token.
+These constants are shared by the browser drivers, the profile library and
+the settings UI.  They live here rather than in ``builtin`` so ``profiles``
+does not have to import a browser module (and a GTK stack) just to name a
+token.
 """
 
 BROWSER_LABEL = "Built-in Browser"

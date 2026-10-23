@@ -4,14 +4,9 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-try:
-    gi.require_version("WebKit", "6.0")
-    HAS_WEBKIT = True
-except (ValueError, ImportError):
-    HAS_WEBKIT = False
-
 from gi.repository import Gtk, Adw
 
+from webstudio.browser.backends import select_backend, unavailable_message
 from webstudio.ui.icons import Icon
 
 
@@ -69,14 +64,16 @@ def create_browser_sidebar_widget(parent_window):
         parent_window.browser_devtools_container)
     body.append(parent_window.browser_devtools_pane)
 
-    if not HAS_WEBKIT:
+    backend = select_backend()
+    if not backend.available:
         fallback_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         fallback_box.set_valign(Gtk.Align.CENTER)
         fallback_box.set_halign(Gtk.Align.CENTER)
         fallback_box.set_vexpand(True)
 
-        lbl = Gtk.Label(label="WebKitGTK (WebKit 6.0) is not available.\nEmbedded browser preview requires python3-webkit6.")
+        lbl = Gtk.Label(label=unavailable_message(backend))
         lbl.set_justify(Gtk.Justification.CENTER)
+        lbl.set_wrap(True)
         fallback_box.append(lbl)
         body.append(fallback_box)
 

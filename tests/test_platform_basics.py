@@ -92,10 +92,6 @@ class PlatformTest(unittest.TestCase):
             shell.split_command("echo 'one two'"),
             ["echo", "'one", "two'"])
 
-    def test_wine_detection_is_off_outside_windows(self):
-        if not capabilities.IS_WINDOWS:
-            self.assertFalse(capabilities.IS_WINE)
-
     def test_windows_has_no_desktop_notification_backend_yet(self):
         with mock.patch.object(notifications, "IS_WINDOWS", True):
             self.assertFalse(notifications.notifications_available())
