@@ -544,10 +544,9 @@ WINDOW_CSS_PANELS = """
             }
 
             /* ---------------- Motion design ---------------- */
-            @keyframes ws-pulse {
-                0%   { background-color: alpha(@accent_color, 0.12); box-shadow: 0 0 0 0 alpha(@accent_color, 0.00); }
-                50%  { background-color: alpha(@accent_color, 0.34); box-shadow: 0 0 0 3px alpha(@accent_color, 0.16); }
-                100% { background-color: alpha(@accent_color, 0.12); box-shadow: 0 0 0 0 alpha(@accent_color, 0.00); }
+            @keyframes ws-running-icon-pulse {
+                0%, 100% { opacity: 0.45; }
+                50%      { opacity: 1.00; }
             }
             @keyframes ws-flash {
                 0%   { opacity: 0.0; background-color: alpha(@accent_color, 0.32); }
@@ -746,8 +745,20 @@ WINDOW_CSS_PANELS = """
                 border-bottom-right-radius: 12px;
             }
 
-            .running-action {
-                animation: ws-pulse 1.25s ease-in-out infinite;
+            /* The executing row keeps a steady accent surface; only its
+               status icon pulses, so the list stays readable while a run is
+               active.  The two-class selector also wins over the tinted
+               action-group and nested-depth backgrounds above. */
+            .action-row.running-action {
+                background-color: alpha(@accent_color, 0.16);
+                box-shadow: inset 0 0 0 2px alpha(@accent_color, 0.55);
+            }
+            .action-row.running-action:hover {
+                background-color: alpha(@accent_color, 0.20);
+            }
+            .running-action-icon {
+                color: @accent_color;
+                animation: ws-running-icon-pulse 1.1s ease-in-out infinite;
             }
             .ws-loading-layer {
                 background-color: alpha(@window_bg_color, 0.72);

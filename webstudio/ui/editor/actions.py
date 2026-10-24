@@ -116,7 +116,22 @@ def populate_action_level(window_self, action_list, container, level,
         row_box.add_css_class("action-row")
         if not register_rows:
             row_box.add_css_class("library-card")
+        # The status icon replaces the drag handle while a run is active.
+        # Keep it in every row but hidden, so moving the highlight between
+        # rows only toggles visibility instead of rebuilding the list.
+        running_icon = Gtk.Image.new_from_icon_name(Icon.RUN)
+        running_icon.add_css_class("running-action-icon")
+        running_icon.set_valign(Gtk.Align.CENTER)
+        running_icon.set_tooltip_text("Currently running")
+        running_icon.set_visible(False)
+        row_box.append(running_icon)
+        row_box._ws_running_icon = running_icon
         name = action_obj["name"]
+        running_action = getattr(window_self, "current_running_action", None)
+        running_id = str((running_action or {}).get("id") or "")
+        running_here = action_obj is running_action or (
+            bool(running_id)
+            and str(action_obj.get("id") or "") == running_id)
         missing_subflow = False
         if name == "Call_Subflow":
             from webstudio.project.subflows import find_subflow
@@ -198,7 +213,7 @@ def populate_action_level(window_self, action_list, container, level,
         if not window_self.is_running:
             icon_holder["title"] = title_text
             icon_holder["chip"] = str(action_obj.get("id") or "")
-        if action_obj is window_self.current_running_action:
+        if running_here:
             title_text = "⚡ [RUNNING] " + title_text
 
         title_lbl = Gtk.Label(label=title_text)
@@ -653,8 +668,9 @@ def populate_action_level(window_self, action_list, container, level,
             menu.connect("closed", lambda *_args, update=update_hover_reveal:
                          update())
 
-        if action_obj is window_self.current_running_action:
+        if running_here:
             row_box.add_css_class("running-action")
+            running_icon.set_visible(True)
             window_self.current_running_widget = row_box
 
         if getattr(window_self, "flash_action", None) is action_obj:

@@ -179,6 +179,9 @@ class ActionPanelMixin:
         # While running, force the ancestors of the highlighted action open so the
         # pulse animation is actually on screen.  The stored `collapsed` state is
         # left untouched (this is a display-only override).
+        if self.current_running_action is not None:
+            self.current_running_action = self._live_action(
+                self.current_running_action)
         self.running_ancestors = self._compute_running_ancestors() if self.is_running else set()
         self.current_running_widget = None
         self.action_row_widgets = {}
@@ -271,6 +274,21 @@ class ActionPanelMixin:
             if str(action_obj.get("id") or "") == action_id:
                 return action_obj
         return None
+
+    def _live_action(self, action):
+        """Return the editor's object for an action sent by the worker.
+
+        Runs execute a deep copy of the workflow, so highlighting cannot use
+        object identity: the action in an ActionStarted event is a different
+        dict even though it has the same stable id.  Resolve it back to the
+        row's live action before storing or highlighting it.
+        """
+        action_id = str((action or {}).get("id") or "")
+        if action_id:
+            live = self._action_by_id(action_id)
+            if live is not None:
+                return live
+        return action
 
     def _find_action_location(self, target):
         """The list, nesting level, parent action and index of ``target``."""
@@ -494,6 +512,9 @@ class ActionPanelMixin:
         for _wrapper, row_box, title_lbl, base_title in rows.values():
             if row_box.has_css_class("running-action"):
                 row_box.remove_css_class("running-action")
+            icon = getattr(row_box, "_ws_running_icon", None)
+            if icon is not None:
+                icon.set_visible(False)
             if title_lbl.get_label() != base_title:
                 title_lbl.set_label(base_title)
         self.current_running_widget = None
@@ -511,6 +532,7 @@ class ActionPanelMixin:
         Returns False when the action has no built, visible row.  The caller
         then rebuilds once so collapsed ancestors can open and build it.
         """
+        action = self._live_action(action)
         rows = getattr(self, "action_row_widgets", None) or {}
         entry = rows.get(id(action))
         if entry is None:
@@ -528,6 +550,9 @@ class ActionPanelMixin:
         # so clearing the wrapper alone left the old row highlighted.
         self.clear_running_highlight()
         row_box.add_css_class("running-action")
+        icon = getattr(row_box, "_ws_running_icon", None)
+        if icon is not None:
+            icon.set_visible(True)
         title_lbl.set_label("⚡ [RUNNING] " + base_title)
         self.current_running_widget = row_box
         self._sync_graph_running(action)

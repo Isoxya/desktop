@@ -36,6 +36,53 @@ finish-args:
   - --filesystem=xdg-download
 modules:
   - webstudio/python-modules.json
+  - name: cef2gtk
+    only-arches:
+      - x86_64
+    buildsystem: simple
+    build-commands:
+      - |
+        set -eu
+        src="$(find . -maxdepth 1 -type d -name 'cef2gtk-*' | head -n 1)"
+        cef_root="$(find . -maxdepth 1 -type d -name 'cef_binary_*_linux64_minimal' | head -n 1)"
+        test -n "$src"
+        test -n "$cef_root"
+        g++ -std=c++17 -O2 -fPIC -shared \
+          -I"$cef_root" -I"$src/include" \
+          -o cef2gtk.so "$src/src/cef2gtk.cpp" -ldl -pthread
+        g++ -std=c++17 -O2 \
+          -I"$cef_root" -I"$src/include" \
+          -o cef2gtk_subprocess "$src/src/subprocess.cpp" -ldl
+      - |
+        set -eu
+        src="$(find . -maxdepth 1 -type d -name 'cef2gtk-*' | head -n 1)"
+        cef_root="$(find . -maxdepth 1 -type d -name 'cef_binary_*_linux64_minimal' | head -n 1)"
+        site="$(python3 -c 'import sysconfig; print(sysconfig.get_path("purelib", vars={"base":"/app","platbase":"/app","installed_base":"/app","installed_platbase":"/app"}))')"
+        bindings="$site/cef2gtk"
+        runtime="$bindings/runtime"
+        install -d "$bindings" "$runtime/locales"
+        install -m 644 "$src/python/cef2gtk/__init__.py" "$bindings/__init__.py"
+        install -m 644 "$src/python/cef2gtk/native.py" "$bindings/native.py"
+        install -m 755 cef2gtk.so "$runtime/cef2gtk.so"
+        install -m 755 cef2gtk_subprocess "$runtime/cef2gtk_subprocess"
+        cp -a "$cef_root/Release/." "$runtime/"
+        cp -a "$cef_root/Resources/." "$runtime/"
+        strip --strip-unneeded \
+          "$runtime/libcef.so" \
+          "$runtime/libEGL.so" \
+          "$runtime/libGLESv2.so" \
+          "$runtime/libvk_swiftshader.so" \
+          "$runtime/libvulkan.so.1" \
+          "$runtime/cef2gtk.so" \
+          "$runtime/cef2gtk_subprocess"
+        find "$runtime/locales" -type f ! -name 'en-US.pak' -delete
+    sources:
+      - type: archive
+        url: https://github.com/allaeddineomc/cef2gtk/archive/7950794745b0fb9c55d684ad85763d56cce74067.tar.gz
+        sha256: 9c30b567a58417e0d4747d73e8d6da24d7d16c87727e84da53d3e4182672a299
+      - type: archive
+        url: https://cef-builds.spotifycdn.com/cef_binary_134.3.11%2Bg7c94248%2Bchromium-134.0.6998.178_linux64_minimal.tar.bz2
+        sha256: af3130ccf09966952343c648579663a148849bc9a406bd1bf7418fc4968baa53
   - name: webstudio
     buildsystem: meson
     sources:

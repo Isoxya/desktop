@@ -434,13 +434,15 @@ class DropTest(unittest.TestCase):
         from webstudio.graph import view_state as vs
         from webstudio.variables import registry as reg
 
+        # ``page_title`` is Get_Page_Title's default destination, so it is not
+        # a real output edge.  Use a destination the user actually chose.
         actions = [{"id": "a1", "name": "Get_Page_Title",
-                    "save_to": "page_title"}]
+                    "save_to": "chosen_title"}]
         view = DropView(actions)
-        view.variable_meta = [reg.Variable("page_title")]
+        view.variable_meta = [reg.Variable("chosen_title")]
         view.view_state = vs.empty_document()
         view.view_state["graph"]["variable_cards"][""] = [{
-            "id": "page_title_copy", "variable": "page_title",
+            "id": "chosen_title_copy", "variable": "chosen_title",
             "x": 420, "y": 60, "expanded_paths": [],
         }]
         scene = build_scene(
@@ -449,32 +451,35 @@ class DropTest(unittest.TestCase):
         view.level = scene.level
         view.layout = scene.layout
         source = next(port for port in scene.level.cards["a1"].outputs
-                      if port.root == "page_title")
-        sink = scene.level.cards["page_title_copy"].inputs[0]
+                      if port.root == "chosen_title")
+        sink = scene.level.cards["chosen_title_copy"].inputs[0]
         view._drop_variable(
             {"kind": "var", "side": OUT, "card": "a1", "port": source},
-            Hit("page_title_copy", sink), 0, 0)
+            Hit("chosen_title_copy", sink), 0, 0)
         self.assertEqual(view.toasts, [])
         from webstudio.graph.level import wire_binding_key
 
-        self.assertEqual(actions[0]["save_to"], "page_title")
+        self.assertEqual(actions[0]["save_to"], "chosen_title")
         self.assertEqual(vs.bindings_for(view.view_state), {
-            wire_binding_key(IN, "page_title", (), "a1",
-                             source.key): "page_title_copy",
+            wire_binding_key(IN, "chosen_title", (), "a1",
+                             source.key): "chosen_title_copy",
         })
 
     def test_drop_on_a_variable_card_sets_the_output(self):
         from webstudio.graph.scene import build_scene
         from webstudio.variables import registry as reg
+        # ``source_value`` is a real, non-default output.  ``d`` is a declared
+        # variable with a project value, so it has a primary card to drop onto.
         actions = [{"id": "a1", "name": "Get_Page_Title",
-                    "save_to": "page_title"}]
+                    "save_to": "source_value"}]
         view = DropView(actions)
-        view.variable_meta = [reg.Variable("d")]
-        scene = build_scene(actions, {}, registry=view.variable_meta)
+        view.variable_meta = [reg.Variable("d", has_initial=True)]
+        scene = build_scene(
+            actions, {"d": ""}, registry=view.variable_meta)
         view.level = scene.level
         view.layout = scene.layout
         source = next(p for p in scene.level.cards["a1"].outputs
-                      if p.root == "page_title")
+                      if p.root == "source_value")
         sink = scene.level.cards["v:d"].inputs[0]
         hit = Hit("v:d", sink)
         view._drop_variable(

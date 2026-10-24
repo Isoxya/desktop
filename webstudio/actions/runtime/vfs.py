@@ -114,13 +114,19 @@ def home_path(value):
     if not raw or raw == "/":
         return home
     expanded = os.path.expanduser(raw)
+    # A leading separator means "below home" on every platform.  Windows also
+    # treats "/" as an alternate separator, so strip it there too; os.altsep
+    # is None on POSIX, making this exactly os.sep.  That leaves POSIX
+    # behavior unchanged: a non-absolute POSIX path never starts with os.sep.
+    separators = os.sep + (os.altsep or "")
     if os.path.isabs(expanded):
         candidate = os.path.realpath(expanded)
         if candidate != home and not candidate.startswith(home + os.sep):
             candidate = os.path.realpath(
-                os.path.join(home, expanded.lstrip(os.sep)))
+                os.path.join(home, expanded.lstrip(separators)))
     else:
-        candidate = os.path.realpath(os.path.join(home, expanded))
+        candidate = os.path.realpath(
+            os.path.join(home, expanded.lstrip(separators)))
     if candidate != home and not candidate.startswith(home + os.sep):
         raise ValueError(
             f"'{value}' is outside the home directory.")

@@ -39,6 +39,10 @@ def load_ui_preferences(default_config=None):
     if not isinstance(merged.get("run_in_background"), bool):
         merged["run_in_background"] = base.get(
             "run_in_background", DEFAULT_UI_PREFERENCES["run_in_background"])
+    if not isinstance(merged.get("compatibility_mode"), bool):
+        merged["compatibility_mode"] = base.get(
+            "compatibility_mode",
+            DEFAULT_UI_PREFERENCES["compatibility_mode"])
     return merged
 
 
@@ -65,6 +69,11 @@ def save_ui_preferences(ui_preferences):
     clean["run_in_background"] = (
         background if isinstance(background, bool)
         else DEFAULT_UI_PREFERENCES["run_in_background"])
+    compatibility = clean.get(
+        "compatibility_mode", DEFAULT_UI_PREFERENCES["compatibility_mode"])
+    clean["compatibility_mode"] = (
+        compatibility if isinstance(compatibility, bool)
+        else DEFAULT_UI_PREFERENCES["compatibility_mode"])
     data = read_app_settings()
     data["ui_preferences"] = clean
     return write_app_settings(data)
@@ -96,3 +105,12 @@ def background_mode_enabled(preferences=None):
         return bool(DEFAULT_UI_PREFERENCES["run_in_background"])
     return bool(preferences.get(
         "run_in_background", DEFAULT_UI_PREFERENCES["run_in_background"]))
+
+
+def compatibility_mode_enabled(preferences=None):
+    """Whether Linux should use the CEF backend instead of WebKitGTK."""
+    if not isinstance(preferences, dict):
+        return bool(DEFAULT_UI_PREFERENCES["compatibility_mode"])
+    return bool(preferences.get(
+        "compatibility_mode",
+        DEFAULT_UI_PREFERENCES["compatibility_mode"]))

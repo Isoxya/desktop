@@ -5,7 +5,7 @@ import ctypes
 import unittest
 from unittest import mock
 
-from webstudio.browser.webview2 import com, controller
+from webstudio.browser.chromium import com, controller
 
 
 class _FakeComPtr:
@@ -96,6 +96,32 @@ class ControllerWrapperTest(unittest.TestCase):
         self.assertTrue(browser._ptr.released)
         self.assertIn(controller._CONTROLLER_CLOSE,
                       [index for index, _args in browser._ptr.calls])
+
+    def test_open_dev_tools_window_uses_the_core_vtable(self):
+        browser = controller.WebView2Controller(123)
+        browser.open_dev_tools_window()
+        core = _FakeComPtr.instances[-1]
+        self.assertIn(
+            controller._CORE_OPEN_DEVTOOLS_WINDOW,
+            [index for index, _args in core.calls])
+
+    def test_close_is_idempotent(self):
+        browser = controller.WebView2Controller(123)
+        browser.close()
+        calls = list(browser._ptr.calls)
+        browser.close()
+        self.assertEqual(browser._ptr.calls, calls)
+
+    def test_closed_and_failed_controllers_reject_com_calls(self):
+        browser = controller.WebView2Controller(123)
+        browser.close()
+        with self.assertRaises(controller.WebView2ControllerError):
+            browser.focus()
+
+        failed = controller.WebView2Controller(123)
+        failed._mark_failed()
+        with self.assertRaises(controller.WebView2ControllerError):
+            failed.navigate("https://example.test/")
 
     def test_environment_browser_version(self):
         environment = controller.WebView2Environment(456)

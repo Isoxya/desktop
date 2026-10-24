@@ -39,6 +39,16 @@ class ApplicationState:
             copy.deepcopy(webdriver_config))
         self.ai_config = copy.deepcopy(ai_config)
         self.ui_preferences = copy.deepcopy(ui_preferences)
+        self._apply_browser_backend_preference()
+
+    def _apply_browser_backend_preference(self):
+        """Keep backend selection in sync with the live UI preferences."""
+        from webstudio.browser.backends import set_compatibility_mode
+        from webstudio.settings.ui_preferences import (
+            compatibility_mode_enabled,
+        )
+        set_compatibility_mode(
+            compatibility_mode_enabled(self.ui_preferences))
 
     def reset_to_defaults(self):
         """Restore every live application setting to its factory default.
@@ -54,6 +64,7 @@ class ApplicationState:
         ai_config.pop("api_key", None)
         _replace_mapping(self.ai_config, ai_config)
         _replace_mapping(self.ui_preferences, DEFAULT_UI_PREFERENCES)
+        self._apply_browser_backend_preference()
 
     def save_webdriver_config(self, config=None):
         """Replace the application-wide execution settings and persist them.
@@ -88,6 +99,7 @@ class ApplicationState:
         """
         target = self.ui_preferences if preferences is None else preferences
         _replace_mapping(self.ui_preferences, target)
+        self._apply_browser_backend_preference()
         return self.ui_preferences
 
     def persist_ui_preferences(self):

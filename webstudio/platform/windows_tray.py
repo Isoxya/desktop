@@ -529,7 +529,7 @@ def _icon_candidates():
         pass
     try:
         candidates.append(Path(__file__).resolve().parents[2]
-                          / "packaging" / "windows" / "webstudio.ico")
+                          / "tools" / "assets" / "webstudio.ico")
     except Exception:
         pass
     return candidates

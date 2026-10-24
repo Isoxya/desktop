@@ -3,8 +3,8 @@
 
 This is a minimal GTK application surface that owns an embedded browser view
 inside an ``Adw.TabView``, without any visible window decoration or browser
-chrome.  On Linux the view is ``WebKit.WebView``; on Windows it will be a
-WebView2 host.  It satisfies the runtime protocol used by the action
+chrome.  On Linux the view is ``WebKit.WebView``; on Windows it is a
+``Cef2GtkHost`` off-screen widget.  It satisfies the runtime protocol used by the action
 interpreter and the built-in driver:
 
 * ``ui_queue`` — run events are posted here instead of to GTK widgets
@@ -53,7 +53,7 @@ class HeadlessWindow:
     def __init__(self):
         # Constructing the headless window must not require a browser backend:
         # a project with no browser actions still has to run on Windows before
-        # the WebView2 host exists.  A browser action asks for a tab later and
+        # the CEF runtime is staged.  A browser action asks for a tab later and
         # gets a clear backend error there.
         # Offscreen mode avoids needing an X11/Wayland compositor on servers
         # and CI.  WebKitGTK still renders pages and runs JavaScript; it just
@@ -168,7 +168,7 @@ class HeadlessWindow:
     def create_browser_webview(self, profile_name=None):
         """Create a browser host bound to one built-in profile."""
         from webstudio.browser.backends import (
-            WEBVIEW2, select_backend, unavailable_message,
+            CEF2GTK, select_backend, unavailable_message,
         )
         from webstudio.browser import profiles
 
@@ -177,9 +177,9 @@ class HeadlessWindow:
             raise RuntimeError(unavailable_message(backend))
         name = profiles.sanitize_profile_name(self.scoped_profile_name(
             profile_name or self.selected_profile_name()))
-        if backend.name == WEBVIEW2:
-            from webstudio.browser.webview2.host import WebView2Host
-            host = WebView2Host(profile_name=name)
+        if backend.name == CEF2GTK:
+            from webstudio.browser.cef2gtk.host import Cef2GtkHost
+            host = Cef2GtkHost(profile_name=name)
             host._ws_profile_name = name
             return host
         if not HAS_WEBKIT:
@@ -211,7 +211,7 @@ class HeadlessWindow:
 
     def create_browser_tab(self, url=None, select=True, profile_name=None,
                            record_open=False):
-        """Append a WebKit-backed page to the headless tab view."""
+        """Append an embedded-browser page to the headless tab view."""
         if url is None:
             url = "about:blank"
 
@@ -230,16 +230,6 @@ class HeadlessWindow:
         page.set_tooltip("New Tab")
         if getattr(child, "_ws_profile_name", None):
             page._ws_profile_name = child._ws_profile_name
-
-        if getattr(child, "IS_WEBVIEW2", False):
-            # A WebView2 controller needs a realized Win32 surface.  The
-            # headless window stays transparent and is never presented to the
-            # user, but mapping it gives the host an HWND.
-            try:
-                self.window.set_opacity(0.0)
-                self.window.present()
-            except Exception:
-                pass
 
         child.load_uri(url)
 
@@ -291,7 +281,7 @@ class HeadlessWindow:
 
         The tab is only created when a browser backend is available.  A run
         that never touches the browser therefore works on Windows even before
-        the WebView2 host exists; the first browser action reports the missing
+        the CEF runtime is staged; the first browser action reports the missing
         backend instead.
         """
         if self.active_driver is not None:

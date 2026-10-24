@@ -23,6 +23,7 @@ from webstudio.settings.failure import (
     normalize_failure_behavior,
 )
 from webstudio.settings.onboarding import onboarding_done
+from webstudio.platform import capabilities
 
 
 class BrowserProfileLayoutMixin:
@@ -439,6 +440,29 @@ class BrowserProfileLayoutMixin:
             background_group.add(background_row)
             page.add(background_group)
 
+            if capabilities.IS_LINUX:
+                compatibility_group = Adw.PreferencesGroup()
+                compatibility_group.set_title("Compatibility")
+                compatibility_group.set_description(
+                    "Applies to every project; the open project is not "
+                    "changed.")
+                self.compatibility_group = compatibility_group
+
+                compatibility_row = Adw.SwitchRow()
+                compatibility_row.set_title("Compatibility Mode")
+                compatibility_row.set_subtitle(
+                    "Use the CEF off-screen browser engine instead of "
+                    "WebKitGTK. Enable this for sites that do not work in "
+                    "WebKitGTK. Changing it reloads open browser tabs.")
+                compatibility_row.set_active(bool(self.ui_config.get(
+                    "compatibility_mode",
+                    DEFAULT_UI_PREFERENCES["compatibility_mode"])))
+                compatibility_row.connect(
+                    "notify::active", self._on_compatibility_toggled)
+                self.compatibility_row = compatibility_row
+                compatibility_group.add(compatibility_row)
+                page.add(compatibility_group)
+
         if self.mode == self.MODE_APP:
             # Only the application-wide defaults can be reset; a single project
             # has no "reset" that would not also wipe the user's work.
@@ -835,5 +859,13 @@ class BrowserProfileLayoutMixin:
         if getattr(self, "_loading", False) or self.ui_config is None:
             return
         self.ui_config["debug_options"] = bool(row.get_active())
+        if callable(self.on_ui_saved):
+            self.on_ui_saved(copy.deepcopy(self.ui_config), None)
+
+    def _on_compatibility_toggled(self, row, _pspec):
+        """Save the Linux-only CEF compatibility preference."""
+        if getattr(self, "_loading", False) or self.ui_config is None:
+            return
+        self.ui_config["compatibility_mode"] = bool(row.get_active())
         if callable(self.on_ui_saved):
             self.on_ui_saved(copy.deepcopy(self.ui_config), None)

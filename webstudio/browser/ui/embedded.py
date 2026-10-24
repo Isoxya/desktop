@@ -132,6 +132,8 @@ def create_browser_sidebar_widget(parent_window):
     overview.set_enable_new_tab(True)
     overview.set_enable_search(True)
     overview.connect("create-tab", parent_window.on_browser_overview_create_tab)
+    overview.connect(
+        "notify::open", parent_window.on_browser_overview_toggled)
     parent_window.browser_overview = overview
 
     # The first tab is seeded by the window after the project's browser

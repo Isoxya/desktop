@@ -470,7 +470,7 @@ class BrowserPanelMixin:
 
     def on_web_load_changed(self, web_view, load_event):
         try:
-            from webstudio.browser.webview2.events import LoadEvent
+            from webstudio.browser.chromium.events import LoadEvent
             is_active = web_view is getattr(self, "web_view", None)
             is_webkit = hasattr(web_view, "get_user_content_manager")
             if load_event == LoadEvent.STARTED:

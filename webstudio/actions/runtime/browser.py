@@ -51,7 +51,7 @@ def start_driver(parent_window, driver):
         _configure_downloads(parent_window, driver)
         return driver
     from webstudio.browser.backends import (
-        WEBKIT, WEBVIEW2, select_backend, unavailable_message,
+        CEF2GTK, WEBKIT, select_backend, unavailable_message,
     )
     backend = select_backend()
     if not backend.available:
@@ -59,9 +59,9 @@ def start_driver(parent_window, driver):
     if backend.name == WEBKIT:
         from webstudio.browser.builtin import create_builtin_driver
         driver = create_builtin_driver(parent_window)
-    elif backend.name == WEBVIEW2:
-        from webstudio.browser.webview2.factory import create_webview2_driver
-        driver = create_webview2_driver(parent_window)
+    elif backend.name == CEF2GTK:
+        from webstudio.browser.cef2gtk.factory import create_cef2gtk_driver
+        driver = create_cef2gtk_driver(parent_window)
     else:
         raise RuntimeError(
             f"The {backend.label} browser backend is not supported by the "
