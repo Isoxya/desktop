@@ -39,6 +39,8 @@ class BrowserStructureTest(unittest.TestCase):
             "webstudio/browser/webview2/__init__.py",
             "webstudio/browser/webview2/runtime.py",
             "webstudio/browser/webview2/environment.py",
+            "webstudio/browser/webview2/loader.py",
+            "webstudio/browser/webview2/host.py",
             "webstudio/browser/compat.py",
             "webstudio/browser/locators.py",
             "webstudio/browser/profiles/__init__.py",

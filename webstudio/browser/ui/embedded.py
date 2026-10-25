@@ -6,7 +6,6 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Gtk, Adw
 
-from webstudio.browser.backends import select_backend, unavailable_message
 from webstudio.ui.icons import Icon
 
 
@@ -63,19 +62,6 @@ def create_browser_sidebar_widget(parent_window):
     parent_window.browser_devtools_pane.set_end_child(
         parent_window.browser_devtools_container)
     body.append(parent_window.browser_devtools_pane)
-
-    backend = select_backend()
-    if not backend.available:
-        fallback_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        fallback_box.set_valign(Gtk.Align.CENTER)
-        fallback_box.set_halign(Gtk.Align.CENTER)
-        fallback_box.set_vexpand(True)
-
-        lbl = Gtk.Label(label=unavailable_message(backend))
-        lbl.set_justify(Gtk.Justification.CENTER)
-        lbl.set_wrap(True)
-        fallback_box.append(lbl)
-        body.append(fallback_box)
 
     parent_window.browser_log_buffer = Gtk.TextBuffer()
     parent_window.browser_log_text_view = Gtk.TextView(buffer=parent_window.browser_log_buffer)

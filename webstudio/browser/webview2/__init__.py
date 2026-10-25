@@ -11,6 +11,10 @@ from webstudio.browser.webview2.environment import (
     EnvironmentOptions, ensure_user_data_folder, environment_options,
     user_data_folder,
 )
+from webstudio.browser.webview2.loader import (
+    WebView2Loader, WebView2LoaderError, find_loader, load_loader,
+    loader_available,
+)
 from webstudio.browser.webview2.runtime import (
     WebView2Runtime, find_runtime, runtime_available,
 )
@@ -26,7 +30,9 @@ def binding_available():
 
 
 __all__ = [
-    "BINDING_AVAILABLE", "EnvironmentOptions", "WebView2Runtime",
-    "binding_available", "ensure_user_data_folder", "environment_options",
-    "find_runtime", "runtime_available", "user_data_folder",
+    "BINDING_AVAILABLE", "EnvironmentOptions", "WebView2Loader",
+    "WebView2LoaderError", "WebView2Runtime", "binding_available",
+    "ensure_user_data_folder", "environment_options", "find_loader",
+    "find_runtime", "load_loader", "loader_available", "runtime_available",
+    "user_data_folder",
 ]
