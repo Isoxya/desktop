@@ -3,8 +3,8 @@
 
 The COM host is intentionally behind ``binding_available()`` so the rest of
 the application can report the runtime and binding state before any WebView2
-DLL is loaded.  Until the in-house binding lands, the backend is unavailable
-even when the Evergreen Runtime is installed.
+DLL is loaded.  A binding is usable only on Windows with both the official
+loader and the Evergreen Runtime present.
 """
 
 from webstudio.browser.webview2.environment import (
@@ -20,13 +20,14 @@ from webstudio.browser.webview2.runtime import (
 )
 
 
-# Set to True by the in-house WebView2 host once it can create a controller.
-BINDING_AVAILABLE = False
+# The in-house environment/controller binding is implemented; loader discovery
+# still decides whether this machine can actually load it.
+BINDING_AVAILABLE = True
 
 
 def binding_available():
-    """Whether WebStudio can create a WebView2 controller."""
-    return BINDING_AVAILABLE
+    """Whether WebStudio can create a WebView2 controller on this machine."""
+    return BINDING_AVAILABLE and loader_available()
 
 
 __all__ = [

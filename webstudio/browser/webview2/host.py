@@ -19,20 +19,12 @@ gi.require_version("Adw", "1")
 from gi.repository import GObject, Gtk
 
 from webstudio.browser.webview2 import binding_available
+from webstudio.browser.webview2.events import LoadEvent
 from webstudio.browser.webview2.runtime import find_runtime
 
 
 class WebView2HostError(RuntimeError):
     """The GTK host or the Win32 surface could not be prepared."""
-
-
-class LoadEvent:
-    """The subset of WebKit's load events the browser UI understands."""
-
-    STARTED = 0
-    REDIRECTED = 1
-    COMMITTED = 2
-    FINISHED = 3
 
 
 class _HostSettings:
@@ -135,15 +127,23 @@ def widget_bounds(widget, target=None):
     )
 
 
-def _default_controller_factory(hwnd, bounds, scale, profile_name):
+def _default_controller_factory(hwnd, bounds, scale, profile_name, host):
     if find_runtime() is None:
         raise WebView2HostError(
             "Microsoft Edge WebView2 Runtime is not installed.")
     if not binding_available():
         raise WebView2HostError(
-            "The WebView2 controller binding is not implemented yet.")
-    raise WebView2HostError(
-        "The WebView2 controller binding did not provide a controller.")
+            "The WebView2 controller binding is not available.")
+    from webstudio.browser.webview2.controller import create_controller_async
+    return create_controller_async(
+        hwnd,
+        profile_name,
+        on_ready=host.attach_controller,
+        on_error=lambda error: host.show_error(str(error)),
+        on_title_changed=host.set_title,
+        on_source_changed=host.set_uri,
+        on_load_event=host.emit_load_event,
+    )
 
 
 class WebView2Host(Gtk.Box):
@@ -165,6 +165,7 @@ class WebView2Host(Gtk.Box):
         self.append(self._area)
 
         self._controller = None
+        self._controller_request = None
         self._controller_factory = (
             controller_factory or _default_controller_factory)
         self._profile_name = str(profile_name or "Default")
@@ -192,9 +193,22 @@ class WebView2Host(Gtk.Box):
             bounds = widget_bounds(self._area)
             scale = self._area.get_scale_factor()
             controller = self._controller_factory(
-                hwnd, bounds, scale, self._profile_name)
+                hwnd, bounds, scale, self._profile_name, self)
         except Exception as exc:
             self._show_error(str(exc))
+            return
+        if controller is not None:
+            if hasattr(controller, "set_bounds"):
+                self.attach_controller(controller)
+            else:
+                self._controller_request = controller
+
+    def attach_controller(self, controller):
+        """Attach a controller created synchronously or asynchronously."""
+        if self._controller is not None:
+            close = getattr(controller, "close", None)
+            if callable(close):
+                close()
             return
         self._controller = controller
         if self._pending_uri:
@@ -239,8 +253,20 @@ class WebView2Host(Gtk.Box):
             self._pending_uri = ""
 
     def _close_controller(self):
+        request = self._controller_request
+        self._controller_request = None
         controller = self._controller
         self._controller = None
+        if request is not None:
+            # The request owns the controller and environment it created.
+            # Cancelling it also closes an already attached controller.
+            cancel = getattr(request, "cancel", None)
+            if callable(cancel):
+                try:
+                    cancel()
+                except Exception:
+                    pass
+            return
         if controller is None:
             return
         close = getattr(controller, "close", None)
@@ -249,6 +275,10 @@ class WebView2Host(Gtk.Box):
                 close()
             except Exception:
                 pass
+
+    def show_error(self, message):
+        """Show an asynchronous controller error in place of the host."""
+        self._show_error(str(message))
 
     def _show_error(self, message):
         if self._error_label is not None:

@@ -26,7 +26,10 @@ class BackendImportTest(unittest.TestCase):
             PACKAGE_ROOT / "browser" / "webview2" / "__init__.py",
             PACKAGE_ROOT / "browser" / "webview2" / "runtime.py",
             PACKAGE_ROOT / "browser" / "webview2" / "environment.py",
+            PACKAGE_ROOT / "browser" / "webview2" / "events.py",
             PACKAGE_ROOT / "browser" / "webview2" / "loader.py",
+            PACKAGE_ROOT / "browser" / "webview2" / "com.py",
+            PACKAGE_ROOT / "browser" / "webview2" / "controller.py",
         )
         for path in paths:
             names = module_level_imports(path)
@@ -108,6 +111,20 @@ class BackendSelectionTest(unittest.TestCase):
                       backends.unavailable_message(webview2))
         none = backends.none_info("nothing here")
         self.assertEqual(backends.unavailable_message(none), "nothing here")
+
+
+class BindingTest(unittest.TestCase):
+    def test_binding_requires_the_loader(self):
+        from webstudio.browser import webview2
+
+        with mock.patch.object(webview2, "BINDING_AVAILABLE", True), \
+                mock.patch.object(
+                    webview2, "loader_available", return_value=False):
+            self.assertFalse(webview2.binding_available())
+        with mock.patch.object(webview2, "BINDING_AVAILABLE", True), \
+                mock.patch.object(
+                    webview2, "loader_available", return_value=True):
+            self.assertTrue(webview2.binding_available())
 
 
 class CapabilityTest(unittest.TestCase):

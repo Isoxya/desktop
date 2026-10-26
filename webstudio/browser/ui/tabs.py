@@ -224,12 +224,21 @@ class BrowserTabsMixin:
                 except Exception as exc:
                     print(f"Could not install browser frame hooks: {exc}")
         elif backend.name == WEBVIEW2 and backend.available:
-            child = Gtk.Label(
-                label="WebView2 is available, but its tab host is not wired "
-                      "into the editor yet.")
-            child.set_justify(Gtk.Justification.CENTER)
+            from webstudio.browser import profiles
+            from webstudio.browser.webview2.host import WebView2Host
+            name = profiles.sanitize_profile_name(
+                profile_name or self.builtin_profile_name())
+            child = WebView2Host(profile_name=name)
+            child._ws_profile_name = name
             child.set_vexpand(True)
-            child.set_valign(Gtk.Align.CENTER)
+            child.set_hexpand(True)
+            try:
+                child.get_settings().set_enable_developer_extras(True)
+            except Exception:
+                pass
+            child.connect("notify::uri", self.on_web_uri_changed)
+            child.connect("notify::title", self.on_web_title_changed)
+            child.connect("load-changed", self.on_web_load_changed)
         else:
             child = Gtk.Label(label=unavailable_message(backend))
             child.set_justify(Gtk.Justification.CENTER)
@@ -246,7 +255,7 @@ class BrowserTabsMixin:
         if getattr(child, "_ws_profile_name", None):
             page._ws_profile_name = child._ws_profile_name
 
-        if url and backend.name == WEBKIT and backend.available:
+        if url and backend.available:
             child.load_uri(url)
 
         if select:

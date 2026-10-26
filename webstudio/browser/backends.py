@@ -84,7 +84,8 @@ def webview2_info():
         return BackendInfo(
             WEBVIEW2, WEBVIEW2_LABEL, False,
             "Microsoft Edge WebView2 Runtime is installed, but the WebStudio "
-            "WebView2 host is not available yet.",
+            "WebView2 loader/host is not available. Ship WebView2Loader.dll "
+            "beside WebStudio.",
             runtime_version=runtime.version,
             runtime_path=runtime.client_path)
 
@@ -129,7 +130,8 @@ def unavailable_message(info=None):
         if info.runtime_version:
             return ("Microsoft Edge WebView2 Runtime "
                     f"{info.runtime_version} is installed, but the WebStudio "
-                    "WebView2 host is not available yet.")
+                    "WebView2 loader/host is not available. Ship "
+                    "WebView2Loader.dll beside WebStudio.")
         return ("WebView2 is not available.\n"
                 "Install the Microsoft Edge WebView2 Runtime, then restart "
                 "WebStudio.")
