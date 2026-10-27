@@ -285,12 +285,6 @@ class BrowserProfileConfigMixin:
                 debug_switch.set_active(bool(ui_live.get(
                     "debug_options",
                     DEFAULT_UI_PREFERENCES["debug_options"])))
-            compatibility_switch = getattr(
-                self, "compatibility_row", None)
-            if compatibility_switch is not None and isinstance(ui_live, dict):
-                compatibility_switch.set_active(bool(ui_live.get(
-                    "compatibility_mode",
-                    DEFAULT_UI_PREFERENCES["compatibility_mode"])))
         finally:
             self._loading = False
 

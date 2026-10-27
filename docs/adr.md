@@ -726,7 +726,7 @@ state once on drop.
 
 ## ADR 0015: Linux CEF compatibility mode
 
-- Status: accepted
+- Status: superseded by ADR 0016
 - Date: 2026-12-07
 
 ### Context
@@ -789,3 +789,49 @@ verified, and stripped when packaged.
 - The Flatpak manifest builds `cef2gtk` against CEF 134, installs the Python
   binding into the app's site-packages, and stages the stripped CEF runtime
   under the binding's `runtime/` directory.  AppImage builds reuse that tree.
+
+## ADR 0016: Drop the Linux CEF option
+
+- Status: accepted
+- Date: 2026-12-07
+- Supersedes: ADR 0015
+
+### Context
+
+ADR 0015 added a Linux-only Compatibility Mode that selected the CEF
+off-screen backend as an alternative to WebKitGTK.  In practice the extra
+engine increased the Linux package size, added a second browser automation
+path to test, and required X11/XWayland access inside the Flatpak.  The
+`cef2gtk` library itself remains useful on Linux for other applications.
+
+### Decision
+
+WebStudio on Linux uses WebKitGTK 6.0 only.  The Compatibility Mode preference,
+the process-wide backend cache, the Linux CEF capability checks, the settings
+row, and the tab rebuild on backend change are removed.  The Flatpak no longer
+builds `cef2gtk` or stages a Linux CEF runtime, and the AppImage no longer
+carries one.
+
+Windows keeps CEF off-screen rendering through the same `cef2gtk` binding and
+CEF 134 runtime.  The `cef2gtk` project keeps building and documenting its
+Linux support independently of WebStudio.
+
+### Consequences
+
+- Linux artifacts are smaller and no longer need the CEF runtime or an
+  additional X11 permission.
+- Linux has one browser backend and one automation path; Windows keeps CEF.
+- Users who want CEF on Linux can use the `cef2gtk` library in their own
+  applications, but WebStudio does not expose that choice.
+- Browser behavior still has to be tested on each platform; Wine covers the
+  GTK core, build tooling and mocked tests only.
+
+### Implementation status
+
+- `webstudio/browser/backends.py` selects WebKitGTK on Linux and CEF on
+  Windows.
+- `webstudio/platform/capabilities.py` reports CEF availability only on
+  Windows.
+- The `compatibility_mode` UI preference and its settings row are removed.
+- The Flatpak manifest contains only the Python modules and the WebStudio
+  module; it no longer downloads CEF or `cef2gtk`.

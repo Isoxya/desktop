@@ -97,9 +97,8 @@ Requirements:
   complete GNOME runtime into the AppDir, so it does not need linuxdeploy's
   dependency-deployment pass.
 
-The Flatpak build downloads the CEF 134 Linux archive and the pinned `cef2gtk`
-source, then strips the staged CEF libraries.  The first build therefore needs
-network access and roughly 2 GB of temporary space.
+The Flatpak build vendors the pinned Python dependencies and uses the GNOME
+runtime's GTK and WebKitGTK.  It does not download or bundle CEF.
 
 Build both Linux artifacts (Windows is skipped by default):
 
@@ -156,8 +155,6 @@ success or failure.
 
 ### Notes
 
-- The Flatpak and AppImage include the CEF 134 off-screen runtime used by
-  Linux Compatibility Mode.  The CEF libraries are stripped during packaging.
 - The AppImage is assembled from the GNOME Flatpak runtime plus the app's
   Flatpak build tree.  It is self-contained, but larger than an AppImage built
   against host libraries.
@@ -174,10 +171,9 @@ success or failure.
   the file type and ProgID values that WebStudio added.
 - The Windows browser is CEF in off-screen rendering mode.  It does not use a
   child HWND, so GTK owns clipping, stacking, overview and window handling.
-- Linux uses WebKitGTK by default.  Turning on **Compatibility Mode** in
-  Preferences switches Linux to the bundled CEF backend; it is off by default
-  and the row is hidden on Windows.  Switching backends reloads open browser
-  tabs through the normal profile-rebuild path.
+- Linux uses WebKitGTK 6.0 for the embedded browser.  WebStudio does not offer
+  a CEF backend on Linux; the `cef2gtk` library retains its own Linux support
+  for other applications.
 - Wine is only for the GTK core, build tooling and mocked tests.  CEF browser
   behavior must be tested on Windows.  Native Windows builds should use
   `tools/build.bat`.
@@ -230,29 +226,15 @@ off-screen rendering (OSR) mode through the bundled `cef2gtk` library.
 ## Linux support
 
 WebStudio for Linux is a native GTK4/libadwaita application.  The embedded
-browser uses WebKitGTK 6.0 by default.  A Linux-only **Compatibility Mode**
-preference selects the bundled CEF off-screen backend instead.  The setting is
-off by default and is not shown on Windows, where CEF is always used.
+browser uses WebKitGTK 6.0.  Windows uses CEF in off-screen rendering mode.
+The `cef2gtk` library keeps its Linux support for other applications, but
+WebStudio does not select it on Linux.
 
 ### Requirements
 
-- A Linux x64 desktop with GTK 4 and WebKitGTK 6.0 for the default backend.
-- The Flatpak or AppImage from the release build for the bundled CEF runtime.
-  Source checkouts can stage `cef2gtk` and the CEF Linux runtime manually; see
-  the cef2gtk documentation.
-- CEF needs NSS, ATK/AT-SPI, Xcomposite, and the usual X11/EGL desktop
-  libraries at runtime.  The Flatpak and AppImage carry the runtime they need.
-
-### Compatibility Mode
-
-- **Preferences → Browser Profile → Compatibility Mode** enables CEF on Linux.
-- Turning it on or off saves immediately and rebuilds open browser tabs.
-- If the CEF runtime is missing, the preference stays visible but the browser
-  panel reports that the CEF off-screen runtime is unavailable instead of
-  silently falling back to WebKitGTK.
-- CEF runs in software off-screen rendering and launches helpers without the
-  Chromium zygote, so it works inside the Flatpak sandbox.  WebKitGTK remains
-  the lighter default for normal Linux use.
+- A Linux x64 desktop with GTK 4 and WebKitGTK 6.0.
+- The Flatpak or AppImage from the release build, or a source checkout with
+  the distribution's WebKitGTK 6.0 package installed.
 
 ### What works
 
@@ -260,20 +242,12 @@ off by default and is not shown on Windows, where CEF is always used.
   behavior, and single-instance forwarding.
 - WebKitGTK browser tabs with the existing profile, download, upload, alert,
   screenshot, recorder, eyedropper and automation behavior.
-- CEF browser tabs when Compatibility Mode is enabled, including named
-  profiles, incognito windows, navigation, DevTools automation, downloads,
-  uploads, alerts, screenshots, and the recorder/eyedropper.
-- Flatpak and AppImage builds include the CEF runtime and do not require a
-  separate system Chromium or Microsoft Edge installation.
 
 ### Limitations
 
-- Compatibility Mode is a Linux fallback, not a general backend picker.
-  Windows always uses CEF.
-- CEF's Linux runtime is large; packaged builds strip it, but the artifacts
-  are still noticeably bigger than WebKitGTK-only builds.
-- CEF runs without Chromium's sandbox and zygote in the packaged Linux build.
-  This is required for Flatpak and similar sandboxes.
+- Linux always uses WebKitGTK in WebStudio.  There is no CEF backend option.
+- Browser behavior still has to be tested on Linux and Windows separately;
+  Wine covers the GTK core, build tooling and mocked tests only.
 
 ## AI providers
 

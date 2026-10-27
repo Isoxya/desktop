@@ -65,7 +65,7 @@ def webview2_available():
 
 def cef2gtk_available():
     """Whether the staged official CEF off-screen runtime is present."""
-    if not (IS_WINDOWS or IS_LINUX):
+    if not IS_WINDOWS:
         return False
     try:
         from webstudio.browser.cef2gtk import native
@@ -84,16 +84,8 @@ def browser_backend():
     """The embedded browser backend name for this platform."""
     if IS_WINDOWS:
         return "cef2gtk" if cef2gtk_available() else "none"
-    if IS_LINUX:
-        from webstudio.settings.ui_preferences import (
-            compatibility_mode_enabled,
-        )
-        if compatibility_mode_enabled():
-            return "cef2gtk" if cef2gtk_available() else "none"
-    if webkit_available():
+    if IS_LINUX and webkit_available():
         return "webkit"
-    if cef2gtk_available():
-        return "cef2gtk"
     return "none"
 
 
