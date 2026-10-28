@@ -4,8 +4,8 @@
 The environment is created asynchronously by ``WebView2Loader.dll``.  The
 controller is then created for a Win32 ``HWND`` and exposes the small slice of
 ``ICoreWebView2`` the GTK host and UI need: bounds, visibility, focus,
-navigation, history, source, and title.  CDP and the remaining event surfaces
-are layered on top of this controller later.
+navigation, history, source, title, and the raw CDP call/event-receiver entry
+points.  The synchronous CDP facade lives in :mod:`webstudio.browser.webview2.cdp`.
 """
 
 import ctypes
@@ -45,15 +45,20 @@ _CORE_REMOVE_SOURCE_CHANGED = 12
 _CORE_ADD_NAVIGATION_COMPLETED = 15
 _CORE_REMOVE_NAVIGATION_COMPLETED = 16
 _CORE_RELOAD = 31
+_CORE_CALL_DEVTOOLS_PROTOCOL_METHOD = 36
 _CORE_GET_CAN_GO_BACK = 38
 _CORE_GET_CAN_GO_FORWARD = 39
 _CORE_GO_BACK = 40
 _CORE_GO_FORWARD = 41
+_CORE_GET_DEVTOOLS_PROTOCOL_EVENT_RECEIVER = 42
 _CORE_ADD_DOCUMENT_TITLE_CHANGED = 46
 _CORE_REMOVE_DOCUMENT_TITLE_CHANGED = 47
 _CORE_GET_DOCUMENT_TITLE = 48
 
 _MOVE_FOCUS_PROGRAMMATIC = 0
+
+_RECEIVER_ADD_EVENT = 3
+_RECEIVER_REMOVE_EVENT = 4
 
 
 class WebView2ControllerError(RuntimeError):
@@ -155,6 +160,36 @@ class _DocumentTitleChangedHandler(ComEventHandler):
 
     def handle(self, _sender, _args):
         self._controller._emit_title(self._controller.get_title())
+
+
+class WebView2DevToolsProtocolEventReceiver:
+    """A ``ICoreWebView2DevToolsProtocolEventReceiver`` wrapper."""
+
+    def __init__(self, pointer):
+        self._ptr = ComPtr(pointer)
+
+    def add_handler(self, handler):
+        token = EventRegistrationToken()
+        result = self._ptr.invoke(
+            _RECEIVER_ADD_EVENT,
+            HRESULT,
+            [ctypes.c_void_p, ctypes.POINTER(EventRegistrationToken)],
+            [handler.pointer, ctypes.byref(token)],
+        )
+        check_hresult(result, "add_DevToolsProtocolEventReceived")
+        return token
+
+    def remove_handler(self, token):
+        result = self._ptr.invoke(
+            _RECEIVER_REMOVE_EVENT,
+            HRESULT,
+            [EventRegistrationToken],
+            [token],
+        )
+        check_hresult(result, "remove_DevToolsProtocolEventReceived")
+
+    def close(self):
+        self._ptr.release()
 
 
 class WebView2Environment:
@@ -426,6 +461,36 @@ class WebView2Controller:
             "Reload",
         )
 
+    def call_dev_tools_protocol_method(self, method, params_json, handler):
+        """Start a CDP command and return the completion handler.
+
+        The caller must keep ``handler`` alive until WebView2 invokes it.  The
+        synchronous request/callback lifecycle is handled by
+        :class:`webstudio.browser.webview2.cdp.CDPClient`.
+        """
+        result = self.core.invoke(
+            _CORE_CALL_DEVTOOLS_PROTOCOL_METHOD,
+            HRESULT,
+            [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_void_p],
+            [str(method), str(params_json), handler.pointer],
+        )
+        check_hresult(result, "CallDevToolsProtocolMethod")
+        return handler
+
+    def get_dev_tools_protocol_event_receiver(self, event_name):
+        value = ctypes.c_void_p()
+        result = self.core.invoke(
+            _CORE_GET_DEVTOOLS_PROTOCOL_EVENT_RECEIVER,
+            HRESULT,
+            [ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_void_p)],
+            [str(event_name), ctypes.byref(value)],
+        )
+        check_hresult(result, "GetDevToolsProtocolEventReceiver")
+        if not value.value:
+            raise WebView2ControllerError(
+                "WebView2 returned a null DevTools event receiver.")
+        return WebView2DevToolsProtocolEventReceiver(value.value)
+
     def close(self):
         self._remove_events()
         if self._core is not None:
@@ -549,6 +614,6 @@ def create_controller_async(
 __all__ = [
     "ControllerCompletedCallback", "EnvironmentCompletedCallback",
     "WebView2Controller", "WebView2ControllerError",
-    "WebView2ControllerRequest", "WebView2Environment",
-    "create_controller_async", "create_environment",
+    "WebView2ControllerRequest", "WebView2DevToolsProtocolEventReceiver",
+    "WebView2Environment", "create_controller_async", "create_environment",
 ]

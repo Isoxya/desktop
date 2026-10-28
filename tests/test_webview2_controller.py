@@ -19,6 +19,8 @@ class _FakeComPtr:
 
     def invoke(self, index, restype, argtypes, args):
         self.calls.append((index, args))
+        if self.pointer.value == 0xCD0:
+            return 0
         if self.pointer.value == 123:
             if index == controller._CONTROLLER_GET_CORE:
                 args[0]._obj.value = 0xC0DE
@@ -27,6 +29,8 @@ class _FakeComPtr:
         elif self.pointer.value == 456:
             if index == controller._ENV_GET_BROWSER_VERSION:
                 args[0]._obj.value = "value"
+        elif index == controller._CORE_GET_DEVTOOLS_PROTOCOL_EVENT_RECEIVER:
+            args[1]._obj.value = 0xCD0
         elif index in (
                 controller._CORE_GET_SOURCE,
                 controller._CORE_GET_DOCUMENT_TITLE):
@@ -134,6 +138,31 @@ class ControllerWrapperTest(unittest.TestCase):
         browser = controller.WebView2Controller(123, on_load_event=loads.append)
         browser.navigate("https://example.test/")
         self.assertEqual(loads, [controller.LoadEvent.STARTED])
+
+    def test_cdp_call_uses_the_core_vtable(self):
+        browser = controller.WebView2Controller(123)
+        handler = mock.Mock(pointer=ctypes.c_void_p(0xBEEF))
+        browser.call_dev_tools_protocol_method(
+            "Page.navigate", '{"url":"https://example.test/"}', handler)
+        core = browser.core
+        self.assertIn(
+            controller._CORE_CALL_DEVTOOLS_PROTOCOL_METHOD,
+            [index for index, _args in core.calls])
+
+    def test_cdp_event_receiver_adds_and_removes_handlers(self):
+        browser = controller.WebView2Controller(123)
+        receiver = browser.get_dev_tools_protocol_event_receiver(
+            "Page.loadEventFired")
+        handler = mock.Mock(pointer=ctypes.c_void_p(0xBEEF))
+        token = receiver.add_handler(handler)
+        self.assertIsInstance(token, controller.EventRegistrationToken)
+        receiver.remove_handler(token)
+        receiver.close()
+
+        indices = [index for index, _args in receiver._ptr.calls]
+        self.assertIn(controller._RECEIVER_ADD_EVENT, indices)
+        self.assertIn(controller._RECEIVER_REMOVE_EVENT, indices)
+        self.assertTrue(receiver._ptr.released)
 
     def test_close_removes_event_handlers(self):
         browser = controller.WebView2Controller(

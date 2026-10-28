@@ -7,6 +7,10 @@ DLL is loaded.  A binding is usable only on Windows with both the official
 loader and the Evergreen Runtime present.
 """
 
+from webstudio.browser.webview2.cdp import (
+    CDPClient, CDPCancelledError, CDPClosedError, CDPCommandError, CDPError,
+    CDPEventSubscription, CDPProtocolError, CDPTimeoutError,
+)
 from webstudio.browser.webview2.environment import (
     EnvironmentOptions, ensure_user_data_folder, environment_options,
     user_data_folder,
@@ -31,7 +35,9 @@ def binding_available():
 
 
 __all__ = [
-    "BINDING_AVAILABLE", "EnvironmentOptions", "WebView2Loader",
+    "BINDING_AVAILABLE", "CDPClient", "CDPCancelledError", "CDPClosedError",
+    "CDPCommandError", "CDPError", "CDPEventSubscription", "CDPProtocolError",
+    "CDPTimeoutError", "EnvironmentOptions", "WebView2Loader",
     "WebView2LoaderError", "WebView2Runtime", "binding_available",
     "ensure_user_data_folder", "environment_options", "find_loader",
     "find_runtime", "load_loader", "loader_available", "runtime_available",
