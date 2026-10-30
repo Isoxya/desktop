@@ -92,18 +92,20 @@ class PlatformTest(unittest.TestCase):
             shell.split_command("echo 'one two'"),
             ["echo", "'one", "two'"])
 
-    def test_windows_has_no_desktop_notification_backend_yet(self):
+    def test_windows_uses_the_tray_notification_backend(self):
         with mock.patch.object(notifications, "IS_WINDOWS", True):
-            self.assertFalse(notifications.notifications_available())
-            self.assertFalse(notifications.background_available())
+            self.assertTrue(notifications.native_notifications_available())
+            self.assertTrue(notifications.notifications_available())
+            self.assertTrue(notifications.background_available())
             self.assertEqual(notifications.background_mode(), "tray")
-            self.assertFalse(
+            self.assertTrue(
                 notifications.background_preference_supported(True))
             self.assertFalse(
                 notifications.background_preference_supported(False))
 
     def test_linux_uses_the_background_portal(self):
         with mock.patch.object(notifications, "IS_WINDOWS", False):
+            self.assertFalse(notifications.native_notifications_available())
             self.assertTrue(notifications.notifications_available())
             self.assertTrue(notifications.background_available())
             self.assertEqual(notifications.background_mode(), "portal")

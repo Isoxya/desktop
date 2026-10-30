@@ -6,6 +6,27 @@ import time
 from webstudio.browser.ai.bridge import pump
 from webstudio.browser.ai.common import BrowserToolError
 from webstudio.browser.builtin.downloads import BuiltinDownloadMixin
+from webstudio.browser.compat import TimeoutException
+from webstudio.browser.webview2.downloads import WebView2DownloadMixin
+
+
+class _WebView2DownloadAdapter(WebView2DownloadMixin):
+    """Expose one WebView2 host through the download mixin's API."""
+
+    def __init__(self, window, host):
+        self.window = window
+        self.host = host
+        self._views = {id(host): host}
+        self._downloads = None
+
+    def _cdp(self, host):
+        return host.cdp
+
+    def pump_main(self, seconds=0.1):
+        pump(seconds)
+
+    def track(self):
+        self._configure_download_host(self.host)
 
 
 class AIDownloads(BuiltinDownloadMixin):
@@ -18,9 +39,21 @@ class AIDownloads(BuiltinDownloadMixin):
     def __init__(self, window):
         self.window = window
         self._views = {}
+        self._webview2 = {}
 
     def track(self, view):
         self._views[id(view)] = view
+        if getattr(view, "IS_WEBVIEW2", False):
+            key = id(view)
+            adapter = self._webview2.get(key)
+            if adapter is None:
+                adapter = _WebView2DownloadAdapter(self.window, view)
+                self._webview2[key] = adapter
+            try:
+                adapter.track()
+            except Exception:
+                pass
+            return
         try:
             self._hook_downloads(view)
         except Exception:
@@ -30,7 +63,10 @@ class AIDownloads(BuiltinDownloadMixin):
         pump(seconds)
 
     def list(self):
-        return self.downloads()
+        downloads = self.downloads()
+        for adapter in self._webview2.values():
+            downloads.extend(adapter.downloads())
+        return downloads
 
     def wait(self, timeout=30.0):
         try:
@@ -38,6 +74,19 @@ class AIDownloads(BuiltinDownloadMixin):
         except (TypeError, ValueError):
             timeout = 30.0
         timeout = max(0.1, min(120.0, timeout))
+        if self._webview2:
+            adapter = next(iter(self._webview2.values()))
+            try:
+                return adapter.wait_for_download(timeout)
+            except TimeoutException:
+                return {
+                    "timed_out": True,
+                    "waited_seconds": timeout,
+                    "downloads": self.list(),
+                }
+            except Exception as exc:
+                raise BrowserToolError(
+                    str(exc).strip() or "The browser download failed.")
         started = time.monotonic()
         deadline = started + timeout
         state = self._download_state()

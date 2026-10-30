@@ -20,7 +20,10 @@ from webstudio.ui.icons import APP_ID, install_icon_theme
 
 class WebStudioApp(Adw.Application):
     def __init__(self):
-        super().__init__(application_id=APP_ID)
+        super().__init__(
+            application_id=APP_ID,
+            flags=Gio.ApplicationFlags.HANDLES_OPEN,
+        )
         self._main_window = None
         self._project_manager_window = None
         # Running with no window, so the application can be brought back at
@@ -43,6 +46,10 @@ class WebStudioApp(Adw.Application):
         self.connect("window-added", self._on_window_added)
 
     # -- running in the background -------------------------------------------- #
+    def _dispatch_to_main_loop(self, callback):
+        """Run a tray-thread callback on the GTK main loop."""
+        GLib.idle_add(callback)
+
     def _add_background_actions(self):
         """The two things the "still running" notification can do."""
         show = Gio.SimpleAction.new("show", None)
@@ -106,6 +113,21 @@ class WebStudioApp(Adw.Application):
         """Keep the process alive with no window open."""
         if self._background:
             return
+        # Start the Windows tray before hiding everything.  If it cannot be
+        # shown, quitting is safer than leaving a windowless process the user
+        # has no way to reach.
+        if not self._background_portal_enabled():
+            try:
+                from webstudio.platform.notifications import get_native_notifier
+                notifier = get_native_notifier(self)
+                if notifier is None or not notifier.show():
+                    print("Could not start background mode; quitting.")
+                    self.quit()
+                    return
+            except Exception as exc:
+                print(f"Could not start background mode: {exc}")
+                self.quit()
+                return
         # A hidden editor (the pre-built one) holds a whole browser engine;
         # nothing needs it until the next project is opened.
         editor = getattr(self, "_main_window", None)
@@ -148,6 +170,12 @@ class WebStudioApp(Adw.Application):
         if self._held:
             self.release()
             self._held = False
+        notifier = getattr(self, "run_notifier", None)
+        if notifier is not None:
+            try:
+                notifier.withdraw_all()
+            except Exception as exc:
+                print(f"Could not withdraw the flow notices: {exc}")
         try:
             self.withdraw_notification("background")
         except Exception as exc:
@@ -158,6 +186,14 @@ class WebStudioApp(Adw.Application):
                 background_portal.set_status("")
             except Exception as exc:
                 print(f"Could not clear the background status: {exc}")
+        else:
+            try:
+                from webstudio.platform.notifications import get_native_notifier
+                notifier = get_native_notifier(self)
+                if notifier is not None:
+                    notifier.hide()
+            except Exception as exc:
+                print(f"Could not hide the WebStudio tray icon: {exc}")
 
     def _runs_summary(self):
         from webstudio.runs.summary import summarize
@@ -169,7 +205,20 @@ class WebStudioApp(Adw.Application):
         """Say that the application is still running, how to get it back or
         end it, and what its flows are doing.  Said again only when that
         changes."""
-        from webstudio.platform.notifications import notifications_available
+        from webstudio.platform.notifications import (
+            get_native_notifier, native_notifications_available,
+            notifications_available,
+        )
+
+        # A single Windows tray icon can carry only one balloon.  Leave a
+        # flow's own notice (with its Stop/Retry/Skip menu) in place until it
+        # is withdrawn; the background summary comes back afterwards.
+        if native_notifications_available():
+            notifier = getattr(self, "run_notifier", None)
+            has_active = getattr(notifier, "has_active_notice", None)
+            if callable(has_active) and has_active():
+                self._background_notice = None
+                return
 
         summary = self._runs_summary()
         body = ("It stays in the background after you closed it. Open it "
@@ -181,7 +230,16 @@ class WebStudioApp(Adw.Application):
             return
         self._background_notice = key
         self._notified_background = True
-        if notifications_available():
+        if native_notifications_available():
+            try:
+                notifier = get_native_notifier(self)
+                if notifier is not None:
+                    notifier.notify(
+                        "background", "WebStudio is still running", body,
+                        urgent=bool(summary.attention))
+            except Exception as exc:
+                print(f"Could not show the background notice: {exc}")
+        elif notifications_available():
             note = Gio.Notification.new("WebStudio is still running")
             note.set_body(body)
             note.set_priority(
@@ -380,6 +438,12 @@ class WebStudioApp(Adw.Application):
             shared_registry().stop_all()
         except Exception as exc:
             print(f"Could not stop the running flows: {exc}")
+        notifier = getattr(self, "_native_notifier", None)
+        if notifier is not None:
+            try:
+                notifier.stop()
+            except Exception as exc:
+                print(f"Could not stop the WebStudio tray icon: {exc}")
         Adw.Application.do_shutdown(self)
 
     def close_editor(self, editor):
@@ -490,6 +554,36 @@ class WebStudioApp(Adw.Application):
         # must not leave an empty startup application running.
         if not self._main_window_is_visible() and not self._background:
             GLib.idle_add(self._leave_application)
+
+    def do_open(self, files, n_files, hint):
+        """Open project files passed by the desktop or a file association."""
+        paths = []
+        for index in range(min(int(n_files or 0), len(files))):
+            try:
+                path = files[index].get_path()
+            except Exception:
+                path = None
+            if path:
+                paths.append(path)
+        self.open_paths(paths)
+
+    def open_paths(self, paths):
+        """Bring the application forward and open the first path, if any."""
+        if self.get_is_active():
+            self.do_activate()
+        else:
+            self.activate()
+        paths = [str(path) for path in paths if path]
+        if paths:
+            GLib.idle_add(self._open_startup_files, paths)
+        return False
+
+    def _open_startup_files(self, paths):
+        """Load the first file from a desktop launch once startup settles."""
+        editor = self.ensure_main_window()
+        editor.request_open_project(
+            paths[0], on_loaded=self._show_main_window)
+        return False
 
     def do_activate(self):
         # Select the bundled icon theme before any window is built.
@@ -639,6 +733,14 @@ def main():
 
     instance = SingleInstance()
     if not instance.acquire():
+        # A second Windows launch hands its file arguments to the first one.
+        # On Linux GApplication already does this through D-Bus.  Ignore
+        # GTK/GApplication switches so they are not mistaken for project files.
+        arguments = [
+            argument for argument in sys.argv[1:]
+            if not argument.startswith("-")
+        ]
+        instance.forward(arguments)
         print("WebStudio is already running.", file=sys.stderr)
         return 0
     try:
@@ -648,6 +750,9 @@ def main():
         registry.reload_providers()
         _load_extensions()
         app = WebStudioApp()
+        instance.listen(
+            app.open_paths,
+            schedule=lambda callback, paths: GLib.idle_add(callback, paths))
         return app.run(sys.argv)
     finally:
         instance.release()

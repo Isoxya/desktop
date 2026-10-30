@@ -642,6 +642,22 @@ class BackgroundNoticeTest(unittest.TestCase):
             "webstudio.main.Gio.Notification.new", FakeNote)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # Exercise the GNotification path even on a Windows test host.
+        patcher = mock.patch(
+            "webstudio.platform.notifications.native_notifications_available",
+            return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch(
+            "webstudio.platform.notifications.notifications_available",
+            return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch(
+            "webstudio.platform.notifications.background_mode",
+            return_value="portal")
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def app(self, summary):
         from webstudio.main import WebStudioApp
@@ -652,6 +668,8 @@ class BackgroundNoticeTest(unittest.TestCase):
         class App:
             _notify_background = WebStudioApp._notify_background
             _runs_summary = WebStudioApp._runs_summary
+            _background_portal_enabled = staticmethod(
+                WebStudioApp._background_portal_enabled)
 
             def __init__(self):
                 self._background_notice = None
@@ -721,6 +739,21 @@ class BackgroundNoticeTest(unittest.TestCase):
         self.notify(app)
         self.assertEqual(len(app.sent), 2)
         self.assertTrue(app.sent[1][1].body.startswith("It stays"))
+
+    def test_an_active_flow_notice_keeps_the_tray_balloon(self):
+        app = self.app(RunsSummary())
+        app.run_notifier = SimpleNamespace(
+            has_active_notice=lambda: True)
+        app._background_notice = ("old", False)
+        tray = SimpleNamespace(notify=mock.Mock())
+        with mock.patch(
+                "webstudio.platform.notifications.native_notifications_available",
+                return_value=True), mock.patch(
+                    "webstudio.platform.notifications.get_native_notifier",
+                    return_value=tray):
+            app._notify_background()
+        tray.notify.assert_not_called()
+        self.assertIsNone(app._background_notice)
 
 
 @require_gtk

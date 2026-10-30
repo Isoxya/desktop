@@ -90,12 +90,8 @@ def _from_env():
 
 
 def _client_folder(version):
-    for variable in ("ProgramFiles(x86)", "ProgramFiles"):
-        base = str(os.environ.get(variable) or "").strip()
-        if not base:
-            continue
-        folder = os.path.join(
-            base, "Microsoft", "EdgeWebView", "Application", str(version))
+    for root in _application_roots():
+        folder = os.path.join(root, str(version))
         if os.path.isdir(folder):
             return folder
     return ""
@@ -152,7 +148,9 @@ def _from_registry():
 
 
 def _application_roots():
-    for variable in ("ProgramFiles(x86)", "ProgramFiles"):
+    # Evergreen is normally machine-wide, but the bootstrapper can install it
+    # per user when the installer runs without administrator rights.
+    for variable in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
         base = str(os.environ.get(variable) or "").strip()
         if base:
             yield os.path.join(

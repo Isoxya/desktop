@@ -331,6 +331,12 @@ class NotifierCase(unittest.TestCase):
             return_value=True)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # These cases use the GNotification fake even when the host is Windows.
+        patcher = mock.patch(
+            "webstudio.platform.notifications.native_notifications_available",
+            return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def notifier(self, windows=()):
         from webstudio.ui.run_notifier import RunNotifier
@@ -470,6 +476,15 @@ class ManagerRunTest(NotifierCase):
         notifier.registry.announce("/p/a.webstudio", None)
         self.assertEqual(app.withdrawn, [notice_key("/p/a.webstudio")])
 
+    def test_every_active_notice_can_be_withdrawn_together(self):
+        notifier, app, _registry = self.notifier()
+        run = finished()
+        self.show(notifier, app, run)
+        self.assertTrue(notifier.has_active_notice())
+        notifier.withdraw_all()
+        self.assertFalse(notifier.has_active_notice())
+        self.assertEqual(app.withdrawn, [notice_key("/p/a.webstudio")])
+
     def test_stopping_everything_on_quit_is_silent(self):
         notifier, app, registry = self.notifier()
         registry.quiet = True
@@ -533,6 +548,12 @@ class RealRegistryTest(unittest.TestCase):
         patcher = mock.patch(
             "webstudio.platform.notifications.notifications_available",
             return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        # These cases use the GNotification fake even when the host is Windows.
+        patcher = mock.patch(
+            "webstudio.platform.notifications.native_notifications_available",
+            return_value=False)
         patcher.start()
         self.addCleanup(patcher.stop)
         from tests.test_run_registry import ManualScheduler, builder

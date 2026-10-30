@@ -2,25 +2,29 @@
 
 Status: execution started, 2026-11-29
 
-Progress: Phase 1's Wine/MSYS2 toolchain is working: UCRT64 GTK4,
-libadwaita, PyGObject, and the WebStudio core launch under Flatpak Wine,
-including docking and undocking. A Wine-only font override keeps text
-readable; the black client-side-shadow border is treated as a Wine artifact
-and left alone. The WebView2 foundation is started: backend selection,
-Evergreen Runtime detection, user-data options, a null/placeholder path, the
-WebKit import guards, the official `WebView2Loader.dll` discovery/binding
-layer, the COM environment/controller binding, and a GTK host that obtains its
-Win32 HWND and keeps the controller's bounds, DPI, focus, and teardown in
-sync. Phase 2
-platform abstraction is complete except the Windows notifications/background/
-tray backend; a safe fallback disables background mode and skips the Linux
-portal on Windows. Windows path, process, result-channel, shell, secret,
-file/Downloads, and single-instance layers are in place and covered by mocked
-platform tests; the named-mutex and command-palette path behavior are also
-exercised under Flatpak Wine. The NSIS script, WebKit import guards, and
-capability tests remain. The COM environment/controller binding and the
-synchronous CDP command/event client are implemented; the CDP driver and the
-borrowed-Windows Phase 0 spike are still outstanding.
+Progress: the platform abstraction and GTK core are complete, including the
+native Windows notification-area icon, background mode, and single-instance
+file forwarding.  Windows path, process, result-channel, shell, secret,
+file/Downloads, profile cleanup, notifications, and single-instance layers are
+covered by mocked and Wine tests.  The WebView2
+foundation is implemented: backend selection, Evergreen Runtime detection,
+user-data options, a null/placeholder path, WebKit import guards,
+`WebView2Loader.dll` discovery/binding, the COM environment/controller
+binding, and a GTK host that keeps controller bounds, DPI, focus, and teardown
+in sync.  Named profiles/incognito, new-window/process-failure/permission
+events, the recorder/eyedropper bridge, and the CDP action driver are wired in.
+AI browser tools use the host's CDP evaluation, dialog, download, and
+screenshot paths.  The native PowerShell build and NSIS installer are written,
+and the installer stub has been compiled and exercised under Wine, including
+file association and clean uninstall.
+
+Outstanding work is validation, not missing design: the borrowed-Windows
+Phase 0 spike, native PowerShell build and installer run, real WebView2 driver
+and integration tests, and native performance measurement.  A full Windows
+artifact build under Wine is still blocked by the Wine/MSYS2 fork failures;
+Flatpak/AppImage verification also needs the missing host build tools.  The
+Linux test suite's GTK/Gdk failures are a host-library mismatch, not a
+regression in this work.
 
 This plan is separate from `GRAPH_EDITOR_PLAN.md`. It covers the Windows port,
 the embedded WebView2 browser, and the Windows installer. It does not change
@@ -36,12 +40,13 @@ Build and ship WebStudio for Windows 10/11 x64 with:
 - Named browser profiles, incognito, downloads, dialogs, uploads, screenshots,
   recorder, eyedropper, and AI browser tools.
 - Hidden WebView2 browsers for manager runs.
-- A Windows installer built locally under Wine with MSYS2 and NSIS.
+- A Windows installer and portable ZIP built natively on Windows with MSYS2
+  and NSIS.  The Wine build script remains a Linux fallback.
 - Linux/Flatpak behavior unchanged.
 
-Wine is used for the GTK core and build environment. Wine is not a gate for
-WebView2. The WebView2 spike and browser integration tests run on a borrowed
-Windows machine.
+Wine is used for the GTK core and the fallback build environment. Wine is not a
+gate for WebView2. The WebView2 spike and browser integration tests run on a
+borrowed Windows machine.
 
 ## 2. Decisions
 
@@ -54,8 +59,10 @@ Windows machine.
   process, no driver-version matching.
 - **Driver scope:** only the operations the WebStudio action catalog,
   recorder, eyedropper, and AI browser tools actually use.
-- **Build:** fully local Wine + MSYS2 UCRT64.
-- **Installer:** NSIS, built under Wine.
+- **Build:** native Windows `tools/windows/build.bat` with MSYS2 UCRT64;
+  the Wine + MSYS2 path remains a Linux fallback.
+- **Installer:** NSIS, built natively on Windows; the Wine fallback can also
+  build it.
 - **Test point:** borrow a Windows machine early for the WebView2 spike.
 - **Target:** Windows 10/11 x64 only. Windows 7/8 are out of scope.
 - **Fallback:** if HWND embedding fails, use a separate WebView2 window or
@@ -101,6 +108,12 @@ hangs, but `pacman.exe` works directly. `tools/windows/setup-msys2-wine.sh`
 therefore drives pacman without a shell and uses an unsigned local package
 database for this disposable test prefix. The exact package snapshot is in
 `tools/windows/ucrt64-packages.txt`.
+
+Release packaging has a native Windows path: `tools/windows/build.bat` copies
+the installed UCRT64 runtime, builds the portable ZIP and NSIS installer, and
+does not use Wine. `tools/build-release.sh --windows-artifacts DIR` collects
+those files together with the Flatpak and AppImage builds. The older
+`tools/windows/build.sh` remains a Wine fallback for Linux CI.
 
 Wine's default UI font is bitmap Tahoma 8, which GTK renders blocky and
 clipped. `tools/windows/run-webstudio.py` selects scalable Arial 11 for the
@@ -343,10 +356,12 @@ Add a GTK-free platform layer under `webstudio/platform/`:
 - `ipc.py`: Windows-safe result channel for Python actions.
 - `shell.py`: Windows command parsing and `cmd.exe` semantics.
 - `secrets.py`: DPAPI file store or environment-only fallback with a warning.
-- `notifications.py`: Windows notifications or tray fallback.
-- `background.py`: tray/background mode without DBus.
+- `notifications.py`: platform notification/background selection.
+- `windows_tray.py`: native notification-area icon, balloon notices,
+  Open/Quit menu, flow actions, and Explorer-restart recovery without DBus.
 - `files.py`: file opening, Downloads, archive links, chmod behavior.
-- `single_instance.py`: named mutex or GApplication check.
+- `single_instance.py`: named mutex plus a named-pipe forwarder for file
+  arguments; Linux keeps GApplication's D-Bus behavior.
 
 Linux keeps the existing XDG, libsecret, portal, and process behavior.
 
@@ -396,18 +411,27 @@ Satisfied under Flatpak Wine 11.0 on 2026-12-03; the browser is still absent.
 - [x] W2.3 Replace `pass_fds`/`os.pipe` with a Windows-safe result channel.
 - [x] W2.4 Add Windows shell parsing and command semantics.
 - [x] W2.5 Add the Windows secret backend or environment fallback.
-- [ ] W2.6 Add Windows notifications/background/tray behavior. A safe fallback
-  is wired: Windows ignores a saved background preference and skips the
-  Linux-only portal until a tray/toast backend exists.
+- [x] W2.6 Add Windows notifications/background/tray behavior. A native
+  notification-area icon (`Shell_NotifyIconW`) provides balloon/toast notices,
+  an Open/Quit menu with the current flow's actions, and background mode; if
+  the icon cannot be created, the app quits rather than leaving an unreachable
+  windowless process.
 - [x] W2.7 Add Windows file opening and Downloads lookup.
-- [x] W2.8 Add single-instance behavior.
+- [x] W2.8 Add single-instance behavior. A named mutex keeps one process; a
+  named pipe forwards later `.webstudio` paths (or an activation request) to
+  the running instance, which opens them through the GApplication open path.
 - [x] W2.9 Add platform unit tests with mocked `sys.platform`.
 
 ### Phase 3: Core GTK port
 
-- [ ] W3.1 Make `GTK_USE_PORTAL` Linux-only.
-- [ ] W3.2 Route all app paths through the platform layer.
-- [ ] W3.3 Fix profile liveness and ownership checks.
+- [x] W3.1 Make `GTK_USE_PORTAL` Linux-only. `webstudio/main.py` sets it only
+  when `sys.platform` starts with `linux`.
+- [x] W3.2 Route all app paths through the platform layer. The Windows
+  `%APPDATA%`, `%LOCALAPPDATA%`, runtime, Downloads and override helpers live
+  in `webstudio/platform/paths.py`; `webstudio/app/paths.py` selects them.
+- [x] W3.3 Fix profile liveness and ownership checks. Incognito cleanup uses
+  `current_uid()`/`process_alive()` and tests cover live scopes and stale
+  owners.
 - [x] W3.4 Guard all WebKit imports. The panel, tab view, headless window,
   and action driver now select a backend before touching WebKit; the remaining
   WebKit imports are lazy and only reached by the WebKit backend.
@@ -415,9 +439,13 @@ Satisfied under Flatpak Wine 11.0 on 2026-12-03; the browser is still absent.
   `HeadlessWindow` constructs without a browser and only reports the missing
   backend when a browser action asks for a driver.
 - [x] W3.6 Launch the app under Wine.
-- [ ] W3.7 Open, edit, save, and reopen a project.
-- [ ] W3.8 Run the graph editor and settings.
-- [ ] W3.9 Add Windows core smoke tests.
+- [x] W3.7 Open, edit, save, and reopen a project. Project round-trip tests
+  pass under Flatpak Wine.
+- [x] W3.8 Run the graph editor and settings. Graph view and settings tests
+  pass under Flatpak Wine.
+- [x] W3.9 Add Windows core smoke tests. Platform tests, the GTK smoke test,
+  project round-trip, graph, and settings tests run under the MSYS2 UCRT64
+  Python/Wine combination; real Windows coverage remains in Phase 0/8.
 
 ### Phase 4: WebView2 host and UI
 
@@ -434,62 +462,102 @@ Satisfied under Flatpak Wine 11.0 on 2026-12-03; the browser is still absent.
 - [x] W4.4 Wire tabs, navigation, title, and load state. The editor creates a
   `WebView2Host`, connects URI/title/load signals, and the controller forwards
   title, source, content-loading, and navigation-completed events.
-- [ ] W4.5 Wire new-window, download, dialog, permission, and process-failure
-  events.
-- [ ] W4.6 Add named profiles and incognito. The WebView2 user-data folder,
-  named-profile mapping, private-mode options, and COM environment are in
-  place; the controller-options interfaces that apply the profile name and
-  private mode are still pending.
-- [ ] W4.7 Add hidden hosts for manager runs.
+- [x] W4.5 Wire new-window, download, dialog, permission, and process-failure
+  events. New-window requests become editor tabs; process failures and
+  permission requests are surfaced in the browser log; script dialogs keep
+  WebView2's native UI for manual browsing and use CDP while automation is
+  attached; downloads use the WebView2 default UI for manual browsing and CDP
+  download events for the action driver. Real-Windows validation is pending.
+- [x] W4.6 Add named profiles and incognito. The WebView2 user-data folder,
+  named-profile mapping, `ICoreWebView2Environment10` controller options,
+  profile name, and private-mode flag are implemented and covered by mocked
+  tests.
+- [x] W4.7 Add hidden hosts for manager runs. `HeadlessWindow` creates WebView2
+  tabs and maps a transparent, non-presented window only when the controller
+  needs a Win32 HWND; the normal headless path remains invisible.
 - [x] W4.8 Add WebView2 runtime detection and the placeholder. Evergreen
   detection checks the environment override, the EdgeUpdate registry, and the
-  Program Files layout; the panel and tab view show the runtime/host state.
+  Program Files and per-user LocalAppData layouts; the panel and tab view show
+  the runtime/host state.
 - [x] W4.9 Add host/UI tests. `tests/test_webview2_host.py` covers the host
   lifecycle under Wine with a fake controller; the tab/driver wiring tests
   remain with W4.4 and Phase 5.
 
 ### Phase 5: CDP driver
 
-- [ ] W5.1 Inventory the action catalog's browser operations.
+- [x] W5.1 Inventory the action catalog's browser operations. Navigation,
+  elements/frames, windows, screenshots, cookies, downloads, uploads, waits and
+  dialogs are all represented by the driver mixins and the shared builtin
+  element/window layer.
 - [x] W5.2 Implement the CDP command/event client. `cdp.py` queues commands on
   the GTK main loop, waits with per-call timeouts/cancellation, decodes JSON
   results and typed protocol errors, and manages `GetDevToolsProtocolEventReceiver`
   subscriptions. The controller exposes the raw CDP vtable entry points.
-- [ ] W5.3 Implement navigation and history.
-- [ ] W5.4 Implement DOM lookup and element handles.
-- [ ] W5.5 Implement click, type, clear, and submit.
-- [ ] W5.6 Implement text, attribute, property, displayed, enabled, and
+- [x] W5.3 Implement navigation and history. `webview2/navigation.py` validates
+  URLs, drives navigation/history/reload, waits for load-state events, and
+  exposes title, current URL, and page source.
+- [x] W5.4 Implement DOM lookup and element handles. The driver reuses the
+  builtin page-side token registry and `BuiltinElement`.
+- [x] W5.5 Implement click, type, clear, and submit. The shared builtin element
+  action layer runs over CDP `Runtime.evaluate`.
+- [x] W5.6 Implement text, attribute, property, displayed, enabled, and
   selected reads.
-- [ ] W5.7 Implement frames and execution contexts.
-- [ ] W5.8 Implement alerts.
-- [ ] W5.9 Implement screenshots.
-- [ ] W5.10 Implement cookies.
-- [ ] W5.11 Implement uploads and downloads.
-- [ ] W5.12 Implement waits and network idle.
-- [ ] W5.13 Add unsupported-operation errors.
-- [ ] W5.14 Add driver tests against a local test page.
+- [x] W5.7 Implement frames and execution contexts. Frame paths are threaded
+  through the shared `wsCtx` helpers; async scripts use an async IIFE because
+  CDP does not accept top-level `await`.
+- [x] W5.8 Implement alerts. Dialogs are held from `Page.javascriptDialogOpening`
+  and answered with `Page.handleJavaScriptDialog`.
+- [x] W5.9 Implement screenshots. Viewport, full-page, and element clips use
+  `Page.captureScreenshot`.
+- [x] W5.10 Implement cookies through the Network CDP domain.
+- [x] W5.11 Implement uploads and downloads. Uploads use
+  `DOM.setFileInputFiles`; downloads use CDP download behavior/events with
+  wait/save/consume/cancel support.
+- [x] W5.12 Implement waits and network idle.
+- [x] W5.13 Add unsupported-operation errors for missing CDP clients and
+  closed sessions.
+- [ ] W5.14 Add driver tests against a local test page. Fake-host CDP coverage
+  is in `tests/test_webview2_driver.py`; a real controller run still needs a
+  Windows machine.
 
 ### Phase 6: Recorder, eyedropper, AI tools
 
-- [ ] W6.1 Add the WebView2 JavaScript bridge shim.
-- [ ] W6.2 Wire recorder events.
-- [ ] W6.3 Wire the eyedropper.
-- [ ] W6.4 Wire network-idle tracking.
-- [ ] W6.5 Wire AI browser tools to the driver/bridge.
-- [ ] W6.6 Add integration tests.
+- [x] W6.1 Add the WebView2 JavaScript bridge shim. `webview2/bridge.py`
+  installs `window.webkit.messageHandlers` over a CDP binding and dispatches
+  `Runtime.bindingCalled` payloads.
+- [x] W6.2 Wire recorder events.
+- [x] W6.3 Wire the eyedropper.
+- [x] W6.4 Wire network-idle tracking.
+- [x] W6.5 Wire AI browser tools to the driver/bridge. The AI bridge uses the
+  host's synchronous CDP evaluation path, and WebView2-specific dialog,
+  download, and screenshot adapters cover the AI tools. Fake-host coverage is
+  in `tests/test_webview2_ai.py`.
+- [ ] W6.6 Add integration tests. Fake transport tests exist; real WebView2
+  integration remains pending.
 
 ### Phase 7: Installer
 
-- [ ] W7.1 Add the NSIS installer script.
-- [ ] W7.2 Build a per-user install under `%LOCALAPPDATA%\Programs\WebStudio`.
-- [ ] W7.3 Include the app, Python, GTK/Adwaita DLLs, schemas, icons, and
+- [x] W7.1 Add the NSIS installer script.
+- [x] W7.2 Build a per-user install under `%LOCALAPPDATA%\Programs\WebStudio`.
+- [x] W7.3 Include the app, Python, GTK/Adwaita DLLs, schemas, icons, and
   WebView2 loader.
-- [ ] W7.4 Detect the WebView2 Evergreen Runtime.
-- [ ] W7.5 Run the Evergreen bootstrapper when the runtime is missing.
-- [ ] W7.6 Add Start Menu shortcut and `.webstudio` association.
-- [ ] W7.7 Add an uninstaller that preserves user data by default.
+- [x] W7.4 Detect the WebView2 Evergreen Runtime.
+- [x] W7.5 Run the Evergreen bootstrapper when the runtime is missing. The
+  installer checks the standard runtime locations and silently runs a bundled
+  `MicrosoftEdgeWebView2Setup.exe` when supplied; otherwise it offers
+  Microsoft's download page.
+- [x] W7.6 Add Start Menu shortcut and `.webstudio` association. The
+  installer registers the project ProgID under `HKCU\Software\Classes` and
+  passes the selected file to the GApplication open handler.
+- [x] W7.7 Add an uninstaller that preserves user data by default.
 - [ ] W7.8 Test the installer on a clean Windows machine.
 - [ ] W7.9 Test the build under Wine.
+
+The NSIS script has been compiled and exercised under Wine with a stub payload:
+install, `portable.flag` exclusion, shortcut creation, `.webstudio` ProgID
+registration, and uninstall while preserving AppData all work.  Silent install
+also skips the runtime prompt.  A full runtime build still depends on the
+Wine/MSYS2 fork issue.
 
 Start with the Evergreen bootstrapper. Add a fully offline fixed-version
 WebView2 runtime only if the installer must work without network access.
@@ -497,11 +565,14 @@ WebView2 runtime only if the installer must work without network access.
 ### Phase 8: Verification
 
 - [ ] W8.1 Keep the Linux test suite green.
-- [ ] W8.2 Run the Wine core smoke tests.
+- [x] W8.2 Run the Wine core smoke tests.  `GTK_SMOKE_OK` under Flatpak Wine
+  11.0; the browser remains unavailable there as expected.
 - [ ] W8.3 Run the Windows WebView2 integration tests.
 - [ ] W8.4 Test the installer on a clean Windows machine.
 - [ ] W8.5 Measure native Windows performance; do not use Wine as a proxy.
-- [ ] W8.6 Document Windows limitations and the WebView2 requirement.
+- [x] W8.6 Document Windows limitations and the WebView2 requirement.
+  `docs/WINDOWS.md` covers the supported versions, Runtime requirement,
+  installer behavior and out-of-scope platforms.
 
 ## 7. Acceptance criteria
 

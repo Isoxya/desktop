@@ -51,17 +51,21 @@ def start_driver(parent_window, driver):
         _configure_downloads(parent_window, driver)
         return driver
     from webstudio.browser.backends import (
-        WEBKIT, select_backend, unavailable_message,
+        WEBKIT, WEBVIEW2, select_backend, unavailable_message,
     )
     backend = select_backend()
     if not backend.available:
         raise RuntimeError(unavailable_message(backend))
-    if backend.name != WEBKIT:
+    if backend.name == WEBKIT:
+        from webstudio.browser.builtin import create_builtin_driver
+        driver = create_builtin_driver(parent_window)
+    elif backend.name == WEBVIEW2:
+        from webstudio.browser.webview2.factory import create_webview2_driver
+        driver = create_webview2_driver(parent_window)
+    else:
         raise RuntimeError(
-            f"The {backend.label} browser backend is not wired into the "
-            "action driver yet.")
-    from webstudio.browser.builtin import create_builtin_driver
-    driver = create_builtin_driver(parent_window)
+            f"The {backend.label} browser backend is not supported by the "
+            "action driver.")
     if not driver:
         raise RuntimeError(
             f"Failed to initialize the {backend.label} browser.")

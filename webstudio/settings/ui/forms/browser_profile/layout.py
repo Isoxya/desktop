@@ -411,12 +411,20 @@ class BrowserProfileLayoutMixin:
             self.background_group = background_group
             background_row = Adw.SwitchRow()
             background_row.set_title("Keep Running in the Background")
-            background_row.set_subtitle(
-                "Closing the last window leaves WebStudio running, so it "
-                "opens at once when you start it again. Quit it for good "
-                "from its notification, with Ctrl+Q, or from the desktop's "
-                "list of background apps.")
-            from webstudio.platform.notifications import background_available
+            from webstudio.platform.notifications import (
+                background_available, background_mode,
+            )
+            if background_mode() == "tray":
+                background_row.set_subtitle(
+                    "Closing the last window leaves WebStudio running, so "
+                    "it opens at once when you start it again. Quit it for "
+                    "good from its notification-area icon or with Ctrl+Q.")
+            else:
+                background_row.set_subtitle(
+                    "Closing the last window leaves WebStudio running, so it "
+                    "opens at once when you start it again. Quit it for good "
+                    "from its notification, with Ctrl+Q, or from the desktop's "
+                    "list of background apps.")
             if not background_available():
                 background_row.set_sensitive(False)
                 background_row.set_subtitle(

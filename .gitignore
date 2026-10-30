@@ -11,9 +11,19 @@ __pycache__/
 webstudio/.build/
 .flatpak-builder/
 
+# Release build work directories and artifacts
+.build-release/
+.build-release-*/
+.build-windows/
+dist/
+
 # Meson / GNOME Builder build directories
 _build/
 build/
+
+# Release artifacts are generated, never committed
+*.AppImage
+*.flatpak
 
 # Historical release snapshots kept next to the source tree
 0.*/

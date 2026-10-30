@@ -480,7 +480,7 @@ class BrowserPanelMixin:
                 # Every new document starts with capture disabled.  Re-arm as
                 # soon as the document exists instead of waiting for FINISHED,
                 # which can be delayed by slow or long-polling subresources.
-                if (is_webkit and is_active
+                if (is_active
                         and (getattr(self, "is_recording", False)
                              or getattr(self, "eyedropper_active", False))):
                     self._apply_browser_capture_mode(web_view)
@@ -488,7 +488,7 @@ class BrowserPanelMixin:
                 if is_active:
                     self.browser_status_lbl.set_text("Page load complete")
                     self.update_browser_nav_buttons()
-                if (is_webkit and is_active
+                if (is_active
                         and (getattr(self, "is_recording", False)
                              or getattr(self, "eyedropper_active", False))):
                     self._apply_browser_capture_mode(web_view)

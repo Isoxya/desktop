@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=WebStudio
+Comment=Web Automation & Scraping Studio
+Exec=webstudio
+Icon=webstudio
+Terminal=false
+Type=Application
+Categories=Development;Utility;
+Keywords=automation;scraping;browser;web;
+StartupNotify=true
+StartupWMClass=com.github.allaeddineomc.webstudio
+X-AppImage-Name=WebStudio

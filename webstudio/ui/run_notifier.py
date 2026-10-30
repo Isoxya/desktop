@@ -78,8 +78,33 @@ class RunNotifier:
 
     # -- sending ---------------------------------------------------------- #
     def _send(self, notice):
-        from webstudio.platform.notifications import notifications_available
+        from webstudio.platform.notifications import (
+            get_native_notifier, native_notifications_available,
+            notifications_available,
+        )
 
+        if native_notifications_available():
+            actions = []
+            for name in notice.buttons:
+                label = BUTTON_LABELS.get(name)
+                if label:
+                    actions.append((
+                        label,
+                        lambda name=name, path=notice.path:
+                            self._run_action(name, path),
+                    ))
+            try:
+                notifier = get_native_notifier(self.app)
+                kwargs = {"urgent": notice.urgency == HIGH}
+                if actions:
+                    kwargs["actions"] = actions
+                if notifier is not None and notifier.notify(
+                        notice.key, notice.title, notice.body, **kwargs):
+                    self._sent.add(notice.key)
+                    return True
+            except Exception as exc:
+                print(f"Could not show the flow notice: {exc}")
+            return False
         if not notifications_available():
             return False
         note = self._new_notification(notice.title)
@@ -99,23 +124,53 @@ class RunNotifier:
             print(f"Could not show the flow notice: {exc}")
             return False
 
+    def has_active_notice(self):
+        """Whether a flow notice is currently shown."""
+        return bool(self._sent)
+
+    def withdraw_all(self):
+        """Dismiss every flow notice, for example when a window returns."""
+        for key in list(self._sent):
+            try:
+                self._withdraw(key)
+            except Exception:
+                self._sent.discard(key)
+
     def _withdraw(self, key):
         if key not in self._sent:
             return
         self._sent.discard(key)
+        from webstudio.platform.notifications import (
+            get_native_notifier, native_notifications_available,
+        )
+        if native_notifications_available():
+            try:
+                notifier = get_native_notifier(self.app)
+                if notifier is not None:
+                    notifier.withdraw(key)
+            except Exception as exc:
+                print(f"Could not withdraw the flow notice: {exc}")
+            return
         try:
             self.app.withdraw_notification(key)
         except Exception as exc:
             print(f"Could not withdraw the flow notice: {exc}")
 
     # -- the notice's buttons --------------------------------------------- #
+    def _run_action(self, name, path):
+        if name == "retry":
+            self.registry.recover(path, True)
+        elif name == "skip":
+            self.registry.recover(path, False)
+        elif name == "stop":
+            self.registry.stop(path)
+
     def _add_actions(self):
-        for name, handler in (
-                ("run-retry", lambda path: self.registry.recover(path, True)),
-                ("run-skip", lambda path: self.registry.recover(path, False)),
-                ("run-stop", lambda path: self.registry.stop(path))):
-            action = Gio.SimpleAction.new(name, GLib.VariantType.new("s"))
+        for name in ("retry", "skip", "stop"):
+            action = Gio.SimpleAction.new(
+                f"run-{name}", GLib.VariantType.new("s"))
             action.connect(
                 "activate",
-                lambda _a, param, run=handler: run(param.get_string()))
+                lambda _a, param, name=name:
+                    self._run_action(name, param.get_string()))
             self.app.add_action(action)

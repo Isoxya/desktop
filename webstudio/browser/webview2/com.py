@@ -55,6 +55,24 @@ IID_IUnknown = guid(
 IID_ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler = guid(
     0x4E8A3389, 0xC9D8, 0x4BD2,
     (0xB6, 0xB5, 0x12, 0x4F, 0xEE, 0x6C, 0xC1, 0x4D))
+IID_ICoreWebView2ControllerOptions = guid(
+    0x12AAE616, 0x8CCB, 0x44EC,
+    (0xBC, 0xB3, 0xEB, 0x18, 0x31, 0x88, 0x16, 0x35))
+IID_ICoreWebView2Environment10 = guid(
+    0xEE0EB9DF, 0x6F12, 0x46CE,
+    (0xB5, 0x3F, 0x3F, 0x47, 0xB9, 0xC9, 0x28, 0xE0))
+IID_ICoreWebView2NewWindowRequestedEventHandler = guid(
+    0xD4C185FE, 0xC81C, 0x4989,
+    (0x97, 0xAF, 0x2D, 0x3F, 0xA7, 0xAB, 0x56, 0x51))
+IID_ICoreWebView2ProcessFailedEventHandler = guid(
+    0x79E0AEA4, 0x990B, 0x42D9,
+    (0xAA, 0x1D, 0x0F, 0xCC, 0x2E, 0x5B, 0xC7, 0xF1))
+IID_ICoreWebView2PermissionRequestedEventHandler = guid(
+    0x15E1C6A3, 0xC72A, 0x4DF3,
+    (0x91, 0xD7, 0xD0, 0x97, 0xFB, 0xEC, 0x6B, 0xFD))
+IID_ICoreWebView2ScriptDialogOpeningEventHandler = guid(
+    0xEF381BF9, 0xAFA8, 0x4E37,
+    (0x91, 0xC4, 0x8A, 0xC4, 0x85, 0x24, 0xBD, 0xFB))
 IID_ICoreWebView2CreateCoreWebView2ControllerCompletedHandler = guid(
     0x6C4819F3, 0xC9B7, 0x4260,
     (0x81, 0x27, 0xC9, 0xF5, 0xBD, 0xE7, 0xF6, 0x8C))
@@ -133,6 +151,20 @@ class ComPtr:
             raise ComError(E_POINTER, f"COM vtable slot {index} is null")
         prototype = CALLBACK(restype, ctypes.c_void_p, *argtypes)
         return prototype(address)(self.pointer, *args)
+
+    def query_interface(self, iid):
+        """Return a new reference for ``iid`` or raise :class:`ComError`."""
+        value = ctypes.c_void_p()
+        result = self.invoke(
+            0,
+            HRESULT,
+            [ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p)],
+            [ctypes.byref(iid), ctypes.byref(value)],
+        )
+        check_hresult(result, "QueryInterface")
+        if not value.value:
+            raise ComError(E_NOINTERFACE, "QueryInterface returned null")
+        return ComPtr(value.value)
 
     def release(self):
         if not self.pointer:
@@ -335,12 +367,18 @@ __all__ = [
     "EventRegistrationToken", "GUID", "HRESULT",
     "IID_ICoreWebView2CallDevToolsProtocolMethodCompletedHandler",
     "IID_ICoreWebView2ContentLoadingEventHandler",
+    "IID_ICoreWebView2ControllerOptions",
     "IID_ICoreWebView2CreateCoreWebView2ControllerCompletedHandler",
     "IID_ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler",
     "IID_ICoreWebView2DevToolsProtocolEventReceivedEventHandler",
+    "IID_ICoreWebView2Environment10",
     "IID_ICoreWebView2DevToolsProtocolEventReceiver",
     "IID_ICoreWebView2DocumentTitleChangedEventHandler",
     "IID_ICoreWebView2NavigationCompletedEventHandler",
+    "IID_ICoreWebView2NewWindowRequestedEventHandler",
+    "IID_ICoreWebView2PermissionRequestedEventHandler",
+    "IID_ICoreWebView2ProcessFailedEventHandler",
+    "IID_ICoreWebView2ScriptDialogOpeningEventHandler",
     "IID_ICoreWebView2SourceChangedEventHandler", "IID_IUnknown", "RECT",
     "RPC_E_CHANGED_MODE", "S_OK", "ULONG", "check_hresult",
     "co_initialize", "co_task_mem_free", "guid", "guid_equal", "take_string",

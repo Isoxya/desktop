@@ -13,6 +13,7 @@ from webstudio.browser import profiles
 
 
 ENV_DATA_DIR = "WEBSTUDIO_WEBVIEW2_DATA_DIR"
+ENV_BROWSER_FOLDER = "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"
 
 
 def user_data_folder():
@@ -24,6 +25,14 @@ def user_data_folder():
     if not local:
         local = os.path.join(os.path.expanduser("~"), "AppData", "Local")
     return os.path.join(local, "WebStudio", "WebView2")
+
+
+def browser_executable_folder():
+    """An explicit Evergreen runtime folder, or ``None`` for the installed one."""
+    value = str(os.environ.get(ENV_BROWSER_FOLDER) or "").strip()
+    if not value:
+        return None
+    return os.path.abspath(os.path.expanduser(value))
 
 
 def profile_name(value=None):
@@ -64,6 +73,7 @@ def ensure_user_data_folder():
 
 
 __all__ = [
-    "ENV_DATA_DIR", "EnvironmentOptions", "ensure_user_data_folder",
+    "ENV_BROWSER_FOLDER", "ENV_DATA_DIR", "EnvironmentOptions",
+    "browser_executable_folder", "ensure_user_data_folder",
     "environment_options", "profile_name", "user_data_folder",
 ]

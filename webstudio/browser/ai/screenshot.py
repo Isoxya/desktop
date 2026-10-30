@@ -95,6 +95,28 @@ def screenshot(window, arguments, prepared=None):
     region_name = str(arguments.get("region") or "visible").strip().lower()
     full = region_name in ("full", "full_page", "full-page", "page",
                            "document")
+    if getattr(target.view, "IS_WEBVIEW2", False):
+        path = _next_path(window)
+        try:
+            info = target.view.capture_screenshot(path, full=full)
+        except Exception as exc:
+            raise BrowserToolError(
+                "The screenshot failed: %s"
+                % (str(exc).strip() or exc)) from exc
+        result = {
+            "path": info.get("path", path),
+            "region": "full" if full else "visible",
+            "width": int(info.get("width") or 0),
+            "height": int(info.get("height") or 0),
+            "tab": {
+                "id": target.tab_id,
+                "title": target.page.get_title() if target.page else "",
+            },
+            "frame_path": frame_path(target),
+        }
+        if describe.get("element"):
+            result["element"] = describe["element"]
+        return result
     region = (WebKit.SnapshotRegion.FULL_DOCUMENT if full
               else WebKit.SnapshotRegion.VISIBLE)
     texture = _capture_texture(target.view, region)
