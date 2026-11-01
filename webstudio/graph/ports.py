@@ -259,6 +259,15 @@ def analyze(action, spec=None):
                 access = parse_access(line.lstrip("@"), param.key)
                 if access is not None:
                     io.reads.append(access)
+        elif param.locator:
+            # XPath and CSS use "@" themselves (``//button[@id='buy']``).
+            # They support a variable only as the whole value, which is also
+            # how the runtime resolves them, so never scan embedded "@name".
+            text = str(value or "").strip()
+            if text.startswith("@"):
+                access = parse_access(text.lstrip("@"), param.key)
+                if access is not None:
+                    io.reads.append(access)
         elif param.type is ParamType.CODE:
             if name == "Run_Python_Code":
                 io.notes.append("Python code reads and writes variables "

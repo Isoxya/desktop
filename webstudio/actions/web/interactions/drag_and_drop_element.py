@@ -22,6 +22,7 @@ SPEC = ActionSpec(
                        "Name. Shadow strategies search open shadow roots. Link "
                        "text is not offered for drag sources or targets."),
             Param("source_value", "Source Locator Value", ParamType.TEXT,
+                  locator=True,
                   placeholder="//div[@id='card']  |  .card  |  @selector",
                   help="Selector text for the source element, or an @variable "
                        "holding it. Do not add xpath= or css=; the method "
@@ -34,6 +35,7 @@ SPEC = ActionSpec(
                        "Name. Shadow strategies search open shadow roots. Link "
                        "text is not offered for drag sources or targets."),
             Param("target_value", "Target Locator Value", ParamType.TEXT,
+                  locator=True,
                   placeholder="//div[@id='drop-zone']  |  .drop-zone  |  @selector",
                   help="Selector text for the target element, or an @variable "
                        "holding it. Do not add xpath= or css=; the method "

@@ -82,6 +82,10 @@ class Param:
     section: str = ""
     # A named hand-written editor; "" asks for the one the type implies.
     widget: str = ""
+    # A locator (XPath/CSS) value.  In these settings "@" is syntax too, so
+    # only a whole-value "@variable" is a variable reference; "@id" inside
+    # "//button[@id='buy']" is not.
+    locator: bool = False
     # Show the setting only while these settings have one of these values:
     # ((key, (value, ...)), ...).  Presentation only.
     visible_when: tuple = ()
@@ -242,6 +246,7 @@ def locator(key: str = "locator_strategy") -> Param:
 def locator_value(key: str = "locator_value") -> Param:
     return Param(
         key, "Locator Value", ParamType.TEXT,
+        locator=True,
         placeholder="//button[@id='buy']  |  .price  |  @selector",
         help="The selector text for Element Selection Method, or an explicit "
              "@variable that holds it. Do not prefix XPath with xpath= or CSS "
