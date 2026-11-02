@@ -257,6 +257,15 @@ WebStudio does not select it on Linux.
   Flatpak installation must also have that SDK for WebKit's sandbox probe to
   succeed.  WebKit then falls back to the outer Flatpak sandbox.  An installed
   Flatpak uses the Platform runtime and does not print this warning.
+- If a file selected through the portal is reported as missing during a
+  Builder staging run, check the host Flatpak overrides.  A global
+  `filesystems=host` entry, or a per-app `filesystems=home` entry, makes the
+  document portal return the original host path instead of a document path.
+  The staging sandbox only mounts the paths in its run configuration, so it
+  cannot read that host path.  Remove the conflicting override for the test,
+  or add the same `--filesystem=...` option to the staging run.  WebStudio
+  already retries document paths and rewrites them between
+  `$XDG_RUNTIME_DIR/doc`, `/run/flatpak/doc`, and `by-app/<app-id>`.
 
 ## AI providers
 

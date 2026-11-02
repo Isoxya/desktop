@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
 """UX-01: every chooser goes through the portal-aware helper."""
 
+import os
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tests.support import REPO_ROOT, require_gtk
 
@@ -32,6 +35,79 @@ class PortalConfigurationTest(unittest.TestCase):
         self.assertEqual(offenders, [])
 
 
+class DocumentPortalPathTest(unittest.TestCase):
+    @require_gtk
+    def test_remaps_between_document_mount_roots(self):
+        from webstudio.ui import file_dialogs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            old_root = Path(tmp) / "old"
+            new_root = Path(tmp) / "new"
+            target = new_root / "doc-id" / "project.webstudio"
+            target.parent.mkdir(parents=True)
+            target.write_text("project", encoding="utf-8")
+            with mock.patch.object(
+                    file_dialogs, "_document_roots",
+                    return_value=[str(old_root), str(new_root)]):
+                picked = file_dialogs.resolve_picked_path(
+                    str(old_root / "doc-id" / "project.webstudio"),
+                    retry=False)
+        self.assertEqual(picked, str(target))
+
+    @require_gtk
+    def test_remaps_into_the_by_app_view(self):
+        from webstudio.ui import file_dialogs
+
+        app_id = "com.example.App"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "by-app" / app_id / "doc-id" / "project.webstudio"
+            target.parent.mkdir(parents=True)
+            target.write_text("project", encoding="utf-8")
+            with mock.patch.object(
+                    file_dialogs, "_document_roots",
+                    return_value=[str(root)]), mock.patch.dict(
+                        os.environ, {"FLATPAK_ID": app_id}):
+                picked = file_dialogs.resolve_picked_path(
+                    str(root / "doc-id" / "project.webstudio"),
+                    retry=False)
+        self.assertEqual(picked, str(target))
+
+    @require_gtk
+    def test_waits_for_the_document_mount_to_appear(self):
+        from webstudio.ui import file_dialogs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "doc-id" / "project.webstudio"
+            with mock.patch.object(
+                    file_dialogs, "_document_roots",
+                    return_value=[str(root)]), mock.patch.dict(
+                        os.environ, {"FLATPAK_ID": ""}), mock.patch.object(
+                        file_dialogs.os.path, "exists",
+                        side_effect=[False, True]), mock.patch.object(
+                        file_dialogs.time, "sleep") as sleep:
+                picked = file_dialogs.resolve_picked_path(
+                    str(target), retry=True)
+        self.assertEqual(picked, str(target))
+        sleep.assert_called_once_with(0.025)
+
+    @require_gtk
+    def test_save_path_is_kept_when_nothing_exists_yet(self):
+        from webstudio.ui import file_dialogs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "doc-id" / "new.webstudio"
+            with mock.patch.object(
+                    file_dialogs, "_document_roots",
+                    return_value=[str(root)]), mock.patch.dict(
+                        os.environ, {"FLATPAK_ID": ""}):
+                picked = file_dialogs.resolve_picked_path(
+                    str(target), require_exists=False)
+        self.assertEqual(picked, str(target))
+
+
 class GtkHelperTest(unittest.TestCase):
     @require_gtk
     def test_open_save_folder_helpers_use_filters(self):
@@ -49,6 +125,10 @@ class GtkHelperTest(unittest.TestCase):
         created = []
 
         class FakeDialog:
+            @classmethod
+            def new(cls):
+                return cls()
+
             def __init__(self):
                 self.title = None
                 self.filters = None
@@ -103,7 +183,8 @@ class GtkHelperTest(unittest.TestCase):
                 None, "Save It", initial_name="x.webstudio")
             self.assertEqual(saved.initial_name, "x.webstudio")
 
-            folder = file_dialogs.select_folder(None, "Pick Folder")
+            folder = file_dialogs.select_folder(
+                None, "Pick Folder", on_picked=picked.append)
             folder.callback(folder, None)
 
         self.assertEqual(picked, ["/tmp/opened.webstudio", "/tmp/folder"])
