@@ -132,11 +132,16 @@ class WindowRunnerMixin(WindowRunStopMixin):
                 break
             try:
                 if isinstance(event, (Highlight, ActionStarted)):
-                    self.current_running_action = event.action
-                    name = (event.action or {}).get("name")
+                    # The worker runs a deep copy; use its stable id to find
+                    # the live editor object that owns the row.
+                    action = getattr(
+                        self, "_live_action", lambda value: value)(
+                            event.action)
+                    self.current_running_action = action
+                    name = (action or {}).get("name")
                     if getattr(self, "is_running", False) and name:
                         self.status_label.set_text(f"Running: {name}")
-                    highlight_action = event.action
+                    highlight_action = action
                     rebuild_journal = True
                 elif isinstance(event, StatusUpdate):
                     first_line = event.text.splitlines()[0] if event.text else ""
@@ -363,7 +368,8 @@ class WindowRunnerMixin(WindowRunStopMixin):
         self._set_recovery_buttons(not timed_out)
         self._hide_debug_controls()
         if action is not None:
-            self.current_running_action = action
+            self.current_running_action = getattr(
+                self, "_live_action", lambda value: value)(action)
         # A failure can quote a resolved secret.  The shared status error
         # helper redacts and leaves the full message on the bar, where it
         # remains visible while the failed action waits for Retry or Skip.

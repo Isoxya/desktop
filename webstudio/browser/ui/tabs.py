@@ -212,7 +212,7 @@ class BrowserTabsMixin:
             return None
 
         from webstudio.browser.backends import (
-            WEBKIT, WEBVIEW2, select_backend, unavailable_message,
+            CEF2GTK, WEBKIT, select_backend, unavailable_message,
         )
         backend = select_backend()
 
@@ -273,12 +273,13 @@ class BrowserTabsMixin:
                     child._ws_network_script = network_script
                 except Exception as exc:
                     print(f"Could not install browser frame hooks: {exc}")
-        elif backend.name == WEBVIEW2 and backend.available:
+        elif backend.name == CEF2GTK and backend.available:
             from webstudio.browser import profiles
-            from webstudio.browser.webview2.host import WebView2Host
             name = profiles.sanitize_profile_name(
                 profile_name or self.builtin_profile_name())
-            child = WebView2Host(profile_name=name)
+            from webstudio.browser.cef2gtk.host import Cef2GtkHost
+            child = Cef2GtkHost(profile_name=name)
+            handler_label = "CEF"
             child._ws_profile_name = name
             child.set_vexpand(True)
             child.set_hexpand(True)
@@ -301,7 +302,7 @@ class BrowserTabsMixin:
                     "xpathHandler",
                     lambda payload: self.on_xpath_received(None, payload))
             except Exception as exc:
-                print(f"Could not register WebView2 script handlers: {exc}")
+                print(f"Could not register {handler_label} script handlers: {exc}")
         else:
             child = Gtk.Label(label=unavailable_message(backend))
             child.set_justify(Gtk.Justification.CENTER)
@@ -345,7 +346,57 @@ class BrowserTabsMixin:
             uri = self.web_view.get_uri()
             if uri:
                 self.url_entry.set_text(uri)
+        self._sync_browser_native_visibility()
         self.update_browser_nav_buttons()
+
+    def _sync_browser_native_visibility(self):
+        """Keep native WebView2 children aligned with GTK's visible tab.
+
+        A WebView2 controller is a Win32 child, so GTK hiding the selected
+        page's widget does not automatically hide the native page.  Background
+        tabs and the tab overview are the two places where GTK deliberately
+        draws over a page; both must hide the child host too.
+        """
+        tab_view = getattr(self, "browser_tab_view", None)
+        if tab_view is None:
+            return
+        try:
+            selected_page = tab_view.get_selected_page()
+        except Exception:
+            selected_page = None
+        overview = getattr(self, "browser_overview", None)
+        try:
+            overview_open = bool(overview.get_open()) if overview else False
+        except Exception:
+            overview_open = False
+        try:
+            n_pages = tab_view.get_n_pages()
+        except Exception:
+            n_pages = 0
+        for i in range(n_pages):
+            try:
+                page = tab_view.get_nth_page(i)
+                child = page.get_child() if page is not None else None
+            except Exception:
+                continue
+            if child is None:
+                continue
+            set_active = getattr(child, "set_active", None)
+            if callable(set_active):
+                try:
+                    set_active(page is selected_page)
+                except Exception:
+                    pass
+            set_obscured = getattr(child, "set_obscured", None)
+            if callable(set_obscured):
+                try:
+                    set_obscured(overview_open)
+                except Exception:
+                    pass
+
+    def on_browser_overview_toggled(self, overview, _pspec):
+        """Hide the native page while the overview grid is drawn over it."""
+        self._sync_browser_native_visibility()
 
     def update_browser_nav_buttons(self):
         web_view = getattr(self, "web_view", None)
@@ -429,16 +480,26 @@ class BrowserTabsMixin:
             pass
 
     def _on_browser_inspector_attach(self, inspector):
+        if getattr(inspector, "uses_native_window", False):
+            self._hide_browser_devtools()
+            return True
         self._schedule_browser_inspector_embed(inspector)
         return True
 
     def _on_browser_inspector_detach(self, inspector):
+        if getattr(inspector, "uses_native_window", False):
+            self._hide_browser_devtools()
+            return True
         self._schedule_browser_inspector_embed(inspector)
         return True
 
     def _on_browser_inspector_open_window(self, inspector):
-        # Suppress WebKit's separate inspector window; the view is docked in
-        # the browser panel instead.
+        # WebKit's separate inspector window is suppressed and the view is
+        # docked in the browser panel.  WebView2 has no dockable view, so its
+        # native window is left alone.
+        if getattr(inspector, "uses_native_window", False):
+            self._hide_browser_devtools()
+            return True
         self._schedule_browser_inspector_embed(inspector)
         return True
 
@@ -468,6 +529,11 @@ class BrowserTabsMixin:
         if not getattr(self, "_devtools_open", False):
             return False
         if inspector is not getattr(self, "_devtools_inspector", None):
+            return False
+        if getattr(inspector, "uses_native_window", False):
+            # WebView2 opens DevTools in its own native window; there is no
+            # widget to dock in the browser pane.
+            self._hide_browser_devtools()
             return False
         container = getattr(self, "browser_devtools_container", None)
         pane = getattr(self, "browser_devtools_pane", None)
@@ -622,7 +688,10 @@ class BrowserTabsMixin:
             self._sync_browser_devtools_button()
             print(f"Error opening developer tools: {exc}")
             return
-        self._schedule_browser_inspector_embed(inspector)
+        if getattr(inspector, "uses_native_window", False):
+            self._hide_browser_devtools()
+        else:
+            self._schedule_browser_inspector_embed(inspector)
         self.log_browser_message("Opened developer tools (Web Inspector)")
 
     def _close_browser_devtools(self):

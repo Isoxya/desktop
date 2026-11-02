@@ -11,7 +11,11 @@ from webstudio.platform.paths import downloads_dir, normalize_user_path
 
 class PlatformTest(unittest.TestCase):
     def test_windows_reports_no_webkit(self):
-        with mock.patch.object(capabilities, "IS_WINDOWS", True):
+        with mock.patch.object(capabilities, "IS_WINDOWS", True), \
+                mock.patch.object(
+                    capabilities, "cef2gtk_available", return_value=False), \
+                mock.patch.object(
+                    capabilities, "webview2_available", return_value=False):
             self.assertFalse(capabilities.webkit_available())
             self.assertEqual(capabilities.browser_backend(), "none")
 

@@ -414,7 +414,17 @@ class WindowSessionMixin:
 
     def on_ui_preferences_saved(self, new_config, _new_name=None):
         """Apply interface preferences and coalesce their file write."""
+        from webstudio.browser import backends
+
+        previous_backend = backends.select_backend().name
         self.application_state.set_ui_preferences(new_config)
+        current_backend = backends.select_backend().name
+        if (previous_backend != current_backend
+                and hasattr(self, "browser_tab_view")):
+            # A backend switch cannot be applied to a live WebKit view. Rebuild
+            # the open tabs through the same verified path as a profile switch
+            # so their URLs and order survive.
+            self.apply_builtin_profile_change(self.builtin_profile_name())
         self._schedule_ui_preferences_save()
         background = bool((new_config or {}).get("run_in_background"))
         if background != getattr(self, "_background_pref", background):

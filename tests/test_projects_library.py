@@ -238,6 +238,10 @@ class SettingsModuleLayoutTest(unittest.TestCase):
         self.assertIn("project_empty_page = Adw.StatusPage(", source)
         self.assertNotIn("Icon.EDIT", source)
         self.assertIn("row.set_activatable(True)", source)
+        self.assertIn('self.list_box.add_css_class("project-list")', source)
+        styles = (PACKAGE_ROOT / "ui" / "shell" /
+                  "style_core.py").read_text(encoding="utf-8")
+        self.assertIn(".boxed-list.project-list > row:hover", styles)
         self.assertIn("open_or_import_project", source)
         self.assertIn("Export Project", source)
         self.assertIn("ProjectExportDialog", source)

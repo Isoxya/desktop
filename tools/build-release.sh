@@ -7,12 +7,12 @@
 #   WebStudio-<version>-x86_64.AppImage
 #   SHA256SUMS
 #
-# Windows artifacts are normally built natively with tools/windows/build.bat
-# and collected here with --windows-artifacts.  --with-wine is a Linux
-# fallback.  The script builds from a throw-away source snapshot, keeps
-# Flatpak/Meson state out of the checkout, and removes its work directory on
-# exit unless --keep-work is used.  Artifacts are staged first and copied to
-# the output directory only after every requested stage succeeds.
+# Windows artifacts are built natively with tools/build.bat and
+# collected here with --windows-artifacts.  The script builds from a
+# throw-away source snapshot, keeps Flatpak/Meson state out of the checkout,
+# and removes its work directory on exit unless --keep-work is used.
+# Artifacts are staged first and copied to the output directory only after
+# every requested stage succeeds.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -21,14 +21,7 @@ WORK=""
 KEEP_WORK=0
 SKIP_FLATPAK=0
 SKIP_APPIMAGE=0
-# Windows artifacts are normally built natively by tools/windows/build.bat.
-# The Wine fallback is opt-in with --with-wine.
-SKIP_WINDOWS=1
-RUN_TESTS=0
-WINE="${WINE:-}"
-WINEPREFIX="${WINEPREFIX:-$HOME/.wine-webstudio}"
-WEBVIEW2_LOADER="${WEBVIEW2_LOADER_PATH:-}"
-WEBVIEW2_BOOTSTRAPPER="${WEBVIEW2_BOOTSTRAPPER_PATH:-}"
+# Windows artifacts are built natively by tools/build.bat.
 WINDOWS_ARTIFACTS=""
 ONLY=""
 MANIFEST="com.github.allaeddineomc.webstudio.yml"
@@ -53,38 +46,29 @@ Options:
   -o, --output DIR        Artifact directory (default: ./dist)
   -w, --work DIR          Temporary build directory (default: ./.build-release)
       --keep-work         Keep the work directory for debugging
-      --only LIST         Build only flatpak, appimage, windows (comma-separated)
+      --only LIST         Build only flatpak or appimage (comma-separated)
       --skip-flatpak      Do not build the Flatpak bundle
       --skip-appimage     Do not build the AppImage
-      --skip-windows      Do not build Windows artifacts under Wine
-      --with-wine         Build Windows artifacts under Wine (fallback)
       --windows-artifacts DIR
-                          Copy Windows artifacts built by tools/windows/build.bat
-                          instead of invoking Wine
-      --tests             Run the Windows unit tests before packaging
-      --wine COMMAND      Wine command for --with-wine (default: wine64)
-      --wineprefix DIR    Wine prefix (default: $WINEPREFIX or ~/.wine-webstudio)
-      --webview2-loader F Use this WebView2Loader.dll instead of downloading it
-      --webview2-bootstrapper F
-                          Bundle the Evergreen runtime bootstrapper
+                          Copy Windows artifacts built by tools/build.bat
   -h, --help              Show this help
 
 Prerequisites:
   Flatpak: flatpak, flatpak-builder, org.gnome.Platform/Sdk 51
   AppImage: appimagetool (preferred) or linuxdeploy; uses the Flatpak runtime
-  Windows: build natively with tools\windows\build.bat on Windows, see
-           docs/BUILDING.md; --with-wine additionally needs Wine/MSYS2
+  Windows: build natively with tools\build.bat on Windows, see
+           docs/README.md
 
 The AppImage stage intentionally reuses the GNOME Flatpak runtime, so the
 result is self-contained but larger than a host-library build.  The Windows
-portable ZIP contains its own MSYS2 UCRT64 GTK/Python runtime.  WebView2 itself
-is the installed Evergreen runtime; only WebView2Loader.dll is bundled.
+artifacts contain their own MSYS2 UCRT64 GTK/Python runtime and CEF off-screen
+browser runtime.
 
 Recommended split build:
-  1. On Windows: tools\windows\build.bat
+  1. On Windows: tools\build.bat
   2. On Linux:  tools/build-release.sh --windows-artifacts /path/to/windows/dist
-This avoids Wine entirely and still collects every artifact in ./dist.
-Use --with-wine only when a native Windows build is not available.
+This keeps the native Windows build separate and still collects every artifact
+in ./dist.
 EOF
 }
 
@@ -96,14 +80,7 @@ while (($#)); do
     --only) ONLY="$2"; shift 2 ;;
     --skip-flatpak) SKIP_FLATPAK=1; shift ;;
     --skip-appimage) SKIP_APPIMAGE=1; shift ;;
-    --skip-windows) SKIP_WINDOWS=1; shift ;;
-    --with-wine) SKIP_WINDOWS=0; shift ;;
     --windows-artifacts) WINDOWS_ARTIFACTS="$2"; shift 2 ;;
-    --tests) RUN_TESTS=1; shift ;;
-    --wine) WINE="$2"; shift 2 ;;
-    --wineprefix) WINEPREFIX="$2"; shift 2 ;;
-    --webview2-loader) WEBVIEW2_LOADER="$2"; shift 2 ;;
-    --webview2-bootstrapper) WEBVIEW2_BOOTSTRAPPER="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown option: $1 (try --help)" ;;
   esac
@@ -112,13 +89,12 @@ done
 if [[ -n "$ONLY" ]]; then
   SKIP_FLATPAK=1
   SKIP_APPIMAGE=1
-  SKIP_WINDOWS=1
   IFS=',' read -r -a _only <<< "$ONLY"
   for item in "${_only[@]}"; do
     case "$item" in
       flatpak) SKIP_FLATPAK=0 ;;
       appimage) SKIP_APPIMAGE=0 ;;
-      windows) SKIP_WINDOWS=0 ;;
+      windows) die "--only windows is not supported; build on Windows and use --windows-artifacts" ;;
       *) die "unknown --only value: $item" ;;
     esac
   done
@@ -129,10 +105,9 @@ if [[ -n "$WINDOWS_ARTIFACTS" ]]; then
     /*) ;;
     *) WINDOWS_ARTIFACTS="$ROOT/$WINDOWS_ARTIFACTS" ;;
   esac
-  SKIP_WINDOWS=1
 fi
 
-if (( SKIP_FLATPAK && SKIP_APPIMAGE && SKIP_WINDOWS )) && [[ -z "$WINDOWS_ARTIFACTS" ]]; then
+if (( SKIP_FLATPAK && SKIP_APPIMAGE )) && [[ -z "$WINDOWS_ARTIFACTS" ]]; then
   die "nothing to build"
 fi
 
@@ -313,13 +288,13 @@ stage_appimage() {
   # remaining fontconfig files still use the bundled and host font directories.
   rm -f "$appdir/usr/etc/fonts/conf.d/50-flatpak.conf"
 
-  install -m 755 "$SOURCE/packaging/linux/AppRun" "$appdir/AppRun"
-  install -m 644 "$SOURCE/packaging/linux/webstudio.desktop" \
+  install -m 755 "$SOURCE/tools/assets/AppRun" "$appdir/AppRun"
+  install -m 644 "$SOURCE/tools/assets/webstudio.desktop" \
     "$appdir/webstudio.desktop"
   install -m 644 \
     "$SOURCE/webstudio/build-assets/com.github.allaeddineomc.webstudio.svg" \
     "$appdir/webstudio.svg"
-  install -m 644 "$SOURCE/packaging/linux/webstudio.png" \
+  install -m 644 "$SOURCE/tools/assets/webstudio.png" \
     "$appdir/webstudio.png"
   # appimagetool expects the AppDir icon to be a PNG.  The SVG is kept for
   # scalable icon lookups, but .DirIcon must not be SVG.
@@ -340,41 +315,6 @@ stage_appimage() {
   [[ -n "$built" ]] || die "the AppImage tool did not produce an AppImage"
   cp "$built" "$WORK/artifacts/WebStudio-$VERSION-x86_64.AppImage"
   chmod +x "$WORK/artifacts/WebStudio-$VERSION-x86_64.AppImage"
-}
-
-stage_windows() {
-  local wine="$WINE"
-  if [[ -z "$wine" ]]; then
-    if have wine64; then
-      wine="wine64"
-    elif [[ -x "$ROOT/tools/windows/wine-flatpak.sh" ]]; then
-      wine="$ROOT/tools/windows/wine-flatpak.sh"
-    else
-      die "Wine is required for the Windows artifacts (use --wine)"
-    fi
-  fi
-  local args=(
-    --source "$SOURCE"
-    --output "$WORK/artifacts"
-    --work "$WORK/windows"
-    --version "$VERSION"
-    --wine "$wine"
-    --wineprefix "$WINEPREFIX"
-  )
-  if [[ -n "$WEBVIEW2_LOADER" ]]; then
-    args+=(--webview2-loader "$WEBVIEW2_LOADER")
-  fi
-  if [[ -n "$WEBVIEW2_BOOTSTRAPPER" ]]; then
-    args+=(--webview2-bootstrapper "$WEBVIEW2_BOOTSTRAPPER")
-  fi
-  if (( RUN_TESTS )); then
-    args+=(--tests)
-  fi
-  if (( KEEP_WORK )); then
-    args+=(--keep-work)
-  fi
-  log "Building Windows installer and portable ZIP"
-  "$ROOT/tools/windows/build.sh" "${args[@]}"
 }
 
 stage_windows_artifacts() {
@@ -402,8 +342,6 @@ stage_windows_artifacts() {
 (( SKIP_APPIMAGE )) || stage_appimage
 if [[ -n "$WINDOWS_ARTIFACTS" ]]; then
   stage_windows_artifacts
-elif (( ! SKIP_WINDOWS )); then
-  stage_windows
 fi
 
 shopt -s nullglob

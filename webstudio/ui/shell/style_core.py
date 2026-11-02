@@ -9,6 +9,21 @@ WINDOW_CSS_CORE = """
                 color: inherit;
             }
 
+            /* Project-manager cards are activatable, so hovering one must
+               say so.  The global flat-list rule above intentionally wipes
+               the platform hover for lists that draw their own surfaces;
+               this opt-in class puts the feedback back for project rows. */
+            .boxed-list.project-list > row {
+                transition: background-color 140ms ease, box-shadow 140ms ease;
+            }
+            .boxed-list.project-list > row:hover {
+                background-color: alpha(@accent_color, 0.10);
+                box-shadow: inset 0 0 0 1px alpha(@accent_color, 0.24);
+            }
+            .boxed-list.project-list > row:active {
+                background-color: alpha(@accent_color, 0.16);
+            }
+
             /* The Settings sidebar is a real navigation list, so it keeps the
                platform hover/selection treatment; the flat rule above must not
                win there.  GNOME Settings selects with a neutral grey pill and

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """UX-05 and UX-06: numeric chips and the running-row highlight."""
 
+import copy
 import unittest
 
 from tests.support import require_gtk
@@ -174,8 +175,9 @@ class RunningHighlightTest(unittest.TestCase):
         window = _make_window()
         window.action_row_widgets = {}
         window.action_row_labels = {}
-        actions = [{"name": "Wait", "seconds": 1},
-                   {"name": "Wait", "seconds": 2}]
+        actions = [{"name": "Wait", "seconds": 1, "id": "first"},
+                   {"name": "Wait", "seconds": 2, "id": "second"}]
+        window.actions = actions
         container = Gtk.Box()
         populate_action_level(window, actions, container, level=0)
         return window, actions, container
@@ -197,20 +199,55 @@ class RunningHighlightTest(unittest.TestCase):
         window._highlight_action_row(second)
 
         self.assertFalse(row_box.has_css_class("running-action"))
+        self.assertFalse(row_box._ws_running_icon.get_visible())
         second_row = window.action_row_widgets[id(second)][1]
         self.assertTrue(second_row.has_css_class("running-action"))
+        self.assertTrue(second_row._ws_running_icon.get_visible())
+
+    def test_deep_copied_run_action_finds_the_live_row(self):
+        window, actions, _container = self._build()
+        second = actions[1]
+        run_copy = copy.deepcopy(second)
+
+        real_entry = window.action_row_widgets[id(second)]
+        window.action_row_widgets[id(second)] = (
+            _FakeWrapper(True), *real_entry[1:])
+        window.current_running_action = run_copy
+
+        self.assertIs(window._live_action(run_copy), second)
+        self.assertTrue(window._highlight_action_row(run_copy))
+        self.assertTrue(
+            window.action_row_widgets[id(second)][1].has_css_class(
+                "running-action"))
+
+    def test_row_matches_running_action_by_id_when_it_is_a_copy(self):
+        from gi.repository import Gtk
+        from webstudio.ui.editor.actions import populate_action_level
+
+        window, actions, _container = self._build()
+        window.current_running_action = copy.deepcopy(actions[0])
+        window.action_row_widgets = {}
+        container = Gtk.Box()
+        populate_action_level(window, [actions[0]], container, level=0)
+
+        row_box = window.action_row_widgets[id(actions[0])][1]
+        self.assertTrue(row_box.has_css_class("running-action"))
+        self.assertTrue(row_box._ws_running_icon.get_visible())
 
     def test_highlight_cleared_on_run_end(self):
         window, actions, _container = self._build()
         first = actions[0]
         window.current_running_action = first
-        window.action_row_widgets[id(first)][1].add_css_class("running-action")
+        row_box = window.action_row_widgets[id(first)][1]
+        row_box.add_css_class("running-action")
+        row_box._ws_running_icon.set_visible(True)
 
         window.clear_running_highlight()
 
         for _wrapper, row_box, _title, _base in (
                 window.action_row_widgets.values()):
             self.assertFalse(row_box.has_css_class("running-action"))
+            self.assertFalse(row_box._ws_running_icon.get_visible())
 
 
 if __name__ == "__main__":

@@ -43,6 +43,7 @@ class DefaultsTest(unittest.TestCase):
         self.assertTrue(
             DEFAULT_UI_PREFERENCES["show_variable_thumbnails"])
         self.assertFalse(DEFAULT_UI_PREFERENCES["debug_options"])
+        self.assertFalse(DEFAULT_UI_PREFERENCES["compatibility_mode"])
         self.assertEqual(DEFAULT_AI_CONFIG["provider"], "ollama")
         self.assertEqual(DEFAULT_AI_CONFIG["temperature"], 0.3)
         self.assertEqual(
@@ -165,7 +166,7 @@ class AppSettingsStorageTest(unittest.TestCase):
         self.assertEqual(
             data["ui_preferences"],
             {"show_variable_thumbnails": False, "debug_options": False,
-             "run_in_background": False})
+             "run_in_background": False, "compatibility_mode": False})
         self.assertEqual(data["ai_config"], {"provider": "google"})
         self.assertFalse(
             ui_preferences.load_ui_preferences()["show_variable_thumbnails"])
@@ -184,6 +185,30 @@ class AppSettingsStorageTest(unittest.TestCase):
         loaded = ui_preferences.load_ui_preferences()
         self.assertTrue(loaded["show_variable_thumbnails"])
         self.assertFalse(loaded["debug_options"])
+
+    def test_compatibility_mode_is_off_until_chosen(self):
+        self.assertFalse(ui_preferences.compatibility_mode_enabled(None))
+        self.assertFalse(ui_preferences.compatibility_mode_enabled({}))
+        self.assertFalse(ui_preferences.load_ui_preferences()[
+            "compatibility_mode"])
+
+    def test_compatibility_mode_is_saved_and_read_back(self):
+        self.assertTrue(ui_preferences.save_ui_preferences(
+            {"compatibility_mode": True}))
+        loaded = ui_preferences.load_ui_preferences()
+        self.assertTrue(loaded["compatibility_mode"])
+        self.assertTrue(ui_preferences.compatibility_mode_enabled(loaded))
+
+    def test_a_damaged_compatibility_choice_falls_back_to_off(self):
+        Path(self.path).write_text(
+            json.dumps({"ui_preferences": {"compatibility_mode": "yes"}}),
+            encoding="utf-8")
+        self.assertFalse(
+            ui_preferences.load_ui_preferences()["compatibility_mode"])
+        self.assertTrue(ui_preferences.save_ui_preferences(
+            {"compatibility_mode": "yes"}))
+        data = json.loads(Path(self.path).read_text(encoding="utf-8"))
+        self.assertIs(data["ui_preferences"]["compatibility_mode"], False)
 
     def test_running_in_the_background_is_off_until_chosen(self):
         self.assertFalse(ui_preferences.background_mode_enabled(None))

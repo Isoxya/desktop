@@ -7,7 +7,7 @@ from webstudio.browser.ai.bridge import pump
 from webstudio.browser.ai.common import BrowserToolError
 from webstudio.browser.builtin.downloads import BuiltinDownloadMixin
 from webstudio.browser.compat import TimeoutException
-from webstudio.browser.webview2.downloads import WebView2DownloadMixin
+from webstudio.browser.chromium.downloads import WebView2DownloadMixin
 
 
 class _WebView2DownloadAdapter(WebView2DownloadMixin):

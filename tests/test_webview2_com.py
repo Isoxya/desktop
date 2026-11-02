@@ -3,8 +3,9 @@
 
 import ctypes
 import unittest
+from unittest import mock
 
-from webstudio.browser.webview2 import com
+from webstudio.browser.chromium import com
 
 
 class _RecordingCallback(com.ComCallback):
@@ -109,6 +110,39 @@ class ComPtrTest(unittest.TestCase):
         pointer = com.ComPtr(ctypes.cast(ctypes.pointer(fake), ctypes.c_void_p))
         self.assertEqual(
             pointer.invoke(0, ctypes.c_int32, [ctypes.c_int], [41]), 42)
+
+    def test_add_ref_uses_the_iunknown_slot(self):
+        calls = []
+
+        def add_ref(_this):
+            calls.append(1)
+            return 2
+
+        function = com.CALLBACK(com.ULONG, ctypes.c_void_p)(add_ref)
+        table = (ctypes.c_void_p * 3)(
+            None, ctypes.cast(function, ctypes.c_void_p), None)
+
+        class FakeObject(ctypes.Structure):
+            _fields_ = [("lpVtbl", ctypes.POINTER(ctypes.c_void_p))]
+
+        fake = FakeObject(ctypes.cast(table, ctypes.POINTER(ctypes.c_void_p)))
+        pointer = com.ComPtr(ctypes.cast(ctypes.pointer(fake), ctypes.c_void_p))
+        self.assertEqual(pointer.add_ref(), 2)
+        self.assertEqual(calls, [1])
+
+
+class StringTest(unittest.TestCase):
+    def test_read_string_does_not_free_caller_owned_text(self):
+        value = ctypes.c_wchar_p("owned by WebView2")
+        with mock.patch.object(com, "co_task_mem_free") as free:
+            self.assertEqual(com.read_string(value), "owned by WebView2")
+        free.assert_not_called()
+
+    def test_take_string_frees_output_parameter_text(self):
+        value = ctypes.c_wchar_p("owned by the caller")
+        with mock.patch.object(com, "co_task_mem_free") as free:
+            self.assertEqual(com.take_string(value), "owned by the caller")
+        free.assert_called_once_with(value)
 
 
 if __name__ == "__main__":

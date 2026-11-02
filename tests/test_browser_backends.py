@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Backend selection and WebView2 runtime detection stay GTK-free."""
+"""Backend selection and embedded-runtime detection stay GTK-free."""
 
 import os
 import sys
@@ -9,7 +9,7 @@ from unittest import mock
 
 from tests.support import PACKAGE_ROOT, imports_prefix, module_level_imports
 from webstudio.browser import backends
-from webstudio.browser.webview2 import environment, runtime
+from webstudio.browser.chromium import environment, runtime
 from webstudio.platform import capabilities
 
 
@@ -23,14 +23,15 @@ class BackendImportTest(unittest.TestCase):
     def test_backend_modules_do_not_import_gtk(self):
         paths = (
             PACKAGE_ROOT / "browser" / "backends.py",
-            PACKAGE_ROOT / "browser" / "webview2" / "__init__.py",
-            PACKAGE_ROOT / "browser" / "webview2" / "runtime.py",
-            PACKAGE_ROOT / "browser" / "webview2" / "environment.py",
-            PACKAGE_ROOT / "browser" / "webview2" / "events.py",
-            PACKAGE_ROOT / "browser" / "webview2" / "loader.py",
-            PACKAGE_ROOT / "browser" / "webview2" / "com.py",
-            PACKAGE_ROOT / "browser" / "webview2" / "controller.py",
-            PACKAGE_ROOT / "browser" / "webview2" / "cdp.py",
+            PACKAGE_ROOT / "browser" / "chromium" / "__init__.py",
+            PACKAGE_ROOT / "browser" / "chromium" / "runtime.py",
+            PACKAGE_ROOT / "browser" / "chromium" / "environment.py",
+            PACKAGE_ROOT / "browser" / "chromium" / "events.py",
+            PACKAGE_ROOT / "browser" / "chromium" / "loader.py",
+            PACKAGE_ROOT / "browser" / "chromium" / "com.py",
+            PACKAGE_ROOT / "browser" / "chromium" / "controller.py",
+            PACKAGE_ROOT / "browser" / "chromium" / "cdp.py",
+            PACKAGE_ROOT / "browser" / "cef2gtk" / "__init__.py",
         )
         for path in paths:
             names = module_level_imports(path)
@@ -38,6 +39,12 @@ class BackendImportTest(unittest.TestCase):
 
 
 class BackendSelectionTest(unittest.TestCase):
+    def setUp(self):
+        backends.reset_compatibility_mode()
+
+    def tearDown(self):
+        backends.reset_compatibility_mode()
+
     def test_linux_selects_webkit_even_when_it_is_missing(self):
         caps = mock.Mock(
             IS_WINDOWS=False, IS_LINUX=True,
@@ -47,6 +54,17 @@ class BackendSelectionTest(unittest.TestCase):
         self.assertEqual(info.name, backends.WEBKIT)
         self.assertFalse(info.available)
         self.assertIn("WebKitGTK", info.reason)
+
+    def test_linux_compatibility_mode_selects_cef(self):
+        caps = mock.Mock(IS_WINDOWS=False, IS_LINUX=True)
+        with mock.patch.object(backends, "_capabilities", return_value=caps), \
+                mock.patch(
+                    "webstudio.browser.cef2gtk.native.find_runtime",
+                    return_value="/opt/webstudio/cef2gtk/runtime"):
+            backends.set_compatibility_mode(True)
+            info = backends.select_backend()
+        self.assertEqual(info.name, backends.CEF2GTK)
+        self.assertTrue(info.available)
 
     def test_linux_selects_available_webkit(self):
         caps = mock.Mock(
@@ -61,10 +79,10 @@ class BackendSelectionTest(unittest.TestCase):
         caps = mock.Mock(IS_WINDOWS=True, IS_LINUX=False)
         with mock.patch.object(backends, "_capabilities", return_value=caps), \
                 mock.patch(
-                    "webstudio.browser.webview2.binding_available",
+                    "webstudio.browser.chromium.binding_available",
                     return_value=False), \
                 mock.patch(
-                    "webstudio.browser.webview2.runtime.find_runtime",
+                    "webstudio.browser.chromium.runtime.find_runtime",
                     return_value=None):
             info = backends.webview2_info()
         self.assertEqual(info.name, backends.WEBVIEW2)
@@ -77,10 +95,10 @@ class BackendSelectionTest(unittest.TestCase):
             "123.0.1.2", r"C:\Program Files (x86)\EdgeWebView\Application\123")
         with mock.patch.object(backends, "_capabilities", return_value=caps), \
                 mock.patch(
-                    "webstudio.browser.webview2.binding_available",
+                    "webstudio.browser.chromium.binding_available",
                     return_value=False), \
                 mock.patch(
-                    "webstudio.browser.webview2.runtime.find_runtime",
+                    "webstudio.browser.chromium.runtime.find_runtime",
                     return_value=installed):
             info = backends.webview2_info()
         self.assertFalse(info.available)
@@ -93,19 +111,58 @@ class BackendSelectionTest(unittest.TestCase):
             "123.0.1.2", r"C:\Program Files (x86)\EdgeWebView\Application\123")
         with mock.patch.object(backends, "_capabilities", return_value=caps), \
                 mock.patch(
-                    "webstudio.browser.webview2.binding_available",
+                    "webstudio.browser.chromium.binding_available",
                     return_value=True), \
                 mock.patch(
-                    "webstudio.browser.webview2.runtime.find_runtime",
+                    "webstudio.browser.chromium.runtime.find_runtime",
                     return_value=installed):
             info = backends.webview2_info()
         self.assertTrue(info.available)
         self.assertEqual(info.runtime_path, installed.client_path)
 
+    def test_linux_reports_a_missing_cef_runtime(self):
+        caps = mock.Mock(IS_WINDOWS=False, IS_LINUX=True)
+        with mock.patch.object(backends, "_capabilities", return_value=caps), \
+                mock.patch(
+                    "webstudio.browser.cef2gtk.native.find_runtime",
+                    return_value=None):
+            info = backends.cef2gtk_info()
+        self.assertEqual(info.name, backends.CEF2GTK)
+        self.assertFalse(info.available)
+        self.assertIn("CEF off-screen runtime", info.reason)
+
+    def test_windows_reports_a_missing_cef_runtime(self):
+        caps = mock.Mock(IS_WINDOWS=True, IS_LINUX=False)
+        with mock.patch.object(backends, "_capabilities", return_value=caps), \
+                mock.patch(
+                    "webstudio.browser.cef2gtk.native.find_runtime",
+                    return_value=None):
+            info = backends.cef2gtk_info()
+        self.assertEqual(info.name, backends.CEF2GTK)
+        self.assertFalse(info.available)
+        self.assertIn("CEF off-screen runtime", info.reason)
+
+    def test_windows_reports_an_available_cef_runtime(self):
+        caps = mock.Mock(IS_WINDOWS=True, IS_LINUX=False)
+        with mock.patch.object(backends, "_capabilities", return_value=caps), \
+                mock.patch(
+                    "webstudio.browser.cef2gtk.native.find_runtime",
+                    return_value=r"C:\WebStudio\cef2gtk\runtime"):
+            info = backends.cef2gtk_info()
+        self.assertEqual(info.name, backends.CEF2GTK)
+        self.assertTrue(info.available)
+        self.assertEqual(info.runtime_version, "CEF 134")
+        self.assertEqual(
+            info.runtime_path, r"C:\WebStudio\cef2gtk\runtime")
+
     def test_unavailable_messages_name_the_platform_fix(self):
         webkit = backends.BackendInfo(
             backends.WEBKIT, "WebKitGTK", False, "missing")
         self.assertIn("python3-webkit6", backends.unavailable_message(webkit))
+        cef = backends.BackendInfo(
+            backends.CEF2GTK, "CEF (GTK off-screen)", False, "missing")
+        self.assertIn("CEF off-screen browser runtime",
+                      backends.unavailable_message(cef))
         webview2 = backends.BackendInfo(
             backends.WEBVIEW2, "WebView2", False, "missing")
         self.assertIn("WebView2 is not available",
@@ -116,21 +173,33 @@ class BackendSelectionTest(unittest.TestCase):
 
 class BindingTest(unittest.TestCase):
     def test_binding_requires_the_loader(self):
-        from webstudio.browser import webview2
+        from webstudio.browser import chromium
 
-        with mock.patch.object(webview2, "BINDING_AVAILABLE", True), \
+        with mock.patch.object(chromium, "BINDING_AVAILABLE", True), \
                 mock.patch.object(
-                    webview2, "loader_available", return_value=False):
-            self.assertFalse(webview2.binding_available())
-        with mock.patch.object(webview2, "BINDING_AVAILABLE", True), \
+                    chromium, "loader_available", return_value=False):
+            self.assertFalse(chromium.binding_available())
+        with mock.patch.object(chromium, "BINDING_AVAILABLE", True), \
                 mock.patch.object(
-                    webview2, "loader_available", return_value=True):
-            self.assertTrue(webview2.binding_available())
+                    chromium, "loader_available", return_value=True):
+            self.assertTrue(chromium.binding_available())
 
 
 class CapabilityTest(unittest.TestCase):
-    def test_webview2_needs_both_runtime_and_binding(self):
+    def test_windows_prefers_the_cef_backend(self):
         with mock.patch.object(capabilities, "IS_WINDOWS", True), \
+                mock.patch.object(
+                    capabilities, "webkit_available", return_value=False), \
+                mock.patch.object(
+                    capabilities, "cef2gtk_available", return_value=True):
+            self.assertEqual(capabilities.browser_backend(), "cef2gtk")
+
+    def test_legacy_webview2_probe_does_not_select_a_backend(self):
+        with mock.patch.object(capabilities, "IS_WINDOWS", True), \
+                mock.patch.object(
+                    capabilities, "webkit_available", return_value=False), \
+                mock.patch.object(
+                    capabilities, "cef2gtk_available", return_value=False), \
                 mock.patch.object(
                     capabilities, "webview2_runtime_available",
                     return_value=True), \
@@ -141,13 +210,18 @@ class CapabilityTest(unittest.TestCase):
             self.assertEqual(capabilities.browser_backend(), "none")
         with mock.patch.object(capabilities, "IS_WINDOWS", True), \
                 mock.patch.object(
+                    capabilities, "webkit_available", return_value=False), \
+                mock.patch.object(
+                    capabilities, "cef2gtk_available", return_value=False), \
+                mock.patch.object(
                     capabilities, "webview2_runtime_available",
                     return_value=True), \
                 mock.patch.object(
                     capabilities, "webview2_binding_available",
                     return_value=True):
             self.assertTrue(capabilities.webview2_available())
-            self.assertEqual(capabilities.browser_backend(), "webview2")
+            self.assertEqual(capabilities.browser_backend(), "none")
+            self.assertFalse(capabilities.browser_available())
 
 
 class RuntimeTest(unittest.TestCase):
@@ -234,9 +308,12 @@ class WindowsImportTest(unittest.TestCase):
         self.assertFalse(headless.HAS_WEBKIT)
 
     @unittest.skipUnless(sys.platform == "win32", "Windows-only import smoke")
-    def test_windows_selects_webview2_without_a_host(self):
-        info = backends.select_backend()
-        self.assertEqual(info.name, backends.WEBVIEW2)
+    def test_windows_selects_cef2gtk_without_a_runtime(self):
+        with mock.patch(
+                "webstudio.browser.cef2gtk.native.find_runtime",
+                return_value=None):
+            info = backends.select_backend()
+        self.assertEqual(info.name, backends.CEF2GTK)
         self.assertFalse(info.available)
 
     @unittest.skipUnless(sys.platform == "win32", "Windows-only import smoke")
@@ -244,7 +321,10 @@ class WindowsImportTest(unittest.TestCase):
         from webstudio.browser.headless import HeadlessWindow
         window = HeadlessWindow()
         try:
-            window.start()
+            with mock.patch(
+                    "webstudio.browser.cef2gtk.native.find_runtime",
+                    return_value=None):
+                window.start()
             self.assertIsNone(window.web_view)
         finally:
             window.stop()
@@ -257,9 +337,12 @@ class WindowsImportTest(unittest.TestCase):
             "active_driver": None,
             "run_id": "",
         })()
-        with self.assertRaises(RuntimeError) as caught:
-            start_driver(parent, None)
-        self.assertIn("WebView2", str(caught.exception))
+        with mock.patch(
+                "webstudio.browser.cef2gtk.native.find_runtime",
+                return_value=None):
+            with self.assertRaises(RuntimeError) as caught:
+                start_driver(parent, None)
+        self.assertIn("CEF off-screen browser runtime", str(caught.exception))
 
 
 class EnvironmentTest(unittest.TestCase):

@@ -9,7 +9,7 @@ import time
 import unittest
 from unittest import mock
 
-from webstudio.browser.webview2 import cdp, com
+from webstudio.browser.chromium import cdp, com
 
 
 class FakeReceiver:
@@ -69,9 +69,9 @@ class CDPClientTest(unittest.TestCase):
         self.controller = FakeController()
         free = mock.patch.object(cdp, "co_task_mem_free")
         self.addCleanup(free.stop)
-        free.start()
+        self.free = free.start()
         take = mock.patch.object(
-            cdp, "take_string",
+            cdp, "read_string",
             side_effect=lambda pointer: (
                 ctypes.cast(pointer, ctypes.c_wchar_p).value or ""
                 if pointer else ""))
@@ -96,6 +96,14 @@ class CDPClientTest(unittest.TestCase):
             json.loads(params_json),
             {"url": "https://example.test/", "n": 1})
         self.assertNotIn(" ", params_json)
+
+    def test_call_does_not_free_webview_owned_result_string(self):
+        client = self.client()
+        self.controller.response = '{"ok":true}'
+        self.assertEqual(client.call("Runtime.evaluate"), {"ok": True})
+        # The completed handler receives an [in] LPCWSTR; WebView2 keeps
+        # ownership and frees it after Invoke returns.
+        self.free.assert_not_called()
 
     def test_call_accepts_a_json_string_and_defaults_to_an_empty_object(self):
         client = self.client()

@@ -209,6 +209,7 @@ class ProjectsDialog(ProjectRunCardsMixin, Adw.Window):
 
         self.list_box = Gtk.ListBox()
         self.list_box.add_css_class("boxed-list")
+        self.list_box.add_css_class("project-list")
         self.list_box.set_valign(Gtk.Align.START)
 
         list_scroller = _scroll_boxed_list(self.list_box)

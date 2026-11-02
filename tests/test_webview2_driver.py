@@ -15,7 +15,7 @@ from webstudio.browser.builtin.element import BuiltinElement
 from webstudio.browser.compat import (
     JavascriptException, LoadFailureException, UnsupportedFeatureException,
 )
-from webstudio.browser.webview2.driver import WebView2BrowserDriver
+from webstudio.browser.chromium.driver import WebView2BrowserDriver
 
 
 class FakeSubscription:
@@ -497,7 +497,7 @@ class WebView2DriverTest(unittest.TestCase):
             self.driver._eval(self.host, "1")
 
     def test_bridge_dispatches_named_script_messages(self):
-        from webstudio.browser.webview2.bridge import (
+        from webstudio.browser.chromium.bridge import (
             BRIDGE_SCRIPT, WebView2ScriptBridge,
         )
 
@@ -515,7 +515,7 @@ class WebView2DriverTest(unittest.TestCase):
         self.assertIn("xpathHandler", BRIDGE_SCRIPT)
 
     def test_bridge_installs_the_binding_before_page_scripts(self):
-        from webstudio.browser.webview2.bridge import WebView2ScriptBridge
+        from webstudio.browser.chromium.bridge import WebView2ScriptBridge
 
         class FakeBridgeCDP:
             def __init__(self):

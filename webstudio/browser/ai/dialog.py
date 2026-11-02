@@ -8,7 +8,7 @@ from webstudio.browser.ai.common import BrowserToolError, _assert_prepared_targe
 from webstudio.browser.ai.target import selected_target
 from webstudio.browser.builtin.common import WebKit
 from webstudio.browser.builtin.dialogs import DialogBroker
-from webstudio.browser.webview2.dialogs import WebView2DialogBroker
+from webstudio.browser.chromium.dialogs import WebView2DialogBroker
 
 
 class _WindowDriverAdapter:

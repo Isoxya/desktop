@@ -567,6 +567,17 @@ class WebStudioApp(Adw.Application):
                 paths.append(path)
         self.open_paths(paths)
 
+    def get_is_active(self):
+        """Whether the application already has a window open.
+
+        ``GApplication`` does not expose ``get_is_active`` through the
+        PyGObject versions we ship, so use the GTK window list instead.
+        """
+        try:
+            return bool(self.get_windows())
+        except Exception:
+            return False
+
     def open_paths(self, paths):
         """Bring the application forward and open the first path, if any."""
         if self.get_is_active():
