@@ -36,9 +36,8 @@ class PortalConfigurationTest(unittest.TestCase):
 
 
 class DocumentPortalPathTest(unittest.TestCase):
-    @require_gtk
     def test_remaps_between_document_mount_roots(self):
-        from webstudio.ui import file_dialogs
+        from webstudio.ui import portal_paths
 
         with tempfile.TemporaryDirectory() as tmp:
             old_root = Path(tmp) / "old"
@@ -47,16 +46,15 @@ class DocumentPortalPathTest(unittest.TestCase):
             target.parent.mkdir(parents=True)
             target.write_text("project", encoding="utf-8")
             with mock.patch.object(
-                    file_dialogs, "_document_roots",
+                    portal_paths, "_document_roots",
                     return_value=[str(old_root), str(new_root)]):
-                picked = file_dialogs.resolve_picked_path(
+                picked = portal_paths.resolve_picked_path(
                     str(old_root / "doc-id" / "project.webstudio"),
                     retry=False)
         self.assertEqual(picked, str(target))
 
-    @require_gtk
     def test_remaps_into_the_by_app_view(self):
-        from webstudio.ui import file_dialogs
+        from webstudio.ui import portal_paths
 
         app_id = "com.example.App"
         with tempfile.TemporaryDirectory() as tmp:
@@ -65,45 +63,43 @@ class DocumentPortalPathTest(unittest.TestCase):
             target.parent.mkdir(parents=True)
             target.write_text("project", encoding="utf-8")
             with mock.patch.object(
-                    file_dialogs, "_document_roots",
+                    portal_paths, "_document_roots",
                     return_value=[str(root)]), mock.patch.dict(
                         os.environ, {"FLATPAK_ID": app_id}):
-                picked = file_dialogs.resolve_picked_path(
+                picked = portal_paths.resolve_picked_path(
                     str(root / "doc-id" / "project.webstudio"),
                     retry=False)
         self.assertEqual(picked, str(target))
 
-    @require_gtk
     def test_waits_for_the_document_mount_to_appear(self):
-        from webstudio.ui import file_dialogs
+        from webstudio.ui import portal_paths
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             target = root / "doc-id" / "project.webstudio"
             with mock.patch.object(
-                    file_dialogs, "_document_roots",
+                    portal_paths, "_document_roots",
                     return_value=[str(root)]), mock.patch.dict(
                         os.environ, {"FLATPAK_ID": ""}), mock.patch.object(
-                        file_dialogs.os.path, "exists",
+                        portal_paths.os.path, "exists",
                         side_effect=[False, True]), mock.patch.object(
-                        file_dialogs.time, "sleep") as sleep:
-                picked = file_dialogs.resolve_picked_path(
+                        portal_paths.time, "sleep") as sleep:
+                picked = portal_paths.resolve_picked_path(
                     str(target), retry=True)
         self.assertEqual(picked, str(target))
         sleep.assert_called_once_with(0.025)
 
-    @require_gtk
     def test_save_path_is_kept_when_nothing_exists_yet(self):
-        from webstudio.ui import file_dialogs
+        from webstudio.ui import portal_paths
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             target = root / "doc-id" / "new.webstudio"
             with mock.patch.object(
-                    file_dialogs, "_document_roots",
+                    portal_paths, "_document_roots",
                     return_value=[str(root)]), mock.patch.dict(
                         os.environ, {"FLATPAK_ID": ""}):
-                picked = file_dialogs.resolve_picked_path(
+                picked = portal_paths.resolve_picked_path(
                     str(target), require_exists=False)
         self.assertEqual(picked, str(target))
 
