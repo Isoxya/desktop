@@ -39,12 +39,6 @@ class BackendImportTest(unittest.TestCase):
 
 
 class BackendSelectionTest(unittest.TestCase):
-    def setUp(self):
-        backends.reset_compatibility_mode()
-
-    def tearDown(self):
-        backends.reset_compatibility_mode()
-
     def test_linux_selects_webkit_even_when_it_is_missing(self):
         caps = mock.Mock(
             IS_WINDOWS=False, IS_LINUX=True,
@@ -55,15 +49,13 @@ class BackendSelectionTest(unittest.TestCase):
         self.assertFalse(info.available)
         self.assertIn("WebKitGTK", info.reason)
 
-    def test_linux_compatibility_mode_selects_cef(self):
-        caps = mock.Mock(IS_WINDOWS=False, IS_LINUX=True)
-        with mock.patch.object(backends, "_capabilities", return_value=caps), \
-                mock.patch(
-                    "webstudio.browser.cef2gtk.native.find_runtime",
-                    return_value="/opt/webstudio/cef2gtk/runtime"):
-            backends.set_compatibility_mode(True)
+    def test_linux_never_selects_cef(self):
+        caps = mock.Mock(
+            IS_WINDOWS=False, IS_LINUX=True,
+            webkit_available=mock.Mock(return_value=True))
+        with mock.patch.object(backends, "_capabilities", return_value=caps):
             info = backends.select_backend()
-        self.assertEqual(info.name, backends.CEF2GTK)
+        self.assertEqual(info.name, backends.WEBKIT)
         self.assertTrue(info.available)
 
     def test_linux_selects_available_webkit(self):
@@ -120,16 +112,13 @@ class BackendSelectionTest(unittest.TestCase):
         self.assertTrue(info.available)
         self.assertEqual(info.runtime_path, installed.client_path)
 
-    def test_linux_reports_a_missing_cef_runtime(self):
+    def test_linux_cef_is_not_offered(self):
         caps = mock.Mock(IS_WINDOWS=False, IS_LINUX=True)
-        with mock.patch.object(backends, "_capabilities", return_value=caps), \
-                mock.patch(
-                    "webstudio.browser.cef2gtk.native.find_runtime",
-                    return_value=None):
+        with mock.patch.object(backends, "_capabilities", return_value=caps):
             info = backends.cef2gtk_info()
         self.assertEqual(info.name, backends.CEF2GTK)
         self.assertFalse(info.available)
-        self.assertIn("CEF off-screen runtime", info.reason)
+        self.assertIn("only used on Windows", info.reason)
 
     def test_windows_reports_a_missing_cef_runtime(self):
         caps = mock.Mock(IS_WINDOWS=True, IS_LINUX=False)
@@ -186,6 +175,24 @@ class BindingTest(unittest.TestCase):
 
 
 class CapabilityTest(unittest.TestCase):
+    def test_linux_uses_webkit_even_when_cef_is_present(self):
+        with mock.patch.object(capabilities, "IS_WINDOWS", False), \
+                mock.patch.object(capabilities, "IS_LINUX", True), \
+                mock.patch.object(
+                    capabilities, "webkit_available", return_value=True), \
+                mock.patch.object(
+                    capabilities, "cef2gtk_available", return_value=True):
+            self.assertEqual(capabilities.browser_backend(), "webkit")
+
+    def test_linux_does_not_fall_back_to_cef_without_webkit(self):
+        with mock.patch.object(capabilities, "IS_WINDOWS", False), \
+                mock.patch.object(capabilities, "IS_LINUX", True), \
+                mock.patch.object(
+                    capabilities, "webkit_available", return_value=False), \
+                mock.patch.object(
+                    capabilities, "cef2gtk_available", return_value=True):
+            self.assertEqual(capabilities.browser_backend(), "none")
+
     def test_windows_prefers_the_cef_backend(self):
         with mock.patch.object(capabilities, "IS_WINDOWS", True), \
                 mock.patch.object(

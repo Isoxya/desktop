@@ -76,15 +76,6 @@ class ApplicationStateTest(unittest.TestCase):
         self.assertNotIn("browser", data["webdriver_config"])
         self.assertEqual(data["webdriver_config"]["run_timeout"], 30)
 
-    def test_compatibility_preference_updates_backend_selection(self):
-        from webstudio.browser import backends
-
-        self.addCleanup(backends.reset_compatibility_mode)
-        state = ApplicationState()
-        state.save_ui_preferences({
-            **DEFAULT_UI_PREFERENCES, "compatibility_mode": True})
-        self.assertTrue(backends.compatibility_mode_enabled())
-
     def test_ui_preferences_are_saved_and_keep_dict_identity(self):
         state = ApplicationState()
         live = state.ui_preferences

@@ -19,11 +19,6 @@ WEBKIT_LABEL = "WebKitGTK"
 WEBVIEW2_LABEL = "WebView2"
 CEF2GTK_LABEL = "CEF (GTK off-screen)"
 
-# The UI keeps this in application preferences.  A process-wide cache lets the
-# browser and headless code select a backend without reading app_settings.json
-# on every tab creation.  ``None`` means "read the preference on first use".
-_compatibility_mode = None
-
 
 @dataclass(frozen=True)
 class BackendInfo:
@@ -48,28 +43,6 @@ class BackendInfo:
 def _capabilities():
     from webstudio.platform import capabilities
     return capabilities
-
-
-def set_compatibility_mode(enabled):
-    """Apply the Linux CEF compatibility preference for this process."""
-    global _compatibility_mode
-    _compatibility_mode = bool(enabled)
-
-
-def reset_compatibility_mode():
-    """Forget the cached preference, so the next call reads the file again."""
-    global _compatibility_mode
-    _compatibility_mode = None
-
-
-def compatibility_mode_enabled():
-    """Whether Linux should use the CEF backend instead of WebKitGTK."""
-    if _compatibility_mode is not None:
-        return bool(_compatibility_mode)
-    from webstudio.settings.ui_preferences import (
-        compatibility_mode_enabled as read_preference,
-    )
-    return bool(read_preference())
 
 
 def webkit_info():
@@ -125,13 +98,12 @@ def webview2_info():
 
 
 def cef2gtk_info():
-    """The CEF off-screen backend record for Windows and Linux."""
+    """The CEF off-screen backend record for Windows."""
     caps = _capabilities()
-    if not (caps.IS_WINDOWS or caps.IS_LINUX):
+    if not caps.IS_WINDOWS:
         return BackendInfo(
             CEF2GTK, CEF2GTK_LABEL, False,
-            "The CEF off-screen backend is only available on Linux and "
-            "Windows.")
+            "The CEF off-screen backend is only used on Windows.")
 
     try:
         from webstudio.browser.cef2gtk import native
@@ -162,8 +134,6 @@ def select_backend():
         # only as a compatibility source tree, not as the selected backend.
         return cef2gtk_info()
     if caps.IS_LINUX:
-        if compatibility_mode_enabled():
-            return cef2gtk_info()
         return webkit_info()
     return none_info(
         "The embedded browser is only supported on Linux and Windows.")
@@ -188,13 +158,9 @@ def unavailable_message(info=None):
         return ("WebKitGTK (WebKit 6.0) is not available.\n"
                 "Embedded browser preview requires python3-webkit6.")
     if info.name == CEF2GTK:
-        caps = _capabilities()
-        if caps.IS_LINUX:
-            files = "cef2gtk.so, libcef.so and the CEF resource files"
-        else:
-            files = "cef2gtk.dll, libcef.dll and the CEF resource files"
         return ("The CEF off-screen browser runtime is not available.\n"
-                f"Stage cef2gtk/runtime/ with {files}.")
+                "Stage cef2gtk/runtime/ with cef2gtk.dll, libcef.dll and the "
+                "CEF resource files.")
     if info.name == WEBVIEW2:
         if info.runtime_version:
             return ("Microsoft Edge WebView2 Runtime "
@@ -215,7 +181,6 @@ def has_backend():
 __all__ = [
     "BackendInfo", "CEF2GTK", "CEF2GTK_LABEL", "NONE", "WEBKIT",
     "WEBKIT_LABEL", "WEBVIEW2", "WEBVIEW2_LABEL", "backend_label",
-    "cef2gtk_info", "compatibility_mode_enabled", "has_backend", "none_info",
-    "reset_compatibility_mode", "select_backend", "set_compatibility_mode",
+    "cef2gtk_info", "has_backend", "none_info", "select_backend",
     "unavailable_message", "webkit_info", "webview2_info",
 ]

@@ -67,11 +67,6 @@ DEFAULT_UI_PREFERENCES = {
     # Closing the last window leaves WebStudio running without one, so it can
     # be brought back at once.  Off by default: closing the window quits.
     "run_in_background": False,
-    # Linux can run the embedded browser on WebKitGTK or on the CEF
-    # off-screen runtime.  WebKitGTK is the default because it follows the
-    # desktop theme and ships with the distribution.  Compatibility mode is
-    # intentionally off by default; Windows always uses CEF.
-    "compatibility_mode": False,
 }
 
 # Browser recording starts with the two action types that are most often
