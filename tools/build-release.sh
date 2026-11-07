@@ -57,7 +57,7 @@ Prerequisites:
   Flatpak: flatpak, flatpak-builder, org.gnome.Platform/Sdk 51
   AppImage: appimagetool (preferred) or linuxdeploy; uses the Flatpak runtime
   Windows: build natively with tools\build.bat on Windows, see
-           docs/README.md
+           BUILD.md
 
 The AppImage stage intentionally reuses the GNOME Flatpak runtime, so the
 result is self-contained but larger than a host-library build.  The Windows

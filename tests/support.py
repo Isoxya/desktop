@@ -39,8 +39,8 @@ def module_name(path):
     return ".".join(parts)
 
 
-# Files that may touch GTK/WebKit today.  Every entry is scheduled to move
-# into a ui/ package (see REFACTOR_PLAN.md §2.1); the list must only shrink.
+# Files that may touch GTK/WebKit today.  Every entry should eventually move
+# into a ui/ package; the list must only shrink.
 GTK_ALLOWED = (
     "webstudio/main.py",
     "webstudio/ui/",
