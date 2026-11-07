@@ -58,12 +58,8 @@ def install_icon_theme():
                 theme.add_search_path(root)
             except Exception:
                 return False
-    set_theme_name = getattr(theme, "set_theme_name", None)
-    try:
-        if callable(set_theme_name):
-            set_theme_name(THEME_NAME)
-    except Exception:
-        pass
+    # GTK 4 forbids set_theme_name() on the display's singleton icon theme.
+    # The GtkSettings property is the supported way to select the theme.
     settings = Gtk.Settings.get_default()
     if settings is not None:
         try:
