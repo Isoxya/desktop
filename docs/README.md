@@ -249,6 +249,15 @@ WebStudio does not select it on Linux.
 - Browser behavior still has to be tested on Linux and Windows separately;
   Wine covers the GTK core, build tooling and mocked tests only.
 
+### Development notes
+
+- A GNOME Builder staging run can print
+  `flatpak-spawn --sandbox is not usable. Sandboxed processes will be spawned
+  without a sandbox.`  Builder runs the app on the SDK runtime, and the host
+  Flatpak installation must also have that SDK for WebKit's sandbox probe to
+  succeed.  WebKit then falls back to the outer Flatpak sandbox.  An installed
+  Flatpak uses the Platform runtime and does not print this warning.
+
 ## AI providers
 
 WebStudio ships with first-party manifests for:

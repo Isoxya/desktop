@@ -17,6 +17,12 @@ from gi.repository import Adw, Gio, GLib
 from webstudio.ui.a11y import describe_icon_controls
 from webstudio.ui.icons import APP_ID, install_icon_theme
 
+# WebKit derives the ID for its sandboxed web processes from the program name.
+# Flatpak rejects a sandbox accessibility name that does not match the app ID,
+# which kills the first browser tab inside an installed Flatpak.  Set this
+# before any module can initialise WebKit.
+GLib.set_prgname(APP_ID)
+
 
 class WebStudioApp(Adw.Application):
     def __init__(self):
