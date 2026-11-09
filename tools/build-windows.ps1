@@ -37,7 +37,7 @@ if (-not $Source) {
     $Source = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 }
 $Source = (Resolve-Path -LiteralPath $Source).Path
-Require-Path (Join-Path $Source 'webstudio') 'WebStudio source tree'
+Require-Path (Join-Path $Source 'isoxya') 'Isoxya source tree'
 
 if (-not $Output) {
     $Output = Join-Path $Source 'dist'
@@ -89,15 +89,15 @@ if (-not $SkipInstaller) {
 }
 
 if (-not $Version) {
-    $init = Get-Content -LiteralPath (Join-Path $Source 'webstudio\__init__.py') -Raw
+    $init = Get-Content -LiteralPath (Join-Path $Source 'isoxya\__init__.py') -Raw
     if ($init -match '__version__\s*=\s*"([^"]+)"') {
         $Version = $Matches[1]
     } else {
-        throw 'Could not read __version__ from webstudio\__init__.py'
+        throw 'Could not read __version__ from isoxya\__init__.py'
     }
 }
 
-$Stage = Join-Path $Work 'stage\WebStudio'
+$Stage = Join-Path $Work 'stage\Isoxya'
 $Runtime = Join-Path $Stage 'runtime\ucrt64'
 $App = Join-Path $Stage 'app'
 $OutDir = Join-Path $Work 'out'
@@ -118,7 +118,7 @@ $CefUrl = 'https://cef-builds.spotifycdn.com/' + [Uri]::EscapeDataString($CefArc
 $Cef2GtkCommit = '7950794745b0fb9c55d684ad85763d56cce74067'
 $Cef2GtkArchiveName = "cef2gtk-$Cef2GtkCommit.tar.gz"
 $Cef2GtkArchiveSha256 = '9c30b567a58417e0d4747d73e8d6da24d7d16c87727e84da53d3e4182672a299'
-$Cef2GtkUrl = "https://github.com/allaeddineomc/cef2gtk/archive/$Cef2GtkCommit.tar.gz"
+$Cef2GtkUrl = "https://github.com/Isoxya/cef2gtk/archive/$Cef2GtkCommit.tar.gz"
 $CefReleaseFiles = @(
     'chrome_elf.dll', 'd3dcompiler_47.dll', 'dxcompiler.dll', 'dxil.dll',
     'libEGL.dll', 'libGLESv2.dll', 'libcef.dll',
@@ -378,13 +378,13 @@ try {
         throw "glib-compile-schemas failed with exit code $LASTEXITCODE"
     }
 
-    Write-Step 'Copying WebStudio'
-    Copy-Item -LiteralPath (Join-Path $Source 'webstudio') `
+    Write-Step 'Copying Isoxya'
+    Copy-Item -LiteralPath (Join-Path $Source 'isoxya') `
         -Destination $App -Recurse -Force
-    Copy-Item -LiteralPath (Join-Path $Source 'tools\assets\webstudio.pyw') `
+    Copy-Item -LiteralPath (Join-Path $Source 'tools\assets\isoxya.pyw') `
         -Destination $Stage -Force
-    Copy-Item -LiteralPath (Join-Path $Source 'tools\assets\webstudio.cmd') `
-        -Destination (Join-Path $Stage 'WebStudio.cmd') -Force
+    Copy-Item -LiteralPath (Join-Path $Source 'tools\assets\isoxya.cmd') `
+        -Destination (Join-Path $Stage 'Isoxya.cmd') -Force
 
     Write-Step 'Staging the cef2gtk Python binding'
     $cefPython = Join-Path $cef2gtkSource 'python\cef2gtk'
@@ -397,14 +397,14 @@ try {
     $cefRoot = Install-CefRuntime (Join-Path $cefApp 'runtime')
     Build-Cef2Gtk $cef2gtkSource (Join-Path $cefApp 'runtime') $cefRoot
 
-    $icon = Join-Path $Source 'tools\assets\webstudio.ico'
+    $icon = Join-Path $Source 'tools\assets\isoxya.ico'
     if (Test-Path -LiteralPath $icon) {
         Copy-Item -LiteralPath $icon -Destination $Stage -Force
     }
 
     Write-Step 'Compiling Python bytecode'
     foreach ($appPackage in @(
-        (Join-Path $App 'webstudio'),
+        (Join-Path $App 'isoxya'),
         (Join-Path $App 'cef2gtk')
     )) {
         Get-ChildItem -LiteralPath $appPackage -Recurse -Directory |
@@ -424,18 +424,18 @@ try {
 Set fso = CreateObject("Scripting.FileSystemObject")
 base = fso.GetParentFolderName(WScript.ScriptFullName)
 pythonw = fso.BuildPath(base, "runtime\ucrt64\bin\pythonw.exe")
-script = fso.BuildPath(base, "webstudio.pyw")
+script = fso.BuildPath(base, "isoxya.pyw")
 Set shell = CreateObject("WScript.Shell")
 command = """" & pythonw & """ """ & script & """"
 shell.Run command, 0, False
 '@
-    $vbsContent | Set-Content -LiteralPath (Join-Path $Stage 'WebStudio.vbs') -Encoding ASCII
+    $vbsContent | Set-Content -LiteralPath (Join-Path $Stage 'Isoxya.vbs') -Encoding ASCII
 
     $readmeContent = @"
-WebStudio $Version (Windows x64)
+Isoxya $Version (Windows x64)
 
-Portable build: double-click WebStudio.vbs for a console-free launch, or
-WebStudio.cmd to see the launcher output.  Settings, profiles, cache and CEF
+Portable build: double-click Isoxya.vbs for a console-free launch, or
+Isoxya.cmd to see the launcher output.  Settings, profiles, cache and CEF
 data are stored in the portable folder next to this file.
 
 Installed build: use the Start menu or desktop shortcut.  Settings and data
@@ -456,7 +456,7 @@ individual files out of this folder.
             $env:PYTHONDONTWRITEBYTECODE = '1'
             $env:PYTHONPATH = "$Source;$cef2gtkSource\python"
             $env:CEF2GTK_BINDINGS = (Join-Path $cef2gtkSource 'python')
-            $env:WEBSTUDIO_CEF2GTK_DIR = (Join-Path $App 'cef2gtk\runtime')
+            $env:ISOXYA_CEF2GTK_DIR = (Join-Path $App 'cef2gtk\runtime')
             $process = Start-Process -FilePath $Python `
                 -ArgumentList @('-m', 'unittest', 'discover', '-s', 'tests', '-t', '.') `
                 -NoNewWindow -Wait -PassThru `
@@ -477,13 +477,13 @@ individual files out of this folder.
             Remove-Item Env:PYTHONDONTWRITEBYTECODE -ErrorAction SilentlyContinue
             Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
             Remove-Item Env:CEF2GTK_BINDINGS -ErrorAction SilentlyContinue
-            Remove-Item Env:WEBSTUDIO_CEF2GTK_DIR -ErrorAction SilentlyContinue
+            Remove-Item Env:ISOXYA_CEF2GTK_DIR -ErrorAction SilentlyContinue
         }
     }
 
     if (-not $SkipPortable) {
         Write-Step 'Creating portable ZIP'
-        $zipPath = Join-Path $Output "WebStudio-$Version-windows-x64-portable.zip"
+        $zipPath = Join-Path $Output "Isoxya-$Version-windows-x64-portable.zip"
         if (Test-Path -LiteralPath $zipPath) {
             Remove-Item -LiteralPath $zipPath -Force
         }
@@ -496,13 +496,13 @@ individual files out of this folder.
         if (Test-Path -LiteralPath $nsisDir) {
             $env:NSISDIR = $nsisDir
         }
-        $setupPath = Join-Path $OutDir "WebStudio-$Version-windows-x64-setup.exe"
+        $setupPath = Join-Path $OutDir "Isoxya-$Version-windows-x64-setup.exe"
         $nsisArgs = @(
             "/DAPP_VERSION=$Version",
             "/DSOURCE_DIR=$Stage",
             "/DOUT_FILE=$setupPath",
-            "/DICON_FILE=$(Join-Path $Stage 'webstudio.ico')",
-            (Join-Path $Source 'tools\assets\webstudio.nsi')
+            "/DICON_FILE=$(Join-Path $Stage 'isoxya.ico')",
+            (Join-Path $Source 'tools\assets\isoxya.nsi')
         )
         & $Makensis @nsisArgs
         if ($LASTEXITCODE -ne 0) {
@@ -512,7 +512,7 @@ individual files out of this folder.
     }
 
     Write-Step 'Writing SHA256SUMS'
-    $artifacts = Get-ChildItem -LiteralPath $Output -Filter "WebStudio-$Version-*" -File |
+    $artifacts = Get-ChildItem -LiteralPath $Output -Filter "Isoxya-$Version-*" -File |
         Sort-Object Name
     if ($artifacts) {
         $checksumLines = foreach ($file in $artifacts) {

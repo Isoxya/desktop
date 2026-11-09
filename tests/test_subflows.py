@@ -7,19 +7,19 @@ import queue
 import unittest
 from unittest import mock
 
-from webstudio.actions.registry import new_action, validate_action
-from webstudio.actions.runtime.execution.errors import ActionError
-from webstudio.actions.runtime.interpreter import execute_actions
-from webstudio.actions.tree import ensure_action_ids
-from webstudio.app.events import VariablesUpdated
-from webstudio.browser.selection import SelectionError
-from webstudio.ai.agent.tools.project import (
+from isoxya.actions.registry import new_action, validate_action
+from isoxya.actions.runtime.execution.errors import ActionError
+from isoxya.actions.runtime.interpreter import execute_actions
+from isoxya.actions.tree import ensure_action_ids
+from isoxya.app.events import VariablesUpdated
+from isoxya.browser.selection import SelectionError
+from isoxya.ai.agent.tools.project import (
     _get_subflow, _get_subflow_documentation, _list_subflows,
     _project_overview,
 )
-from webstudio.ai.agent.tools.registry import execute_tool, prepare_tool
-from webstudio.project.schema import SCHEMA_VERSION, validate_project_data
-from webstudio.project.subflows import (
+from isoxya.ai.agent.tools.registry import execute_tool, prepare_tool
+from isoxya.project.schema import SCHEMA_VERSION, validate_project_data
+from isoxya.project.subflows import (
     apply_input_defaults, find_subflow, input_names, input_rows,
     missing_subflow_references, normalize_param, normalize_project_inputs,
     params_document, parse_output_names, parse_params_document,
@@ -363,7 +363,7 @@ class SubflowRuntimeTest(unittest.TestCase):
             variables={}, body=body, subflow_tab_mode="separate",
             subflow_tab_profile="Work")])
         with mock.patch(
-                "webstudio.browser.selection.resolve_profile",
+                "isoxya.browser.selection.resolve_profile",
                 return_value="Work"):
             execute_actions(window, [_call(arguments="")], {}, driver)
         self.assertEqual(window.created_profiles, ["Work"])
@@ -381,7 +381,7 @@ class SubflowRuntimeTest(unittest.TestCase):
             subflow_tab_profile="Work")])
         driver.switch_to = _FakeSwitchToWithNewWindow(driver, window)
         with mock.patch(
-                "webstudio.browser.selection.resolve_profile",
+                "isoxya.browser.selection.resolve_profile",
                 return_value="Work"):
             execute_actions(window, [_call(arguments="")], {}, driver)
         self.assertEqual(window.created_profiles, ["Work"])
@@ -397,7 +397,7 @@ class SubflowRuntimeTest(unittest.TestCase):
             variables={}, body=body, subflow_tab_mode="separate",
             subflow_tab_profile="Gone")])
         with mock.patch(
-                "webstudio.browser.selection.resolve_profile",
+                "isoxya.browser.selection.resolve_profile",
                 side_effect=SelectionError("gone")):
             execute_actions(window, [_call(arguments="")], {}, driver)
         self.assertEqual(window.created_profiles, ["Default"])

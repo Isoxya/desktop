@@ -13,7 +13,7 @@ class _StoredSettings:
     """Keep the user's shortcut choices in memory for one test."""
 
     def setUp(self):
-        from webstudio.app import shortcut_registry
+        from isoxya.app import shortcut_registry
 
         self.registry = shortcut_registry
         self.data = {}
@@ -40,7 +40,7 @@ class EventAccelTest(unittest.TestCase):
     def test_key_events_are_written_like_registry_accelerators(self):
         from gi.repository import Gdk
 
-        from webstudio.ui.key_handling import event_accel
+        from isoxya.ui.key_handling import event_accel
 
         ctrl = Gdk.ModifierType.CONTROL_MASK
         shift = Gdk.ModifierType.SHIFT_MASK
@@ -60,7 +60,7 @@ class EventAccelTest(unittest.TestCase):
     def test_a_bare_modifier_is_not_a_shortcut(self):
         from gi.repository import Gdk
 
-        from webstudio.ui.key_handling import event_accel
+        from isoxya.ui.key_handling import event_accel
 
         self.assertIsNone(event_accel(Gdk.KEY_Control_L, 0))
         self.assertIsNone(event_accel(Gdk.KEY_Shift_L, 0))
@@ -71,7 +71,7 @@ class ShortcutControllerTest(_StoredSettings, unittest.TestCase):
     def controller(self, handlers, ids=None):
         from gi.repository import Gtk
 
-        from webstudio.ui.key_handling import ShortcutController
+        from isoxya.ui.key_handling import ShortcutController
 
         window = Gtk.Window()
         self.addCleanup(window.destroy)
@@ -166,7 +166,7 @@ class EscapeTest(unittest.TestCase):
     def test_escape_closes_the_window_and_other_keys_do_not(self):
         from gi.repository import Gdk, Gtk
 
-        from webstudio.ui.key_handling import close_on_escape
+        from isoxya.ui.key_handling import close_on_escape
 
         window = Gtk.Window()
         window.present()
@@ -187,7 +187,7 @@ class EscapeTest(unittest.TestCase):
     def test_a_guard_can_keep_the_window_open(self):
         from gi.repository import Gdk, Gtk
 
-        from webstudio.ui.key_handling import close_on_escape
+        from isoxya.ui.key_handling import close_on_escape
 
         window = Gtk.Window()
         window.present()
@@ -226,12 +226,12 @@ class ShortcutActionsTest(unittest.TestCase):
         return SimpleNamespace(**values)
 
     def actions(self):
-        from webstudio.ui.shell import shortcut_actions
+        from isoxya.ui.shell import shortcut_actions
 
         return shortcut_actions
 
     def test_every_registered_shortcut_has_a_handler(self):
-        from webstudio.app import shortcut_registry
+        from isoxya.app import shortcut_registry
 
         handlers = self.actions().HANDLERS
         self.assertEqual(
@@ -365,7 +365,7 @@ class TooltipTest(_StoredSettings, unittest.TestCase):
     def test_tooltips_name_the_current_key_and_follow_changes(self):
         from gi.repository import Gtk
 
-        from webstudio.ui.shell import shortcut_actions
+        from isoxya.ui.shell import shortcut_actions
 
         class Window:
             pass
@@ -395,7 +395,7 @@ class ShortcutsPageTest(_StoredSettings, unittest.TestCase):
         Adw.init()
 
     def page(self):
-        from webstudio.settings.ui.pages.shortcuts import (
+        from isoxya.settings.ui.pages.shortcuts import (
             KeyboardShortcutsDialog,
         )
 
@@ -437,7 +437,7 @@ class ShortcutsPageTest(_StoredSettings, unittest.TestCase):
         self.assertEqual(self.label_text(dialog, "record"), "Not set")
 
     def capture(self, shortcut_id):
-        from webstudio.settings.ui.pages.shortcuts import (
+        from isoxya.settings.ui.pages.shortcuts import (
             ShortcutCaptureDialog,
         )
 

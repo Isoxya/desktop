@@ -9,13 +9,13 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from webstudio.project import archive as archive_module
-from webstudio.project import load_app_state, save_app_state
-from webstudio.project.chat_archive import CHAT_MEMBER
-from webstudio.settings.defaults import (
+from isoxya.project import archive as archive_module
+from isoxya.project import load_app_state, save_app_state
+from isoxya.project.chat_archive import CHAT_MEMBER
+from isoxya.settings.defaults import (
     DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
 )
-from webstudio.variables import folder_from_path
+from isoxya.variables import folder_from_path
 
 
 def contents(chat):
@@ -32,7 +32,7 @@ class ArchiveCompactionTest(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
-        self.path = os.path.join(self.directory.name, "project.webstudio")
+        self.path = os.path.join(self.directory.name, "project.isy")
         patcher = mock.patch.multiple(
             archive_module, COMPACT_MIN_BYTES=20_000, COMPACT_RATIO=0.25)
         patcher.start()

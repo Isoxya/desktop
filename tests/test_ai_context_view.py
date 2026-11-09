@@ -15,7 +15,7 @@ class ContextRingTest(unittest.TestCase):
         gi.require_version("Gtk", "4.0")
         from gi.repository import Gtk
 
-        from webstudio.ai.ui.context import ContextRing
+        from isoxya.ai.ui.context import ContextRing
 
         return Gtk, ContextRing()
 
@@ -39,7 +39,7 @@ class ContextRingTest(unittest.TestCase):
         self.assertFalse(ring.has_css_class("full"))
 
     def test_a_model_without_a_window_requests_its_details(self):
-        from webstudio.settings.ui.forms.ai_provider import AISettingsDialog
+        from isoxya.settings.ui.forms.ai_provider import AISettingsDialog
 
         self.assertTrue(AISettingsDialog._metadata_needs_details({
             "max_output_tokens": 4096}))
@@ -52,8 +52,8 @@ class ContextRingTest(unittest.TestCase):
         gi.require_version("Gtk", "4.0")
         from gi.repository import Gtk
 
-        from webstudio.ai.ui.context import ContextMeter
-        from webstudio.icon_names import Icon
+        from isoxya.ai.ui.context import ContextMeter
+        from isoxya.icon_names import Icon
 
         button = Gtk.Button(icon_name=Icon.SUBFLOWS)
         meter = ContextMeter(button)
@@ -69,7 +69,7 @@ class CompactionControlsTest(unittest.TestCase):
     def _host(self):
         from gi.repository import Gtk
 
-        from webstudio.ai.ui.context import AIContextMixin
+        from isoxya.ai.ui.context import AIContextMixin
 
         class Host(AIContextMixin):
             def __init__(self):
@@ -206,11 +206,11 @@ class CompactionControlsTest(unittest.TestCase):
         host._ai_context_stats.update({
             "used": 900, "ratio": 0.9, "fraction": 0.9})
         with mock.patch(
-                "webstudio.ai.ui.context.start_daemon_thread",
+                "isoxya.ai.ui.context.start_daemon_thread",
                 side_effect=self._run_now), mock.patch(
-                    "webstudio.ai.ui.context.GLib.idle_add",
+                    "isoxya.ai.ui.context.GLib.idle_add",
                     side_effect=self._idle_now), mock.patch(
-                        "webstudio.ai.ui.context.context_module."
+                        "isoxya.ai.ui.context.context_module."
                         "summarize_conversation",
                         return_value="Older work summary."):
             self.assertTrue(
@@ -238,13 +238,13 @@ class CompactionControlsTest(unittest.TestCase):
             "known": True,
         }
         with mock.patch(
-                "webstudio.ai.ui.context.context_module.context_usage",
+                "isoxya.ai.ui.context.context_module.context_usage",
                 return_value=stats), mock.patch(
-                    "webstudio.ai.ui.context.start_daemon_thread",
+                    "isoxya.ai.ui.context.start_daemon_thread",
                     side_effect=self._run_now), mock.patch(
-                        "webstudio.ai.ui.context.GLib.idle_add",
+                        "isoxya.ai.ui.context.GLib.idle_add",
                         side_effect=self._idle_now), mock.patch(
-                            "webstudio.ai.ui.context.context_module."
+                            "isoxya.ai.ui.context.context_module."
                             "summarize_conversation",
                             return_value="Older work summary."):
             host._ai_update_context_meter()
@@ -266,11 +266,11 @@ class CompactionControlsTest(unittest.TestCase):
         host._ai_context_stats.update({
             "used": 900, "ratio": 0.9, "fraction": 0.9})
         with mock.patch(
-                "webstudio.ai.ui.context.start_daemon_thread",
+                "isoxya.ai.ui.context.start_daemon_thread",
                 side_effect=self._run_now), mock.patch(
-                    "webstudio.ai.ui.context.GLib.idle_add",
+                    "isoxya.ai.ui.context.GLib.idle_add",
                     side_effect=self._idle_now), mock.patch(
-                        "webstudio.ai.ui.context.context_module."
+                        "isoxya.ai.ui.context.context_module."
                         "summarize_conversation",
                         return_value="Older work summary.") as summarize:
             self.assertTrue(
@@ -320,11 +320,11 @@ class CompactionControlsTest(unittest.TestCase):
             return 0
 
         with mock.patch(
-                "webstudio.ai.ui.context.start_daemon_thread",
+                "isoxya.ai.ui.context.start_daemon_thread",
                 side_effect=run_now), mock.patch(
-                    "webstudio.ai.ui.context.GLib.idle_add",
+                    "isoxya.ai.ui.context.GLib.idle_add",
                     side_effect=idle_now), mock.patch(
-                        "webstudio.ai.ui.context.ai_module.describe_model",
+                        "isoxya.ai.ui.context.ai_module.describe_model",
                         return_value={"context_window": 32768}) as describe:
             host._ai_update_context_meter()
         describe.assert_called_once()
@@ -345,7 +345,7 @@ class StreamingContextCostTest(unittest.TestCase):
     """A streaming tick must not measure the whole conversation again."""
 
     def _host(self, busy):
-        from webstudio.ai.ui.context import AIContextMixin
+        from isoxya.ai.ui.context import AIContextMixin
 
         class Meter:
             def __init__(self):
@@ -374,7 +374,7 @@ class StreamingContextCostTest(unittest.TestCase):
 
             def _ai_context_snapshot(self):
                 self.snapshots += 1
-                from webstudio.ai.config import normalize_config
+                from isoxya.ai.config import normalize_config
 
                 return (
                     normalize_config(self.ai_config),
@@ -430,7 +430,7 @@ class StreamingContextCostTest(unittest.TestCase):
 @require_gtk
 class SendButtonRowsTest(unittest.TestCase):
     def test_message_buttons_are_only_revisited_when_state_changes(self):
-        from webstudio.ai.ui.chat_view import AIChatViewMixin
+        from isoxya.ai.ui.chat_view import AIChatViewMixin
 
         class Button:
             def __init__(self):

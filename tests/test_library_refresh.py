@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 
 from tests.support import require_gtk
-from webstudio.project.persistence import save_app_state
-from webstudio.projects import recent as recent_projects
+from isoxya.project.persistence import save_app_state
+from isoxya.projects import recent as recent_projects
 
 
 def _make_project(path):
@@ -24,7 +24,7 @@ class LibraryRefreshTest(unittest.TestCase):
         self._temporary.cleanup()
 
     def test_import_without_open_appears_in_library(self):
-        project = _make_project(self.directory / "fresh.webstudio")
+        project = _make_project(self.directory / "fresh.isy")
 
         self.assertIn(project, recent_projects.visible_projects(
             str(self.directory)))
@@ -34,7 +34,7 @@ class ManagerRefreshGtkTest(unittest.TestCase):
     def test_project_manager_refreshes_on_map(self):
         from unittest import mock
 
-        from webstudio.projects.ui import manager as manager_module
+        from isoxya.projects.ui import manager as manager_module
 
         initial = []
         with mock.patch.object(
@@ -47,7 +47,7 @@ class ManagerRefreshGtkTest(unittest.TestCase):
                     window.list_box.get_first_child(), None)
 
                 project = _make_project(
-                    Path(self._temporary.name) / "appeared.webstudio")
+                    Path(self._temporary.name) / "appeared.isy")
                 initial.append(project)
                 window.refresh_projects_list()
                 self.assertIsNotNone(window.list_box.get_first_child())
@@ -58,10 +58,10 @@ class ManagerRefreshGtkTest(unittest.TestCase):
     def test_activating_a_project_card_opens_its_project(self):
         from unittest import mock
 
-        from webstudio.projects.ui import manager as manager_module
+        from isoxya.projects.ui import manager as manager_module
 
         project = _make_project(
-            Path(self._temporary.name) / "open-me.webstudio")
+            Path(self._temporary.name) / "open-me.isy")
         with mock.patch.object(
                 manager_module.recent_projects, "visible_projects",
                 return_value=[project]):

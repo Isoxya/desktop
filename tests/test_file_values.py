@@ -9,7 +9,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from webstudio.variables.file_value import (
+from isoxya.variables.file_value import (
     BlobCache, BlobIntegrityError, BlobMissingError, BlobRef, BlobResolver,
     FileValue, MemoryBlob, PathBlobSource, ProjectBlobStore, decode_file_values,
     encode_file_values, is_file_descriptor,
@@ -98,7 +98,7 @@ class BlobSourceTest(unittest.TestCase):
 
     def test_project_store_reads_flat_members_on_demand(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "project.webstudio"
+            path = Path(directory) / "project.isy"
             data = b"archived"
             blob_id = hashlib.sha256(data).hexdigest()
             with zipfile.ZipFile(path, "w") as archive:
@@ -152,9 +152,9 @@ class DescriptorTest(unittest.TestCase):
 
     def test_invalid_descriptor_is_rejected(self):
         with self.assertRaises(ValueError):
-            FileValue.from_descriptor({"__webstudio_file__": {"size": 1}})
+            FileValue.from_descriptor({"__isoxya_file__": {"size": 1}})
         with self.assertRaises(ValueError):
-            FileValue.from_descriptor({"__webstudio_file__": {"blob": "x"}})
+            FileValue.from_descriptor({"__isoxya_file__": {"blob": "x"}})
 
 
 if __name__ == "__main__":

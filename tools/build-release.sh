@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Build WebStudio release artifacts into one directory:
+# Build Isoxya release artifacts into one directory:
 #
-#   WebStudio-<version>-windows-x64-setup.exe
-#   WebStudio-<version>-windows-x64-portable.zip
-#   WebStudio-<version>-x86_64.flatpak
-#   WebStudio-<version>-x86_64.AppImage
+#   Isoxya-<version>-windows-x64-setup.exe
+#   Isoxya-<version>-windows-x64-portable.zip
+#   Isoxya-<version>-x86_64.flatpak
+#   Isoxya-<version>-x86_64.AppImage
 #   SHA256SUMS
 #
 # Windows artifacts are built natively with tools/build.bat and
@@ -24,8 +24,8 @@ SKIP_APPIMAGE=0
 # Windows artifacts are built natively by tools/build.bat.
 WINDOWS_ARTIFACTS=""
 ONLY=""
-MANIFEST="com.github.allaeddineomc.webstudio.yml"
-APP_ID="com.github.allaeddineomc.webstudio"
+MANIFEST="io.github.isoxya.Isoxya.yml"
+APP_ID="io.github.isoxya.Isoxya"
 RUNTIME_ID="org.gnome.Platform"
 SDK_ID="org.gnome.Sdk"
 RUNTIME_VERSION=""
@@ -37,7 +37,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 
 usage() {
   cat <<'EOF'
-Build WebStudio release artifacts into one directory.
+Build Isoxya release artifacts into one directory.
 
 Usage:
   tools/build-release.sh [options]
@@ -112,8 +112,8 @@ if (( SKIP_FLATPAK && SKIP_APPIMAGE )) && [[ -z "$WINDOWS_ARTIFACTS" ]]; then
 fi
 
 VERSION="$(sed -n 's/^__version__[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' \
-  "$ROOT/webstudio/__init__.py" | head -n 1)"
-[[ -n "$VERSION" ]] || die "could not read webstudio/__init__.py version"
+  "$ROOT/isoxya/__init__.py" | head -n 1)"
+[[ -n "$VERSION" ]] || die "could not read isoxya/__init__.py version"
 
 # Resolve relative paths against the repository root.
 case "$OUTPUT" in
@@ -201,13 +201,13 @@ esac
 tar -C "$ROOT" -cf - "${TAR_EXCLUDES[@]}" . | tar -C "$WORK/source" -xf -
 SOURCE="$WORK/source"
 [[ -f "$SOURCE/$MANIFEST" ]] || die "manifest missing from source snapshot"
-[[ -f "$SOURCE/webstudio/__init__.py" ]] || die "source snapshot is incomplete"
+[[ -f "$SOURCE/isoxya/__init__.py" ]] || die "source snapshot is incomplete"
 
 # A quick syntax check; it writes only into the throw-away snapshot.  Remove
 # the bytecode cache afterwards so Meson does not install build-machine .pyc
 # files into the Flatpak or AppImage payload.
 if have python3; then
-  python3 -m compileall -q "$SOURCE/webstudio" >/dev/null
+  python3 -m compileall -q "$SOURCE/isoxya" >/dev/null
   find "$SOURCE" -type d -name __pycache__ -prune -exec rm -rf {} +
 fi
 
@@ -250,7 +250,7 @@ stage_flatpak() {
     --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo \
     --arch=x86_64 \
     "$WORK/flatpak-repo" \
-    "$WORK/artifacts/WebStudio-$VERSION-x86_64.flatpak" \
+    "$WORK/artifacts/Isoxya-$VERSION-x86_64.flatpak" \
     "$APP_ID"
 }
 
@@ -289,16 +289,16 @@ stage_appimage() {
   rm -f "$appdir/usr/etc/fonts/conf.d/50-flatpak.conf"
 
   install -m 755 "$SOURCE/tools/assets/AppRun" "$appdir/AppRun"
-  install -m 644 "$SOURCE/tools/assets/webstudio.desktop" \
-    "$appdir/webstudio.desktop"
+  install -m 644 "$SOURCE/tools/assets/isoxya.desktop" \
+    "$appdir/isoxya.desktop"
   install -m 644 \
-    "$SOURCE/webstudio/build-assets/com.github.allaeddineomc.webstudio.svg" \
-    "$appdir/webstudio.svg"
-  install -m 644 "$SOURCE/tools/assets/webstudio.png" \
-    "$appdir/webstudio.png"
+    "$SOURCE/isoxya/build-assets/io.github.isoxya.Isoxya.svg" \
+    "$appdir/isoxya.svg"
+  install -m 644 "$SOURCE/tools/assets/isoxya.png" \
+    "$appdir/isoxya.png"
   # appimagetool expects the AppDir icon to be a PNG.  The SVG is kept for
   # scalable icon lookups, but .DirIcon must not be SVG.
-  cp "$appdir/webstudio.png" "$appdir/.DirIcon"
+  cp "$appdir/isoxya.png" "$appdir/.DirIcon"
   # The AppDir is assembled from a Flatpak runtime; normalize modes so files
   # created by the build container are readable by the AppImage's final user.
   chmod -R a+rX "$appdir"
@@ -306,15 +306,15 @@ stage_appimage() {
   log "Packaging AppImage"
   if have appimagetool; then
     ( cd "$out" && ARCH=x86_64 appimagetool "$appdir" \
-        "WebStudio-x86_64.AppImage" )
+        "Isoxya-x86_64.AppImage" )
   else
     ( cd "$out" && ARCH=x86_64 linuxdeploy --appdir "$appdir" --output appimage )
   fi
   local built
   built="$(find "$out" -maxdepth 1 -type f -name '*.AppImage' | head -n 1)"
   [[ -n "$built" ]] || die "the AppImage tool did not produce an AppImage"
-  cp "$built" "$WORK/artifacts/WebStudio-$VERSION-x86_64.AppImage"
-  chmod +x "$WORK/artifacts/WebStudio-$VERSION-x86_64.AppImage"
+  cp "$built" "$WORK/artifacts/Isoxya-$VERSION-x86_64.AppImage"
+  chmod +x "$WORK/artifacts/Isoxya-$VERSION-x86_64.AppImage"
 }
 
 stage_windows_artifacts() {
@@ -326,12 +326,12 @@ stage_windows_artifacts() {
     cp -a "$file" "$WORK/artifacts/"
     setup_count=$((setup_count + 1))
   done < <(find "$dir" -maxdepth 1 -type f \
-    -name "WebStudio-$VERSION-windows-x64-setup.exe" -print0)
+    -name "Isoxya-$VERSION-windows-x64-setup.exe" -print0)
   while IFS= read -r -d '' file; do
     cp -a "$file" "$WORK/artifacts/"
     portable_count=$((portable_count + 1))
   done < <(find "$dir" -maxdepth 1 -type f \
-    -name "WebStudio-$VERSION-windows-x64-portable.zip" -print0)
+    -name "Isoxya-$VERSION-windows-x64-portable.zip" -print0)
   (( setup_count > 0 )) \
     || die "no Windows installer matched in $dir for version $VERSION"
   (( portable_count > 0 )) \
@@ -345,18 +345,18 @@ if [[ -n "$WINDOWS_ARTIFACTS" ]]; then
 fi
 
 shopt -s nullglob
-artifacts=("$WORK/artifacts"/WebStudio-*)
+artifacts=("$WORK/artifacts"/Isoxya-*)
 (( ${#artifacts[@]} )) || die "no artifacts were produced"
 shopt -u nullglob
 
 log "Copying artifacts to $OUTPUT"
 mkdir -p "$OUTPUT"
 find "$OUTPUT" -maxdepth 1 -type f \
-  \( -name 'WebStudio-*' -o -name 'SHA256SUMS' \) -delete
+  \( -name 'Isoxya-*' -o -name 'SHA256SUMS' \) -delete
 cp -a "${artifacts[@]}" "$OUTPUT/"
 (
   cd "$OUTPUT"
-  sha256sum WebStudio-* > SHA256SUMS
+  sha256sum Isoxya-* > SHA256SUMS
 )
 
 printf '\nArtifacts:\n'

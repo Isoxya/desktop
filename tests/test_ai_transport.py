@@ -7,7 +7,7 @@ import unittest
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from webstudio.ai.transport import RequestCancelled, cancellable_urlopen
+from isoxya.ai.transport import RequestCancelled, cancellable_urlopen
 
 
 class _SlowHandler(BaseHTTPRequestHandler):

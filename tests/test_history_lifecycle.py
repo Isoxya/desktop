@@ -5,7 +5,7 @@ import os
 import unittest
 
 from tests.support import require_gtk
-from webstudio.app.document_sessions import (
+from isoxya.app.document_sessions import (
     DocumentSessions, same_document, switch_plan,
 )
 
@@ -23,79 +23,79 @@ class DocumentSessionsTest(unittest.TestCase):
         self.store = DocumentSessions()
 
     def test_each_document_keeps_its_own_state(self):
-        self.store.save("/projects/one.webstudio", "/projects/one.webstudio",
+        self.store.save("/projects/one.isy", "/projects/one.isy",
                         {"command_history": [{"id": 1}]})
-        self.store.save("/library/helpers.webstudio",
-                        "/projects/one.webstudio",
+        self.store.save("/library/helpers.isy",
+                        "/projects/one.isy",
                         {"command_history": [{"id": 2}]})
 
         self.assertEqual(
-            self.store.restore("/projects/one.webstudio"),
+            self.store.restore("/projects/one.isy"),
             {"command_history": [{"id": 1}]})
         self.assertEqual(
-            self.store.restore("/library/helpers.webstudio"),
+            self.store.restore("/library/helpers.isy"),
             {"command_history": [{"id": 2}]})
-        self.assertIsNone(self.store.restore("/projects/two.webstudio"))
+        self.assertIsNone(self.store.restore("/projects/two.isy"))
 
     def test_discarding_a_main_project_removes_its_subflow_session(self):
-        self.store.save("/projects/one.webstudio", "/projects/one.webstudio",
+        self.store.save("/projects/one.isy", "/projects/one.isy",
                         {"command_history": [{"id": 1}]})
-        self.store.save("/library/helpers.webstudio",
-                        "/projects/one.webstudio",
+        self.store.save("/library/helpers.isy",
+                        "/projects/one.isy",
                         {"command_history": [{"id": 2}]})
-        self.store.save("/projects/two.webstudio", "/projects/two.webstudio",
+        self.store.save("/projects/two.isy", "/projects/two.isy",
                         {"command_history": [{"id": 3}]})
 
-        removed = self.store.discard_main("/projects/one.webstudio")
+        removed = self.store.discard_main("/projects/one.isy")
 
         self.assertEqual(len(removed), 2)
-        self.assertIsNone(self.store.restore("/projects/one.webstudio"))
-        self.assertIsNone(self.store.restore("/library/helpers.webstudio"))
+        self.assertIsNone(self.store.restore("/projects/one.isy"))
+        self.assertIsNone(self.store.restore("/library/helpers.isy"))
         self.assertEqual(
-            self.store.restore("/projects/two.webstudio"),
+            self.store.restore("/projects/two.isy"),
             {"command_history": [{"id": 3}]})
 
     def test_switch_plan_preserves_a_subflow_round_trip(self):
         plan = switch_plan(
-            "/projects/one.webstudio", "/projects/one.webstudio",
-            "/library/helpers.webstudio", "/projects/one.webstudio")
-        self.assertEqual(plan.save_document, "/projects/one.webstudio")
+            "/projects/one.isy", "/projects/one.isy",
+            "/library/helpers.isy", "/projects/one.isy")
+        self.assertEqual(plan.save_document, "/projects/one.isy")
         self.assertEqual(plan.restore_document,
-                         "/library/helpers.webstudio")
+                         "/library/helpers.isy")
         self.assertEqual(plan.discard_main, "")
 
     def test_switch_plan_flushes_a_different_main_project(self):
         plan = switch_plan(
-            "/library/helpers.webstudio", "/projects/one.webstudio",
-            "/projects/two.webstudio", "/projects/two.webstudio")
+            "/library/helpers.isy", "/projects/one.isy",
+            "/projects/two.isy", "/projects/two.isy")
         self.assertEqual(plan.save_document, "")
         self.assertEqual(plan.restore_document, "")
         self.assertEqual(
-            plan.discard_main, os.path.abspath("/projects/one.webstudio"))
+            plan.discard_main, os.path.abspath("/projects/one.isy"))
 
     def test_switch_plan_starts_clean_without_a_previous_project(self):
-        plan = switch_plan(None, None, "/projects/one.webstudio",
-                           "/projects/one.webstudio")
+        plan = switch_plan(None, None, "/projects/one.isy",
+                           "/projects/one.isy")
         self.assertEqual(tuple(plan), ("", "", ""))
 
     def test_same_document_compares_normalised_paths(self):
         self.assertTrue(same_document(
-            "/projects/one.webstudio", "/projects/./one.webstudio"))
-        self.assertFalse(same_document("/projects/one.webstudio", None))
+            "/projects/one.isy", "/projects/./one.isy"))
+        self.assertFalse(same_document("/projects/one.isy", None))
 
 
 @require_gtk
 class HistoryLifecycleTest(unittest.TestCase):
     def window(self):
-        from webstudio.ui.shell.history import WindowHistoryMixin
-        from webstudio.ui.shell.journal_view import WindowJournalViewMixin
+        from isoxya.ui.shell.history import WindowHistoryMixin
+        from isoxya.ui.shell.journal_view import WindowJournalViewMixin
 
         class FakeWindow(WindowHistoryMixin, WindowJournalViewMixin):
             pass
 
         window = FakeWindow()
-        window.state_file_path = "/projects/one.webstudio"
-        window._main_project_path = "/projects/one.webstudio"
+        window.state_file_path = "/projects/one.isy"
+        window._main_project_path = "/projects/one.isy"
         window.command_history = []
         window._command_history_seq = 0
         window.undo_stack = []
@@ -120,9 +120,9 @@ class HistoryLifecycleTest(unittest.TestCase):
         self.assertEqual(window.command_history, [])
         self.assertEqual(window.undo_stack, [])
 
-        window.state_file_path = "/projects/one.webstudio"
-        window._main_project_path = "/projects/one.webstudio"
-        window._restore_document_history("/projects/one.webstudio")
+        window.state_file_path = "/projects/one.isy"
+        window._main_project_path = "/projects/one.isy"
+        window._restore_document_history("/projects/one.isy")
 
         self.assertEqual(window.command_history, [{"id": 1, "text": "edit\\add"}])
         self.assertEqual(window.undo_stack, [{"actions": [], "variables": {}}])
@@ -133,30 +133,30 @@ class HistoryLifecycleTest(unittest.TestCase):
         window = self.window()
         window.command_history = [{"id": 1}]
         window._save_document_history()
-        window.state_file_path = "/library/helpers.webstudio"
+        window.state_file_path = "/library/helpers.isy"
         window._save_document_history()
 
-        window._forget_main_project("/projects/one.webstudio")
+        window._forget_main_project("/projects/one.isy")
 
         self.assertEqual(len(window._document_sessions_store()), 0)
         self.assertIsNone(
             window._document_sessions_store().restore(
-                "/projects/one.webstudio"))
+                "/projects/one.isy"))
 
     def test_undo_after_restore_cannot_reach_another_document(self):
         window = self.window()
         window.undo_stack = [{"actions": [{"name": "One"}], "variables": {}}]
         window._save_document_history()
 
-        window.state_file_path = "/library/helpers.webstudio"
-        window._main_project_path = "/projects/one.webstudio"
+        window.state_file_path = "/library/helpers.isy"
+        window._main_project_path = "/projects/one.isy"
         window.command_history = [{"id": 9}]
         window.undo_stack = [{"actions": [{"name": "Sub"}], "variables": {}}]
         window._save_document_history()
 
-        window.state_file_path = "/projects/one.webstudio"
-        window._main_project_path = "/projects/one.webstudio"
-        window._restore_document_history("/projects/one.webstudio")
+        window.state_file_path = "/projects/one.isy"
+        window._main_project_path = "/projects/one.isy"
+        window._restore_document_history("/projects/one.isy")
 
         self.assertEqual(window.undo_stack, [
             {"actions": [{"name": "One"}], "variables": {}}])

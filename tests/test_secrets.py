@@ -8,14 +8,14 @@ import unittest
 import zipfile
 from unittest import mock
 
-from webstudio.actions.runtime.execution import journal as journal_module
-from webstudio.actions.runtime.execution import report as report_module
-from webstudio.actions.runtime.execution.errors import ActionError
-from webstudio.actions.runtime.execution.report import RunReport
-from webstudio.platform import secrets as platform_secrets
-from webstudio.project import load_app_state, save_app_state
-from webstudio.project.archive import read_project_json
-from webstudio.secrets import (
+from isoxya.actions.runtime.execution import journal as journal_module
+from isoxya.actions.runtime.execution import report as report_module
+from isoxya.actions.runtime.execution.errors import ActionError
+from isoxya.actions.runtime.execution.report import RunReport
+from isoxya.platform import secrets as platform_secrets
+from isoxya.project import load_app_state, save_app_state
+from isoxya.project.archive import read_project_json
+from isoxya.secrets import (
     EnvSecretStore, MemorySecretStore, SecretNotFound, SecretRef,
     SecretStoreUnavailable, SecretStr, clear_known_secrets, default_store,
     encode_secret_values, get_secret, redact_text, redact_value,
@@ -38,7 +38,7 @@ class SecretStoreTest(unittest.TestCase):
 
     def test_environment_backend_is_read_only(self):
         store = EnvSecretStore(environ={
-            "WEBSTUDIO_SECRET_API_KEY": "from-env",
+            "ISOXYA_SECRET_API_KEY": "from-env",
         })
         self.assertEqual(store.get("api_key"), "from-env")
         with self.assertRaises(SecretNotFound):
@@ -56,7 +56,7 @@ class SecretStoreTest(unittest.TestCase):
         store.set("api.key", "sk-session-value")
         self.assertEqual(store.get("api.key"), "sk-session-value")
         self.assertEqual(
-            environ["WEBSTUDIO_SECRET_API_KEY"], "sk-session-value")
+            environ["ISOXYA_SECRET_API_KEY"], "sk-session-value")
         store.delete("api.key")
         with self.assertRaises(SecretNotFound):
             store.get("api.key")
@@ -102,7 +102,7 @@ class SecretProjectTest(unittest.TestCase):
         self.store = MemorySecretStore({"api_key": "sk-live-project-value"})
         self.previous = set_secret_store(self.store)
         self.addCleanup(set_secret_store, self.previous)
-        self.path = os.path.join(self.temp.name, "project.webstudio")
+        self.path = os.path.join(self.temp.name, "project.isy")
 
     def test_project_archive_contains_only_the_reference(self):
         # Resolving a secret is what registers the value for transcript
@@ -130,12 +130,12 @@ class SecretProjectTest(unittest.TestCase):
         project = read_project_json(self.path)
         encoded = json.dumps(project, ensure_ascii=False)
         self.assertNotIn("sk-live-project-value", encoded)
-        self.assertIn("__webstudio_secret__", encoded)
+        self.assertIn("__isoxya_secret__", encoded)
         api_key = next(
             record["value"] for record in project["variables"]
             if record.get("name") == "api_key")
         self.assertEqual(
-            api_key["__webstudio_secret__"]["key"], "api_key")
+            api_key["__isoxya_secret__"]["key"], "api_key")
 
         # Every archive member, including the separate chat member, is safe.
         with zipfile.ZipFile(self.path) as archive:
@@ -187,7 +187,7 @@ class SecretProjectTest(unittest.TestCase):
         self.assertIn("***", text)
 
     def test_journal_stores_references_and_can_resume(self):
-        project_path = os.path.join(self.temp.name, "project.webstudio")
+        project_path = os.path.join(self.temp.name, "project.isy")
         with mock.patch.object(journal_module, "JOURNAL_DIR", self.temp.name):
             path = journal_module.journal_path_for(project_path)
             journal = journal_module.RunJournal(
@@ -203,7 +203,7 @@ class SecretProjectTest(unittest.TestCase):
             with open(path, encoding="utf-8") as handle:
                 text = handle.read()
             self.assertNotIn("sk-live-project-value", text)
-            self.assertIn("__webstudio_secret__", text)
+            self.assertIn("__isoxya_secret__", text)
 
             loaded = journal_module.load_journal(project_path)
             self.assertIsNotNone(loaded)
@@ -218,14 +218,14 @@ class SecretProjectTest(unittest.TestCase):
 
 class EncodingTest(unittest.TestCase):
     def test_resolution_preserves_list_item_names(self):
-        from webstudio.variables import VariableList
+        from isoxya.variables import VariableList
         values = VariableList([SecretRef("key")], item_names=["renamed"])
         resolved = resolve_secret_refs(values, store=lambda key: "value")
         self.assertIsInstance(resolved, VariableList)
         self.assertEqual(resolved.item_names, ["renamed"])
 
     def test_command_builder_writes_the_reference_not_the_value(self):
-        from webstudio.command_engine.builders import variable_add_command
+        from isoxya.command_engine.builders import variable_add_command
         line = variable_add_command(
             "api_key", "secret", SecretStr("sk-live-value", "key"))
         self.assertIn("value=key", line)
@@ -239,9 +239,9 @@ class EncodingTest(unittest.TestCase):
         encoded = encode_secret_values(data)
         self.assertIsInstance(encoded["api_key"], dict)
         self.assertEqual(
-            encoded["nested"][0]["token"]["__webstudio_secret__"]["key"],
+            encoded["nested"][0]["token"]["__isoxya_secret__"]["key"],
             "key")
-        from webstudio.secrets import decode_secret_values
+        from isoxya.secrets import decode_secret_values
         decoded = decode_secret_values(encoded)
         self.assertIsInstance(decoded["api_key"], SecretRef)
         self.assertIsInstance(decoded["nested"][0]["token"], SecretRef)

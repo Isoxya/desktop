@@ -4,16 +4,16 @@
 import unittest
 from types import SimpleNamespace
 
-from webstudio.ai.agent.tools.common import (
+from isoxya.ai.agent.tools.common import (
     AGENT_COMMAND_IDS, ToolError, _guard_writable,
 )
-from webstudio.ai.agent.tools.project import (
+from isoxya.ai.agent.tools.project import (
     _get_subflow_documentation, _list_subflows,
 )
-from webstudio.command_engine.engine import carry_out
-from webstudio.command_engine.language import CommandError
-from webstudio.command_palette.sources.subflows import subflow_choice_entries
-from webstudio.project.local_subflows import (
+from isoxya.command_engine.engine import carry_out
+from isoxya.command_engine.language import CommandError
+from isoxya.command_palette.sources.subflows import subflow_choice_entries
+from isoxya.project.local_subflows import (
     find_local, local_record, visible_subflows,
 )
 from tests.test_extract_subflow import Target, calc, setv
@@ -225,7 +225,7 @@ class AgentTest(unittest.TestCase):
         self.assertIn("part of this project", info["notes"])
 
     def test_the_prompt_teaches_extract_new_and_the_open_subflow_rule(self):
-        from webstudio.ai.agent.default_prompts import DEFAULT_BUILD_PROMPT
+        from isoxya.ai.agent.default_prompts import DEFAULT_BUILD_PROMPT
         text = DEFAULT_BUILD_PROMPT
         for phrase in (r"subflows\new\<name>",
                        r"subflows\extract\<name>\<first id>",

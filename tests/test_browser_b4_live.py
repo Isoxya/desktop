@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Live WebKit checks for B4 file uploads; run with WEBSTUDIO_GTK_TESTS=1."""
+"""Live WebKit checks for B4 file uploads; run with ISOXYA_GTK_TESTS=1."""
 
 import os
 import threading
@@ -8,10 +8,10 @@ import unittest
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from webstudio.actions.registry import new_action
-from webstudio.actions.runtime.interpreter import execute_actions
-from webstudio.actions.runtime.vfs import cleanup_run
-from webstudio.variables import FileValue
+from isoxya.actions.registry import new_action
+from isoxya.actions.runtime.interpreter import execute_actions
+from isoxya.actions.runtime.vfs import cleanup_run
+from isoxya.variables import FileValue
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -66,8 +66,8 @@ class _LiveWindow:
 
 
 @unittest.skipUnless(
-    os.environ.get("WEBSTUDIO_GTK_TESTS") == "1",
-    "set WEBSTUDIO_GTK_TESTS=1 where GTK 4 and WebKit 6 are installed",
+    os.environ.get("ISOXYA_GTK_TESTS") == "1",
+    "set ISOXYA_GTK_TESTS=1 where GTK 4 and WebKit 6 are installed",
 )
 class BuiltinBrowserB4LiveTest(unittest.TestCase):
     HTML = """<!doctype html><html><body>
@@ -88,7 +88,7 @@ class BuiltinBrowserB4LiveTest(unittest.TestCase):
         except Exception as exc:  # pragma: no cover - environment gated
             raise unittest.SkipTest("GTK/WebKit is not available: %s" % exc)
 
-        from webstudio.browser.builtin.driver import BuiltinBrowserDriver
+        from isoxya.browser.builtin.driver import BuiltinBrowserDriver
 
         _Handler.pages = {
             "/downloads": """<!doctype html><html><body>

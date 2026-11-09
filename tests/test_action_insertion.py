@@ -4,7 +4,7 @@
 import unittest
 
 from tests.support import require_gtk
-from webstudio.command_engine.handlers.actions import add_action
+from isoxya.command_engine.handlers.actions import add_action
 
 
 class _Target:
@@ -43,7 +43,7 @@ class AddWithoutSettingsTest(unittest.TestCase):
     def test_blank_required_setting_does_not_block_editing(self):
         target = _Target([{"id": "a1", "name": "String_Operation",
                            "text": "hello"}])
-        from webstudio.command_engine.handlers.actions import edit_action
+        from isoxya.command_engine.handlers.actions import edit_action
         edit_action(target, r"a1\text=", context={})
         self.assertEqual(target.actions[0]["text"], "")
 
@@ -99,7 +99,7 @@ class ActionRowButtonsTest(unittest.TestCase):
         from gi.repository import Gtk
 
         from tests.test_editor_regressions import _make_window
-        from webstudio.ui.editor.actions import populate_action_level
+        from isoxya.ui.editor.actions import populate_action_level
 
         window = _make_window()
         window.action_row_widgets = {}
@@ -120,7 +120,7 @@ class ActionRowButtonsTest(unittest.TestCase):
         from gi.repository import Gtk
 
         from tests.test_editor_regressions import _make_window
-        from webstudio.ui.editor.actions import populate_action_level
+        from isoxya.ui.editor.actions import populate_action_level
 
         window = _make_window()
         window.action_row_widgets = {}
@@ -150,7 +150,7 @@ class ActionRowButtonsTest(unittest.TestCase):
         from gi.repository import Gtk
 
         from tests.test_editor_regressions import _make_window
-        from webstudio.ui.editor.actions import populate_action_level
+        from isoxya.ui.editor.actions import populate_action_level
 
         window = _make_window()
         window.action_row_widgets = {}
@@ -171,7 +171,7 @@ class ActionRowButtonsTest(unittest.TestCase):
         from gi.repository import Gtk
 
         from tests.test_editor_regressions import _make_window
-        from webstudio.ui.editor.actions import populate_action_level
+        from isoxya.ui.editor.actions import populate_action_level
 
         window = _make_window()
         window.action_row_widgets = {}
@@ -237,7 +237,7 @@ class ActionRowButtonsTest(unittest.TestCase):
         from gi.repository import Gtk
 
         from tests.test_editor_regressions import _make_window
-        from webstudio.ui.editor.actions import populate_action_level
+        from isoxya.ui.editor.actions import populate_action_level
 
         window = _make_window()
         window.action_row_widgets = {}
@@ -263,8 +263,8 @@ class ActionRowButtonsTest(unittest.TestCase):
     def test_add_below_remembers_scroll_before_opening_chooser(self):
         from unittest.mock import patch
 
-        from webstudio.app.scroll_anchor import ScrollAnchor
-        from webstudio.ui.panels import actions as actions_module
+        from isoxya.app.scroll_anchor import ScrollAnchor
+        from isoxya.ui.panels import actions as actions_module
 
         anchor = ScrollAnchor("row", -4.0, 120.0)
 
@@ -301,7 +301,7 @@ class ActionRowButtonsTest(unittest.TestCase):
         from gi.repository import Gtk
 
         from tests.test_editor_regressions import _make_window
-        from webstudio.ui.editor.actions import populate_action_level
+        from isoxya.ui.editor.actions import populate_action_level
 
         window = _make_window()
         window.action_row_widgets = {}

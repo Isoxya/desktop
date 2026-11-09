@@ -8,7 +8,7 @@ __pycache__/
 
 # Flatpak build trees and the local build cache
 .build/
-webstudio/.build/
+isoxya/.build/
 .flatpak-builder/
 
 # Release build work directories and artifacts
@@ -32,4 +32,4 @@ build/
 *.wsp
 
 # Local browser driver copies are never bundled; keep them out of the repo.
-webstudio/drivers/chromedriver
+isoxya/drivers/chromedriver

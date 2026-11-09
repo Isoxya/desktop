@@ -8,7 +8,7 @@ import gi
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk
 
-from webstudio.ui.list_row_icon import HEIGHT, WIDTH, row_icon
+from isoxya.ui.list_row_icon import HEIGHT, WIDTH, row_icon
 
 
 class ListRowIconTest(unittest.TestCase):

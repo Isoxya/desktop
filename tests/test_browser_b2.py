@@ -5,15 +5,15 @@ import queue
 import unittest
 from pathlib import Path
 
-from webstudio.actions.registry import new_action
-from webstudio.actions.runtime.browser import (
+from isoxya.actions.registry import new_action
+from isoxya.actions.runtime.browser import (
     wait_for_condition, wait_for_network_idle,
 )
-from webstudio.actions.runtime.execution.errors import ActionError
-from webstudio.actions.runtime.interpreter import execute_actions
-from webstudio.browser.compat import By
-from webstudio.browser.locators import locator_for, missing_element_message
-from webstudio.browser.ui.frame_scripts import NETWORK_IDLE_SCRIPT
+from isoxya.actions.runtime.execution.errors import ActionError
+from isoxya.actions.runtime.interpreter import execute_actions
+from isoxya.browser.compat import By
+from isoxya.browser.locators import locator_for, missing_element_message
+from isoxya.browser.ui.frame_scripts import NETWORK_IDLE_SCRIPT
 
 
 class FakeWindow:
@@ -176,7 +176,7 @@ class LocatorMappingTest(unittest.TestCase):
         self.assertIn("originalFetch", NETWORK_IDLE_SCRIPT)
         self.assertIn("XMLHttpRequest", NETWORK_IDLE_SCRIPT)
         source = (Path(__file__).resolve().parents[1] /
-                  "webstudio" / "browser" / "ui" / "tabs.py").read_text(
+                  "isoxya" / "browser" / "ui" / "tabs.py").read_text(
                       encoding="utf-8")
         self.assertIn("NETWORK_IDLE_SCRIPT", source)
         self.assertIn("UserScriptInjectionTime.START", source)

@@ -8,24 +8,24 @@ from unittest import mock
 
 from tests.support import REPO_ROOT, require_gtk
 from tests.test_run_registry import ManualScheduler, builder
-from webstudio.app.events import (
+from isoxya.app.events import (
     ActionStarted, RunFailed, RunFinished, UserPrompt,
 )
-from webstudio.app.run_outcome import STOPPED
-from webstudio.icon_names import Icon
-from webstudio.runs.registry import RunRegistry
+from isoxya.app.run_outcome import STOPPED
+from isoxya.icon_names import Icon
+from isoxya.runs.registry import RunRegistry
 
-PATH = "/tmp/example.webstudio"
+PATH = "/tmp/example.isy"
 
 
 class CardSourceTest(unittest.TestCase):
     def setUp(self):
-        root = REPO_ROOT / "webstudio" / "projects" / "ui"
+        root = REPO_ROOT / "isoxya" / "projects" / "ui"
         self.cards = (root / "run_cards.py").read_text(encoding="utf-8")
         self.manager = (root / "manager.py").read_text(encoding="utf-8")
 
     def test_the_manager_no_longer_takes_over_for_a_run(self):
-        self.assertFalse((REPO_ROOT / "webstudio" / "projects" / "ui" /
+        self.assertFalse((REPO_ROOT / "isoxya" / "projects" / "ui" /
                           "run_view.py").exists())
         for gone in ("bottom_stack", "run_back_btn", "_enter_run_mode",
                      "_blocked_by_run", "journal_panel"):
@@ -97,8 +97,8 @@ class CardSourceTest(unittest.TestCase):
 class CardTest(unittest.TestCase):
     def setUp(self):
         from gi.repository import Adw, Gtk
-        from webstudio.projects.ui.manager import ProjectsDialog
-        from webstudio.projects.ui.run_cards import ProjectRunCardsMixin
+        from isoxya.projects.ui.manager import ProjectsDialog
+        from isoxya.projects.ui.run_cards import ProjectRunCardsMixin
 
         self.scheduler = ManualScheduler()
         self.registry = RunRegistry(self.scheduler, builder())
@@ -317,7 +317,7 @@ class CardTest(unittest.TestCase):
         self.assertEqual(session.outcome, STOPPED)
 
     def test_runs_on_other_cards_do_not_touch_this_one(self):
-        other = self.registry.start("/tmp/other.webstudio")
+        other = self.registry.start("/tmp/other.isy")
         other.started_at = 1.0
         self.registry.tick()
         self.assertEqual(self.row.get_subtitle(), PATH)
@@ -357,7 +357,7 @@ class CloseTest(unittest.TestCase):
     """The manager asks the application; it does not decide by itself."""
 
     def host(self, answer):
-        from webstudio.projects.ui.run_cards import ProjectRunCardsMixin
+        from isoxya.projects.ui.run_cards import ProjectRunCardsMixin
 
         asked = []
         closed = []
@@ -402,10 +402,10 @@ class CloseTest(unittest.TestCase):
 
 class ApplicationRulesTest(unittest.TestCase):
     def test_only_a_close_that_ends_the_application_can_end_runs(self):
-        from webstudio.main import WebStudioApp
+        from isoxya.main import IsoxyaApp
 
         class App:
-            closing_would_end_runs = WebStudioApp.closing_would_end_runs
+            closing_would_end_runs = IsoxyaApp.closing_would_end_runs
 
             def __init__(self, others, background):
                 self._others = others
@@ -419,7 +419,7 @@ class ApplicationRulesTest(unittest.TestCase):
 
         running = SimpleNamespace(active=lambda: [object()])
         idle = SimpleNamespace(active=lambda: [])
-        patch = "webstudio.ui.run_scheduler.shared_registry"
+        patch = "isoxya.ui.run_scheduler.shared_registry"
         with mock.patch(patch, return_value=running):
             self.assertTrue(App(False, False).closing_would_end_runs(None))
             self.assertFalse(App(True, False).closing_would_end_runs(None))

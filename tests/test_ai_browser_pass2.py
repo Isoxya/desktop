@@ -10,10 +10,10 @@ from unittest.mock import patch
 
 from tests.support import REPO_ROOT
 
-from webstudio.ai.agent.default_prompts import DEFAULT_AGENT_PROMPT
-from webstudio.ai.agent.tools import browser_pass2
-from webstudio.ai.agent.tools.common import ToolError
-from webstudio.ai.agent.tools.specs import tool_specs
+from isoxya.ai.agent.default_prompts import DEFAULT_AGENT_PROMPT
+from isoxya.ai.agent.tools import browser_pass2
+from isoxya.ai.agent.tools.common import ToolError
+from isoxya.ai.agent.tools.specs import tool_specs
 
 
 def _gtk_available():
@@ -287,11 +287,11 @@ class BrowserPass2SpecTest(unittest.TestCase):
 
     def test_new_modules_are_small_and_present(self):
         for relative in (
-            "webstudio/browser/ai/frame.py",
-            "webstudio/browser/ai/dialog.py",
-            "webstudio/browser/ai/downloads.py",
-            "webstudio/browser/ai/screenshot.py",
-            "webstudio/ai/agent/tools/browser_pass2.py",
+            "isoxya/browser/ai/frame.py",
+            "isoxya/browser/ai/dialog.py",
+            "isoxya/browser/ai/downloads.py",
+            "isoxya/browser/ai/screenshot.py",
+            "isoxya/ai/agent/tools/browser_pass2.py",
         ):
             path = REPO_ROOT / relative
             self.assertTrue(path.is_file(), relative)
@@ -299,7 +299,7 @@ class BrowserPass2SpecTest(unittest.TestCase):
             self.assertLess(len(lines), 700, relative)
 
     def test_browser_router_stays_small_and_routes_new_tools(self):
-        path = REPO_ROOT / "webstudio/ai/agent/tools/browser.py"
+        path = REPO_ROOT / "isoxya/ai/agent/tools/browser.py"
         text = path.read_text(encoding="utf-8")
         self.assertLess(len(text.splitlines()), 700)
         for name in ("browser_frame_action", "browser_dialog",
@@ -314,14 +314,14 @@ class BrowserPass2RuntimeTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.actions = importlib.import_module(
-            "webstudio.browser.ai.actions")
-        cls.frame = importlib.import_module("webstudio.browser.ai.frame")
-        cls.dialog = importlib.import_module("webstudio.browser.ai.dialog")
+            "isoxya.browser.ai.actions")
+        cls.frame = importlib.import_module("isoxya.browser.ai.frame")
+        cls.dialog = importlib.import_module("isoxya.browser.ai.dialog")
         cls.downloads = importlib.import_module(
-            "webstudio.browser.ai.downloads")
+            "isoxya.browser.ai.downloads")
         cls.screenshot = importlib.import_module(
-            "webstudio.browser.ai.screenshot")
-        cls.target = importlib.import_module("webstudio.browser.ai.target")
+            "isoxya.browser.ai.screenshot")
+        cls.target = importlib.import_module("isoxya.browser.ai.target")
 
     def test_key_combinations_are_normalized(self):
         self.assertEqual(
@@ -406,7 +406,7 @@ class BrowserPass2RuntimeTest(unittest.TestCase):
 
         pending = dict(finished, id=9, status="pending", claimed=False)
         tracker._ws_downloads["records"] = [pending]
-        with patch("webstudio.browser.ai.downloads.pump"):
+        with patch("isoxya.browser.ai.downloads.pump"):
             result = tracker.wait(timeout=0.01)
         self.assertTrue(result["timed_out"])
         self.assertEqual(result["downloads"][0]["id"], 9)

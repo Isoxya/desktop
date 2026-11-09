@@ -14,7 +14,7 @@ class MarkdownViewTest(unittest.TestCase):
         gi.require_version("Gtk", "4.0")
         from gi.repository import Gtk
 
-        from webstudio.ai.ui.markdown_view import MarkdownView
+        from isoxya.ai.ui.markdown_view import MarkdownView
 
         view = MarkdownView()
         view.set_markdown(text)

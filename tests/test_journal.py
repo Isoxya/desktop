@@ -8,18 +8,18 @@ import tempfile
 import unittest
 from unittest import mock
 
-from webstudio.actions.registry import new_action
-from webstudio.actions.runtime.execution import journal as journal_module
-from webstudio.actions.runtime.execution.errors import ActionError
-from webstudio.actions.runtime.execution.journal import (
+from isoxya.actions.registry import new_action
+from isoxya.actions.runtime.execution import journal as journal_module
+from isoxya.actions.runtime.execution.errors import ActionError
+from isoxya.actions.runtime.execution.journal import (
     RunJournal, canonical_project_hash, discard_journal, load_journal,
 )
-from webstudio.actions.runtime.interpreter import (
+from isoxya.actions.runtime.interpreter import (
     execute_actions, next_index_after_skip,
 )
 try:
-    from webstudio.ui.shell.journal import WindowJournalMixin
-    from webstudio.ui.shell.journal_view import WindowJournalViewMixin
+    from isoxya.ui.shell.journal import WindowJournalMixin
+    from isoxya.ui.shell.journal_view import WindowJournalViewMixin
 except Exception as exc:  # pragma: no cover - depends on the GTK install
     raise unittest.SkipTest(f"GTK is unavailable: {exc}") from exc
 
@@ -47,7 +47,7 @@ class JournalTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.project = os.path.join(self.temp.name, "demo.webstudio")
+        self.project = os.path.join(self.temp.name, "demo.isy")
         patcher = mock.patch.object(
             journal_module, "JOURNAL_DIR", self.temp.name)
         patcher.start()
@@ -197,7 +197,7 @@ class JournalOptInTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.project = os.path.join(self.temp.name, "demo.webstudio")
+        self.project = os.path.join(self.temp.name, "demo.isy")
         patcher = mock.patch.object(
             journal_module, "JOURNAL_DIR", self.temp.name)
         patcher.start()
@@ -350,14 +350,14 @@ class ResumeDialogTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.project = os.path.join(self.temp.name, "demo.webstudio")
+        self.project = os.path.join(self.temp.name, "demo.isy")
         patcher = mock.patch.object(
             journal_module, "JOURNAL_DIR", self.temp.name)
         patcher.start()
         self.addCleanup(patcher.stop)
         FakeMessageDialog.instances = []
         dialog_patcher = mock.patch(
-            "webstudio.ui.shell.journal.Adw.MessageDialog",
+            "isoxya.ui.shell.journal.Adw.MessageDialog",
             FakeMessageDialog)
         dialog_patcher.start()
         self.addCleanup(dialog_patcher.stop)
@@ -480,7 +480,7 @@ class InterpreterJournalTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.project = os.path.join(self.temp.name, "demo.webstudio")
+        self.project = os.path.join(self.temp.name, "demo.isy")
         patcher = mock.patch.object(
             journal_module, "JOURNAL_DIR", self.temp.name)
         patcher.start()
@@ -505,8 +505,8 @@ class InterpreterJournalTest(unittest.TestCase):
         self.assertEqual(data["variables"]["n"], 2)
 
     def test_a_failed_action_is_not_recorded_as_completed(self):
-        from webstudio.actions.registry import action, _REGISTERED
-        from webstudio.actions.spec import ActionSpec
+        from isoxya.actions.registry import action, _REGISTERED
+        from isoxya.actions.spec import ActionSpec
 
         def _fail(ctx):
             raise ActionError("boom", code="timeout", retryable=False)

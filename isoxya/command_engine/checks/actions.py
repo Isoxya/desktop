@@ -1,0 +1,130 @@
+# -*- coding: utf-8 -*-
+"""Readiness checks for the action commands."""
+
+from isoxya.actions.registry import get_spec
+from isoxya.actions.tree import (
+    STRUCTURAL_KEYS, ActionTreeError, action_path, action_placement_target,
+    holds, is_block_action, split_action_placement,
+)
+from isoxya.command_engine.checks.common import (
+    project_is_locked, settings_of,
+)
+from isoxya.command_engine.language import (
+    CommandError, canonical_action_name,
+)
+
+
+def check_action_settings(name, settings):
+    """Refuse a setting the action does not have, or one it owns itself."""
+    spec = get_spec(name)
+    if spec is None:
+        raise CommandError(f"There is no action called \"{name}\".")
+    allowed = {param.key for param in spec.params_with_retry}
+    items = settings.items() if hasattr(settings, "items") else settings
+    for key, _value in items:
+        if key in STRUCTURAL_KEYS:
+            raise CommandError(f"\"{key}\" cannot be set by hand.")
+        if key not in allowed:
+            raise CommandError(
+                f"\"{key}\" is not a setting of \"{name}\".")
+
+
+def _check_action_add(provided, project, command):
+    """Whether the action can be added.
+
+    Value validation happens at editor run time.  Here only the action name,
+    lock state and placement matter, so an unfinished card can be created and
+    wired up in the graph.
+    """
+    if project is not None and project_is_locked(project):
+        return False
+    name = canonical_action_name(provided.get("action"))
+    if get_spec(name) is None:
+        return False
+
+    settings = settings_of(command, provided)
+    _settings, placement = split_action_placement(settings)
+    if placement:
+        if project is None:
+            return False
+        try:
+            action_placement_target(project.actions, placement)
+        except ActionTreeError:
+            return False
+    return True
+
+
+def _check_action_edit(provided, project, command):
+    """Whether the action exists and can be edited; values are checked at run."""
+    if project is None or project_is_locked(project):
+        return False
+    try:
+        action_path(project.actions, provided.get("action"))
+    except ActionTreeError:
+        return False
+    return True
+
+
+def _check_action_parent(provided, project, command):
+    """Whether the action can go inside the block that was named."""
+    if project is None or project_is_locked(project):
+        return False
+    try:
+        _child_path, child = action_path(project.actions,
+                                         provided.get("action"))
+        _parent_path, parent = action_path(project.actions,
+                                           provided.get("parent"))
+    except ActionTreeError:
+        return False
+    if parent is child or holds(child, parent):
+        return False
+    return is_block_action(parent)
+
+
+def _check_action_move(provided, project, command):
+    """Whether the action can go above or under the one that was named."""
+    if project is None or project_is_locked(project):
+        return False
+    try:
+        _path, action = action_path(project.actions,
+                                    provided.get("action"))
+    except ActionTreeError:
+        return False
+    try:
+        _target_path, target = action_path(project.actions,
+                                           provided.get("target"))
+    except ActionTreeError:
+        return False
+    return action is not target and not holds(action, target)
+
+
+def _check_action_unparent(provided, project, command):
+    """Whether the action sits inside another one."""
+    if project is None or project_is_locked(project):
+        return False
+    try:
+        path, _action = action_path(project.actions, provided.get("action"))
+    except ActionTreeError:
+        return False
+    return len(path) >= 2
+
+
+def _check_action_delete(provided, project, command):
+    """Whether the action to delete is still in the workflow."""
+    if project is None or project_is_locked(project):
+        return False
+    try:
+        action_path(project.actions, provided.get("action"))
+    except ActionTreeError:
+        return False
+    return True
+
+
+CHECKS = {
+    "action.add": _check_action_add,
+    "action.edit": _check_action_edit,
+    "action.delete": _check_action_delete,
+    "action.move": _check_action_move,
+    "action.parent": _check_action_parent,
+    "action.unparent": _check_action_unparent,
+}

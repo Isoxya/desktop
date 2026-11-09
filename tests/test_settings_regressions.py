@@ -4,7 +4,7 @@
 import unittest
 
 from tests.support import require_gtk
-from webstudio.settings.destinations import (
+from isoxya.settings.destinations import (
     DEFAULT_DESTINATION, DESTINATIONS,
 )
 
@@ -29,7 +29,7 @@ class DestinationOrderTest(unittest.TestCase):
 @require_gtk
 class SettingsResetRowsTest(unittest.TestCase):
     def test_preferences_offers_safe_and_full_reset(self):
-        from webstudio.settings.ui.forms.browser_profile import (
+        from isoxya.settings.ui.forms.browser_profile import (
             WebDriverConfigDialog,
         )
 
@@ -66,8 +66,8 @@ class SettingsResetRowsTest(unittest.TestCase):
         from types import SimpleNamespace
         from unittest import mock
 
-        from webstudio.settings import onboarding
-        from webstudio.settings.ui.forms.browser_profile import (
+        from isoxya.settings import onboarding
+        from isoxya.settings.ui.forms.browser_profile import (
             WebDriverConfigDialog,
         )
 
@@ -106,7 +106,7 @@ class SettingsResetRowsTest(unittest.TestCase):
         return dialog, calls
 
     def test_tour_switch_follows_the_saved_stage(self):
-        from webstudio.settings.onboarding import DONE
+        from isoxya.settings.onboarding import DONE
 
         dialog, _calls = self._tour_dialog("welcome")
         self.assertEqual(dialog.tour_row.get_title(), "Interface Tour")
@@ -115,7 +115,7 @@ class SettingsResetRowsTest(unittest.TestCase):
         self.assertFalse(dialog.tour_row.get_active())
 
     def test_turning_the_tour_on_starts_it_and_off_stops_it(self):
-        from webstudio.settings.onboarding import DONE
+        from isoxya.settings.onboarding import DONE
 
         dialog, calls = self._tour_dialog(DONE)
         dialog.tour_row.set_active(True)
@@ -124,7 +124,7 @@ class SettingsResetRowsTest(unittest.TestCase):
         self.assertEqual(calls, ["start", "stop"])
 
     def test_the_switch_turns_off_when_the_tour_finishes(self):
-        from webstudio.settings.onboarding import DONE, set_onboarding_stage
+        from isoxya.settings.onboarding import DONE, set_onboarding_stage
 
         dialog, calls = self._tour_dialog("editor")
         self.assertTrue(dialog.tour_row.get_active())
@@ -136,7 +136,7 @@ class SettingsResetRowsTest(unittest.TestCase):
 @require_gtk
 class DestinationSearchTest(unittest.TestCase):
     def test_search_still_filters(self):
-        from webstudio.settings.ui.window import SettingsWindow
+        from isoxya.settings.ui.window import SettingsWindow
 
         original_select = SettingsWindow.select
         SettingsWindow.select = lambda self, destination: None
@@ -155,7 +155,7 @@ class DestinationSearchTest(unittest.TestCase):
 @require_gtk
 class AboutPageLicenseTest(unittest.TestCase):
     def test_the_about_page_has_a_gpl3_license_group(self):
-        from webstudio.settings.ui.pages.about import (
+        from isoxya.settings.ui.pages.about import (
             AboutPage, LICENSE_SPDX,
         )
 

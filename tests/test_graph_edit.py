@@ -3,12 +3,12 @@
 
 import unittest
 
-from webstudio.actions.tree import (
+from isoxya.actions.tree import (
     MAX_ACTION_DEPTH, ActionTreeError, ensure_action_ids,
 )
-from webstudio.graph import edit
-from webstudio.graph.edit import GraphEditError
-from webstudio.graph.model import build_graph
+from isoxya.graph import edit
+from isoxya.graph.edit import GraphEditError
+from isoxya.graph.model import build_graph
 
 
 class FakeTarget:
@@ -36,7 +36,7 @@ def try_action(name, role=None):
 
 class EditTest(unittest.TestCase):
     def test_moving_a_card_writes_the_position_the_canvas_reads(self):
-        from webstudio.graph import view_state as vs
+        from isoxya.graph import view_state as vs
         state = vs.empty_document()
         state["actions"]["positions"] = {"a1": [10, 20]}
         actions = [{"id": "a1", "name": "Set_Variable", "assignment": "x = 1"}]
@@ -47,7 +47,7 @@ class EditTest(unittest.TestCase):
         self.assertEqual(state["actions"]["positions"], {})
 
     def test_freezing_the_layout_keeps_every_card_in_place(self):
-        from webstudio.graph import view_state as vs
+        from isoxya.graph import view_state as vs
         state = vs.empty_document()
         target = FakeTarget([], state)
         changed = edit.freeze_layout(target, {
@@ -104,7 +104,7 @@ class EditTest(unittest.TestCase):
         self.assertEqual(target.undos, 0)
 
     def test_variable_cards_move_and_delete_without_touching_data(self):
-        from webstudio.graph import view_state as vs
+        from isoxya.graph import view_state as vs
         target = FakeTarget([])
         target.view_state = vs.empty_document()
         target.view_state["graph"]["variable_cards"][""] = [{
@@ -119,7 +119,7 @@ class EditTest(unittest.TestCase):
         self.assertEqual(vs.cards_for(target.view_state), [])
 
     def test_deleting_a_primary_card_hides_it_for_that_level(self):
-        from webstudio.graph import view_state as vs
+        from isoxya.graph import view_state as vs
 
         target = FakeTarget([])
         target.view_state = vs.empty_document()
@@ -131,7 +131,7 @@ class EditTest(unittest.TestCase):
         self.assertEqual(target.changes, 1)
 
     def test_hidden_primary_cards_survive_view_state_cleaning(self):
-        from webstudio.graph import view_state as vs
+        from isoxya.graph import view_state as vs
 
         state = vs.empty_document()
         state["graph"]["hidden_cards"][""] = ["v:user"]
@@ -139,7 +139,7 @@ class EditTest(unittest.TestCase):
         self.assertEqual(vs.hidden_cards_for(cleaned, ""), ["v:user"])
 
     def test_a_port_binding_is_cosmetic_and_leaves_the_data_alone(self):
-        from webstudio.graph import view_state as vs
+        from isoxya.graph import view_state as vs
         state = vs.empty_document()
         state["graph"]["variable_cards"][""] = [{
             "id": "user_copy", "variable": "user", "x": 0, "y": 0,
@@ -160,8 +160,8 @@ class EditTest(unittest.TestCase):
             target, "user_copy", "in", "user", (), ""))
 
     def test_a_wire_binding_survives_cleaning_and_can_use_primary(self):
-        from webstudio.graph import view_state as vs
-        from webstudio.graph.level import wire_binding_key
+        from isoxya.graph import view_state as vs
+        from isoxya.graph.level import wire_binding_key
 
         state = vs.empty_document()
         state["graph"]["variable_cards"][""] = [{
@@ -188,8 +188,8 @@ class EditTest(unittest.TestCase):
     def test_dropping_on_another_instance_only_rebinds_the_wire(self):
         from types import SimpleNamespace
 
-        from webstudio.graph import view_state as vs
-        from webstudio.ui.graph.interaction import GraphInput
+        from isoxya.graph import view_state as vs
+        from isoxya.ui.graph.interaction import GraphInput
 
         state = vs.empty_document()
         target = FakeTarget([
@@ -218,7 +218,7 @@ class EditTest(unittest.TestCase):
         self.assertTrue(GraphInput._rebind_same_variable(
             harness, out_record, out_port, in_record, in_port, ""))
         self.assertTrue(harness.refreshed)
-        from webstudio.graph.level import wire_binding_key
+        from isoxya.graph.level import wire_binding_key
         self.assertEqual(vs.bindings_for(state), {
             wire_binding_key("in", "user", (), "a1",
                              ("out", "user", ())): "user_copy",
@@ -229,8 +229,8 @@ class EditTest(unittest.TestCase):
     def test_a_wire_binding_only_moves_that_wire(self):
         from types import SimpleNamespace
 
-        from webstudio.graph import view_state as vs
-        from webstudio.ui.graph.interaction import GraphInput
+        from isoxya.graph import view_state as vs
+        from isoxya.ui.graph.interaction import GraphInput
 
         state = vs.empty_document()
         target = FakeTarget([], state)
@@ -266,7 +266,7 @@ class EditTest(unittest.TestCase):
     def test_the_pop_menu_item_sends_the_command(self):
         from types import SimpleNamespace
 
-        from webstudio.ui.graph.interaction import GraphInput
+        from isoxya.ui.graph.interaction import GraphInput
 
         actions = [{"id": "a1", "name": "Set_Variable",
                     "assignment": "x = 1"}]

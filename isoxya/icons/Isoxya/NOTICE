@@ -1,0 +1,26 @@
+The Adwaita symbolic icons in this directory are selected from the GNOME
+Adwaita icon theme (adwaita-icon-theme 51.0) and are used under the
+LGPL-3.0-only option of that project's dual license.  Attribution:
+GNOME Project, https://www.gnome.org/.  See COPYING_LGPL and COPYING_CCBYSA3.
+
+The following icons come from GNOME Icon Library
+(org.gnome.design.IconLibrary), were created by Jakub Steiner, and are
+dedicated to the public domain under CC0-1.0:
+
+  cogged-wheel-big-symbolic.svg, ai-slop-symbolic.svg, api-symbolic.svg,
+  hand-simplified-symbolic.svg, tab-icon-missing-symbolic.svg,
+  person-symbolic.svg, branch-arrow-symbolic.svg, rocket-symbolic.svg,
+  caps-lock-symbolic.svg, camera-flash-symbolic.svg,
+  magic-wand-symbolic.svg, list-symbolic.svg, windows-symbolic.svg,
+  code-symbolic.svg
+
+The lang-variable-symbolic.svg icon comes from GtkSourceView 5.22.0 and is
+used under LGPL-2.1-or-later.  See COPYING_LGPL2.1.
+
+The org.gnome.Settings-secure-shell-symbolic.svg icon comes from GNOME
+Control Center 51.1 (GPL-2.0-or-later AND CC0-1.0) and is used under
+GPL-2.0-or-later.  See COPYING_GPL2.
+
+The application brand icon
+(scalable/apps/io.github.isoxya.Isoxya.svg) is part of Isoxya
+and is covered by the project's GPL-3.0-or-later license.

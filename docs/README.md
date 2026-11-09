@@ -1,4 +1,4 @@
-# WebStudio documentation
+# Isoxya documentation
 
 User documentation for the Windows and Linux builds and the AI provider
 system. Build instructions are in [`../BUILD.md`](../BUILD.md). Architecture
@@ -14,7 +14,7 @@ decisions are recorded in [`adr.md`](adr.md).
 
 ## Windows support
 
-WebStudio for Windows targets Windows 10 and Windows 11 on x64.  The desktop
+Isoxya for Windows targets Windows 10 and Windows 11 on x64.  The desktop
 application is native GTK4/libadwaita, and the embedded browser uses CEF in
 off-screen rendering (OSR) mode through the bundled `cef2gtk` library.
 
@@ -32,14 +32,14 @@ off-screen rendering (OSR) mode through the bundled `cef2gtk` library.
   downloads, uploads, alerts, screenshots and the recorder/eyedropper.
 - Browser automation through the CEF DevTools Protocol driver.  Selenium,
   Playwright, `msedgedriver` and an external browser process are not used.
-- Per-user installation under `%LOCALAPPDATA%\Programs\WebStudio`, Start Menu
-  and desktop shortcuts, `.webstudio` file association, and uninstall that
+- Per-user installation under `%LOCALAPPDATA%\Programs\Isoxya`, Start Menu
+  and desktop shortcuts, `.isy` file association, and uninstall that
   keeps user data under AppData.
-- Single-instance file forwarding.  Opening a `.webstudio` file while
-  WebStudio is already running sends it to the existing process instead of
+- Single-instance file forwarding.  Opening a `.isy` file while
+  Isoxya is already running sends it to the existing process instead of
   starting a second editor.
 - Background mode through a native notification-area icon.  The icon's menu
-  opens or quits WebStudio, and flow/background notices use balloon/toast
+  opens or quits Isoxya, and flow/background notices use balloon/toast
   notifications from the same icon.
 
 ### Limitations
@@ -49,20 +49,20 @@ off-screen rendering (OSR) mode through the bundled `cef2gtk` library.
   tested on Windows.
 - Windows 7/8, 32-bit Windows, code signing and SmartScreen reputation are out
   of scope.
-- CEF updates are shipped with WebStudio; the browser runtime is not managed by
+- CEF updates are shipped with Isoxya; the browser runtime is not managed by
   a system-wide installer.
 - Flow notifications on Windows use the notification-area balloon.  Opening
-  the notification or choosing Open from the tray menu brings WebStudio back;
+  the notification or choosing Open from the tray menu brings Isoxya back;
   the current flow's Stop/Retry/Skip actions are in the same tray menu.
 - If Windows refuses to create the notification-area icon, background mode
   quits instead of leaving a windowless process that cannot be reached.
 
 ## Linux support
 
-WebStudio for Linux is a native GTK4/libadwaita application.  The embedded
+Isoxya for Linux is a native GTK4/libadwaita application.  The embedded
 browser uses WebKitGTK 6.0.  Windows uses CEF in off-screen rendering mode.
 The `cef2gtk` library keeps its Linux support for other applications, but
-WebStudio does not select it on Linux.
+Isoxya does not select it on Linux.
 
 ### Requirements
 
@@ -79,13 +79,13 @@ WebStudio does not select it on Linux.
 
 ### Limitations
 
-- Linux always uses WebKitGTK in WebStudio.  There is no CEF backend option.
+- Linux always uses WebKitGTK in Isoxya.  There is no CEF backend option.
 - Browser behavior still has to be tested on Linux and Windows separately;
   Wine covers the GTK core, build tooling and mocked tests only.
 
 ## AI providers
 
-WebStudio ships with first-party manifests for:
+Isoxya ships with first-party manifests for:
 
 - **Local:** Ollama and LM Studio.
 - **Hosted:** OpenAI, Anthropic, Google Gemini, Groq, Mistral AI, xAI
@@ -107,7 +107,7 @@ The file is validated, copied into the provider folder shown on that page, and
 selected immediately.  You can also place `.json` files in:
 
 ```text
-$XDG_CONFIG_HOME/webstudio/ai_providers
+$XDG_CONFIG_HOME/isoxya/ai_providers
 ```
 
 and press the reload button next to the folder path.  `$XDG_CONFIG_HOME`
@@ -144,8 +144,8 @@ URLs, labels and optional headers to match the service.
   "url_label": "API Base URL",
   "url_tooltip": "Usually https://openrouter.ai/api/v1",
   "headers": {
-    "HTTP-Referer": "https://github.com/allaeddineomc/webstudio",
-    "X-Title": "WebStudio"
+    "HTTP-Referer": "https://github.com/Isoxya/desktop",
+    "X-Title": "Isoxya"
   },
   "models": {"path": "/models"},
   "model": {"path": "/models/{model}"},

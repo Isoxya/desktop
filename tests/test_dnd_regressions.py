@@ -4,7 +4,7 @@
 import unittest
 
 from tests.support import require_gtk
-from webstudio.ui.autoscroll import (
+from isoxya.ui.autoscroll import (
     EDGE_ZONE, autoscroll_speed, clamped_scroll_value,
 )
 
@@ -45,7 +45,7 @@ class AutoscrollWidgetTest(unittest.TestCase):
         return window, scrolled, adjustment
 
     def test_action_drag_edge_autoscroll(self):
-        from webstudio.ui.dnd import EdgeAutoscroll
+        from isoxya.ui.dnd import EdgeAutoscroll
 
         window, scrolled, adjustment = self._scroller()
         try:
@@ -58,7 +58,7 @@ class AutoscrollWidgetTest(unittest.TestCase):
             window.destroy()
 
     def test_variable_drag_edge_autoscroll(self):
-        from webstudio.ui.dnd import EdgeAutoscroll
+        from isoxya.ui.dnd import EdgeAutoscroll
 
         window, scrolled, adjustment = self._scroller()
         try:
@@ -71,7 +71,7 @@ class AutoscrollWidgetTest(unittest.TestCase):
             window.destroy()
 
     def test_autoscroll_stops_on_drop_and_leave(self):
-        from webstudio.ui.dnd import EdgeAutoscroll
+        from isoxya.ui.dnd import EdgeAutoscroll
 
         window, scrolled, adjustment = self._scroller()
         try:

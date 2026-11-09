@@ -5,12 +5,12 @@ import queue
 import threading
 import unittest
 
-from webstudio.actions.registry import new_action
-from webstudio.actions.runtime.execution.errors import ActionError
-from webstudio.app.events import RunFailed, RunFinished, VariablesUpdated
+from isoxya.actions.registry import new_action
+from isoxya.actions.runtime.execution.errors import ActionError
+from isoxya.app.events import RunFailed, RunFinished, VariablesUpdated
 try:
-    from webstudio.ui.shell.report import WindowReportMixin
-    from webstudio.ui.shell.runner import WindowRunnerMixin
+    from isoxya.ui.shell.report import WindowReportMixin
+    from isoxya.ui.shell.runner import WindowRunnerMixin
 except Exception as exc:  # pragma: no cover - depends on the GTK install
     raise unittest.SkipTest(f"GTK is unavailable: {exc}") from exc
 

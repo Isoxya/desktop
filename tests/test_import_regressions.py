@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 
 from tests.support import RecordingToastOverlay
-from webstudio.projects.importing import ProjectImporter
+from isoxya.projects.importing import ProjectImporter
 
 
 def _write_archive(path, data=None):
@@ -18,7 +18,7 @@ def _write_archive(path, data=None):
     payload.setdefault("schema_version", 1)
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("manifest.json", json.dumps({
-            "format": "webstudio-project", "version": 1,
+            "format": "isoxya-project", "version": 1,
         }))
         archive.writestr("project.json", json.dumps(payload))
 
@@ -45,7 +45,7 @@ class ProjectImportTest(unittest.TestCase):
         )
 
     def test_corrupt_project_import_shows_toast(self):
-        corrupt = self.directory / "broken.webstudio"
+        corrupt = self.directory / "broken.isy"
         corrupt.write_text("this is not a project", encoding="utf-8")
 
         self._importer().start_with_path(str(corrupt))
@@ -54,7 +54,7 @@ class ProjectImportTest(unittest.TestCase):
         self.assertTrue(self.errors)
 
     def test_cancel_import_does_not_toast(self):
-        valid = self.directory / "fine.webstudio"
+        valid = self.directory / "fine.isy"
         _write_archive(valid)
 
         # A cancelled replace confirmation never calls back into the importer.

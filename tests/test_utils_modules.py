@@ -6,9 +6,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from webstudio.utils.files import atomic_copy_file, atomic_write_text
-from webstudio.utils.text import natural_sort_key
-from webstudio.variables.tree import walk_path
+from isoxya.utils.files import atomic_copy_file, atomic_write_text
+from isoxya.utils.text import natural_sort_key
+from isoxya.variables.tree import walk_path
 
 
 class TextTest(unittest.TestCase):

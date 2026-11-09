@@ -9,7 +9,7 @@ import time
 import unittest
 from unittest import mock
 
-from webstudio.browser.chromium import cdp, com
+from isoxya.browser.chromium import cdp, com
 
 
 class FakeReceiver:

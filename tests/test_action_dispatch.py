@@ -3,10 +3,10 @@
 
 import unittest
 
-from webstudio.actions.registry import (
+from isoxya.actions.registry import (
     ACTION_CATALOG, ORDER, get_definition,
 )
-from webstudio.command_palette.sources.actions import action_name_entries
+from isoxya.command_palette.sources.actions import action_name_entries
 
 class DispatchCoverageTest(unittest.TestCase):
     def test_every_catalog_action_has_one_run_handler(self):

@@ -12,16 +12,16 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from webstudio.actions.tree import ensure_action_ids
-from webstudio.command_engine.builders import (
+from isoxya.actions.tree import ensure_action_ids
+from isoxya.command_engine.builders import (
     variable_add_command,
 )
-from webstudio.command_engine.engine import carry_out, is_complete
-from webstudio.command_engine.language import CommandError, parse_command
-from webstudio.settings.defaults import DEFAULT_WEBDRIVER_CONFIG
-from webstudio.settings.execution import strip_execution_settings
-from webstudio.variables import FileValue, file_from_path
-from webstudio.command_engine.handlers.variables import replace_variable_value
+from isoxya.command_engine.engine import carry_out, is_complete
+from isoxya.command_engine.language import CommandError, parse_command
+from isoxya.settings.defaults import DEFAULT_WEBDRIVER_CONFIG
+from isoxya.settings.execution import strip_execution_settings
+from isoxya.variables import FileValue, file_from_path
+from isoxya.command_engine.handlers.variables import replace_variable_value
 
 
 class FakeTarget:
@@ -32,7 +32,7 @@ class FakeTarget:
         self.variables = {}
         self.webdriver_config = strip_execution_settings(
             copy.deepcopy(DEFAULT_WEBDRIVER_CONFIG))
-        self.state_file_path = os.path.join(directory, "demo.webstudio")
+        self.state_file_path = os.path.join(directory, "demo.isy")
         self.project_locked = False
         self.undo_stack = []
         self.redo_stack = []
@@ -58,7 +58,7 @@ class FakeTarget:
 
     def project_name(self):
         return os.path.basename(self.state_file_path).removesuffix(
-            ".webstudio")
+            ".isy")
 
     def edits_locked(self):
         return self.project_locked
@@ -115,7 +115,7 @@ class FakeTarget:
     def rename_current_project(self, new_name):
         self.renamed.append(new_name)
         self.state_file_path = os.path.join(
-            os.path.dirname(self.state_file_path), f"{new_name}.webstudio")
+            os.path.dirname(self.state_file_path), f"{new_name}.isy")
         return True
 
     def on_project_settings_saved(self, new_config):

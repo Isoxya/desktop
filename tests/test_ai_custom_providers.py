@@ -11,9 +11,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.support import REPO_ROOT
-from webstudio.ai.providers import registry
-from webstudio.ai.providers.base import _request_headers
-from webstudio.app import paths as app_paths
+from isoxya.ai.providers import registry
+from isoxya.ai.providers.base import _request_headers
+from isoxya.app import paths as app_paths
 
 
 class CustomProviderRegistryTest(unittest.TestCase):
@@ -100,7 +100,7 @@ class CustomProviderRegistryTest(unittest.TestCase):
                 "X-Custom": "yes",
             },
         }
-        with patch("webstudio.ai.providers.base.provider_info",
+        with patch("isoxya.ai.providers.base.provider_info",
                    return_value=info):
             headers = _request_headers(
                 {"provider": "custom-anthropic", "api_key": "secret"})
@@ -140,10 +140,10 @@ class CustomProviderRegistryTest(unittest.TestCase):
                 patch.object(app_paths, "IS_WINDOWS", False):
             self.assertEqual(
                 registry.user_provider_dir(),
-                self.root / "webstudio" / "ai_providers")
+                self.root / "isoxya" / "ai_providers")
 
     def test_import_keeps_user_manifests_out_until_the_app_reloads(self):
-        provider_dir = self.root / "webstudio" / "ai_providers"
+        provider_dir = self.root / "isoxya" / "ai_providers"
         provider_dir.mkdir(parents=True)
         self._write("custom.json", id="subprocess-custom")
         (provider_dir / "custom.json").write_text(
@@ -155,9 +155,9 @@ class CustomProviderRegistryTest(unittest.TestCase):
         code = (
             "import sys;"
             f"sys.path.insert(0, {str(REPO_ROOT)!r});"
-            "from webstudio.app import paths as app_paths;"
+            "from isoxya.app import paths as app_paths;"
             "app_paths.IS_WINDOWS = False;"
-            "from webstudio.ai.providers import registry;"
+            "from isoxya.ai.providers import registry;"
             "print(','.join(registry.provider_ids()));"
             "registry.reload_providers();"
             "print(','.join(registry.provider_ids()))"

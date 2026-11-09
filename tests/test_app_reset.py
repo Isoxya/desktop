@@ -9,9 +9,9 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from webstudio.app import paths
-from webstudio.app import reset
-from webstudio.secrets import MemorySecretStore, set_secret_store
+from isoxya.app import paths
+from isoxya.app import reset
+from isoxya.secrets import MemorySecretStore, set_secret_store
 
 
 class ResetTest(unittest.TestCase):
@@ -37,9 +37,9 @@ class ResetTest(unittest.TestCase):
             os.path.join(
                 paths.app_config_dir(), "app_settings.json"): "{}",
             os.path.join(
-                paths.app_data_dir(), "subflows", "Add.webstudio"): "subflow",
+                paths.app_data_dir(), "subflows", "Add.isy"): "subflow",
             os.path.join(
-                paths.app_data_dir(), "projects", "Demo.webstudio"): "project",
+                paths.app_data_dir(), "projects", "Demo.isy"): "project",
             os.path.join(
                 paths.app_data_dir(), "browser_profiles", "Default",
                 "cookie"): "cookie",
@@ -76,8 +76,8 @@ class ResetTest(unittest.TestCase):
         with zipfile.ZipFile(result.backup) as bundle:
             names = bundle.namelist()
         self.assertIn("config/app_settings.json", names)
-        self.assertIn("data/subflows/Add.webstudio", names)
-        self.assertIn("data/projects/Demo.webstudio", names)
+        self.assertIn("data/subflows/Add.isy", names)
+        self.assertIn("data/projects/Demo.isy", names)
         self.assertIn("data/browser_profiles/Default/cookie", names)
         self.assertIn("state/journals/run.json", names)
         # Cache and runtime are disposable, so they are deleted but not kept.
@@ -85,7 +85,7 @@ class ResetTest(unittest.TestCase):
         self.assertNotIn("runtime/run_tmp/scratch", names)
 
     def test_settings_reset_keeps_recent_projects_and_user_data(self):
-        from webstudio.settings import storage
+        from isoxya.settings import storage
 
         files = self._make_data()
         settings_path = os.path.join(
@@ -97,14 +97,14 @@ class ResetTest(unittest.TestCase):
             "recorder_preferences": {
                 "ignore_actions": ["Press_Key"],
             },
-            "recent_projects": ["/tmp/Demo.webstudio"],
+            "recent_projects": ["/tmp/Demo.isy"],
         }), encoding="utf-8")
 
         with mock.patch.object(storage, "APP_SETTINGS_PATH", settings_path):
             self.assertTrue(reset.reset_app_settings())
 
         data = json.loads(Path(settings_path).read_text(encoding="utf-8"))
-        self.assertEqual(data, {"recent_projects": ["/tmp/Demo.webstudio"]})
+        self.assertEqual(data, {"recent_projects": ["/tmp/Demo.isy"]})
         for path in files:
             if path.endswith("app_settings.json"):
                 continue
@@ -112,7 +112,7 @@ class ResetTest(unittest.TestCase):
         self.assertTrue(os.path.isdir(paths.app_config_dir()))
 
     def test_settings_reset_reports_a_write_failure(self):
-        from webstudio.settings import storage
+        from isoxya.settings import storage
 
         self._make_data()
         settings_path = os.path.join(
@@ -134,7 +134,7 @@ class ResetTest(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(
             paths.app_config_dir(), "app_settings.json")))
         self.assertTrue(os.path.isfile(os.path.join(
-            paths.app_data_dir(), "subflows", "Add.webstudio")))
+            paths.app_data_dir(), "subflows", "Add.isy")))
 
     def test_reset_clears_saved_secrets(self):
         store = MemorySecretStore({"api_key": "sk-live-value"})

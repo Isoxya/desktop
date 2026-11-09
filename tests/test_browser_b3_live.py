@@ -7,10 +7,10 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from webstudio.actions.registry import new_action
-from webstudio.actions.runtime.execution.errors import ActionError
-from webstudio.actions.runtime.interpreter import execute_actions
-from webstudio.browser.compat import (
+from isoxya.actions.registry import new_action
+from isoxya.actions.runtime.execution.errors import ActionError
+from isoxya.actions.runtime.interpreter import execute_actions
+from isoxya.browser.compat import (
     By, NoSuchElementException, NoSuchFrameException,
 )
 
@@ -60,8 +60,8 @@ class _LiveWindow:
 
 
 @unittest.skipUnless(
-    os.environ.get("WEBSTUDIO_GTK_TESTS") == "1",
-    "set WEBSTUDIO_GTK_TESTS=1 where GTK 4 and WebKit 6 are installed",
+    os.environ.get("ISOXYA_GTK_TESTS") == "1",
+    "set ISOXYA_GTK_TESTS=1 where GTK 4 and WebKit 6 are installed",
 )
 class BuiltinBrowserB3LiveTest(unittest.TestCase):
     top_template = """<!doctype html><html><head><meta charset="utf-8"></head><body>
@@ -122,7 +122,7 @@ class BuiltinBrowserB3LiveTest(unittest.TestCase):
         except Exception as exc:  # pragma: no cover - environment gated
             raise unittest.SkipTest("GTK/WebKit is not available: %s" % exc)
 
-        from webstudio.browser.builtin.driver import BuiltinBrowserDriver
+        from isoxya.browser.builtin.driver import BuiltinBrowserDriver
 
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
         cls.server_thread = threading.Thread(

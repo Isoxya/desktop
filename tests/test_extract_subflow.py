@@ -4,11 +4,11 @@
 import copy
 import unittest
 
-from webstudio.actions.runtime.interpreter import execute_actions
-from webstudio.actions.tree import ensure_action_ids
-from webstudio.graph.edit import GraphEditError
-from webstudio.graph.extract import ExtractError, extract_to_local, plan
-from webstudio.project.local_subflows import find_local, visible_subflows
+from isoxya.actions.runtime.interpreter import execute_actions
+from isoxya.actions.tree import ensure_action_ids
+from isoxya.graph.edit import GraphEditError
+from isoxya.graph.extract import ExtractError, extract_to_local, plan
+from isoxya.project.local_subflows import find_local, visible_subflows
 from tests.test_subflows import FakeWindow
 
 

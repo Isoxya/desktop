@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-from webstudio.browser import profiles
-from webstudio.browser.profiles import sync as sync_module
+from isoxya.browser import profiles
+from isoxya.browser.profiles import sync as sync_module
 
 
 class ProfileSyncTest(unittest.TestCase):

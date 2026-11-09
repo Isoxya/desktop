@@ -5,13 +5,13 @@ import os
 import tempfile
 import unittest
 
-from webstudio.project import load_app_state, save_app_state
-from webstudio.project.errors import StateLoadError
-from webstudio.project.local_subflows import (
+from isoxya.project import load_app_state, save_app_state
+from isoxya.project.errors import StateLoadError
+from isoxya.project.local_subflows import (
     clean_name, find_local, from_storage, is_local, local_record,
     name_problem, to_storage, unique_name, visible_subflows,
 )
-from webstudio.project.subflows import find_subflow, input_names
+from isoxya.project.subflows import find_subflow, input_names
 
 CONFIG = {}
 
@@ -101,7 +101,7 @@ class ProjectFileTest(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
-        self.path = os.path.join(self.directory.name, "p.webstudio")
+        self.path = os.path.join(self.directory.name, "p.isy")
 
     def save(self, **kwargs):
         self.assertTrue(save_app_state(
@@ -128,7 +128,7 @@ class ProjectFileTest(unittest.TestCase):
 
     def test_missing_files_give_an_empty_list_too(self):
         result = load_app_state(
-            os.path.join(self.directory.name, "none.webstudio"), {}, CONFIG,
+            os.path.join(self.directory.name, "none.isy"), {}, CONFIG,
             include_local_subflows=True)
         self.assertEqual(result[-1], [])
 
@@ -144,7 +144,7 @@ class ProjectFileTest(unittest.TestCase):
         self.assertEqual(result[-1][0]["name"], "Greet")
 
     def test_a_secret_in_a_local_subflow_stops_the_save(self):
-        from webstudio.secrets import SecretStr
+        from isoxya.secrets import SecretStr
         record = local_record(
             "Leak", [{"name": "Type_Text", "text": SecretStr("hunter2")}])
         written = save_app_state(
@@ -153,7 +153,7 @@ class ProjectFileTest(unittest.TestCase):
         self.assertFalse(os.path.exists(self.path))
 
     def test_a_bundle_profile_rewrite_keeps_and_repoints_local_subflows(self):
-        from webstudio.project.bundle import _rewrite_project
+        from isoxya.project.bundle import _rewrite_project
         record = helper()
         record["subflow_tab_mode"] = "separate"
         record["subflow_tab_profile"] = "Embedded"
@@ -164,7 +164,7 @@ class ProjectFileTest(unittest.TestCase):
         self.assertEqual(records[0]["subflow_tab_profile"], "Installed")
 
     def test_choosing_an_existing_profile_repoints_local_subflows(self):
-        from webstudio.project.bundle import set_project_profile
+        from isoxya.project.bundle import set_project_profile
         record = helper()
         record["subflow_tab_mode"] = "separate"
         record["subflow_tab_profile"] = "Embedded"

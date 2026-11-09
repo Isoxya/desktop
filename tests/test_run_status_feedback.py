@@ -5,7 +5,7 @@ import threading
 import unittest
 
 from tests.support import REPO_ROOT, require_gtk
-from webstudio.app.run_outcome import (
+from isoxya.app.run_outcome import (
     FAILED, RUNNING, STOPPED, SUCCESS, class_for_outcome,
     outcome_for_failed_event, outcome_for_finished, should_auto_exit,
 )
@@ -57,14 +57,14 @@ class RunOutcomeHelperTest(unittest.TestCase):
 
 class StatusBarStyleTest(unittest.TestCase):
     def test_status_bar_css_defines_every_outcome(self):
-        source = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+        source = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                   "style_panels.py").read_text(encoding="utf-8")
         for css_class in (
                 "run-running", "run-success", "run-failed", "run-stopped"):
             self.assertIn(f".status-bar.{css_class}", source)
 
     def test_status_bar_css_uses_theme_colours(self):
-        source = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+        source = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                   "style_panels.py").read_text(encoding="utf-8")
         for colour in (
                 "@accent_color", "@success_color", "@error_color",
@@ -72,7 +72,7 @@ class StatusBarStyleTest(unittest.TestCase):
             self.assertIn(colour, source)
 
     def test_a_running_status_bar_has_no_accent_tint(self):
-        source = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+        source = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                   "style_panels.py").read_text(encoding="utf-8")
         block = source.split(".status-bar.run-running {", 1)[1].split(
             "}", 1)[0]
@@ -80,18 +80,18 @@ class StatusBarStyleTest(unittest.TestCase):
         self.assertIn("rgba(0, 0, 0, 0.06)", block)
 
     def test_the_editor_uses_the_shared_helper(self):
-        source = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+        source = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                   "runner.py").read_text(encoding="utf-8")
         self.assertIn("set_status_bar_outcome", source)
 
     def test_the_status_bar_does_not_show_an_outcome_icon(self):
-        source = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+        source = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                   "status_bar.py").read_text(encoding="utf-8")
         self.assertNotIn("status_outcome_icon", source)
         self.assertNotIn("_OUTCOME_ICONS", source)
 
     def test_play_again_uses_a_replay_icon_instead_of_play(self):
-        source = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+        source = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                   "status_bar.py").read_text(encoding="utf-8")
         self.assertIn(
             'host.play_again_btn.set_icon_name(Icon.REFRESH)', source)
@@ -99,14 +99,14 @@ class StatusBarStyleTest(unittest.TestCase):
             'host.play_again_btn.set_icon_name(Icon.RUN)', source)
 
     def test_success_clears_the_run_button_icon(self):
-        source = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+        source = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                   "runner.py").read_text(encoding="utf-8")
         self.assertIn('self.play_btn.set_icon_name("")', source)
         self.assertNotIn(
             'self.play_btn.set_icon_name(Icon.SUCCESS)', source)
 
     def test_command_history_uses_its_own_glyph(self):
-        source = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+        source = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                   "status_bar.py").read_text(encoding="utf-8")
         history = source[source.index("host.history_btn"):
                          source.index(
@@ -119,13 +119,13 @@ class StatusBarStyleTest(unittest.TestCase):
 
     def test_the_manager_has_no_status_bar_of_its_own(self):
         # Each project card shows its own run instead.
-        source = (REPO_ROOT / "webstudio" / "projects" / "ui" /
+        source = (REPO_ROOT / "isoxya" / "projects" / "ui" /
                   "run_cards.py").read_text(encoding="utf-8")
         self.assertNotIn("build_run_status_bar", source)
         self.assertNotIn("set_status_bar_outcome", source)
 
     def test_editor_resets_the_outcome_when_a_run_starts(self):
-        source = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+        source = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                   "runner.py").read_text(encoding="utf-8")
         started = source.index("isinstance(event, RunStarted)")
         call = source.index("set_status_bar_outcome", started)
@@ -137,7 +137,7 @@ class FailedRunStatusTest(unittest.TestCase):
     def test_failure_message_stays_on_the_status_bar_without_a_toast(self):
         from gi.repository import Gtk
 
-        from webstudio.ui.shell.runner import WindowRunnerMixin
+        from isoxya.ui.shell.runner import WindowRunnerMixin
 
         class ToastOverlay:
             def __init__(self):
@@ -189,7 +189,7 @@ class StatusBarOutcomeTest(unittest.TestCase):
     def _bar(self):
         from gi.repository import Gtk
 
-        from webstudio.ui.shell.status_bar import set_status_bar_outcome
+        from isoxya.ui.shell.status_bar import set_status_bar_outcome
 
         bar = Gtk.Box()
         bar.status_label = Gtk.Label()

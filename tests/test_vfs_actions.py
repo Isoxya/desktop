@@ -8,11 +8,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from webstudio.actions.registry import new_action
-from webstudio.actions.runtime.execution.errors import ActionError
-from webstudio.actions.runtime.interpreter import execute_actions
-from webstudio.actions.runtime.vfs import home_path, virtual_path
-from webstudio.variables import FileValue
+from isoxya.actions.registry import new_action
+from isoxya.actions.runtime.execution.errors import ActionError
+from isoxya.actions.runtime.interpreter import execute_actions
+from isoxya.actions.runtime.vfs import home_path, virtual_path
+from isoxya.variables import FileValue
 
 
 class FakeWindow:

@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-PACKAGE_ROOT = REPO_ROOT / "webstudio"
+PACKAGE_ROOT = REPO_ROOT / "isoxya"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SNAPSHOTS = Path(__file__).resolve().parent / "snapshots"
 
@@ -26,7 +26,7 @@ def python_files():
 
 
 def relative_path(path):
-    """A source path as ``webstudio/...`` with forward slashes."""
+    """A source path as ``isoxya/...`` with forward slashes."""
     return Path(path).resolve().relative_to(REPO_ROOT).as_posix()
 
 
@@ -42,40 +42,40 @@ def module_name(path):
 # Files that may touch GTK/WebKit today.  Every entry should eventually move
 # into a ui/ package; the list must only shrink.
 GTK_ALLOWED = (
-    "webstudio/main.py",
-    "webstudio/ui/",
-    "webstudio/browser/builtin/",
-    "webstudio/browser/ai/",
-    "webstudio/browser/headless.py",
-    "webstudio/browser/cef2gtk/",
-    "webstudio/browser/chromium/",
+    "isoxya/main.py",
+    "isoxya/ui/",
+    "isoxya/browser/builtin/",
+    "isoxya/browser/ai/",
+    "isoxya/browser/headless.py",
+    "isoxya/browser/cef2gtk/",
+    "isoxya/browser/chromium/",
     # Target locations, so a file that moves does not have to be re-added here.
-    "webstudio/actions/ui/",
-    "webstudio/variables/ui/",
-    "webstudio/ai/ui/",
-    "webstudio/browser/ui/",
-    "webstudio/settings/ui/",
-    "webstudio/projects/ui/",
-    "webstudio/command_palette/",
-    "webstudio/app/window.py",
+    "isoxya/actions/ui/",
+    "isoxya/variables/ui/",
+    "isoxya/ai/ui/",
+    "isoxya/browser/ui/",
+    "isoxya/settings/ui/",
+    "isoxya/projects/ui/",
+    "isoxya/command_palette/",
+    "isoxya/app/window.py",
 )
 
 # Domain action modules must not depend on a browser or an AI provider at
 # import time.  These two are the current exceptions; both disappear in
 # Phase 2 when the registry and the interpreter are split.
 ACTION_BROWSER_ALLOWED = {
-    "webstudio/actions/constants.py",  # AI provider names are read lazily
+    "isoxya/actions/constants.py",  # AI provider names are read lazily
 }
 
 UI_IMPORT_ROOTS = (
-    "webstudio.ui",
-    "webstudio.command_palette",
-    "webstudio.actions.ui",
-    "webstudio.variables.ui",
-    "webstudio.ai.ui",
-    "webstudio.browser.ui",
-    "webstudio.settings.ui",
-    "webstudio.projects.ui",
+    "isoxya.ui",
+    "isoxya.command_palette",
+    "isoxya.actions.ui",
+    "isoxya.variables.ui",
+    "isoxya.ai.ui",
+    "isoxya.browser.ui",
+    "isoxya.settings.ui",
+    "isoxya.projects.ui",
 )
 
 
@@ -119,7 +119,7 @@ def imports_prefix(names, prefix):
 # --------------------------------------------------------------------------- #
 
 def gtk_tests_enabled():
-    return os.environ.get("WEBSTUDIO_GTK_TESTS") == "1"
+    return os.environ.get("ISOXYA_GTK_TESTS") == "1"
 
 
 def gtk_available():
@@ -146,7 +146,7 @@ def require_gtk(test):
     """Mark a test as an opt-in GTK test that skips cleanly without GTK."""
     return unittest.skipUnless(
         gtk_available(),
-        "set WEBSTUDIO_GTK_TESTS=1 where GTK 4 and libadwaita are installed",
+        "set ISOXYA_GTK_TESTS=1 where GTK 4 and libadwaita are installed",
     )(test)
 
 

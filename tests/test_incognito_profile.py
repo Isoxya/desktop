@@ -8,10 +8,10 @@ import unittest
 from unittest import mock
 
 from tests.support import PACKAGE_ROOT
-from webstudio.browser import profiles
-from webstudio.browser.profiles import library as library_module
-from webstudio.browser.profiles import paths as profile_paths
-from webstudio.browser.profiles import sync as sync_module
+from isoxya.browser import profiles
+from isoxya.browser.profiles import library as library_module
+from isoxya.browser.profiles import paths as profile_paths
+from isoxya.browser.profiles import sync as sync_module
 
 
 class IncognitoCase(unittest.TestCase):
@@ -157,13 +157,13 @@ class IncognitoProfileTest(IncognitoCase):
         with self.assertRaises(ValueError):
             profiles.export_to_bundle(
                 name, profiles.BUILTIN_TOKEN,
-                os.path.join(self._tmp.name, "incognito.webstudio"))
+                os.path.join(self._tmp.name, "incognito.isy"))
 
     def test_incognito_archive_cannot_be_imported(self):
         profiles.create_profile("Seller", profiles.BUILTIN_TOKEN)
         source = profiles.wsp_path("Seller", profiles.BUILTIN_TOKEN)
         destination = os.path.join(
-            self._tmp.name, "Incognito.webstudio.wsp")
+            self._tmp.name, "Incognito.isoxya.wsp")
         shutil.copy2(source, destination)
         with self.assertRaises(ValueError):
             profiles.import_from_file(destination)
@@ -172,7 +172,7 @@ class IncognitoProfileTest(IncognitoCase):
         profiles.create_profile("Seller", profiles.BUILTIN_TOKEN)
         source = profiles.wsp_path("Seller", profiles.BUILTIN_TOKEN)
         legacy = os.path.join(
-            profiles.LIBRARY_ROOT, "Incognito.webstudio.wsp")
+            profiles.LIBRARY_ROOT, "Incognito.isoxya.wsp")
         shutil.copy2(source, legacy)
 
         # The low-level library still records the real archive ...
@@ -189,7 +189,7 @@ class IncognitoProfileTest(IncognitoCase):
         self.assertEqual(profiles.wsp_path("Incognito"), "")
 
     def test_selection_keeps_default_and_offers_incognito(self):
-        from webstudio.browser.selection import profile_names
+        from isoxya.browser.selection import profile_names
         self.assertEqual(
             profile_names(profiles.BUILTIN_TOKEN),
             ["Incognito", "Default"])
@@ -335,7 +335,7 @@ class HeadlessScopeTest(unittest.TestCase):
 
     def window(self, scope="", profile="Incognito"):
         from types import SimpleNamespace
-        from webstudio.browser.headless import HeadlessWindow
+        from isoxya.browser.headless import HeadlessWindow
 
         fake = SimpleNamespace(
             incognito_scope=scope,

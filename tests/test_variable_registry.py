@@ -3,12 +3,12 @@
 
 import unittest
 
-from webstudio.variables import registry as reg
+from isoxya.variables import registry as reg
 
 
 class VariableOrderTest(unittest.TestCase):
     def test_moving_a_variable_reorders_the_registry_too(self):
-        from webstudio.command_engine.handlers.variables import (
+        from isoxya.command_engine.handlers.variables import (
             move_variable_above,
         )
 
@@ -41,7 +41,7 @@ class VariableOrderTest(unittest.TestCase):
 
         gi.require_version("Gtk", "4.0")
         gi.require_version("Adw", "1")
-        from webstudio.ui.panels.variables import VariablePanelMixin
+        from isoxya.ui.panels.variables import VariablePanelMixin
 
         class Panel:
             is_running = False

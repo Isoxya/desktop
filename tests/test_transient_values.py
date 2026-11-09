@@ -4,11 +4,11 @@
 import copy
 import unittest
 
-from webstudio.actions.tree import ensure_action_ids
-from webstudio.command_engine.engine import carry_out
-from webstudio.command_engine.language import CommandError
-from webstudio.variables import library
-from webstudio.variables import registry as variable_registry
+from isoxya.actions.tree import ensure_action_ids
+from isoxya.command_engine.engine import carry_out
+from isoxya.command_engine.language import CommandError
+from isoxya.variables import library
+from isoxya.variables import registry as variable_registry
 
 
 class Target:
@@ -95,8 +95,8 @@ class TransientLibraryTest(unittest.TestCase):
         self.assertTrue(entry.generated)
 
     def test_a_direct_wire_asks_before_reusing_a_transient(self):
-        from webstudio.graph import commands
-        from webstudio.graph.model import IN, OUT, Port
+        from isoxya.graph import commands
+        from isoxya.graph.model import IN, OUT, Port
 
         actions = [
             {"id": "a1", "name": "Get_Page_Title",
@@ -120,8 +120,8 @@ class TransientLibraryTest(unittest.TestCase):
         self.assertEqual(actions[2]["prompt"], "@__value_1")
 
     def test_declining_the_prompt_keeps_the_direct_wire_off(self):
-        from webstudio.graph import commands
-        from webstudio.graph.model import IN, OUT, Port
+        from isoxya.graph import commands
+        from isoxya.graph.model import IN, OUT, Port
 
         actions = [
             {"id": "a1", "name": "Get_Page_Title",
@@ -283,7 +283,7 @@ class TransientLibraryTest(unittest.TestCase):
         self.assertTrue(entry.has_initial)
 
     def test_a_transient_wire_shows_even_when_the_reader_runs_first(self):
-        from webstudio.graph.scene import build_scene
+        from isoxya.graph.scene import build_scene
 
         actions = [
             {"id": "a4", "name": "File_Info",

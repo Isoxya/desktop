@@ -3,12 +3,12 @@
 
 import unittest
 
-from webstudio.graph.edit import GraphEditError
-from webstudio.graph.subflow_ops import (
+from isoxya.graph.edit import GraphEditError
+from isoxya.graph.subflow_ops import (
     calls_of, create_local, delete_local, delete_unused, move_local,
     rename_local, unused,
 )
-from webstudio.project.local_subflows import (
+from isoxya.project.local_subflows import (
     find_local, is_local, local_record, visible_subflows,
 )
 from tests.test_extract_subflow import Target, setv

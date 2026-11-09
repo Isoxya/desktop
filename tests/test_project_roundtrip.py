@@ -13,20 +13,22 @@ from io import StringIO
 from pathlib import Path
 from unittest import mock
 
-from webstudio import variables as variable_module
-from webstudio.project import (
+from isoxya import variables as variable_module
+from isoxya.project import (
     StateLoadError, is_safe_project_name, load_app_state, load_project_actions,
     load_project_config, save_app_state, strip_project_extension,
 )
-from webstudio.browser.config import normalize_project_config
-from webstudio.project.archive import is_archive, read_archive, read_project_json
-from webstudio.project.schema import SCHEMA_VERSION
-from webstudio.variables import (
+from isoxya.browser.config import normalize_project_config
+from isoxya.project.archive import (
+    LEGACY_ARCHIVE_FORMAT, is_archive, read_archive, read_project_json,
+)
+from isoxya.project.schema import SCHEMA_VERSION
+from isoxya.variables import (
     FileValue, ProjectBlobStore, file_from_path,
 )
-from webstudio.variables import registry as variable_registry
-from webstudio.settings.defaults import DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG
-from webstudio.settings.execution import strip_execution_settings
+from isoxya.variables import registry as variable_registry
+from isoxya.settings.defaults import DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG
+from isoxya.settings.execution import strip_execution_settings
 
 
 def _default_variables():
@@ -52,7 +54,7 @@ class ProjectRoundTripTest(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
-        self.path = os.path.join(self.directory.name, "project.webstudio")
+        self.path = os.path.join(self.directory.name, "project.isy")
 
     def test_save_then_load_preserves_every_field(self):
         actions = [
@@ -107,7 +109,7 @@ class ProjectRoundTripTest(unittest.TestCase):
             load_project_config(self.path, DEFAULT_WEBDRIVER_CONFIG), expected)
         self.assertEqual(
             load_project_config(
-                os.path.join(self.directory.name, "missing.webstudio"),
+                os.path.join(self.directory.name, "missing.isy"),
                 DEFAULT_WEBDRIVER_CONFIG),
             PROJECT_CONFIG)
 
@@ -119,7 +121,7 @@ class ProjectRoundTripTest(unittest.TestCase):
         self.assertEqual(load_project_actions(self.path), actions)
         self.assertEqual(
             load_project_actions(
-                os.path.join(self.directory.name, "missing.webstudio")),
+                os.path.join(self.directory.name, "missing.isy")),
             [])
 
     def test_previous_contents_are_kept_as_backup(self):
@@ -137,8 +139,24 @@ class ProjectRoundTripTest(unittest.TestCase):
             self.path, [], {}, DEFAULT_WEBDRIVER_CONFIG))
         self.assertTrue(is_archive(self.path))
         data, manifest = read_archive(self.path)
-        self.assertEqual(manifest["format"], "webstudio-project")
+        self.assertEqual(manifest["format"], "isoxya-project")
         self.assertEqual(data["actions"], [])
+
+    def test_a_renamed_legacy_archive_still_opens(self):
+        self.assertTrue(save_app_state(
+            self.path, [], {}, DEFAULT_WEBDRIVER_CONFIG))
+        with zipfile.ZipFile(self.path) as archive:
+            project = archive.read("project.json")
+            manifest = json.loads(archive.read("manifest.json"))
+        manifest["format"] = LEGACY_ARCHIVE_FORMAT
+        with zipfile.ZipFile(self.path, "w") as archive:
+            archive.writestr("manifest.json", json.dumps(manifest))
+            archive.writestr("project.json", project)
+
+        self.assertEqual(read_project_json(self.path)["actions"], [])
+        data, loaded_manifest = read_archive(self.path)
+        self.assertEqual(data["actions"], [])
+        self.assertEqual(loaded_manifest["format"], LEGACY_ARCHIVE_FORMAT)
 
     def test_variables_and_metadata_share_one_section(self):
         meta = [
@@ -183,7 +201,7 @@ class ProjectRoundTripTest(unittest.TestCase):
             "variable_names": {"items": ["first", "second"]},
         }
         manifest = {
-            "format": "webstudio-project", "version": 1,
+            "format": "isoxya-project", "version": 1,
             "schema_version": 1, "files": [],
         }
         with zipfile.ZipFile(self.path, "w") as archive:
@@ -412,7 +430,7 @@ class ProjectRoundTripTest(unittest.TestCase):
         self.assertEqual(_stored_variable(data, "file").text(), "one")
 
     def test_repeated_save_reuses_the_archive_index(self):
-        from webstudio.project import archive as project_archive
+        from isoxya.project import archive as project_archive
 
         value = FileValue.from_text("item.txt", "item")
         self.assertTrue(save_app_state(
@@ -425,7 +443,7 @@ class ProjectRoundTripTest(unittest.TestCase):
         self.assertEqual(reader.call_count, 0)
 
     def test_archive_index_is_discarded_when_the_file_changes(self):
-        from webstudio.project import archive as project_archive
+        from isoxya.project import archive as project_archive
 
         value = FileValue.from_text("item.txt", "item")
         self.assertTrue(save_app_state(
@@ -466,7 +484,7 @@ class ProjectRoundTripTest(unittest.TestCase):
     def test_archive_version_must_be_one(self):
         with zipfile.ZipFile(self.path, "w") as archive:
             archive.writestr("manifest.json", json.dumps({
-                "format": "webstudio-project", "version": 2,
+                "format": "isoxya-project", "version": 2,
             }))
             archive.writestr("project.json", json.dumps({
                 "schema_version": 1, "actions": [], "variables": {},
@@ -521,9 +539,9 @@ class ProjectNameTest(unittest.TestCase):
             self.assertFalse(is_safe_project_name(name), name)
 
     def test_extension_is_stripped_once(self):
-        self.assertEqual(strip_project_extension("a.webstudio"), "a")
-        self.assertEqual(strip_project_extension("a.webstudio.webstudio"),
-                         "a.webstudio")
+        self.assertEqual(strip_project_extension("a.isy"), "a")
+        self.assertEqual(strip_project_extension("a.isy.isy"),
+                         "a.isy")
         self.assertEqual(strip_project_extension("a"), "a")
 
 

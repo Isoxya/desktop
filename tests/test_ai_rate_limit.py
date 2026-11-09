@@ -3,8 +3,8 @@
 
 import unittest
 
-from webstudio.ai import rate_limit
-from webstudio.ai.config import normalize_config
+from isoxya.ai import rate_limit
+from isoxya.ai.config import normalize_config
 
 
 class FakeClock:
@@ -23,7 +23,7 @@ class TokenEstimateTest(unittest.TestCase):
         self.assertGreaterEqual(rate_limit.estimate_tokens(text), 100)
 
     def test_provider_usage_maps_to_the_shared_keys(self):
-        from webstudio.ai.providers.openai import _openai_token_usage
+        from isoxya.ai.providers.openai import _openai_token_usage
 
         self.assertEqual(
             _openai_token_usage({
@@ -174,7 +174,7 @@ class RequestTooLargeTest(unittest.TestCase):
         import json
         import urllib.error
 
-        from webstudio.ai.providers.base import _http_error_message
+        from isoxya.ai.providers.base import _http_error_message
 
         body = json.dumps({
             "error": {
@@ -241,7 +241,7 @@ class RequestTooLargeTest(unittest.TestCase):
 
 class ModelMetadataTest(unittest.TestCase):
     def test_openai_catalog_keeps_context_and_answer_limits(self):
-        from webstudio.ai.providers.openai import (
+        from isoxya.ai.providers.openai import (
             _openai_model_catalog_from_payload,
         )
 

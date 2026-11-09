@@ -4,7 +4,7 @@
 import json
 import unittest
 
-from webstudio.ai.agent.tools.common import (
+from isoxya.ai.agent.tools.common import (
     _trim_overview_result, _trim_tree_result,
 )
 

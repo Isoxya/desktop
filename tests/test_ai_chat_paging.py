@@ -36,7 +36,7 @@ class ChatPagingTest(unittest.TestCase):
         """The AI panel on its own: a real chat view without the editor."""
         from gi.repository import Adw, Gtk
 
-        from webstudio.ai.ui.panel import AIPanelMixin
+        from isoxya.ai.ui.panel import AIPanelMixin
 
         class Host(Adw.Window, AIPanelMixin):
             def _ai_mode(self):
@@ -71,7 +71,7 @@ class ChatPagingTest(unittest.TestCase):
         return [parts["message"] for parts in window.ai_rows.values()]
 
     def test_only_the_newest_messages_are_built(self):
-        from webstudio.ai.ui.chat_pages import CHAT_PAGE
+        from isoxya.ai.ui.chat_pages import CHAT_PAGE
 
         window = self.window(200)
         built = self.built_messages(window)
@@ -90,7 +90,7 @@ class ChatPagingTest(unittest.TestCase):
         self.assertIsNone(window.ai_earlier_row)
 
     def test_loading_earlier_messages_builds_them_in_order(self):
-        from webstudio.ai.ui import chat_pages
+        from isoxya.ai.ui import chat_pages
 
         window = self.window(200)
         before = window._ai_first_built
@@ -115,7 +115,7 @@ class ChatPagingTest(unittest.TestCase):
         self.assertEqual(order, list(range(before - 30, before)))
 
     def test_history_is_split_into_small_lists(self):
-        from webstudio.ai.ui import chat_pages
+        from isoxya.ai.ui import chat_pages
 
         window = self.window(200)
         chat_pages.load_earlier(window, 40, immediate=True)
@@ -134,7 +134,7 @@ class ChatPagingTest(unittest.TestCase):
         self.assertEqual(sum(lists), 40)
 
     def test_loading_everything_removes_the_earlier_row(self):
-        from webstudio.ai.ui import chat_pages
+        from isoxya.ai.ui import chat_pages
 
         window = self.window(60)
         chat_pages.load_earlier(window, 1000, immediate=True)
@@ -144,7 +144,7 @@ class ChatPagingTest(unittest.TestCase):
         self.assertFalse(window.ai_earlier_list.get_visible())
 
     def test_a_rebuild_keeps_what_was_revealed_and_a_new_chat_resets(self):
-        from webstudio.ai.ui import chat_pages
+        from isoxya.ai.ui import chat_pages
 
         window = self.window(200)
         chat_pages.load_earlier(window, 24, immediate=True)
@@ -164,7 +164,7 @@ class ChatPagingTest(unittest.TestCase):
         self.assertIs(window.ai_log.get_last_child().get_parent(), window.ai_log)
 
     def test_clearing_the_chat_clears_the_history(self):
-        from webstudio.ai.ui import chat_pages
+        from isoxya.ai.ui import chat_pages
 
         window = self.window(200)
         chat_pages.load_earlier(window, 24, immediate=True)
@@ -181,7 +181,7 @@ class ChatPagingTest(unittest.TestCase):
     def test_loading_in_the_background_adds_rows_a_frame_at_a_time(self):
         from gi.repository import GLib
 
-        from webstudio.ai.ui import chat_pages
+        from isoxya.ai.ui import chat_pages
 
         window = self.window(200)
         window.present()

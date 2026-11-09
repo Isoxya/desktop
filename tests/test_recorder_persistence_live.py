@@ -7,7 +7,7 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from webstudio.browser.ui import frame_scripts
+from isoxya.browser.ui import frame_scripts
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -39,8 +39,8 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 @unittest.skipUnless(
-    os.environ.get("WEBSTUDIO_GTK_TESTS") == "1",
-    "set WEBSTUDIO_GTK_TESTS=1 where GTK 4 and WebKit 6 are installed",
+    os.environ.get("ISOXYA_GTK_TESTS") == "1",
+    "set ISOXYA_GTK_TESTS=1 where GTK 4 and WebKit 6 are installed",
 )
 class RecorderPersistenceLiveTest(unittest.TestCase):
     @classmethod
@@ -180,13 +180,13 @@ class RecorderPersistenceLiveTest(unittest.TestCase):
                     clientY: rect.top + rect.height / 2,
                     bubbles: true
                 }));
-                window.__webstudioApplyMode({
+                window.__isoxyaApplyMode({
                     recorder: false, eyedropper: false, method: 'XPath'
                 });
-                window.__webstudioApplyMode({
+                window.__isoxyaApplyMode({
                     recorder: false, eyedropper: true, method: 'XPath'
                 });
-                return box.classList.contains('webstudio-highlight');
+                return box.classList.contains('isoxya-highlight');
             })()
         """)
         self.assertEqual(result, "true")

@@ -5,9 +5,9 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from webstudio.platform import notifications
-from webstudio.platform.windows_tray import NOTIFYICONDATAW, WindowsTray
-from webstudio.runs.notices import make_notice
+from isoxya.platform import notifications
+from isoxya.platform.windows_tray import NOTIFYICONDATAW, WindowsTray
+from isoxya.runs.notices import make_notice
 
 
 class FakeShell:
@@ -50,7 +50,7 @@ class NativeNotifierTest(unittest.TestCase):
         with mock.patch.object(
                 notifications, "native_notifications_available",
                 return_value=True), mock.patch(
-                    "webstudio.platform.windows_tray.WindowsTray",
+                    "isoxya.platform.windows_tray.WindowsTray",
                     return_value=fake) as factory:
             self.assertIs(notifications.get_native_notifier(app), fake)
             self.assertIs(notifications.get_native_notifier(app), fake)
@@ -68,7 +68,7 @@ class NativeNotifierTest(unittest.TestCase):
 
 class RunNotifierNativeTest(unittest.TestCase):
     def test_a_flow_notice_goes_through_the_tray(self):
-        from webstudio.ui.run_notifier import RunNotifier
+        from isoxya.ui.run_notifier import RunNotifier
 
         class Registry:
             quiet = False
@@ -97,7 +97,7 @@ class RunNotifierNativeTest(unittest.TestCase):
         tray.withdraw.assert_called_once_with(notice.key)
 
     def test_flow_buttons_become_tray_menu_actions(self):
-        from webstudio.ui.run_notifier import RunNotifier
+        from isoxya.ui.run_notifier import RunNotifier
 
         class Registry:
             quiet = False
@@ -124,7 +124,7 @@ class RunNotifierNativeTest(unittest.TestCase):
         notifier = RunNotifier(app, registry)
         tray = SimpleNamespace(notify=mock.Mock(return_value=True))
         notice = make_notice(
-            "flow-1", "Demo", "attention", "Choose", "/p/demo.webstudio")
+            "flow-1", "Demo", "attention", "Choose", "/p/demo.isy")
         with mock.patch.object(
                 notifications, "native_notifications_available",
                 return_value=True), mock.patch.object(
@@ -137,8 +137,8 @@ class RunNotifierNativeTest(unittest.TestCase):
         actions[0][1]()
         actions[1][1]()
         self.assertEqual(registry.calls, [
-            ("recover", "/p/demo.webstudio", True),
-            ("recover", "/p/demo.webstudio", False),
+            ("recover", "/p/demo.isy", True),
+            ("recover", "/p/demo.isy", False),
         ])
 
 
@@ -158,15 +158,15 @@ class BackgroundTrayTest(unittest.TestCase):
 
     def test_background_shows_the_tray_before_holding(self):
         try:
-            from webstudio.main import WebStudioApp
+            from isoxya.main import IsoxyaApp
         except Exception as exc:  # pragma: no cover - host GTK is broken.
             self.skipTest(f"GTK/Adwaita is not importable: {exc}")
         app = self.app()
         tray = SimpleNamespace(show=mock.Mock(return_value=True))
         with mock.patch(
-                "webstudio.platform.notifications.get_native_notifier",
+                "isoxya.platform.notifications.get_native_notifier",
                 return_value=tray):
-            WebStudioApp._enter_background(app)
+            IsoxyaApp._enter_background(app)
         tray.show.assert_called_once_with()
         app.hold.assert_called_once_with()
         self.assertTrue(app._background)
@@ -176,22 +176,22 @@ class BackgroundTrayTest(unittest.TestCase):
 
     def test_a_missing_tray_quits_instead_of_hiding_everything(self):
         try:
-            from webstudio.main import WebStudioApp
+            from isoxya.main import IsoxyaApp
         except Exception as exc:  # pragma: no cover - host GTK is broken.
             self.skipTest(f"GTK/Adwaita is not importable: {exc}")
         app = self.app()
         tray = SimpleNamespace(show=mock.Mock(return_value=False))
         with mock.patch(
-                "webstudio.platform.notifications.get_native_notifier",
+                "isoxya.platform.notifications.get_native_notifier",
                 return_value=tray):
-            WebStudioApp._enter_background(app)
+            IsoxyaApp._enter_background(app)
         app.quit.assert_called_once_with()
         app.hold.assert_not_called()
         self.assertFalse(app._background)
 
     def test_returning_to_a_window_withdraws_the_tray_notices(self):
         try:
-            from webstudio.main import WebStudioApp
+            from isoxya.main import IsoxyaApp
         except Exception as exc:  # pragma: no cover - host GTK is broken.
             self.skipTest(f"GTK/Adwaita is not importable: {exc}")
         app = self.app()
@@ -201,9 +201,9 @@ class BackgroundTrayTest(unittest.TestCase):
         app.run_notifier = SimpleNamespace(withdraw_all=mock.Mock())
         tray = SimpleNamespace(hide=mock.Mock())
         with mock.patch(
-                "webstudio.platform.notifications.get_native_notifier",
+                "isoxya.platform.notifications.get_native_notifier",
                 return_value=tray):
-            WebStudioApp._leave_background(app)
+            IsoxyaApp._leave_background(app)
         app.run_notifier.withdraw_all.assert_called_once_with()
         app.withdraw_notification.assert_called_once_with("background")
         tray.hide.assert_called_once_with()
@@ -249,7 +249,7 @@ class TrayNotificationTest(unittest.TestCase):
         self.assertTrue(tray.show())
         self.assertEqual(tray._nid.uFlags, 0x07)
         self.assertEqual(tray._nid.hIcon, 77)
-        self.assertEqual(tray._nid.szTip, "WebStudio")
+        self.assertEqual(tray._nid.szTip, "Isoxya")
 
     def test_notice_actions_are_kept_for_the_menu(self):
         tray = self.tray()

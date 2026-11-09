@@ -3,10 +3,10 @@
 
 import unittest
 
-from webstudio.graph import edit
-from webstudio.graph import view_state as vs
-from webstudio.graph.layout import hit_test, layout_level
-from webstudio.graph.scene import build_scene
+from isoxya.graph import edit
+from isoxya.graph import view_state as vs
+from isoxya.graph.layout import hit_test, layout_level
+from isoxya.graph.scene import build_scene
 
 
 def actions():
@@ -134,7 +134,7 @@ class DragView:
 
 class DraggingTest(unittest.TestCase):
     def test_dropping_a_circle_saves_where_it_was_left(self):
-        from webstudio.ui.graph.gestures import GraphGestures
+        from isoxya.ui.graph.gestures import GraphGestures
 
         state = vs.empty_document()
         scene = build_scene(actions(), {}, view_state=state)

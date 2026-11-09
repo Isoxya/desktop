@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Live startup check: the manager appears and the editor pre-warm finishes.
 
-Run with ``WEBSTUDIO_GTK_TESTS=1`` on a desktop session.
+Run with ``ISOXYA_GTK_TESTS=1`` on a desktop session.
 """
 
 import os
@@ -15,14 +15,14 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, GLib  # noqa: E402
 
-from webstudio.main import WebStudioApp  # noqa: E402
+from isoxya.main import IsoxyaApp  # noqa: E402
 
 
-class _StartupApp(WebStudioApp):
+class _StartupApp(IsoxyaApp):
     """The real application with a test-only D-Bus id."""
 
     def __init__(self, application_id=(
-            "com.github.allaeddineomc.webstudio.startuptest")):
+            "io.github.isoxya.Isoxya.startuptest")):
         Adw.Application.__init__(self, application_id=application_id)
         self._main_window = None
         self._project_manager_window = None
@@ -43,8 +43,8 @@ def _pump_until(predicate, timeout=30.0):
 
 
 @unittest.skipUnless(
-    os.environ.get("WEBSTUDIO_GTK_TESTS") == "1",
-    "set WEBSTUDIO_GTK_TESTS=1 where GTK 4 and libadwaita are installed",
+    os.environ.get("ISOXYA_GTK_TESTS") == "1",
+    "set ISOXYA_GTK_TESTS=1 where GTK 4 and libadwaita are installed",
 )
 class StartupLiveTest(unittest.TestCase):
     def test_the_manager_appears_and_the_editor_prewarm_finishes(self):
@@ -79,7 +79,7 @@ class StartupLiveTest(unittest.TestCase):
 
     def test_closing_the_editor_returns_to_the_project_manager(self):
         app = _StartupApp(
-            "com.github.allaeddineomc.webstudio.lifecycletest")
+            "io.github.isoxya.Isoxya.lifecycletest")
         app.register(None)
         self.addCleanup(app.quit)
 

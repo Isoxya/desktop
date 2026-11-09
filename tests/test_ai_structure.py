@@ -12,94 +12,94 @@ from unittest.mock import patch
 
 from tests.support import REPO_ROOT
 
-from webstudio.ai.agent.loop import run_agent
-from webstudio.ai.agent.prompts import build_system_prompt
-from webstudio.ai.agent.tools.specs import tool_specs
-from webstudio.ai.attachments import prepare_attachments
-from webstudio.ai.client import build_agent_messages
-from webstudio.ai.config import (
+from isoxya.ai.agent.loop import run_agent
+from isoxya.ai.agent.prompts import build_system_prompt
+from isoxya.ai.agent.tools.specs import tool_specs
+from isoxya.ai.attachments import prepare_attachments
+from isoxya.ai.client import build_agent_messages
+from isoxya.ai.config import (
     PROVIDER_GOOGLE, PROVIDER_GROQ, PROVIDER_OLLAMA, normalize_config,
     provider_ids, provider_info, tool_calls_require_signatures,
 )
-from webstudio.ai.prompts import format_field_lines, parse_field_lines
-from webstudio.ai.providers.base import (
+from isoxya.ai.prompts import format_field_lines, parse_field_lines
+from isoxya.ai.providers.base import (
     USER_AGENT, _request_headers, build_options, provider_endpoint_url,
 )
-from webstudio.ai.providers.openai import (
+from isoxya.ai.providers.openai import (
     openai_chat_request, openai_generate_request, openai_response_text,
 )
-from webstudio.secrets import MemorySecretStore, set_secret_store
+from isoxya.secrets import MemorySecretStore, set_secret_store
 
 
 class AIStructureTest(unittest.TestCase):
     def test_the_old_ai_modules_are_deleted(self):
         for relative in (
-            "webstudio/ai.py",
-            "webstudio/agent.py",
-            "webstudio/agent_tools.py",
-            "webstudio/ui/ai_panel.py",
-            "webstudio/browser/ai_tools.py",
+            "isoxya/ai.py",
+            "isoxya/agent.py",
+            "isoxya/agent_tools.py",
+            "isoxya/ui/ai_panel.py",
+            "isoxya/browser/ai_tools.py",
         ):
             self.assertFalse(
                 (REPO_ROOT / relative).exists(), f"{relative} still exists")
 
     def test_each_ai_package_and_cluster_exists(self):
         for relative in (
-            "webstudio/ai/__init__.py",
-            "webstudio/ai/config.py",
-            "webstudio/ai/client.py",
-            "webstudio/ai/context.py",
-            "webstudio/ai/transport.py",
-            "webstudio/ai/attachments.py",
-            "webstudio/ai/prompts.py",
-            "webstudio/ai/providers/base.py",
-            "webstudio/ai/providers/anthropic.py",
-            "webstudio/ai/providers/openai.py",
-            "webstudio/ai/providers/registry.py",
-            "webstudio/ai/providers/manifests/ollama/provider.json",
-            "webstudio/ai/providers/manifests/lmstudio/provider.json",
-            "webstudio/ai/providers/manifests/openai/provider.json",
-            "webstudio/ai/providers/manifests/anthropic/provider.json",
-            "webstudio/ai/providers/manifests/google/provider.json",
-            "webstudio/ai/providers/manifests/groq/provider.json",
-            "webstudio/ai/providers/manifests/mistral/provider.json",
-            "webstudio/ai/providers/manifests/xai/provider.json",
-            "webstudio/ai/providers/manifests/deepseek/provider.json",
-            "webstudio/ai/providers/manifests/cohere/provider.json",
-            "webstudio/ai/providers/manifests/qwen/provider.json",
-            "webstudio/ai/providers/manifests/moonshot/provider.json",
-            "webstudio/ai/providers/manifests/zai/provider.json",
-            "webstudio/ai/providers/manifests/perplexity/provider.json",
-            "webstudio/ai/providers/manifests/meta/provider.json",
-            "webstudio/ai/agent/loop.py",
-            "webstudio/ai/agent/prompts.py",
-            "webstudio/ai/agent/tools/common.py",
-            "webstudio/ai/agent/tools/project.py",
-            "webstudio/ai/agent/tools/actions.py",
-            "webstudio/ai/agent/tools/commands.py",
-            "webstudio/ai/agent/tools/browser.py",
-            "webstudio/ai/agent/tools/interaction.py",
-            "webstudio/ai/agent/tools/run.py",
-            "webstudio/ai/agent/tools/registry.py",
-            "webstudio/ai/agent/tools/specs.py",
-            "webstudio/ai/ui/panel.py",
-            "webstudio/ai/ui/chat_view.py",
-            "webstudio/ai/ui/context.py",
-            "webstudio/ai/ui/tools.py",
-            "webstudio/ai/ui/approvals.py",
-            "webstudio/ai/ui/editing.py",
-            "webstudio/ai/ui/run.py",
-            "webstudio/ai/ui/model.py",
-            "webstudio/ai/ui/resume.py",
-            "webstudio/ai/ui/tool_runner.py",
-            "webstudio/ai/ui/transcript.py",
-            "webstudio/browser/ai/interface.py",
+            "isoxya/ai/__init__.py",
+            "isoxya/ai/config.py",
+            "isoxya/ai/client.py",
+            "isoxya/ai/context.py",
+            "isoxya/ai/transport.py",
+            "isoxya/ai/attachments.py",
+            "isoxya/ai/prompts.py",
+            "isoxya/ai/providers/base.py",
+            "isoxya/ai/providers/anthropic.py",
+            "isoxya/ai/providers/openai.py",
+            "isoxya/ai/providers/registry.py",
+            "isoxya/ai/providers/manifests/ollama/provider.json",
+            "isoxya/ai/providers/manifests/lmstudio/provider.json",
+            "isoxya/ai/providers/manifests/openai/provider.json",
+            "isoxya/ai/providers/manifests/anthropic/provider.json",
+            "isoxya/ai/providers/manifests/google/provider.json",
+            "isoxya/ai/providers/manifests/groq/provider.json",
+            "isoxya/ai/providers/manifests/mistral/provider.json",
+            "isoxya/ai/providers/manifests/xai/provider.json",
+            "isoxya/ai/providers/manifests/deepseek/provider.json",
+            "isoxya/ai/providers/manifests/cohere/provider.json",
+            "isoxya/ai/providers/manifests/qwen/provider.json",
+            "isoxya/ai/providers/manifests/moonshot/provider.json",
+            "isoxya/ai/providers/manifests/zai/provider.json",
+            "isoxya/ai/providers/manifests/perplexity/provider.json",
+            "isoxya/ai/providers/manifests/meta/provider.json",
+            "isoxya/ai/agent/loop.py",
+            "isoxya/ai/agent/prompts.py",
+            "isoxya/ai/agent/tools/common.py",
+            "isoxya/ai/agent/tools/project.py",
+            "isoxya/ai/agent/tools/actions.py",
+            "isoxya/ai/agent/tools/commands.py",
+            "isoxya/ai/agent/tools/browser.py",
+            "isoxya/ai/agent/tools/interaction.py",
+            "isoxya/ai/agent/tools/run.py",
+            "isoxya/ai/agent/tools/registry.py",
+            "isoxya/ai/agent/tools/specs.py",
+            "isoxya/ai/ui/panel.py",
+            "isoxya/ai/ui/chat_view.py",
+            "isoxya/ai/ui/context.py",
+            "isoxya/ai/ui/tools.py",
+            "isoxya/ai/ui/approvals.py",
+            "isoxya/ai/ui/editing.py",
+            "isoxya/ai/ui/run.py",
+            "isoxya/ai/ui/model.py",
+            "isoxya/ai/ui/resume.py",
+            "isoxya/ai/ui/tool_runner.py",
+            "isoxya/ai/ui/transcript.py",
+            "isoxya/browser/ai/interface.py",
         ):
             self.assertTrue(
                 (REPO_ROOT / relative).is_file(), f"{relative} is missing")
 
     def test_ai_ui_is_composed_from_small_mixins(self):
-        path = REPO_ROOT / "webstudio" / "ai" / "ui" / "panel.py"
+        path = REPO_ROOT / "isoxya" / "ai" / "ui" / "panel.py"
         tree = ast.parse(path.read_text(encoding="utf-8"))
         cls = next(node for node in tree.body
                    if isinstance(node, ast.ClassDef)
@@ -116,18 +116,18 @@ class AIStructureTest(unittest.TestCase):
             self.assertIn(name, bases)
 
     def test_stop_finishes_the_turn_without_waiting_for_the_worker(self):
-        chat_view = (REPO_ROOT / "webstudio" / "ai" / "ui" / "chat_view.py").read_text(
+        chat_view = (REPO_ROOT / "isoxya" / "ai" / "ui" / "chat_view.py").read_text(
             encoding="utf-8")
-        resume = (REPO_ROOT / "webstudio" / "ai" / "ui" / "resume.py").read_text(
+        resume = (REPO_ROOT / "isoxya" / "ai" / "ui" / "resume.py").read_text(
             encoding="utf-8")
         self.assertIn("self._ai_cancel_now()", chat_view)
         self.assertIn("def _ai_cancel_now", resume)
         self.assertIn("clear_cancel=False", resume)
 
     def test_the_context_ring_wraps_the_send_button(self):
-        panel = (REPO_ROOT / "webstudio" / "ai" / "ui" /
+        panel = (REPO_ROOT / "isoxya" / "ai" / "ui" /
                  "panel.py").read_text(encoding="utf-8")
-        context = (REPO_ROOT / "webstudio" / "ai" / "ui" /
+        context = (REPO_ROOT / "isoxya" / "ai" / "ui" /
                    "context.py").read_text(encoding="utf-8")
         self.assertIn("ContextMeter(self.ai_send_btn)", panel)
         self.assertNotIn("ai_compact_btn", panel)
@@ -135,22 +135,22 @@ class AIStructureTest(unittest.TestCase):
         self.assertIn("_ai_schedule_auto_compact", context)
 
     def test_ai_files_stay_readable(self):
-        for path in (REPO_ROOT / "webstudio" / "ai").rglob("*.py"):
+        for path in (REPO_ROOT / "isoxya" / "ai").rglob("*.py"):
             lines = len(path.read_text(encoding="utf-8").splitlines())
             self.assertLess(lines, 700, f"{path} is {lines} lines")
-        for path in (REPO_ROOT / "webstudio" / "browser" / "ai").rglob("*.py"):
+        for path in (REPO_ROOT / "isoxya" / "browser" / "ai").rglob("*.py"):
             lines = len(path.read_text(encoding="utf-8").splitlines())
             self.assertLess(lines, 700, f"{path} is {lines} lines")
 
 
 class BuildPromptTest(unittest.TestCase):
-    def test_build_prompt_teaches_the_webstudio_workflow(self):
+    def test_build_prompt_teaches_the_isoxya_workflow(self):
         prompt = build_system_prompt(
             SimpleNamespace(ai_config={}, is_running=False, project_locked=False),
             "build",
         )
         for phrase in (
-            "WebStudio's project agent",
+            "Isoxya's project agent",
             "Read the project before writing",
             "Discover every selector from the page; never guess one",
             "Never invent an action ID",
@@ -186,8 +186,8 @@ class BuildPromptTest(unittest.TestCase):
         self.assertTrue(agent.startswith("CUSTOM AGENT PROMPT"))
         self.assertIn("# Current context", build)
         self.assertIn("# Current context", agent)
-        self.assertNotIn("WebStudio's project agent", build)
-        self.assertNotIn("WebStudio's web agent", agent)
+        self.assertNotIn("Isoxya's project agent", build)
+        self.assertNotIn("Isoxya's web agent", agent)
 
     def test_preview_base_is_used_without_saving_an_override(self):
         prompt = build_system_prompt(
@@ -197,7 +197,7 @@ class BuildPromptTest(unittest.TestCase):
             base="PREVIEW PROMPT",
         )
         self.assertTrue(prompt.startswith("PREVIEW PROMPT"))
-        self.assertNotIn("WebStudio's project agent", prompt)
+        self.assertNotIn("Isoxya's project agent", prompt)
         self.assertIn("# Current context", prompt)
 
     def test_empty_override_uses_the_built_in_prompt(self):
@@ -209,7 +209,7 @@ class BuildPromptTest(unittest.TestCase):
             ),
             "build",
         )
-        self.assertIn("WebStudio's project agent", prompt)
+        self.assertIn("Isoxya's project agent", prompt)
 
     def test_legacy_system_prompt_is_not_appended_to_mode_prompts(self):
         window = SimpleNamespace(
@@ -228,7 +228,7 @@ class BuildPromptTest(unittest.TestCase):
             "agent",
         )
         for phrase in (
-            "WebStudio's web agent",
+            "Isoxya's web agent",
             "You do not change the project",
             "browser_wait",
             "condition=\"not_loading\"",
@@ -242,7 +242,7 @@ class BuildPromptTest(unittest.TestCase):
 
 class BrowserToolTest(unittest.TestCase):
     def test_selector_wait_states_match_their_names(self):
-        from webstudio.browser.ai.wait_conditions import selector_matches
+        from isoxya.browser.ai.wait_conditions import selector_matches
 
         counts = {"match_count": 2, "visible_count": 1, "clickable_count": 1}
         self.assertTrue(selector_matches({"state": "present"}, counts))
@@ -253,10 +253,10 @@ class BrowserToolTest(unittest.TestCase):
             {"state": "invisible"}, {"match_count": 0}))
 
     def test_wait_constants_match_between_tool_and_browser_layers(self):
-        from webstudio.ai.agent.tools.common import (
+        from isoxya.ai.agent.tools.common import (
             _BROWSER_WAIT_CONDITIONS, _BROWSER_WAIT_STATES,
         )
-        from webstudio.browser.ai.wait_conditions import (
+        from isoxya.browser.ai.wait_conditions import (
             WAIT_CONDITIONS, WAIT_STATES,
         )
 
@@ -265,8 +265,8 @@ class BrowserToolTest(unittest.TestCase):
         self.assertEqual(tuple(_BROWSER_WAIT_STATES), tuple(WAIT_STATES))
 
     def test_wait_preparation_validates_and_clamps(self):
-        from webstudio.ai.agent.tools.browser import _prepare_browser_wait
-        from webstudio.ai.agent.tools.common import ToolError
+        from isoxya.ai.agent.tools.browser import _prepare_browser_wait
+        from isoxya.ai.agent.tools.common import ToolError
 
         ai_tools = SimpleNamespace(selector_by=lambda _value: "css selector")
         prepared = _prepare_browser_wait(
@@ -285,7 +285,7 @@ class BrowserToolTest(unittest.TestCase):
                 {"index": 0, "title": "Page"}, ai_tools)
 
     def test_search_project_finds_actions_variables_and_settings(self):
-        from webstudio.ai.agent.tools.project import _search_project
+        from isoxya.ai.agent.tools.project import _search_project
 
         window = SimpleNamespace(
             actions=[{
@@ -305,7 +305,7 @@ class BrowserToolTest(unittest.TestCase):
         by_setting = _search_project(window, {"query": "work"})
         self.assertEqual(by_setting["matches"][0]["kind"], "setting")
 
-        from webstudio.secrets import SecretStr
+        from isoxya.secrets import SecretStr
 
         window.variables = {"auth": {"token": SecretStr("hunter2")}}
         hidden = _search_project(window, {"query": "hunter2"})
@@ -343,7 +343,7 @@ class AIProviderTest(unittest.TestCase):
             # adapters, not per-provider subclasses.
             if provider not in ("openai", "anthropic"):
                 self.assertFalse(
-                    (REPO_ROOT / "webstudio" / "ai" / "providers" /
+                    (REPO_ROOT / "isoxya" / "ai" / "providers" /
                      f"{provider}.py").exists())
 
     def test_major_chat_providers_are_bundled(self):
@@ -457,12 +457,12 @@ class AIProviderTest(unittest.TestCase):
             0)
 
     def test_round_delay_and_token_limiter_reach_the_agent_loop(self):
-        for relative in ("webstudio/ai/ui/model.py",
-                         "webstudio/ai/ui/resume.py"):
+        for relative in ("isoxya/ai/ui/model.py",
+                         "isoxya/ai/ui/resume.py"):
             source = (REPO_ROOT / relative).read_text(encoding="utf-8")
             self.assertIn("round_delay=config.get(\"round_delay\", 0)",
                           source, relative)
-        model = (REPO_ROOT / "webstudio" / "ai" / "ui" /
+        model = (REPO_ROOT / "isoxya" / "ai" / "ui" /
                  "model.py").read_text(encoding="utf-8")
         self.assertIn("rate_limit.request_cost", model)
         self.assertIn("limiter.wait(", model)
@@ -483,10 +483,10 @@ class AIProviderTest(unittest.TestCase):
 
     def test_ai_settings_expose_editable_mode_prompts(self):
         source = (
-            REPO_ROOT / "webstudio" / "settings" / "ui" / "forms" /
+            REPO_ROOT / "isoxya" / "settings" / "ui" / "forms" /
             "ai_provider.py").read_text(encoding="utf-8")
         editor = (
-            REPO_ROOT / "webstudio" / "settings" / "ui" / "forms" /
+            REPO_ROOT / "isoxya" / "settings" / "ui" / "forms" /
             "ai_prompt.py").read_text(encoding="utf-8")
         for phrase in (
             "Build Mode Prompt",
@@ -510,7 +510,7 @@ class AIProviderTest(unittest.TestCase):
 
     def test_ai_settings_offer_custom_provider_json_import(self):
         source = (
-            REPO_ROOT / "webstudio" / "settings" / "ui" / "forms" /
+            REPO_ROOT / "isoxya" / "settings" / "ui" / "forms" /
             "ai_provider.py").read_text(encoding="utf-8")
         for phrase in (
             "_build_custom_provider_group",
@@ -522,12 +522,12 @@ class AIProviderTest(unittest.TestCase):
         ):
             self.assertIn(phrase, source)
         main_source = (
-            REPO_ROOT / "webstudio" / "main.py").read_text(encoding="utf-8")
+            REPO_ROOT / "isoxya" / "main.py").read_text(encoding="utf-8")
         self.assertIn("registry.reload_providers()", main_source)
         cli_source = (
-            REPO_ROOT / "webstudio" / "cli.py").read_text(encoding="utf-8")
+            REPO_ROOT / "isoxya" / "cli.py").read_text(encoding="utf-8")
         self.assertIn("registry.reload_providers()", cli_source)
-        from webstudio.ai.providers import registry
+        from isoxya.ai.providers import registry
 
         self.assertIn("openai", registry.SUPPORTED_PROTOCOLS)
         self.assertIn("anthropic", registry.SUPPORTED_PROTOCOLS)
@@ -536,7 +536,7 @@ class AIProviderTest(unittest.TestCase):
 
     def test_ai_settings_expose_the_action_style_retry_controls(self):
         source = (
-            REPO_ROOT / "webstudio" / "settings" / "ui" / "forms" /
+            REPO_ROOT / "isoxya" / "settings" / "ui" / "forms" /
             "ai_provider.py").read_text(encoding="utf-8")
         self.assertIn("_build_retry_group", source)
         for title in ("Retry Attempts", "Retry Delay (seconds)",
@@ -617,13 +617,13 @@ class AIProviderTest(unittest.TestCase):
             url, "http://localhost:11434/v1/chat/completions")
         self.assertIsNone(request.get_header("Authorization"))
 
-    def test_requests_identify_webstudio_to_cloudflare(self):
+    def test_requests_identify_isoxya_to_cloudflare(self):
         headers = _request_headers({
             "provider": PROVIDER_GROQ,
             "api_key": "test-key",
         })
         self.assertEqual(headers["User-Agent"], USER_AGENT)
-        self.assertTrue(USER_AGENT.startswith("WebStudio/"))
+        self.assertTrue(USER_AGENT.startswith("Isoxya/"))
 
     def test_groq_api_key_can_come_from_the_environment(self):
         with patch.dict(os.environ, {"GROQ_API_KEY": "env-key"}):
@@ -714,7 +714,7 @@ class AIProviderTest(unittest.TestCase):
             url, "https://api.groq.com/openai/v1/chat/completions")
 
     def test_anthropic_manifest_builds_a_messages_request(self):
-        from webstudio.ai.providers.anthropic import anthropic_chat_request
+        from isoxya.ai.providers.anthropic import anthropic_chat_request
 
         config = normalize_config({
             "provider": "anthropic",
@@ -816,7 +816,7 @@ class AIProviderTest(unittest.TestCase):
         self.assertEqual(sections, [("attachment", str(path))])
 
     def test_file_values_are_read_lazily(self):
-        from webstudio.variables import FileValue
+        from isoxya.variables import FileValue
 
         images, sections = prepare_attachments([
             FileValue.from_text("note.txt", "hello")])
@@ -841,7 +841,7 @@ class AgentLoopTest(unittest.TestCase):
                 }
             return {"content": "finished", "tool_calls": []}
 
-        with patch("webstudio.ai.agent.loop.time.sleep") as sleep:
+        with patch("isoxya.ai.agent.loop.time.sleep") as sleep:
             result = run_agent(
                 messages, [], call_model, lambda call: "noted",
                 lambda _message, _text: None, round_delay=1.0)
@@ -869,7 +869,7 @@ class AgentLoopTest(unittest.TestCase):
             stop["value"] = True
             return "noted"
 
-        with patch("webstudio.ai.agent.loop.time.sleep"):
+        with patch("isoxya.ai.agent.loop.time.sleep"):
             result = run_agent(
                 messages, [], call_model, run_tool,
                 lambda _message, _text: None,

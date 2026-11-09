@@ -3,7 +3,7 @@
 
 import unittest
 
-from webstudio.actions.registry import (
+from isoxya.actions.registry import (
     ACTION_SCHEMA, get_definition, new_action, validate_action,
 )
 
@@ -51,7 +51,7 @@ class ActionTreeTest(unittest.TestCase):
         self.actions = [self.block, self.other]
 
     def test_paths_and_walks_follow_children(self):
-        from webstudio.actions.tree import action_path, walk_actions
+        from isoxya.actions.tree import action_path, walk_actions
         path, action = action_path(self.actions, "a2")
         self.assertEqual(path, [1, 1])
         self.assertIs(action, self.child)
@@ -61,7 +61,7 @@ class ActionTreeTest(unittest.TestCase):
             [("a1", None, 0), ("a2", "a1", 1), ("a3", None, 0)])
 
     def test_placement_separates_settings_from_parent_under_and_above(self):
-        from webstudio.actions.tree import (
+        from isoxya.actions.tree import (
             action_placement_target, split_action_placement,
         )
         settings, placement = split_action_placement(
@@ -78,7 +78,7 @@ class ActionTreeTest(unittest.TestCase):
         self.assertEqual((kind, destination, index), ("sibling", self.actions, 1))
 
     def test_holds_finds_only_children(self):
-        from webstudio.actions.tree import holds
+        from isoxya.actions.tree import holds
         self.assertTrue(holds(self.block, self.child))
         self.assertFalse(holds(self.block, self.other))
 
@@ -95,7 +95,7 @@ class ValidationTest(unittest.TestCase):
         action = new_action("Extract_Fields_with_AI")
         action["source"] = "page"
         action["content"] = "unused"
-        from webstudio.actions.registry import normalize_action
+        from isoxya.actions.registry import normalize_action
         self.assertEqual(normalize_action(action)["content"], "")
 
     def test_math_checks_the_target_type(self):

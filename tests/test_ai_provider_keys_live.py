@@ -5,11 +5,11 @@ import unittest
 from unittest import mock
 
 from tests.support import require_gtk
-from webstudio.ai.config import normalize_config
-from webstudio.ai.provider_keys import (
+from isoxya.ai.config import normalize_config
+from isoxya.ai.provider_keys import (
     clear_provider_api_keys, get_provider_api_key, set_provider_api_key,
 )
-from webstudio.secrets import (
+from isoxya.secrets import (
     MemorySecretStore, get_secret, set_secret, set_secret_store,
 )
 
@@ -22,7 +22,7 @@ class ProviderKeySwitchingLiveTest(unittest.TestCase):
         self.addCleanup(set_secret_store, previous)
 
     def _dialog(self, provider):
-        from webstudio.settings.ui.forms.ai_provider import AISettingsDialog
+        from isoxya.settings.ui.forms.ai_provider import AISettingsDialog
 
         config = normalize_config({"provider": provider})
         saved = []
@@ -79,7 +79,7 @@ class ClearProviderKeysTest(unittest.TestCase):
 
     def test_reports_a_key_that_could_not_be_removed(self):
         with mock.patch(
-                "webstudio.ai.provider_keys.delete_provider_api_key",
+                "isoxya.ai.provider_keys.delete_provider_api_key",
                 side_effect=RuntimeError("keyring locked")):
             errors = clear_provider_api_keys(["groq"])
         self.assertEqual(errors, [("groq", "keyring locked")])

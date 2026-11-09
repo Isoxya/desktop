@@ -3,9 +3,9 @@
 
 import unittest
 
-from webstudio.command_palette.completions import CommandCompletionsMixin
-from webstudio.command_palette.sources import project_settings, variables
-from webstudio.settings.defaults import DEFAULT_WEBDRIVER_CONFIG
+from isoxya.command_palette.completions import CommandCompletionsMixin
+from isoxya.command_palette.sources import project_settings, variables
+from isoxya.settings.defaults import DEFAULT_WEBDRIVER_CONFIG
 
 
 class FakePalette(CommandCompletionsMixin):
@@ -17,7 +17,7 @@ class FakePalette(CommandCompletionsMixin):
         self.variables = {"cfg": {"email": "a@b.c"}, "count": 1}
         self.webdriver_config = dict(DEFAULT_WEBDRIVER_CONFIG)
         self.project_locked = False
-        self.state_file_path = "/tmp/demo.webstudio"
+        self.state_file_path = "/tmp/demo.isy"
         self.subflows = [
             {"id": "Log in", "name": "Log in", "local": True,
              "subflow_description": "Signs the user in."},

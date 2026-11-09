@@ -13,51 +13,51 @@ from tests.support import PACKAGE_ROOT, REPO_ROOT
 class BrowserStructureTest(unittest.TestCase):
     def test_old_browser_modules_are_gone(self):
         for relative in (
-            "webstudio/browser/builtin.py",
-            "webstudio/browser/profiles.py",
-            "webstudio/browser/driver.py",
-            "webstudio/browser/selenium_shims.py",
-            "webstudio/browser/embedded.py",
+            "isoxya/browser/builtin.py",
+            "isoxya/browser/profiles.py",
+            "isoxya/browser/driver.py",
+            "isoxya/browser/selenium_shims.py",
+            "isoxya/browser/embedded.py",
         ):
             self.assertFalse((REPO_ROOT / relative).exists(), relative)
 
     def test_new_browser_packages_exist(self):
         expected = (
-            "webstudio/browser/builtin/__init__.py",
-            "webstudio/browser/builtin/common.py",
-            "webstudio/browser/builtin/driver.py",
-            "webstudio/browser/builtin/element.py",
-            "webstudio/browser/builtin/dialogs.py",
-            "webstudio/browser/builtin/jobs.py",
-            "webstudio/browser/builtin/script.py",
-            "webstudio/browser/builtin/uploads.py",
-            "webstudio/browser/builtin/downloads.py",
-            "webstudio/browser/builtin/cookies.py",
-            "webstudio/browser/builtin/screenshot.py",
-            "webstudio/browser/builtin/factory.py",
-            "webstudio/browser/backends.py",
-            "webstudio/browser/chromium/__init__.py",
-            "webstudio/browser/chromium/runtime.py",
-            "webstudio/browser/chromium/environment.py",
-            "webstudio/browser/chromium/events.py",
-            "webstudio/browser/chromium/loader.py",
-            "webstudio/browser/chromium/com.py",
-            "webstudio/browser/chromium/controller.py",
-            "webstudio/browser/chromium/cdp.py",
-            "webstudio/browser/cef2gtk/__init__.py",
-            "webstudio/browser/cef2gtk/host.py",
-            "webstudio/browser/cef2gtk/cdp.py",
-            "webstudio/browser/cef2gtk/driver.py",
-            "webstudio/browser/cef2gtk/factory.py",
-            "webstudio/browser/compat.py",
-            "webstudio/browser/locators.py",
-            "webstudio/browser/profiles/__init__.py",
-            "webstudio/browser/profiles/names.py",
-            "webstudio/browser/profiles/archive.py",
-            "webstudio/browser/profiles/library.py",
-            "webstudio/browser/profiles/sync.py",
-            "webstudio/browser/ui/embedded.py",
-            "webstudio/browser/ui/session.py",
+            "isoxya/browser/builtin/__init__.py",
+            "isoxya/browser/builtin/common.py",
+            "isoxya/browser/builtin/driver.py",
+            "isoxya/browser/builtin/element.py",
+            "isoxya/browser/builtin/dialogs.py",
+            "isoxya/browser/builtin/jobs.py",
+            "isoxya/browser/builtin/script.py",
+            "isoxya/browser/builtin/uploads.py",
+            "isoxya/browser/builtin/downloads.py",
+            "isoxya/browser/builtin/cookies.py",
+            "isoxya/browser/builtin/screenshot.py",
+            "isoxya/browser/builtin/factory.py",
+            "isoxya/browser/backends.py",
+            "isoxya/browser/chromium/__init__.py",
+            "isoxya/browser/chromium/runtime.py",
+            "isoxya/browser/chromium/environment.py",
+            "isoxya/browser/chromium/events.py",
+            "isoxya/browser/chromium/loader.py",
+            "isoxya/browser/chromium/com.py",
+            "isoxya/browser/chromium/controller.py",
+            "isoxya/browser/chromium/cdp.py",
+            "isoxya/browser/cef2gtk/__init__.py",
+            "isoxya/browser/cef2gtk/host.py",
+            "isoxya/browser/cef2gtk/cdp.py",
+            "isoxya/browser/cef2gtk/driver.py",
+            "isoxya/browser/cef2gtk/factory.py",
+            "isoxya/browser/compat.py",
+            "isoxya/browser/locators.py",
+            "isoxya/browser/profiles/__init__.py",
+            "isoxya/browser/profiles/names.py",
+            "isoxya/browser/profiles/archive.py",
+            "isoxya/browser/profiles/library.py",
+            "isoxya/browser/profiles/sync.py",
+            "isoxya/browser/ui/embedded.py",
+            "isoxya/browser/ui/session.py",
         )
         for relative in expected:
             self.assertTrue((REPO_ROOT / relative).is_file(), relative)
@@ -138,7 +138,7 @@ class BrowserStructureTest(unittest.TestCase):
             for node in cls.body))
 
     def test_profile_package_forwards_mutable_roots(self):
-        from webstudio.browser import profiles
+        from isoxya.browser import profiles
 
         old_data = profiles.DATA_ROOT
         old_library = profiles.LIBRARY_ROOT
@@ -155,7 +155,7 @@ class BrowserStructureTest(unittest.TestCase):
                 profiles.LIBRARY_ROOT = old_library
 
     def test_public_profile_names_are_exported(self):
-        from webstudio.browser import profiles
+        from isoxya.browser import profiles
 
         for name in (
             "DEFAULT_PROFILE", "INCOGNITO_PROFILE", "BUILTIN_TOKEN",

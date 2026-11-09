@@ -12,13 +12,13 @@ import unittest
 from pathlib import Path
 
 from tests.support import REPO_ROOT
-from webstudio.cli import (
+from isoxya.cli import (
     EXIT_RUN_FAILED, EXIT_STOPPED, EXIT_SUCCESS, EXIT_VALIDATION,
     _emit_run_result, _parse_assignments, _prepare_variables, main,
     validate_project,
 )
-from webstudio.project import load_app_state, save_app_state
-from webstudio.settings.defaults import DEFAULT_WEBDRIVER_CONFIG
+from isoxya.project import load_app_state, save_app_state
+from isoxya.settings.defaults import DEFAULT_WEBDRIVER_CONFIG
 
 
 class CliTestCase(unittest.TestCase):
@@ -28,7 +28,7 @@ class CliTestCase(unittest.TestCase):
 
     def write_project(self, actions, variables=None, inputs=None,
                       outputs=None):
-        path = Path(self.directory.name) / "project.webstudio"
+        path = Path(self.directory.name) / "project.isy"
         self.assertTrue(save_app_state(
             str(path), actions, variables or {}, DEFAULT_WEBDRIVER_CONFIG,
             project_inputs=inputs or [], project_outputs=outputs or []))
@@ -150,7 +150,7 @@ class CliTestCase(unittest.TestCase):
         code = (
             "import sys\n"
             f"sys.path.insert(0, {str(REPO_ROOT)!r})\n"
-            "from webstudio.cli import main\n"
+            "from isoxya.cli import main\n"
             "try:\n"
             "    main(['--help'])\n"
             "except SystemExit as exc:\n"
@@ -184,11 +184,11 @@ class CliTestCase(unittest.TestCase):
         self.assertIn("failed", stderr.getvalue())
 
     def test_run_log_lines_are_ascii_for_non_utf8_consoles(self):
-        from webstudio.app.events import (
+        from isoxya.app.events import (
             ActionFailed, ActionFinished, ActionStarted, StatusUpdate,
             VariablesUpdated,
         )
-        from webstudio.cli import _event_summary
+        from isoxya.cli import _event_summary
         action = {"name": "Open_URL"}
         events = [
             ActionStarted(index=0, action=action),
@@ -204,8 +204,8 @@ class CliTestCase(unittest.TestCase):
     def test_command_line_timeout_reaches_the_interpreter(self):
         """--timeout must be read by the interpreter's execution_config."""
         from unittest import mock
-        import webstudio.cli as cli
-        from webstudio.actions.runtime import interpreter
+        import isoxya.cli as cli
+        from isoxya.actions.runtime import interpreter
 
         seen = {}
 

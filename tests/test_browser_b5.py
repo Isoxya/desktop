@@ -5,14 +5,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from webstudio.actions.registry import ACTION_SCHEMA
-from webstudio.browser.config import normalize_project_config
-from webstudio.browser.locator_probe import (
+from isoxya.actions.registry import ACTION_SCHEMA
+from isoxya.browser.config import normalize_project_config
+from isoxya.browser.locator_probe import (
     LocatorProbeError, describe_probe, probe_locator,
 )
-from webstudio.project.persistence import load_project_config
-from webstudio.project.persistence import save_app_state
-from webstudio.settings.defaults import DEFAULT_PROJECT_CONFIG
+from isoxya.project.persistence import load_project_config
+from isoxya.project.persistence import save_app_state
+from isoxya.settings.defaults import DEFAULT_PROJECT_CONFIG
 
 
 class NormalizeProjectConfigTest(unittest.TestCase):
@@ -57,7 +57,7 @@ class NormalizeProjectConfigTest(unittest.TestCase):
 class ExternalProjectConfigTest(unittest.TestCase):
     def test_saving_strips_external_fields(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "clean.webstudio"
+            path = Path(tmp) / "clean.isy"
             self.assertTrue(save_app_state(
                 str(path), [], {}, {
                     "browser": "Chrome",
@@ -161,7 +161,7 @@ class ProbeTest(unittest.TestCase):
 
 class BrowserUiStructureTest(unittest.TestCase):
     def test_locator_editor_has_a_live_test_row(self):
-        source = (Path(__file__).resolve().parent.parent / "webstudio" /
+        source = (Path(__file__).resolve().parent.parent / "isoxya" /
                   "actions" / "ui" / "dialog_views.py").read_text(
                       encoding="utf-8")
         for needle in (
@@ -170,14 +170,14 @@ class BrowserUiStructureTest(unittest.TestCase):
             "def _test_locator", "Testing does not start a browser",
         ):
             self.assertIn(needle, source)
-        dialog = (Path(__file__).resolve().parent.parent / "webstudio" /
+        dialog = (Path(__file__).resolve().parent.parent / "isoxya" /
                   "actions" / "ui" / "action_dialog.py").read_text(
                       encoding="utf-8")
         self.assertIn("LocatorTextView", dialog)
         self.assertIn('getattr(view, "extra_rows", ())', dialog)
 
     def test_normal_configure_has_no_external_browser_controls(self):
-        source = (Path(__file__).resolve().parent.parent / "webstudio" /
+        source = (Path(__file__).resolve().parent.parent / "isoxya" /
                   "settings" / "ui" / "forms" / "browser_profile" /
                   "layout.py").read_text(encoding="utf-8")
         self.assertIn('set_title("Built-in Browser")', source)
@@ -188,7 +188,7 @@ class BrowserUiStructureTest(unittest.TestCase):
         self.assertNotIn("flatpak_group", source)
         self.assertNotIn("override_box", source)
         self.assertNotIn("run_shell_cmd", source)
-        profiles = (Path(__file__).resolve().parent.parent / "webstudio" /
+        profiles = (Path(__file__).resolve().parent.parent / "isoxya" /
                     "settings" / "ui" / "forms" / "browser_profile" /
                     "profiles.py").read_text(encoding="utf-8")
         self.assertNotIn("Imported profiles for the selected browser",

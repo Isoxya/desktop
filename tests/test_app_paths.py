@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from tests.support import REPO_ROOT
-from webstudio.app import paths
+from isoxya.app import paths
 
 
 class XdgPathsTest(unittest.TestCase):
@@ -27,19 +27,19 @@ class XdgPathsTest(unittest.TestCase):
                     patch.object(paths, "IS_WINDOWS", False):
                 self.assertEqual(
                     paths.app_config_dir(),
-                    os.path.join(tmp, "config", "webstudio"))
+                    os.path.join(tmp, "config", "isoxya"))
                 self.assertEqual(
                     paths.app_data_dir(),
-                    os.path.join(tmp, "data", "webstudio"))
+                    os.path.join(tmp, "data", "isoxya"))
                 self.assertEqual(
                     paths.app_cache_dir(),
-                    os.path.join(tmp, "cache", "webstudio"))
+                    os.path.join(tmp, "cache", "isoxya"))
                 self.assertEqual(
                     paths.app_state_dir(),
-                    os.path.join(tmp, "state", "webstudio"))
+                    os.path.join(tmp, "state", "isoxya"))
                 self.assertEqual(
                     paths.app_runtime_dir(),
-                    os.path.join(tmp, "run", "webstudio"))
+                    os.path.join(tmp, "run", "isoxya"))
 
     def test_empty_xdg_values_use_the_standard_fallbacks(self):
         with tempfile.TemporaryDirectory() as home:
@@ -99,15 +99,15 @@ class XdgPathsTest(unittest.TestCase):
                 "import sys\n"
                 f"sys.path.insert(0, {str(REPO_ROOT)!r})\n"
                 "import json\n"
-                "from webstudio.app import paths as app_paths\n"
+                "from isoxya.app import paths as app_paths\n"
                 "app_paths.IS_WINDOWS = False\n"
-                "from webstudio.settings.defaults import APP_SETTINGS_PATH\n"
-                "from webstudio.projects.library import DEFAULT_PROJECTS_DIR\n"
-                "from webstudio.browser.profiles.paths import DATA_ROOT\n"
-                "from webstudio.actions.runtime.vfs import VFS_ROOT\n"
-                "from webstudio.actions.runtime.execution.report import "
+                "from isoxya.settings.defaults import APP_SETTINGS_PATH\n"
+                "from isoxya.projects.library import DEFAULT_PROJECTS_DIR\n"
+                "from isoxya.browser.profiles.paths import DATA_ROOT\n"
+                "from isoxya.actions.runtime.vfs import VFS_ROOT\n"
+                "from isoxya.actions.runtime.execution.report import "
                 "REPORTS_DIR\n"
-                "from webstudio.actions.runtime.execution.journal import "
+                "from isoxya.actions.runtime.execution.journal import "
                 "JOURNAL_DIR\n"
                 "print(json.dumps({"
                 "'settings': APP_SETTINGS_PATH,"
@@ -127,22 +127,22 @@ class XdgPathsTest(unittest.TestCase):
 
         self.assertEqual(
             locations["settings"],
-            os.path.join(tmp, "config", "webstudio", "app_settings.json"))
+            os.path.join(tmp, "config", "isoxya", "app_settings.json"))
         self.assertEqual(
             locations["projects"],
-            os.path.join(tmp, "data", "webstudio", "projects"))
+            os.path.join(tmp, "data", "isoxya", "projects"))
         self.assertEqual(
             locations["profiles"],
-            os.path.join(tmp, "data", "webstudio", "browser_profiles"))
+            os.path.join(tmp, "data", "isoxya", "browser_profiles"))
         self.assertEqual(
             locations["vfs"],
-            os.path.join(tmp, "run", "webstudio", "run_tmp"))
+            os.path.join(tmp, "run", "isoxya", "run_tmp"))
         self.assertEqual(
             locations["reports"],
-            os.path.join(tmp, "state", "webstudio", "reports"))
+            os.path.join(tmp, "state", "isoxya", "reports"))
         self.assertEqual(
             locations["journals"],
-            os.path.join(tmp, "state", "webstudio", "journals"))
+            os.path.join(tmp, "state", "isoxya", "journals"))
 
 
 

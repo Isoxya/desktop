@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 
 from tests.support import REPO_ROOT
-from webstudio.settings import onboarding
+from isoxya.settings import onboarding
 
 
 class OnboardingStageTest(unittest.TestCase):
@@ -106,7 +106,7 @@ class OnboardingStageTest(unittest.TestCase):
 
 class OnboardingEntryPointTest(unittest.TestCase):
     def test_startup_starts_the_manager_tour(self):
-        source = (REPO_ROOT / "webstudio" / "main.py").read_text(
+        source = (REPO_ROOT / "isoxya" / "main.py").read_text(
             encoding="utf-8")
         self.assertIn("_show_onboarding_on_manager", source)
         self.assertIn("_maybe_show_editor_onboarding", source)
@@ -115,24 +115,24 @@ class OnboardingEntryPointTest(unittest.TestCase):
         self.assertIn("start_interface_tour", source)
 
     def test_the_editor_opens_its_tour(self):
-        source = (REPO_ROOT / "webstudio" / "main.py").read_text(
+        source = (REPO_ROOT / "isoxya" / "main.py").read_text(
             encoding="utf-8")
         self.assertIn("if onboarding_stage() == EDITOR", source)
 
     def test_preferences_has_an_interface_tour_switch(self):
-        layout = (REPO_ROOT / "webstudio" / "settings" / "ui" / "forms" /
+        layout = (REPO_ROOT / "isoxya" / "settings" / "ui" / "forms" /
                   "browser_profile" / "layout.py").read_text(encoding="utf-8")
         self.assertIn('"Interface Tour"', layout)
         self.assertIn("Adw.SwitchRow()", layout)
         self.assertIn("_on_tour_toggled", layout)
         self.assertNotIn('label="Replay"', layout)
-        main = (REPO_ROOT / "webstudio" / "main.py").read_text(encoding="utf-8")
+        main = (REPO_ROOT / "isoxya" / "main.py").read_text(encoding="utf-8")
         self.assertIn("def start_onboarding", main)
         self.assertIn("def stop_onboarding", main)
         self.assertNotIn("def replay_onboarding", main)
 
     def test_the_tour_carries_on_across_every_window(self):
-        main = (REPO_ROOT / "webstudio" / "main.py").read_text(encoding="utf-8")
+        main = (REPO_ROOT / "isoxya" / "main.py").read_text(encoding="utf-8")
         self.assertIn("_on_manager_tour_finished", main)
         self.assertNotIn("open_settings_window", main)
         self.assertIn("show_view_tutorial", main)
@@ -141,31 +141,31 @@ class OnboardingEntryPointTest(unittest.TestCase):
         def source(*parts):
             return (REPO_ROOT.joinpath(*parts)).read_text(encoding="utf-8")
 
-        panel = source("webstudio", "ai", "ui", "panel.py")
+        panel = source("isoxya", "ai", "ui", "panel.py")
         self.assertIn("self._schedule_view_tutorial(", panel)
-        sidebar = source("webstudio", "ui", "shell", "sidebar.py")
+        sidebar = source("isoxya", "ui", "shell", "sidebar.py")
         self.assertIn('self._schedule_view_tutorial("library")', sidebar)
         self.assertIn('self._schedule_view_tutorial("browser")', sidebar)
-        session = source("webstudio", "ui", "shell", "session.py")
+        session = source("isoxya", "ui", "shell", "session.py")
         self.assertIn('"settings"', session)
         self.assertIn("show_view_tutorial", session)
 
     def test_the_editor_tour_no_longer_drives_the_ui(self):
-        tour = (REPO_ROOT / "webstudio" / "ui" / "onboarding.py").read_text(
+        tour = (REPO_ROOT / "isoxya" / "ui" / "onboarding.py").read_text(
             encoding="utf-8")
         for call in ("show_center_view", "on_toggle_var_sidebar",
                      "_show_panel", "settings.select"):
             self.assertNotIn(call, tour)
 
     def test_the_tour_has_no_accent_color_and_no_card_popup(self):
-        tour = (REPO_ROOT / "webstudio" / "ui" / "onboarding.py").read_text(
+        tour = (REPO_ROOT / "isoxya" / "ui" / "onboarding.py").read_text(
             encoding="utf-8")
         self.assertNotIn("suggested-action", tour)
         self.assertNotIn("accent", tour.lower())
         self.assertNotIn("tour-card", tour)
         self.assertIn("tour-floating", tour)
 
-        styles = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+        styles = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                   "style_panels.py").read_text(encoding="utf-8")
         start = styles.index("first-run interface tour")
         block = styles[start:start + 1600]

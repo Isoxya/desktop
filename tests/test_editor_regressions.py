@@ -16,7 +16,7 @@ class _FakeWrapper:
 
 
 def _make_window():
-    from webstudio.ui.panels.actions import ActionPanelMixin
+    from isoxya.ui.panels.actions import ActionPanelMixin
 
     class FakeWindow(ActionPanelMixin):
         is_running = False
@@ -71,14 +71,14 @@ def _make_window():
 @require_gtk
 class NumericChipTest(unittest.TestCase):
     def test_create_chip_accepts_int_float_bool(self):
-        from webstudio.ui.editor.actions import create_chip
+        from isoxya.ui.editor.actions import create_chip
 
         for value in (3, 1.5, True, False):
             label = create_chip(value, "number")
             self.assertEqual(label.get_label(), str(value))
 
     def test_numeric_action_rows_build(self):
-        from webstudio.ui.editor.actions import populate_action_level
+        from isoxya.ui.editor.actions import populate_action_level
 
         actions = [
             {"name": "Wait", "seconds": 1.5},
@@ -98,7 +98,7 @@ class NumericChipTest(unittest.TestCase):
 class ListBoxRowRemovalTest(unittest.TestCase):
     def _build(self):
         from gi.repository import Gtk
-        from webstudio.ui.editor.actions import populate_action_level
+        from isoxya.ui.editor.actions import populate_action_level
 
         window = _make_window()
         window.actions = [
@@ -158,7 +158,7 @@ class ListBoxRowRemovalTest(unittest.TestCase):
         window._restore_action_scroll_anchor = (
             lambda anchor: calls.append(anchor))
 
-        from webstudio.ui.panels.actions import ActionPanelMixin
+        from isoxya.ui.panels.actions import ActionPanelMixin
 
         ActionPanelMixin.delete_action(
             window, window.actions, window.actions[0])
@@ -170,7 +170,7 @@ class ListBoxRowRemovalTest(unittest.TestCase):
 class RunningHighlightTest(unittest.TestCase):
     def _build(self):
         from gi.repository import Gtk
-        from webstudio.ui.editor.actions import populate_action_level
+        from isoxya.ui.editor.actions import populate_action_level
 
         window = _make_window()
         window.action_row_widgets = {}
@@ -222,7 +222,7 @@ class RunningHighlightTest(unittest.TestCase):
 
     def test_row_matches_running_action_by_id_when_it_is_a_copy(self):
         from gi.repository import Gtk
-        from webstudio.ui.editor.actions import populate_action_level
+        from isoxya.ui.editor.actions import populate_action_level
 
         window, actions, _container = self._build()
         window.current_running_action = copy.deepcopy(actions[0])

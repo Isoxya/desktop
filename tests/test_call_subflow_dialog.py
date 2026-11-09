@@ -51,8 +51,8 @@ def _return(name):
 @require_gtk
 class CallSubflowDocumentationTest(unittest.TestCase):
     def setUp(self):
-        from webstudio.actions.registry import get_spec
-        from webstudio.actions.ui.dialog_views import SubflowArgumentsView
+        from isoxya.actions.registry import get_spec
+        from isoxya.actions.ui.dialog_views import SubflowArgumentsView
 
         self.add_records = [
             _record("Add", "Adds two numbers.", [_return("sum")],

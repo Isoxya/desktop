@@ -9,8 +9,8 @@ from tests.support import require_gtk
 @require_gtk
 class VariableExpressionWidgetTest(unittest.TestCase):
     def test_variable_view_has_picker_and_expression(self):
-        from webstudio.actions.registry import get_spec
-        from webstudio.actions.ui.dialog_views import VariableView
+        from isoxya.actions.registry import get_spec
+        from isoxya.actions.ui.dialog_views import VariableView
 
         param = get_spec("Copy_Variable").param("destination")
         view = VariableView(None, param, "")
@@ -24,9 +24,9 @@ class VariableExpressionWidgetTest(unittest.TestCase):
         self.assertEqual(view.get(), '= "item_" + @index')
 
     def test_every_variable_setting_uses_the_expression_widget(self):
-        from webstudio.actions.registry import ACTION_SPECS
-        from webstudio.actions.spec import ParamType
-        from webstudio.actions.ui.dialog_views import VariableView
+        from isoxya.actions.registry import ACTION_SPECS
+        from isoxya.actions.spec import ParamType
+        from isoxya.actions.ui.dialog_views import VariableView
 
         for spec in ACTION_SPECS:
             for param in spec.params_with_retry:

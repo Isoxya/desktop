@@ -9,7 +9,7 @@ from unittest import mock
 from gi.repository import GLib
 
 from tests.support import require_gtk
-from webstudio.ui import background_portal
+from isoxya.ui import background_portal
 
 
 class PortalTest(unittest.TestCase):
@@ -64,49 +64,49 @@ class PortalTest(unittest.TestCase):
 class PlatformBackgroundTest(unittest.TestCase):
     @require_gtk
     def test_windows_does_not_use_the_linux_portal(self):
-        from webstudio.main import WebStudioApp
+        from isoxya.main import IsoxyaApp
 
         app = SimpleNamespace(
-            _background_portal_enabled=WebStudioApp._background_portal_enabled)
+            _background_portal_enabled=IsoxyaApp._background_portal_enabled)
         with mock.patch(
-                "webstudio.platform.notifications.background_mode",
+                "isoxya.platform.notifications.background_mode",
                 return_value="tray"), mock.patch.object(
                     background_portal, "request_background") as request:
-            WebStudioApp.background_mode_changed(app, True)
+            IsoxyaApp.background_mode_changed(app, True)
         request.assert_not_called()
 
     @require_gtk
     def test_linux_still_asks_the_portal(self):
-        from webstudio.main import WebStudioApp
+        from isoxya.main import IsoxyaApp
 
         app = SimpleNamespace(
-            _background_portal_enabled=WebStudioApp._background_portal_enabled)
+            _background_portal_enabled=IsoxyaApp._background_portal_enabled)
         with mock.patch(
-                "webstudio.platform.notifications.background_mode",
+                "isoxya.platform.notifications.background_mode",
                 return_value="portal"), mock.patch.object(
                     background_portal, "request_background") as request:
-            WebStudioApp.background_mode_changed(app, True)
+            IsoxyaApp.background_mode_changed(app, True)
         request.assert_called_once_with()
 
     @require_gtk
     def test_an_unavailable_backend_ignores_a_saved_preference(self):
-        from webstudio.main import WebStudioApp
+        from isoxya.main import IsoxyaApp
 
         app = SimpleNamespace(_main_window=None)
         with mock.patch(
-                "webstudio.platform.notifications."
+                "isoxya.platform.notifications."
                 "background_preference_supported",
                 return_value=False), mock.patch(
-                    "webstudio.settings.ui_preferences.load_ui_preferences",
+                    "isoxya.settings.ui_preferences.load_ui_preferences",
                     return_value={"run_in_background": True}):
-            self.assertFalse(WebStudioApp._background_enabled(app))
+            self.assertFalse(IsoxyaApp._background_enabled(app))
 
 
 class PreferenceHookTest(unittest.TestCase):
     """The editor tells the application when the preference is switched."""
 
     def editor(self):
-        from webstudio.ui.shell.session import WindowSessionMixin
+        from isoxya.ui.shell.session import WindowSessionMixin
 
         told = []
         application = SimpleNamespace(
@@ -141,12 +141,12 @@ class PreferenceHookTest(unittest.TestCase):
         editor.on_ui_preferences_saved({"run_in_background": True})
 
 
-@unittest.skipUnless(os.environ.get("WEBSTUDIO_GTK_TESTS") == "1",
+@unittest.skipUnless(os.environ.get("ISOXYA_GTK_TESTS") == "1",
                      "opt-in GTK test")
 class PreferencesPageTest(unittest.TestCase):
     @require_gtk
     def test_the_page_has_a_switch_that_saves_at_once(self):
-        from webstudio.settings.ui.forms.browser_profile import (
+        from isoxya.settings.ui.forms.browser_profile import (
             WebDriverConfigDialog,
         )
 
@@ -172,14 +172,14 @@ class PreferencesPageTest(unittest.TestCase):
 
 class ShortcutTest(unittest.TestCase):
     def test_quit_is_a_shortcut_with_a_handler(self):
-        from webstudio.app.shortcut_registry import BY_ID
-        from webstudio.ui.shell import shortcut_actions
+        from isoxya.app.shortcut_registry import BY_ID
+        from isoxya.ui.shell import shortcut_actions
 
         self.assertEqual(BY_ID["quit"].accels, ("<Control>q",))
         self.assertIn("quit", shortcut_actions.HANDLERS)
 
     def test_the_handler_asks_the_application(self):
-        from webstudio.ui.shell import shortcut_actions
+        from isoxya.ui.shell import shortcut_actions
 
         told = []
         window = SimpleNamespace(get_application=lambda: SimpleNamespace(

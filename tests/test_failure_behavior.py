@@ -5,8 +5,8 @@ import unittest
 from types import SimpleNamespace
 
 from tests.support import REPO_ROOT, require_gtk
-from webstudio.browser.config import normalize_project_config
-from webstudio.settings.failure import (
+from isoxya.browser.config import normalize_project_config
+from isoxya.settings.failure import (
     FAILURE_ASK, FAILURE_END, FAILURE_RETRY, FAILURE_SKIP,
     failure_behavior, normalize_failure_behavior,
 )
@@ -47,7 +47,7 @@ class FailureSettingTest(unittest.TestCase):
 
 class FailureWaitTest(unittest.TestCase):
     def test_whole_seconds_are_kept(self):
-        from webstudio.settings.failure import normalize_failure_wait
+        from isoxya.settings.failure import normalize_failure_wait
 
         self.assertEqual(normalize_failure_wait(0), 0)
         self.assertEqual(normalize_failure_wait("45"), 45)
@@ -56,7 +56,7 @@ class FailureWaitTest(unittest.TestCase):
         self.assertEqual(normalize_failure_wait(86400), 86400)
 
     def test_anything_else_falls_back(self):
-        from webstudio.settings.failure import normalize_failure_wait
+        from isoxya.settings.failure import normalize_failure_wait
 
         for bad in (None, "", "soon", -1, "-5", 1.5, "2.5", 86401, True,
                     float("inf"), float("nan"), [], {}):
@@ -64,7 +64,7 @@ class FailureWaitTest(unittest.TestCase):
             self.assertIsNone(normalize_failure_wait(bad, None), repr(bad))
 
     def test_a_config_is_read_forgivingly(self):
-        from webstudio.settings.failure import failure_wait
+        from isoxya.settings.failure import failure_wait
 
         self.assertEqual(failure_wait({"failure_wait": 12}), 12)
         self.assertEqual(failure_wait({}), 0)
@@ -72,7 +72,7 @@ class FailureWaitTest(unittest.TestCase):
         self.assertEqual(failure_wait({"failure_wait": "x"}), 0)
 
     def test_a_new_project_waits_for_ever(self):
-        from webstudio.settings.defaults import DEFAULT_PROJECT_CONFIG
+        from isoxya.settings.defaults import DEFAULT_PROJECT_CONFIG
 
         self.assertEqual(DEFAULT_PROJECT_CONFIG["failure_wait"], 0)
 
@@ -85,26 +85,26 @@ class FailureWaitTest(unittest.TestCase):
         self.assertEqual(normalize_project_config({})["failure_wait"], 0)
 
     def test_it_belongs_to_the_project_not_the_installation(self):
-        from webstudio.settings.execution import BROWSER_SETTING_KEYS
+        from isoxya.settings.execution import BROWSER_SETTING_KEYS
 
         self.assertIn("failure_wait", BROWSER_SETTING_KEYS)
 
     def test_every_surface_knows_the_setting(self):
-        from webstudio.command_engine.definitions import (
+        from isoxya.command_engine.definitions import (
             PROJECT_SETTING_KEYS, PROJECT_SETTING_LABELS,
         )
 
         self.assertIn("failure_wait", PROJECT_SETTING_KEYS)
         self.assertEqual(PROJECT_SETTING_LABELS["failure_wait"],
                          "Wait for a decision")
-        prompt = (REPO_ROOT / "webstudio" / "ai" / "agent" /
+        prompt = (REPO_ROOT / "isoxya" / "ai" / "agent" /
                   "default_prompts.py").read_text(encoding="utf-8")
         self.assertIn("failure_wait", prompt)
 
 
 class EditorFailureBehaviorTest(unittest.TestCase):
     def _host(self, behavior, used=False, test_run=False):
-        from webstudio.ui.shell.runner import WindowRunnerMixin
+        from isoxya.ui.shell.runner import WindowRunnerMixin
 
         calls = []
 
@@ -168,9 +168,9 @@ class EditorFailureBehaviorTest(unittest.TestCase):
 
 class FailureSettingSurfaceTest(unittest.TestCase):
     def test_configure_exposes_the_combo(self):
-        layout = (REPO_ROOT / "webstudio" / "settings" / "ui" / "forms" /
+        layout = (REPO_ROOT / "isoxya" / "settings" / "ui" / "forms" /
                   "browser_profile" / "layout.py").read_text(encoding="utf-8")
-        config = (REPO_ROOT / "webstudio" / "settings" / "ui" / "forms" /
+        config = (REPO_ROOT / "isoxya" / "settings" / "ui" / "forms" /
                   "browser_profile" / "config.py").read_text(encoding="utf-8")
         self.assertIn('set_title("On Run End Fail")', layout)
         self.assertIn("FAILURE_LABELS", layout)
@@ -178,7 +178,7 @@ class FailureSettingSurfaceTest(unittest.TestCase):
         self.assertIn("self.failure_row.set_selected", config)
 
     def test_the_setting_is_in_the_project_defaults(self):
-        from webstudio.settings.defaults import DEFAULT_PROJECT_CONFIG
+        from isoxya.settings.defaults import DEFAULT_PROJECT_CONFIG
 
         self.assertEqual(DEFAULT_PROJECT_CONFIG["on_run_end_fail"], FAILURE_ASK)
 
@@ -186,7 +186,7 @@ class FailureSettingSurfaceTest(unittest.TestCase):
 @require_gtk
 class ConfigureFailureRowTest(unittest.TestCase):
     def _dialog(self, behavior=FAILURE_ASK, wait=0):
-        from webstudio.settings.ui.forms.browser_profile import (
+        from isoxya.settings.ui.forms.browser_profile import (
             WebDriverConfigDialog,
         )
 

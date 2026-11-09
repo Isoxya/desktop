@@ -5,7 +5,7 @@ import copy
 import unittest
 from unittest import mock
 
-from webstudio.app import shortcut_registry as registry
+from isoxya.app import shortcut_registry as registry
 
 
 class AcceleratorTest(unittest.TestCase):

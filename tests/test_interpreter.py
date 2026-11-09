@@ -9,17 +9,17 @@ import tempfile
 import unittest
 from unittest import mock
 
-from webstudio.actions.registry import (
+from isoxya.actions.registry import (
     _REGISTERED, action, new_action, validate_action,
 )
-from webstudio.actions.runtime import interpreter as interpreter_module
-from webstudio.actions.runtime.browser import DEFAULT_TIMEOUT, get_timeout
-from webstudio.actions.runtime.errors import ControlFlow
-from webstudio.actions.runtime.execution.errors import ActionError
-from webstudio.actions.runtime.interpreter import (
+from isoxya.actions.runtime import interpreter as interpreter_module
+from isoxya.actions.runtime.browser import DEFAULT_TIMEOUT, get_timeout
+from isoxya.actions.runtime.errors import ControlFlow
+from isoxya.actions.runtime.execution.errors import ActionError
+from isoxya.actions.runtime.interpreter import (
     execute_actions, execute_skipped_action,
 )
-from webstudio.actions.spec import ActionSpec
+from isoxya.actions.spec import ActionSpec
 
 
 class FakeWindow:
@@ -443,7 +443,7 @@ class InterpreterTest(unittest.TestCase):
             make("Set_Variable", assignment="n = 3"),
         ]
         with mock.patch(
-                "webstudio.actions.runtime.interpreter._recovery_snapshot",
+                "isoxya.actions.runtime.interpreter._recovery_snapshot",
                 wraps=interpreter_module._recovery_snapshot) as snapshot:
             execute_actions(
                 self.window, actions, self.variables, None,
@@ -564,7 +564,7 @@ class ConcurrentTopLevelTest(unittest.TestCase):
             return "done"
 
         with mock.patch.object(interpreter_module, "_sync_profiles"):
-            from webstudio.actions.runtime.interpreter import resume_actions
+            from isoxya.actions.runtime.interpreter import resume_actions
 
             resume_actions(continuation)
         self.assertEqual(seen["depth"], 1)

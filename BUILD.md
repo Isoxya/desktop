@@ -1,7 +1,7 @@
-# Building and developing WebStudio
+# Building and developing Isoxya
 
 This document covers building release artifacts, running a development
-checkout, testing, and the source layout. For using WebStudio, see
+checkout, testing, and the source layout. For using Isoxya, see
 [the README](README.md) and [the platform and AI documentation](docs/README.md).
 
 ## Building releases
@@ -9,10 +9,10 @@ checkout, testing, and the source layout. For using WebStudio, see
 The release output is one directory, `dist/`, containing:
 
 ```text
-WebStudio-<version>-windows-x64-setup.exe
-WebStudio-<version>-windows-x64-portable.zip
-WebStudio-<version>-x86_64.flatpak
-WebStudio-<version>-x86_64.AppImage
+Isoxya-<version>-windows-x64-setup.exe
+Isoxya-<version>-windows-x64-portable.zip
+Isoxya-<version>-x86_64.flatpak
+Isoxya-<version>-x86_64.AppImage
 SHA256SUMS
 ```
 
@@ -77,7 +77,7 @@ For Python-only development on an existing checkout, install the binding
 separately:
 
 ```sh
-python -m pip install "git+https://github.com/allaeddineomc/cef2gtk.git#subdirectory=python"
+python -m pip install "git+https://github.com/Isoxya/cef2gtk.git#subdirectory=python"
 ```
 
 ### Linux
@@ -138,7 +138,7 @@ Other options:
 ```sh
 tools/build-release.sh --only flatpak
 tools/build-release.sh --only appimage
-tools/build-release.sh --output /tmp/webstudio-dist
+tools/build-release.sh --output /tmp/isoxya-dist
 tools/build-release.sh --keep-work
 ```
 
@@ -158,14 +158,14 @@ success or failure.
 - A portable build stores settings, profiles, cache and CEF data in the
   `portable/` folder beside the launcher.  The installer does not ship
   `portable.flag`, so installed copies use normal Windows AppData folders.
-- The installer registers `.webstudio` files for the current user.  Opening a
-  project file launches the editor and loads that project.  If WebStudio is
+- The installer registers `.isy` files for the current user.  Opening a
+  project file launches the editor and loads that project.  If Isoxya is
   already running, the second process forwards the file through a local named
   pipe and exits, so only one editor window opens.  Uninstalling removes only
-  the file type and ProgID values that WebStudio added.
+  the file type and ProgID values that Isoxya added.
 - The Windows browser is CEF in off-screen rendering mode.  It does not use a
   child HWND, so GTK owns clipping, stacking, overview and window handling.
-- Linux uses WebKitGTK 6.0 for the embedded browser.  WebStudio does not offer
+- Linux uses WebKitGTK 6.0 for the embedded browser.  Isoxya does not offer
   a CEF backend on Linux; the `cef2gtk` library retains its own Linux support
   for other applications.
 - Wine is only for the GTK core, build tooling and mocked tests.  CEF browser
@@ -179,9 +179,9 @@ On Linux, install the distribution packages for GTK4, libadwaita, PyGObject,
 and WebKitGTK 6.0, then run from the repository root:
 
 ```sh
-git clone https://github.com/allaeddineomc/webstudio.git
-cd webstudio
-python3 -m webstudio.main
+git clone https://github.com/Isoxya/desktop.git
+cd isoxya
+python3 -m isoxya.main
 ```
 
 ## Linux development notes
@@ -199,7 +199,7 @@ python3 -m webstudio.main
   document portal return the original host path instead of a document path.
   The staging sandbox only mounts the paths in its run configuration, so it
   cannot read that host path.  Remove the conflicting override for the test,
-  or add the same `--filesystem=...` option to the staging run.  WebStudio
+  or add the same `--filesystem=...` option to the staging run.  Isoxya
   already retries document paths and rewrites them between
   `$XDG_RUNTIME_DIR/doc`, `/run/flatpak/doc`, and `by-app/<app-id>`.
 
@@ -216,18 +216,18 @@ python3 -m unittest
 On a headless Linux machine, opt into the GTK tests and run them under Xvfb:
 
 ```sh
-WEBSTUDIO_GTK_TESTS=1 xvfb-run -a python3 -m unittest
+ISOXYA_GTK_TESTS=1 xvfb-run -a python3 -m unittest
 ```
 
 ## Source layout
 
 ```text
-webstudio/
+isoxya/
 ├── actions/        action catalog, runtime interpreter, browser actions
 ├── ai/             provider adapters, streaming, agent tools
 ├── browser/        embedded browser, profiles, recorder, CEF/WebKit drivers
 ├── graph/          flow graph model, ports, wiring, layout
-├── project/        .webstudio archive, schema, persistence
+├── project/        .isy archive, schema, persistence
 ├── projects/       project manager, import/export, recent projects
 ├── runs/           concurrent run registry and run notices
 ├── settings/       preferences, AI and browser settings

@@ -4,7 +4,7 @@
 import unittest
 
 from tests.support import require_gtk
-from webstudio.app.scroll_anchor import (
+from isoxya.app.scroll_anchor import (
     ScrollAnchor, capture_anchor, capture_host_anchor, clamp_scroll,
     restore_host_anchor, restored_value,
 )

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Subflows through the palette's command engine and the AI's tools, on the
-real editor window.  Opt in with WEBSTUDIO_GTK_TESTS=1."""
+real editor window.  Opt in with ISOXYA_GTK_TESTS=1."""
 
 import json
 import os
@@ -11,7 +11,7 @@ from tests.support import require_gtk
 from tests.test_graph_view import _run_in_window, _spin
 
 
-@unittest.skipUnless(os.environ.get("WEBSTUDIO_GTK_TESTS") == "1",
+@unittest.skipUnless(os.environ.get("ISOXYA_GTK_TESTS") == "1",
                      "opt-in GTK test")
 class SubflowCommandWindowTest(unittest.TestCase):
     @require_gtk
@@ -20,14 +20,14 @@ class SubflowCommandWindowTest(unittest.TestCase):
             _run_in_window(lambda window: self._checks(window, directory))
 
     def _checks(self, window, directory):
-        from webstudio.actions.tree import ensure_action_ids
-        from webstudio.ai.agent.tools.registry import (
+        from isoxya.actions.tree import ensure_action_ids
+        from isoxya.ai.agent.tools.registry import (
             execute_tool, prepare_tool,
         )
-        from webstudio.app.session import command_target
-        from webstudio.command_engine.engine import carry_out
+        from isoxya.app.session import command_target
+        from isoxya.command_engine.engine import carry_out
 
-        window.state_file_path = os.path.join(directory, "p.webstudio")
+        window.state_file_path = os.path.join(directory, "p.isy")
         target = command_target(window)
 
         def line(text):
@@ -64,7 +64,7 @@ class SubflowCommandWindowTest(unittest.TestCase):
         # The project can call it, and the palette lists it for opening.
         line(r"actions\add\Call_Subflow\subflow=Helper")
         self.assertEqual(window.actions[-1]["name"], "Call_Subflow")
-        from webstudio.command_palette.sources.subflows import (
+        from isoxya.command_palette.sources.subflows import (
             subflow_choice_entries,
         )
         entries = subflow_choice_entries(window, "", local_only=True)
@@ -117,7 +117,7 @@ class SubflowCommandWindowTest(unittest.TestCase):
 
         # A locked project cannot be changed by the agent, but can be read.
         window.project_locked = True
-        from webstudio.ai.agent.tools.common import ToolError
+        from isoxya.ai.agent.tools.common import ToolError
         with self.assertRaises(ToolError):
             prepare_tool(window, "run_command",
                          {"commands": [r"subflows\delete\FromAgent"]})

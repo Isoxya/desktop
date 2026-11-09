@@ -3,7 +3,7 @@
 
 import unittest
 
-from webstudio.ui.editor import previews
+from isoxya.ui.editor import previews
 
 
 class FakeFuture:

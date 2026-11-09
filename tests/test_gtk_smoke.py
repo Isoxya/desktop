@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """GTK smoke test, run only where a working GTK/WebKit stack exists.
 
-Set ``WEBSTUDIO_GTK_TESTS=1`` in the Flatpak SDK (or on a desktop session) to
+Set ``ISOXYA_GTK_TESTS=1`` in the Flatpak SDK (or on a desktop session) to
 turn the skip into a real launch-import check.
 """
 
@@ -11,12 +11,12 @@ import sys
 import unittest
 
 from tests.support import REPO_ROOT
-from webstudio.icon_names import APP_ID
+from isoxya.icon_names import APP_ID
 
 
 @unittest.skipUnless(
-    os.environ.get("WEBSTUDIO_GTK_TESTS") == "1",
-    "set WEBSTUDIO_GTK_TESTS=1 where GTK 4 and libadwaita are installed",
+    os.environ.get("ISOXYA_GTK_TESTS") == "1",
+    "set ISOXYA_GTK_TESTS=1 where GTK 4 and libadwaita are installed",
 )
 class GtkSmokeTest(unittest.TestCase):
     def _run(self, code):
@@ -29,7 +29,7 @@ class GtkSmokeTest(unittest.TestCase):
         )
 
     def test_the_application_module_imports(self):
-        result = self._run("import webstudio.main")
+        result = self._run("import isoxya.main")
         self.assertEqual(result.returncode, 0,
                          result.stdout + result.stderr)
 
@@ -38,7 +38,7 @@ class GtkSmokeTest(unittest.TestCase):
         # web processes.  A mismatch makes Flatpak reject the accessibility
         # name and kills the first browser tab.
         result = self._run(
-            "import webstudio.main; from gi.repository import GLib; "
+            "import isoxya.main; from gi.repository import GLib; "
             "print(GLib.get_prgname())")
         self.assertEqual(result.returncode, 0,
                          result.stdout + result.stderr)

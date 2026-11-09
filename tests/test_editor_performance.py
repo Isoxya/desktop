@@ -5,7 +5,7 @@ import time
 import unittest
 
 from tests.support import require_gtk
-from webstudio.actions.render_state import (
+from isoxya.actions.render_state import (
     action_signature, diff_render_state, render_state,
 )
 
@@ -81,7 +81,7 @@ class RenderStateTest(unittest.TestCase):
 class ActionRowIdentityTest(unittest.TestCase):
     def window(self, actions):
         from gi.repository import Gtk
-        from webstudio.ui.panels.actions import ActionPanelMixin
+        from isoxya.ui.panels.actions import ActionPanelMixin
 
         class FakeWindow(ActionPanelMixin):
             def edits_locked(self):
@@ -166,12 +166,12 @@ class ActionPagingTest(unittest.TestCase):
 
     @staticmethod
     def page(window, actions):
-        from webstudio.ui.editor.action_pages import page_for
+        from isoxya.ui.editor.action_pages import page_for
 
         return page_for(window, actions)
 
     def test_a_long_list_builds_only_a_page_and_a_tail(self):
-        from webstudio.ui.editor.action_pages import PAGE_SIZE, TAIL_SIZE
+        from isoxya.ui.editor.action_pages import PAGE_SIZE, TAIL_SIZE
 
         window, actions = self.long_window(1000)
         self.assertEqual(
@@ -189,7 +189,7 @@ class ActionPagingTest(unittest.TestCase):
         self.assertIsNone(self.page(window, actions))
 
     def test_show_more_builds_the_next_page_in_order(self):
-        from webstudio.ui.editor.action_pages import PAGE_SIZE, load_more
+        from isoxya.ui.editor.action_pages import PAGE_SIZE, load_more
 
         window, actions = self.long_window(1000)
         page = self.page(window, actions)
@@ -213,7 +213,7 @@ class ActionPagingTest(unittest.TestCase):
                         order.index(first_tail.get_parent()))
 
     def test_showing_everything_removes_the_pager(self):
-        from webstudio.ui.editor.action_pages import load_more
+        from isoxya.ui.editor.action_pages import load_more
 
         window, actions = self.long_window(400)
         page = self.page(window, actions)
@@ -222,7 +222,7 @@ class ActionPagingTest(unittest.TestCase):
         self.assertIsNone(self.page(window, actions))
 
     def test_a_rebuild_keeps_what_the_user_revealed(self):
-        from webstudio.ui.editor.action_pages import PAGE_SIZE, load_more
+        from isoxya.ui.editor.action_pages import PAGE_SIZE, load_more
 
         window, actions = self.long_window(1000)
         load_more(window, self.page(window, actions))
@@ -253,7 +253,7 @@ class ActionPagingTest(unittest.TestCase):
         self.assertEqual(self.page(window, actions).hidden, hidden + 1)
 
     def test_an_action_added_below_the_last_visible_one_shows_up(self):
-        from webstudio.ui.editor.action_pages import PAGE_SIZE
+        from isoxya.ui.editor.action_pages import PAGE_SIZE
 
         window, actions = self.long_window(1000)
         added = action("below-last-visible")
@@ -282,7 +282,7 @@ class ActionPagingTest(unittest.TestCase):
         self.assertEqual(window.action_row_widgets, before)
 
     def test_the_running_highlight_builds_a_hidden_row(self):
-        from webstudio.ui.editor.action_pages import PAGE_SIZE
+        from isoxya.ui.editor.action_pages import PAGE_SIZE
 
         window, actions = self.long_window(1000)
         target = actions[PAGE_SIZE + 5]
@@ -300,7 +300,7 @@ class ActionPagingTest(unittest.TestCase):
         self.assertIn(id(target), window.action_row_widgets)
 
     def test_long_child_lists_are_paged_too(self):
-        from webstudio.ui.editor.action_pages import PAGE_SIZE, TAIL_SIZE
+        from isoxya.ui.editor.action_pages import PAGE_SIZE, TAIL_SIZE
 
         children = [action(f"c{index}") for index in range(500)]
         block = action("block", "Action_Group", children)

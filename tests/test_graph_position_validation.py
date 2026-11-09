@@ -5,16 +5,16 @@ import os
 import tempfile
 import unittest
 
-from webstudio.actions.tree import ensure_action_ids
-from webstudio.graph.edit import GraphEditError, set_position
-from webstudio.graph.geometry import finite_point
-from webstudio.graph.layout import stored_position
-from webstudio.graph.level import START, build_level
-from webstudio.graph.model import build_graph
-from webstudio.project.persistence.project_file import (
+from isoxya.actions.tree import ensure_action_ids
+from isoxya.graph.edit import GraphEditError, set_position
+from isoxya.graph.geometry import finite_point
+from isoxya.graph.layout import stored_position
+from isoxya.graph.level import START, build_level
+from isoxya.graph.model import build_graph
+from isoxya.project.persistence.project_file import (
     load_app_state, save_app_state,
 )
-from webstudio.settings.defaults import DEFAULT_PROJECT_CONFIG
+from isoxya.settings.defaults import DEFAULT_PROJECT_CONFIG
 
 
 class FakeTarget:
@@ -59,7 +59,7 @@ class PositionValidationTest(unittest.TestCase):
 
     def test_loading_a_project_drops_invalid_graph_pos(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = os.path.join(directory, "bad.webstudio")
+            path = os.path.join(directory, "bad.isy")
             actions = [{
                 "id": "a1", "name": "Set_Variable", "assignment": "a = 1",
                 "graph_pos": [float("nan"), 4],

@@ -8,9 +8,9 @@ import unittest
 import urllib.error
 from unittest import mock
 
-from webstudio.actions.registry import new_action
-from webstudio.actions.runtime.execution.errors import ActionError
-from webstudio.actions.runtime.interpreter import execute_actions
+from isoxya.actions.registry import new_action
+from isoxya.actions.runtime.execution.errors import ActionError
+from isoxya.actions.runtime.interpreter import execute_actions
 
 
 class FakeWindow:

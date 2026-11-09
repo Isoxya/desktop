@@ -9,14 +9,14 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from webstudio.project import load_app_state, save_app_state
-from webstudio.project.bundle import export_bundle
-from webstudio.project.chat_archive import (
+from isoxya.project import load_app_state, save_app_state
+from isoxya.project.bundle import export_bundle
+from isoxya.project.chat_archive import (
     CHAT_MEMBER, project_has_chat, read_project_chat,
 )
-from webstudio.projects import library
-from webstudio.variables import folder_from_path
-from webstudio.settings.defaults import (
+from isoxya.projects import library
+from isoxya.variables import folder_from_path
+from isoxya.settings.defaults import (
     DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
 )
 
@@ -30,7 +30,7 @@ class ChatArchiveTest(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
-        self.path = os.path.join(self.directory.name, "project.webstudio")
+        self.path = os.path.join(self.directory.name, "project.isy")
 
     def _save(self, chat=CHAT, path=None):
         return save_app_state(
@@ -93,7 +93,7 @@ class ChatArchiveTest(unittest.TestCase):
     def test_export_can_include_or_exclude_the_chat(self):
         self.assertTrue(self._save())
 
-        included = os.path.join(self.directory.name, "included.webstudio")
+        included = os.path.join(self.directory.name, "included.isy")
         export_bundle(self.path, included, include_chat=True)
         with zipfile.ZipFile(included) as archive:
             names = archive.namelist()
@@ -104,7 +104,7 @@ class ChatArchiveTest(unittest.TestCase):
         self.assertTrue(manifest["has_chat"])
         self.assertEqual(self._chat(included), CHAT)
 
-        excluded = os.path.join(self.directory.name, "excluded.webstudio")
+        excluded = os.path.join(self.directory.name, "excluded.isy")
         export_bundle(self.path, excluded, include_chat=False)
         with zipfile.ZipFile(excluded) as archive:
             names = archive.namelist()
@@ -117,7 +117,7 @@ class ChatArchiveTest(unittest.TestCase):
 
     def test_import_can_drop_or_keep_the_chat(self):
         self.assertTrue(self._save())
-        dropped = os.path.join(self.directory.name, "dropped.webstudio")
+        dropped = os.path.join(self.directory.name, "dropped.isy")
         library.import_project(
             self.path, dropped, include_chat=False)
         with zipfile.ZipFile(dropped) as archive:
@@ -127,7 +127,7 @@ class ChatArchiveTest(unittest.TestCase):
         self.assertNotIn("chat", project)
         self.assertEqual(self._chat(dropped), [])
 
-        kept = os.path.join(self.directory.name, "kept.webstudio")
+        kept = os.path.join(self.directory.name, "kept.isy")
         library.import_project(self.path, kept, include_chat=True)
         self.assertEqual(self._chat(kept), CHAT)
 
@@ -139,7 +139,7 @@ class ChatArchiveTest(unittest.TestCase):
             self.path, [], {"folder": folder_from_path(source)},
             DEFAULT_WEBDRIVER_CONFIG, chat=CHAT))
 
-        dropped = os.path.join(self.directory.name, "dropped.webstudio")
+        dropped = os.path.join(self.directory.name, "dropped.isy")
         library.import_project(self.path, dropped, include_chat=False)
         loaded = load_app_state(
             dropped, DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG)

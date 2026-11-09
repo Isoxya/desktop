@@ -13,12 +13,12 @@ from tests.support import REPO_ROOT, require_gtk
 class PortalConfigurationTest(unittest.TestCase):
     def test_manifest_enables_gtk_portal(self):
         manifest = (
-            REPO_ROOT / "com.github.allaeddineomc.webstudio.yml"
+            REPO_ROOT / "io.github.isoxya.Isoxya.yml"
         ).read_text(encoding="utf-8")
         self.assertIn("--env=GTK_USE_PORTAL=1", manifest)
 
     def test_main_sets_portal_before_gtk_import(self):
-        source = (REPO_ROOT / "webstudio" / "main.py").read_text(
+        source = (REPO_ROOT / "isoxya" / "main.py").read_text(
             encoding="utf-8")
         portal_at = source.index("GTK_USE_PORTAL")
         # The first import of gi must come after the environment is set.
@@ -27,7 +27,7 @@ class PortalConfigurationTest(unittest.TestCase):
 
     def test_no_direct_file_dialog_outside_helper(self):
         offenders = []
-        for path in sorted((REPO_ROOT / "webstudio").rglob("*.py")):
+        for path in sorted((REPO_ROOT / "isoxya").rglob("*.py")):
             if path.name == "file_dialogs.py":
                 continue
             if "Gtk.FileDialog" in path.read_text(encoding="utf-8"):
@@ -37,29 +37,29 @@ class PortalConfigurationTest(unittest.TestCase):
 
 class DocumentPortalPathTest(unittest.TestCase):
     def test_remaps_between_document_mount_roots(self):
-        from webstudio.ui import portal_paths
+        from isoxya.ui import portal_paths
 
         with tempfile.TemporaryDirectory() as tmp:
             old_root = Path(tmp) / "old"
             new_root = Path(tmp) / "new"
-            target = new_root / "doc-id" / "project.webstudio"
+            target = new_root / "doc-id" / "project.isy"
             target.parent.mkdir(parents=True)
             target.write_text("project", encoding="utf-8")
             with mock.patch.object(
                     portal_paths, "_document_roots",
                     return_value=[str(old_root), str(new_root)]):
                 picked = portal_paths.resolve_picked_path(
-                    str(old_root / "doc-id" / "project.webstudio"),
+                    str(old_root / "doc-id" / "project.isy"),
                     retry=False)
         self.assertEqual(picked, str(target))
 
     def test_remaps_into_the_by_app_view(self):
-        from webstudio.ui import portal_paths
+        from isoxya.ui import portal_paths
 
         app_id = "com.example.App"
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            target = root / "by-app" / app_id / "doc-id" / "project.webstudio"
+            target = root / "by-app" / app_id / "doc-id" / "project.isy"
             target.parent.mkdir(parents=True)
             target.write_text("project", encoding="utf-8")
             with mock.patch.object(
@@ -67,16 +67,16 @@ class DocumentPortalPathTest(unittest.TestCase):
                     return_value=[str(root)]), mock.patch.dict(
                         os.environ, {"FLATPAK_ID": app_id}):
                 picked = portal_paths.resolve_picked_path(
-                    str(root / "doc-id" / "project.webstudio"),
+                    str(root / "doc-id" / "project.isy"),
                     retry=False)
         self.assertEqual(picked, str(target))
 
     def test_waits_for_the_document_mount_to_appear(self):
-        from webstudio.ui import portal_paths
+        from isoxya.ui import portal_paths
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            target = root / "doc-id" / "project.webstudio"
+            target = root / "doc-id" / "project.isy"
             with mock.patch.object(
                     portal_paths, "_document_roots",
                     return_value=[str(root)]), mock.patch.dict(
@@ -90,11 +90,11 @@ class DocumentPortalPathTest(unittest.TestCase):
         sleep.assert_called_once_with(0.025)
 
     def test_save_path_is_kept_when_nothing_exists_yet(self):
-        from webstudio.ui import portal_paths
+        from isoxya.ui import portal_paths
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            target = root / "doc-id" / "new.webstudio"
+            target = root / "doc-id" / "new.isy"
             with mock.patch.object(
                     portal_paths, "_document_roots",
                     return_value=[str(root)]), mock.patch.dict(
@@ -109,7 +109,7 @@ class GtkHelperTest(unittest.TestCase):
     def test_open_save_folder_helpers_use_filters(self):
         from unittest import mock
 
-        from webstudio.ui import file_dialogs
+        from isoxya.ui import file_dialogs
 
         class FakeFile:
             def __init__(self, path):
@@ -155,10 +155,10 @@ class GtkHelperTest(unittest.TestCase):
                 self.callback = callback
 
             def open_finish(self, result):
-                return FakeFile("/tmp/opened.webstudio")
+                return FakeFile("/tmp/opened.isy")
 
             def save_finish(self, result):
-                return FakeFile("/tmp/saved.webstudio")
+                return FakeFile("/tmp/saved.isy")
 
             def select_folder_finish(self, result):
                 return FakeFile("/tmp/folder")
@@ -176,14 +176,14 @@ class GtkHelperTest(unittest.TestCase):
             dialog.callback(dialog, None)
 
             saved = file_dialogs.save_file(
-                None, "Save It", initial_name="x.webstudio")
-            self.assertEqual(saved.initial_name, "x.webstudio")
+                None, "Save It", initial_name="x.isy")
+            self.assertEqual(saved.initial_name, "x.isy")
 
             folder = file_dialogs.select_folder(
                 None, "Pick Folder", on_picked=picked.append)
             folder.callback(folder, None)
 
-        self.assertEqual(picked, ["/tmp/opened.webstudio", "/tmp/folder"])
+        self.assertEqual(picked, ["/tmp/opened.isy", "/tmp/folder"])
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 
 import unittest
 
-from webstudio.ai.checkpoint import (
+from isoxya.ai.checkpoint import (
     CHECKPOINT_INTERVAL_SECONDS, checkpoint_due, checkpoint_mode,
 )
 

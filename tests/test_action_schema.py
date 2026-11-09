@@ -6,7 +6,7 @@ import unittest
 
 from tests.schema_snapshot import build_schema_snapshot
 from tests.support import SNAPSHOTS
-from webstudio.actions.registry import (
+from isoxya.actions.registry import (
     ACTION_CATALOG, ACTION_SCHEMA, ACTION_SPECS, BLOCK_ACTIONS,
     SINGLE_ELEMENT_ACTIONS, check_schema,
 )

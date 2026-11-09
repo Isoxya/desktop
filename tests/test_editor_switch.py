@@ -18,25 +18,25 @@ def _session_mixin():
         setattr(repository, name, mock.MagicMock())
     gi.repository = repository
 
-    settings_window = types.ModuleType("webstudio.settings.ui.window")
+    settings_window = types.ModuleType("isoxya.settings.ui.window")
 
     class SettingsWindow:
         pass
 
     settings_window.SettingsWindow = SettingsWindow
 
-    original = sys.modules.get("webstudio.ui.shell.session")
-    sys.modules.pop("webstudio.ui.shell.session", None)
+    original = sys.modules.get("isoxya.ui.shell.session")
+    sys.modules.pop("isoxya.ui.shell.session", None)
     try:
         with mock.patch.dict(sys.modules, {
                 "gi": gi,
                 "gi.repository": repository,
-                "webstudio.settings.ui.window": settings_window}):
-            module = importlib.import_module("webstudio.ui.shell.session")
+                "isoxya.settings.ui.window": settings_window}):
+            module = importlib.import_module("isoxya.ui.shell.session")
     finally:
-        sys.modules.pop("webstudio.ui.shell.session", None)
+        sys.modules.pop("isoxya.ui.shell.session", None)
         if original is not None:
-            sys.modules["webstudio.ui.shell.session"] = original
+            sys.modules["isoxya.ui.shell.session"] = original
     return module.WindowSessionMixin
 
 
@@ -120,7 +120,7 @@ class EditorSwitchTest(unittest.TestCase):
         self._directory = tempfile.TemporaryDirectory()
         self.addCleanup(self._directory.cleanup)
         self.root = Path(self._directory.name)
-        self.main_path = self.root / "Main.webstudio"
+        self.main_path = self.root / "Main.isy"
         self.main_path.write_text("{}", encoding="utf-8")
 
     def _host(self):

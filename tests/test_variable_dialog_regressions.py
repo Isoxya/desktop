@@ -11,7 +11,7 @@ class FilePickerHelperTest(unittest.TestCase):
     def test_file_variable_replace_uses_portal_helper(self):
         source = (
             Path(__file__).resolve().parents[1]
-            / "webstudio" / "actions" / "ui" / "variable_dialog.py"
+            / "isoxya" / "actions" / "ui" / "variable_dialog.py"
         ).read_text(encoding="utf-8")
         self.assertIn("file_dialogs.open_file", source)
         self.assertNotIn("Gtk.FileDialog", source)
@@ -21,10 +21,10 @@ class FilePickerHelperTest(unittest.TestCase):
 @require_gtk
 class FileVariableDialogTest(unittest.TestCase):
     def setUp(self):
-        from webstudio.actions.ui.variable_dialog import (
+        from isoxya.actions.ui.variable_dialog import (
             AddOrEditVariableDialog,
         )
-        from webstudio.variables import FileValue, menu_index
+        from isoxya.variables import FileValue, menu_index
 
         self.value = FileValue.from_text("notes.txt", "hello from a text file")
         self.dialog = AddOrEditVariableDialog(
@@ -70,7 +70,7 @@ class FileVariableDialogTest(unittest.TestCase):
 @require_gtk
 class VariableTypeSelectionDialogTest(unittest.TestCase):
     def setUp(self):
-        from webstudio.actions.ui.variable_dialog import (
+        from isoxya.actions.ui.variable_dialog import (
             AddOrEditVariableDialog,
         )
 
@@ -79,7 +79,7 @@ class VariableTypeSelectionDialogTest(unittest.TestCase):
         self.addCleanup(self.dialog.destroy)
 
     def test_switching_type_rebuilds_the_type_specific_form(self):
-        from webstudio import variables as variable_module
+        from isoxya import variables as variable_module
 
         self.assertIsNotNone(self.dialog.type_dropdown)
         self.assertIsNotNone(self.dialog.val_entry)
@@ -100,7 +100,7 @@ class VariableTypeSelectionDialogTest(unittest.TestCase):
         self.assertIsNone(self.dialog.dict_rows_container)
 
     def test_editing_an_existing_variable_keeps_its_type(self):
-        from webstudio.actions.ui.variable_dialog import (
+        from isoxya.actions.ui.variable_dialog import (
             AddOrEditVariableDialog,
         )
 

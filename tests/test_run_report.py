@@ -9,14 +9,14 @@ import time
 import unittest
 from unittest import mock
 
-from webstudio.actions.registry import _REGISTERED, action, new_action
-from webstudio.actions.runtime.execution import report as report_module
-from webstudio.actions.runtime.execution.errors import ActionError
-from webstudio.actions.runtime.execution.report import (
+from isoxya.actions.registry import _REGISTERED, action, new_action
+from isoxya.actions.runtime.execution import report as report_module
+from isoxya.actions.runtime.execution.errors import ActionError
+from isoxya.actions.runtime.execution.report import (
     RunReport, format_duration, load_latest_report, prune_reports,
 )
-from webstudio.actions.runtime.interpreter import execute_actions
-from webstudio.actions.spec import ActionSpec
+from isoxya.actions.runtime.interpreter import execute_actions
+from isoxya.actions.spec import ActionSpec
 
 
 class FakeWindow:
@@ -49,7 +49,7 @@ class RunReportTest(unittest.TestCase):
 
     def new_report(self, run_id="run-1", variables=None, path=None):
         return RunReport(
-            "/tmp/demo.webstudio", "demo", "hash-1", run_id, 3,
+            "/tmp/demo.isy", "demo", "hash-1", run_id, 3,
             variables=variables, path=path)
 
     def read(self, report):
@@ -235,10 +235,10 @@ class RunReportTest(unittest.TestCase):
         os.utime(older.path, (1000, 1000))
         os.utime(newer.path, (2000, 2000))
 
-        latest = load_latest_report("/tmp/demo.webstudio")
+        latest = load_latest_report("/tmp/demo.isy")
         self.assertIsNotNone(latest)
         self.assertEqual(latest.run_id, "newer")
-        self.assertIsNone(load_latest_report("/tmp/other.webstudio"))
+        self.assertIsNone(load_latest_report("/tmp/other.isy"))
 
     def test_format_duration_is_compact(self):
         self.assertEqual(format_duration(0.25), "250 ms")
@@ -258,7 +258,7 @@ class ReportInterpreterTest(unittest.TestCase):
 
     def new_report(self, run_id="run-int"):
         report = RunReport(
-            "/tmp/demo.webstudio", "demo", "hash-1", run_id, 3)
+            "/tmp/demo.isy", "demo", "hash-1", run_id, 3)
         report.start({})
         return report
 

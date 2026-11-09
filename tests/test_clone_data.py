@@ -4,7 +4,7 @@
 import copy
 import unittest
 
-from webstudio.app.clone import clone_data
+from isoxya.app.clone import clone_data
 
 
 class _Custom:

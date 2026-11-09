@@ -7,15 +7,15 @@ from unittest.mock import patch
 
 from tests.support import REPO_ROOT, require_gtk
 
-from webstudio.ai import labels
-from webstudio.ai import rate_limit
-from webstudio.ai.retry import (
+from isoxya.ai import labels
+from isoxya.ai import rate_limit
+from isoxya.ai.retry import (
     MAX_AUTO_RETRIES, retry_config, retry_delay, retryable_error,
     should_retry,
 )
-from webstudio.ai.transcript_edit import message_index, truncate_messages
-from webstudio.settings.destinations import DESTINATIONS
-from webstudio.ui.shell.marquee import (
+from isoxya.ai.transcript_edit import message_index, truncate_messages
+from isoxya.settings.destinations import DESTINATIONS
+from isoxya.ui.shell.marquee import (
     MARQUEE_PAUSE, marquee_distance, marquee_offset,
 )
 
@@ -192,14 +192,14 @@ class MarqueeTest(unittest.TestCase):
 class ChatViewSourceTest(unittest.TestCase):
     def test_ai_status_is_written_to_the_status_bar_not_the_chat(self):
         status = _function_source(
-            "webstudio/ai/ui/chat_view.py", "_set_ai_status")
+            "isoxya/ai/ui/chat_view.py", "_set_ai_status")
         self.assertIn("_ai_sync_status_bar", status)
         self.assertNotIn("ai_log.append", status)
 
     def test_retry_control_lives_in_the_ai_view(self):
-        panel = (REPO_ROOT / "webstudio" / "ai" / "ui" /
+        panel = (REPO_ROOT / "isoxya" / "ai" / "ui" /
                  "panel.py").read_text(encoding="utf-8")
-        status_bar = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+        status_bar = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                       "status_bar.py").read_text(encoding="utf-8")
         self.assertIn("ai_resume_btn", panel)
         self.assertIn("_build_ai_resume_bar", panel)
@@ -207,9 +207,9 @@ class ChatViewSourceTest(unittest.TestCase):
         self.assertNotIn("ai_resume_btn", status_bar)
 
     def test_retry_button_switches_between_retry_and_continue(self):
-        source = (REPO_ROOT / "webstudio" / "ai" / "ui" /
+        source = (REPO_ROOT / "isoxya" / "ai" / "ui" /
                   "resume.py").read_text(encoding="utf-8")
-        panel = (REPO_ROOT / "webstudio" / "ai" / "ui" /
+        panel = (REPO_ROOT / "isoxya" / "ai" / "ui" /
                  "panel.py").read_text(encoding="utf-8")
         self.assertIn('text, icon_name = "Retry"', source)
         self.assertIn('text, icon_name = "Continue"', source)
@@ -221,27 +221,27 @@ class ChatViewSourceTest(unittest.TestCase):
         self.assertIn('if getattr(self, "ai_chat", None):', source)
 
     def test_resume_state_does_not_shadow_the_state_helper(self):
-        source = (REPO_ROOT / "webstudio" / "ai" / "ui" /
+        source = (REPO_ROOT / "isoxya" / "ai" / "ui" /
                   "resume.py").read_text(encoding="utf-8")
         self.assertIn("def _ai_resume_kind", source)
         self.assertNotIn("self._ai_resume_kind =", source)
         self.assertIn("_ai_stopped_kind", source)
 
     def test_status_text_is_centred_when_it_fits(self):
-        source = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+        source = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                   "status_bar.py").read_text(encoding="utf-8")
         self.assertIn("host.status_label.set_xalign(0.5)", source)
         self.assertIn("host.command_status_label.set_xalign(0.5)", source)
 
     def test_resume_control_continues_the_saved_run(self):
-        source = (REPO_ROOT / "webstudio" / "ai" / "ui" /
+        source = (REPO_ROOT / "isoxya" / "ai" / "ui" /
                   "resume.py").read_text(encoding="utf-8")
         self.assertIn("def on_ai_resume_clicked", source)
         self.assertIn("_ai_resume_interrupted()", source)
         self.assertIn("run[\"retries\"] = 0", source)
 
     def test_failed_runs_stay_resumable(self):
-        source = (REPO_ROOT / "webstudio" / "ai" / "ui" /
+        source = (REPO_ROOT / "isoxya" / "ai" / "ui" /
                   "resume.py").read_text(encoding="utf-8")
         self.assertIn("Press Retry", source)
         # A non-retryable failure must not clear the run or its pending tools.
@@ -250,63 +250,63 @@ class ChatViewSourceTest(unittest.TestCase):
         self.assertNotIn("self.ai_run = None", before)
 
     def test_delete_and_edit_use_truncation(self):
-        editing = (REPO_ROOT / "webstudio" / "ai" / "ui" /
+        editing = (REPO_ROOT / "isoxya" / "ai" / "ui" /
                    "editing.py").read_text(encoding="utf-8")
         self.assertIn("truncate_messages", editing)
         self.assertIn("include=True", editing)
         self.assertIn("include=False", editing)
         save = _function_source(
-            "webstudio/ai/ui/editing.py", "on_ai_save_message")
+            "isoxya/ai/ui/editing.py", "on_ai_save_message")
         self.assertIn("_ai_send_request(", save)
 
     def test_tool_response_header_names_the_tool_and_card_hides_it(self):
-        tools = (REPO_ROOT / "webstudio" / "ai" / "ui" /
+        tools = (REPO_ROOT / "isoxya" / "ai" / "ui" /
                  "tools.py").read_text(encoding="utf-8")
         self.assertIn("show_name=False", tools)
-        self.assertIn("from webstudio.ai.labels import", tools)
+        self.assertIn("from isoxya.ai.labels import", tools)
         self.assertIn("sender_name(role, message)", tools)
 
     def test_tool_result_status_shares_the_result_row(self):
         response = _function_source(
-            "webstudio/ai/ui/tools.py", "_build_ai_tool_response")
+            "isoxya/ai/ui/tools.py", "_build_ai_tool_response")
         self.assertIn("with_top=False", response)
         self.assertIn("set_label_widget(result_header)", response)
         self.assertIn("result_header.append(status)", response)
         self.assertNotIn("ai-tool-icon", response)
 
     def test_avatars_use_a_stable_text_seed(self):
-        for relative in ("webstudio/ai/ui/chat_view.py",
-                         "webstudio/ai/ui/tools.py"):
+        for relative in ("isoxya/ai/ui/chat_view.py",
+                         "isoxya/ai/ui/tools.py"):
             source = (REPO_ROOT / relative).read_text(encoding="utf-8")
             self.assertIn("avatar_text", source, relative)
             self.assertIn("set_text(", source, relative)
 
     def test_model_retries_more_than_once(self):
-        source = (REPO_ROOT / "webstudio" / "ai" / "ui" /
+        source = (REPO_ROOT / "isoxya" / "ai" / "ui" /
                   "model.py").read_text(encoding="utf-8")
         self.assertIn("retry_config", source)
         self.assertIn("policy.attempts", source)
 
     def test_continue_preserves_the_scroll_position(self):
         source = _function_source(
-            "webstudio/ai/ui/resume.py", "on_ai_resume_clicked")
+            "isoxya/ai/ui/resume.py", "on_ai_resume_clicked")
         self.assertIn("_ai_capture_scroll", source)
         self.assertIn("_ai_keep_scroll", source)
         helper = _function_source(
-            "webstudio/ai/ui/resume.py", "_ai_keep_scroll")
+            "isoxya/ai/ui/resume.py", "_ai_keep_scroll")
         self.assertIn("_ai_restore_scroll_value", helper)
         stream = _function_source(
-            "webstudio/ai/ui/resume.py", "_ai_show_agent_text")
+            "isoxya/ai/ui/resume.py", "_ai_show_agent_text")
         self.assertIn("follow=False", stream)
 
     def test_status_bar_returns_to_neutral_outside_run_mode(self):
         exit_source = _function_source(
-            "webstudio/ui/shell/runner.py", "_exit_run_mode")
+            "isoxya/ui/shell/runner.py", "_exit_run_mode")
         self.assertIn("clear_status_bar_outcome", exit_source)
 
     def test_command_status_returns_when_ai_is_idle(self):
         sync = _function_source(
-            "webstudio/ui/shell/runner.py", "_sync_status_bar_mode")
+            "isoxya/ui/shell/runner.py", "_sync_status_bar_mode")
         self.assertIn("_ai_status_text", sync)
         self.assertIn("not running and not ai_status", sync)
 
@@ -321,7 +321,7 @@ class ChatStatusBarWidgetTest(unittest.TestCase):
     def test_ai_status_updates_the_status_bar_not_the_chat(self):
         from gi.repository import Gtk
 
-        from webstudio.ai.ui.chat_view import AIChatViewMixin
+        from isoxya.ai.ui.chat_view import AIChatViewMixin
 
         class Host(AIChatViewMixin):
             def __init__(self):
@@ -350,7 +350,7 @@ class ChatStatusBarWidgetTest(unittest.TestCase):
     def test_status_bar_text_is_centred(self):
         from gi.repository import Gtk
 
-        from webstudio.ui.shell.status_bar import build_run_status_bar
+        from isoxya.ui.shell.status_bar import build_run_status_bar
 
         class Host:
             def on_play_stop_clicked(self, _button):
@@ -392,8 +392,8 @@ class ChatStatusBarWidgetTest(unittest.TestCase):
 @require_gtk
 class ToolMetadataPersistenceTest(unittest.TestCase):
     def _host(self):
-        from webstudio.ai.ui.model import AIModelMixin
-        from webstudio.ai.ui.tools import AIToolsMixin
+        from isoxya.ai.ui.model import AIModelMixin
+        from isoxya.ai.ui.tools import AIToolsMixin
 
         class Host(AIModelMixin, AIToolsMixin):
             def __init__(self):
@@ -450,7 +450,7 @@ class ScrollFollowTest(unittest.TestCase):
     def test_the_view_only_follows_text_when_it_is_near_the_bottom(self):
         from gi.repository import Gtk
 
-        from webstudio.ai.ui.chat_view import AIChatViewMixin
+        from isoxya.ai.ui.chat_view import AIChatViewMixin
 
         class Host(AIChatViewMixin):
             def __init__(self):
@@ -474,7 +474,7 @@ class ToolResultCardTest(unittest.TestCase):
     def test_result_status_is_on_the_result_row_without_an_icon(self):
         from gi.repository import Gtk
 
-        from webstudio.ai.ui.tools import AIToolsMixin
+        from isoxya.ai.ui.tools import AIToolsMixin
 
         class Host(AIToolsMixin):
             @staticmethod
@@ -511,8 +511,8 @@ class ToolResultCardTest(unittest.TestCase):
 @require_gtk
 class ModelMetadataSettingsTest(unittest.TestCase):
     def test_selecting_a_model_applies_the_provider_limits(self):
-        from webstudio.ai.config import normalize_config
-        from webstudio.settings.ui.forms.ai_provider import AISettingsDialog
+        from isoxya.ai.config import normalize_config
+        from isoxya.settings.ui.forms.ai_provider import AISettingsDialog
 
         config = normalize_config({
             "provider": "ollama",
@@ -549,7 +549,7 @@ class ModelRateLimitTest(unittest.TestCase):
         rate_limit.reset_limiters()
 
     def test_each_model_request_records_its_conversation_cost(self):
-        from webstudio.ai.ui.model import AIModelMixin
+        from isoxya.ai.ui.model import AIModelMixin
 
         class Host(AIModelMixin):
             def _ai_take_pending_user_messages(self):
@@ -570,7 +570,7 @@ class ModelRateLimitTest(unittest.TestCase):
         }
         messages = [{"role": "user", "content": "hello"}]
         with patch(
-                "webstudio.ai.client.stream_chat",
+                "isoxya.ai.client.stream_chat",
                 return_value={
                     "content": "hi",
                     "usage": {"total_tokens": 50},
@@ -583,7 +583,7 @@ class ModelRateLimitTest(unittest.TestCase):
         self.assertGreater(rate_limit.limiter_for(config).used(), 0)
 
     def test_a_too_large_request_shrinks_the_answer_and_retries(self):
-        from webstudio.ai.ui.model import AIModelMixin
+        from isoxya.ai.ui.model import AIModelMixin
 
         class Host(AIModelMixin):
             def _ai_take_pending_user_messages(self):
@@ -615,7 +615,7 @@ class ModelRateLimitTest(unittest.TestCase):
             return {"content": "ok", "usage": {"total_tokens": 100}}
 
         messages = [{"role": "user", "content": "hello"}]
-        with patch("webstudio.ai.client.stream_chat", side_effect=fake_stream):
+        with patch("isoxya.ai.client.stream_chat", side_effect=fake_stream):
             result = Host()._ai_call_model(
                 config, messages, None, lambda _piece, _whole: None,
                 lambda: False)
@@ -634,7 +634,7 @@ class RetryButtonWidgetTest(unittest.TestCase):
     def _host(self):
         from gi.repository import Gtk
 
-        from webstudio.ai.ui.resume import AIResumeMixin
+        from isoxya.ai.ui.resume import AIResumeMixin
 
         class Host(AIResumeMixin):
             def __init__(self):
@@ -675,7 +675,7 @@ class RetryButtonWidgetTest(unittest.TestCase):
     def test_the_button_stays_at_the_bottom_of_the_log(self):
         from gi.repository import Gtk
 
-        from webstudio.ai.ui.chat_view import AIChatViewMixin
+        from isoxya.ai.ui.chat_view import AIChatViewMixin
 
         host = self._host()
         host._ai_update_resume_button()

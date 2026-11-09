@@ -21,14 +21,14 @@ class Cef2GtkTabsTest(unittest.TestCase):
 
         Adw.init()
         cls.app = Adw.Application(
-            application_id="com.github.allaeddineomc.WebStudio.TabsTest")
+            application_id="io.github.isoxya.Isoxya.TabsTest")
         cls.app.register(None)
 
     def test_cef2gtk_tab_uses_the_host_and_loads_the_url(self):
         from gi.repository import Adw, GObject, Gtk
 
-        from webstudio.browser import backends
-        from webstudio.browser.ui.tabs import BrowserTabsMixin
+        from isoxya.browser import backends
+        from isoxya.browser.ui.tabs import BrowserTabsMixin
 
         class FakeSettings:
             def set_enable_developer_extras(self, enabled):
@@ -102,7 +102,7 @@ class Cef2GtkTabsTest(unittest.TestCase):
             backends.CEF2GTK, backends.CEF2GTK_LABEL, True)
         with mock.patch.object(backends, "select_backend", return_value=info), \
                 mock.patch(
-                    "webstudio.browser.cef2gtk.host.Cef2GtkHost",
+                    "isoxya.browser.cef2gtk.host.Cef2GtkHost",
                     FakeHost):
             window = Window()
             page = window.create_browser_tab(

@@ -3,11 +3,11 @@
 
 import unittest
 
-from webstudio.actions.runtime.expressions import (
+from isoxya.actions.runtime.expressions import (
     ExpressionError, ExpressionSyntaxError, evaluate_expression,
     parse_expression, validate_expression,
 )
-from webstudio.actions.runtime.expressions.nodes import Binary, Literal
+from isoxya.actions.runtime.expressions.nodes import Binary, Literal
 
 
 class ExpressionTest(unittest.TestCase):

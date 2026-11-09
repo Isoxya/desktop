@@ -4,7 +4,7 @@
 import unittest
 from unittest import mock
 
-from webstudio.graph.scene import SceneError, build_scene
+from isoxya.graph.scene import SceneError, build_scene
 
 
 def action(action_id="a1", name="Set_Variable", assignment="a = 1"):
@@ -19,7 +19,7 @@ class SceneTest(unittest.TestCase):
         self.assertEqual(scene.graph.nodes["a1"].action, actions[0])
 
     def test_layout_failure_becomes_scene_error(self):
-        with mock.patch("webstudio.graph.scene.layout_level",
+        with mock.patch("isoxya.graph.scene.layout_level",
                         side_effect=ValueError("layout broke")):
             with self.assertRaises(SceneError):
                 build_scene([action()], {})

@@ -11,10 +11,10 @@ import threading
 import time
 import unittest
 
-from webstudio.actions.registry import new_action
-from webstudio.actions.runtime.execution.errors import ActionError
-from webstudio.actions.runtime.interpreter import execute_actions
-from webstudio.actions.runtime.python_safety import needs_trusted
+from isoxya.actions.registry import new_action
+from isoxya.actions.runtime.execution.errors import ActionError
+from isoxya.actions.runtime.interpreter import execute_actions
+from isoxya.actions.runtime.python_safety import needs_trusted
 
 
 class FakeWindow:

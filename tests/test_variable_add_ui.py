@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from tests.support import require_gtk
 
-PACKAGE_ROOT = Path(__file__).resolve().parents[1] / "webstudio"
+PACKAGE_ROOT = Path(__file__).resolve().parents[1] / "isoxya"
 
 
 class VariableAddUiSourceTest(unittest.TestCase):
@@ -101,10 +101,10 @@ class VariableAddUiSourceTest(unittest.TestCase):
 @require_gtk
 class PromoteVariableDialogTest(unittest.TestCase):
     def setUp(self):
-        from webstudio.actions.ui.variable_dialog import (
+        from isoxya.actions.ui.variable_dialog import (
             AddOrEditVariableDialog,
         )
-        from webstudio.variables import menu_index
+        from isoxya.variables import menu_index
 
         self.saved = []
         self.dialog = AddOrEditVariableDialog(
@@ -134,11 +134,11 @@ class PromoteVariableDialogTest(unittest.TestCase):
 @require_gtk
 class PromoteTransientPanelTest(unittest.TestCase):
     def test_panel_promotes_through_the_variable_dialog(self):
-        from webstudio.command_engine.builders import (
+        from isoxya.command_engine.builders import (
             variable_promote_command,
         )
-        from webstudio.ui.panels.variables import VariablePanelMixin
-        from webstudio.variables import registry as variable_registry
+        from isoxya.ui.panels.variables import VariablePanelMixin
+        from isoxya.variables import registry as variable_registry
 
         class Panel(VariablePanelMixin):
             def __init__(self):
@@ -172,7 +172,7 @@ class PromoteTransientPanelTest(unittest.TestCase):
 
         panel = Panel()
         with patch(
-                "webstudio.ui.panels.variables.AddOrEditVariableDialog",
+                "isoxya.ui.panels.variables.AddOrEditVariableDialog",
                 Dialog):
             panel.promote_transient("@__value_1")
 
@@ -195,7 +195,7 @@ class VariableAddButtonStateTest(unittest.TestCase):
     def setUp(self):
         from gi.repository import Adw, Gtk
 
-        from webstudio.ui.panels.variables import VariablePanelMixin
+        from isoxya.ui.panels.variables import VariablePanelMixin
 
         class Panel(VariablePanelMixin):
             pass

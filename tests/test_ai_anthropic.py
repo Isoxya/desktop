@@ -6,12 +6,12 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from webstudio.ai.client import (
+from isoxya.ai.client import (
     describe_model, list_model_catalog, list_models, run_prompt, stream_chat,
 )
-from webstudio.ai.config import normalize_config
-from webstudio.ai.providers import registry
-from webstudio.ai.providers.anthropic import anthropic_chat_request
+from isoxya.ai.config import normalize_config
+from isoxya.ai.providers import registry
+from isoxya.ai.providers.anthropic import anthropic_chat_request
 
 PROVIDER_ID = "anthropic-test"
 

@@ -3,7 +3,7 @@
 
 import unittest
 
-from webstudio.app.command_history import (
+from isoxya.app.command_history import (
     MAX_COMMAND_HISTORY, MAX_UNDO_BYTES, MAX_UNDO_STATES, UNDO_SIZE_KEY,
     batch_undo_needed, estimate_state_size, trim_command_history,
     trim_undo_stack,
@@ -88,7 +88,7 @@ class CommandHistoryTests(unittest.TestCase):
             estimate_state_size(copied_state))
 
     def test_undo_size_estimate_walks_container_subclasses(self):
-        from webstudio.variables.containers import VariableList
+        from isoxya.variables.containers import VariableList
 
         value = VariableList([{"name": "x" * 1000}])
         as_variable_list = estimate_state_size({"value": value})

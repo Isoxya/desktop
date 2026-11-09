@@ -4,11 +4,11 @@
 import queue
 import unittest
 
-from webstudio.actions.registry import action, new_action
-from webstudio.actions.runtime.conditions import evaluate_condition
-from webstudio.actions.runtime.execution.errors import ActionError
-from webstudio.actions.runtime.interpreter import execute_actions, resume_actions
-from webstudio.actions.spec import ActionSpec
+from isoxya.actions.registry import action, new_action
+from isoxya.actions.runtime.conditions import evaluate_condition
+from isoxya.actions.runtime.execution.errors import ActionError
+from isoxya.actions.runtime.interpreter import execute_actions, resume_actions
+from isoxya.actions.spec import ActionSpec
 
 CALLS = {}
 FAILED = set()

@@ -3,7 +3,7 @@
 
 import unittest
 
-from webstudio.command_engine.batch import command_batch
+from isoxya.command_engine.batch import command_batch
 
 
 class BatchTarget:

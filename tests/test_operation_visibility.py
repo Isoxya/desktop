@@ -4,8 +4,8 @@
 import types
 import unittest
 
-from webstudio.actions.registry import get_spec, new_action
-from webstudio.command_engine.builders import action_with_settings
+from isoxya.actions.registry import get_spec, new_action
+from isoxya.command_engine.builders import action_with_settings
 
 
 def visible_for(spec, key, operation):
