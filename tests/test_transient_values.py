@@ -56,6 +56,34 @@ class TransientLibraryTest(unittest.TestCase):
         self.assertFalse(entry.has_initial)
         self.assertNotIn("typed", target.variables)
 
+    def test_xpath_at_id_is_not_a_transient_variable(self):
+        target = Target([{
+            "id": "a1", "name": "Press_Element",
+            "locator_strategy": "XPath",
+            "locator_value": "//button[@id='buy']",
+        }])
+        self.assertIsNone(variable_registry.find(target.variable_meta, "id"))
+        self.assertEqual(list(target.variable_meta), [])
+
+    def test_a_whole_value_locator_reference_is_transient(self):
+        target = Target([{
+            "id": "a1", "name": "Press_Element",
+            "locator_strategy": "XPath",
+            "locator_value": "@selector",
+        }])
+        entry = variable_registry.find(target.variable_meta, "selector")
+        self.assertIsNotNone(entry)
+        self.assertTrue(entry.transient)
+
+    def test_screenshot_target_is_a_literal_locator(self):
+        target = Target([{
+            "id": "a1", "name": "Take_Screenshot",
+            "target": "//div[@id='chart']",
+            "target_by": "XPath",
+        }])
+        self.assertIsNone(variable_registry.find(target.variable_meta, "id"))
+        self.assertEqual(list(target.variable_meta), [])
+
     def test_a_generated_name_is_an_ordinary_transient(self):
         target = Target([
             {"id": "a1", "name": "Get_Page_Title", "save_to": "__value_1"},

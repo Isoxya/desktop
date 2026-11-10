@@ -35,7 +35,7 @@ SPEC = ActionSpec(
                        "interpreted; XPath uses //button[@id='buy'] and CSS "
                        "Selector uses button.buy."),
             Param("target", "Element Target", ParamType.TEXT,
-                  required=False, default="",
+                  required=False, default="", locator=True,
                   placeholder="//div[@id='chart'] or .price",
                   help="Used only when Capture Area is Element. The element "
                        "to capture after scrolling it into view."),
