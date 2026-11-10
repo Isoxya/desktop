@@ -1,9 +1,10 @@
 # The only Flatpak manifest in the tree.
 #
-# Build from the repository root (the state dir is skipped so the source copy
-# does not eat itself):
-#   flatpak-builder --user --install --force-clean .flatpak-builder \
-#       io.github.isoxya.Isoxya.yml
+# Build from the repository root, keeping the build/state directories outside
+# the source copy:
+#   flatpak-builder --user --install --force-clean \
+#       --state-dir=/tmp/isoxya-flatpak-state \
+#       /tmp/isoxya-flatpak-build io.github.isoxya.Isoxya.yml
 # GNOME Builder uses the same file and the same root meson.build.
 #
 # Python dependencies are pinned in isoxya/requirements.txt and vendored as
