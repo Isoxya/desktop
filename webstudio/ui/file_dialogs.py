@@ -10,11 +10,106 @@ behaviour cannot drift between call sites.  A cancelled chooser never calls
 back; a real failure calls ``on_error`` when one is supplied.
 """
 
+import os
+import time
+
 import gi
 
 gi.require_version("Gtk", "4.0")
 
 from gi.repository import Gio, GLib, Gtk
+
+# xdg-desktop-portal 1.22 and newer can expose documents at /run/flatpak/doc,
+# while older clients and some sandboxes use $XDG_RUNTIME_DIR/doc.  A document
+# may also be reachable through the app-specific by-app/<app-id> view.
+_FLATPAK_DOC_ROOT = "/run/flatpak/doc"
+
+
+def _unique(values):
+    result = []
+    for value in values:
+        if value and value not in result:
+            result.append(value)
+    return result
+
+
+def _document_roots():
+    """The document-portal mount points this process may be able to use."""
+    roots = []
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if not runtime:
+        try:
+            runtime = GLib.get_user_runtime_dir()
+        except Exception:  # pragma: no cover - defensive
+            runtime = ""
+    if runtime:
+        roots.append(os.path.join(runtime, "doc"))
+    roots.append(_FLATPAK_DOC_ROOT)
+    return _unique(roots)
+
+
+def _document_suffix(path):
+    for root in _document_roots():
+        if path == root:
+            return ""
+        prefix = root.rstrip("/") + "/"
+        if path.startswith(prefix):
+            return path[len(prefix):]
+    return None
+
+
+def _document_candidates(path):
+    """Equivalent paths for *path* under the known document-portal roots."""
+    suffix = _document_suffix(path)
+    if suffix is None:
+        return []
+    app_id = os.environ.get("FLATPAK_ID", "").strip()
+    candidates = []
+    for root in _document_roots():
+        candidates.append(os.path.join(root, suffix))
+        if not app_id:
+            continue
+        app_prefix = "by-app/" + app_id
+        if suffix == app_prefix:
+            candidates.append(root)
+        elif suffix.startswith(app_prefix + "/"):
+            candidates.append(os.path.join(
+                root, suffix[len(app_prefix) + 1:]))
+        else:
+            candidates.append(os.path.join(root, "by-app", app_id, suffix))
+    return _unique(candidates)
+
+
+def resolve_picked_path(path, require_exists=True, retry=True):
+    """Return a readable equivalent of a document-portal path.
+
+    GTK may hand back a path rooted at ``$XDG_RUNTIME_DIR/doc`` while the
+    running sandbox only mounts ``/run/flatpak/doc`` (or the reverse), and a
+    document may be reachable only through ``by-app/<app-id>``.  Try those
+    forms.  The document FUSE mount can also appear a moment after the portal
+    response, so wait briefly before giving up.  Non-portal paths are returned
+    unchanged.
+    """
+    if not path:
+        return path
+    candidates = _document_candidates(path)
+    if not candidates:
+        return path
+
+    if not require_exists:
+        for candidate in candidates:
+            if os.path.exists(candidate):
+                return candidate
+        return path
+
+    attempts = 12 if retry else 1
+    for attempt in range(attempts):
+        for candidate in candidates:
+            if os.path.exists(candidate):
+                return candidate
+        if attempt + 1 < attempts:
+            time.sleep(0.025)
+    return path
 
 
 def filter_spec(name, patterns):
@@ -83,7 +178,8 @@ def _apply_common(dialog, title, filters, initial_name=None):
     return dialog
 
 
-def _finish(result, finish, on_picked, on_error, multiple=False):
+def _finish(result, finish, on_picked, on_error, multiple=False,
+            require_exists=False):
     """Read a finished chooser, staying silent on cancellation."""
     try:
         value = finish(result)
@@ -103,14 +199,17 @@ def _finish(result, finish, on_picked, on_error, multiple=False):
                 item = value.get_item(index)
                 path = item.get_path() if item is not None else None
                 if path:
-                    paths.append(path)
+                    paths.append(resolve_picked_path(
+                        path, require_exists=require_exists))
         if paths and on_picked is not None:
             on_picked(paths)
         return paths
 
     path = value.get_path() if value is not None else None
-    if path and on_picked is not None:
-        on_picked(path)
+    if path:
+        path = resolve_picked_path(path, require_exists=require_exists)
+        if on_picked is not None:
+            on_picked(path)
     return path
 
 
@@ -137,7 +236,8 @@ def open_file(parent, title, filters=None, initial_name=None,
     dialog.open(
         parent, None,
         lambda dlg, result: _finish(
-            result, dlg.open_finish, on_picked, on_error))
+            result, dlg.open_finish, on_picked, on_error,
+            require_exists=True))
     return dialog
 
 
@@ -160,5 +260,6 @@ def select_folder(parent, title, initial_name=None,
     dialog.select_folder(
         parent, None,
         lambda dlg, result: _finish(
-            result, dlg.select_folder_finish, on_picked, on_error))
+            result, dlg.select_folder_finish, on_picked, on_error,
+            require_exists=True))
     return dialog
