@@ -20,7 +20,7 @@ from isoxya.project import (
 )
 from isoxya.browser.config import normalize_project_config
 from isoxya.project.archive import (
-    LEGACY_ARCHIVE_FORMAT, is_archive, read_archive, read_project_json,
+    is_archive, read_archive, read_project_json,
 )
 from isoxya.project.schema import SCHEMA_VERSION
 from isoxya.variables import (
@@ -36,14 +36,11 @@ def _default_variables():
 
 
 def _stored_variable(data, name):
-    """Read one value from either the current records or an old dictionary."""
-    section = data["variables"]
-    if isinstance(section, list):
-        for record in section:
-            if record.get("name") == name and "value" in record:
-                return record["value"]
-        raise KeyError(name)
-    return section[name]
+    """Read one value from the project's variable records."""
+    for record in data["variables"]:
+        if record.get("name") == name and "value" in record:
+            return record["value"]
+    raise KeyError(name)
 
 
 PROJECT_CONFIG = normalize_project_config(
@@ -142,21 +139,17 @@ class ProjectRoundTripTest(unittest.TestCase):
         self.assertEqual(manifest["format"], "isoxya-project")
         self.assertEqual(data["actions"], [])
 
-    def test_a_renamed_legacy_archive_still_opens(self):
-        self.assertTrue(save_app_state(
-            self.path, [], {}, DEFAULT_WEBDRIVER_CONFIG))
-        with zipfile.ZipFile(self.path) as archive:
-            project = archive.read("project.json")
-            manifest = json.loads(archive.read("manifest.json"))
-        manifest["format"] = LEGACY_ARCHIVE_FORMAT
+    def test_an_unknown_archive_format_is_refused(self):
         with zipfile.ZipFile(self.path, "w") as archive:
-            archive.writestr("manifest.json", json.dumps(manifest))
-            archive.writestr("project.json", project)
-
-        self.assertEqual(read_project_json(self.path)["actions"], [])
-        data, loaded_manifest = read_archive(self.path)
-        self.assertEqual(data["actions"], [])
-        self.assertEqual(loaded_manifest["format"], LEGACY_ARCHIVE_FORMAT)
+            archive.writestr("manifest.json", json.dumps({
+                "format": "other-project", "version": 1,
+            }))
+            archive.writestr("project.json", json.dumps({
+                "schema_version": 1, "actions": [], "variables": [],
+                "webdriver_config": {},
+            }))
+        with self.assertRaisesRegex(ValueError, "Isoxya project archive"):
+            read_archive(self.path)
 
     def test_variables_and_metadata_share_one_section(self):
         meta = [
@@ -167,8 +160,6 @@ class ProjectRoundTripTest(unittest.TestCase):
             variable_meta=meta))
         data = read_project_json(self.path)
         self.assertEqual(data["schema_version"], SCHEMA_VERSION)
-        self.assertNotIn("variable_meta", data)
-        self.assertNotIn("variable_names", data)
         self.assertEqual(data["variables"], [{
             "name": "count", "scope": "project", "kind": "declared",
             "type": "integer", "value": 2,
@@ -189,16 +180,12 @@ class ProjectRoundTripTest(unittest.TestCase):
             self.path, DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG)
         self.assertEqual(loaded["items"].item_names, ["first", "second"])
 
-    def test_legacy_metadata_is_migrated_to_variable_records(self):
+    def test_old_dictionary_variables_are_refused(self):
         old = {
             "schema_version": 1,
             "actions": [],
             "variables": {"items": [1, 2]},
-            "variable_meta": [{
-                "name": "items", "scope": "project", "kind": "declared",
-                "type": "list", "has_initial": True,
-            }],
-            "variable_names": {"items": ["first", "second"]},
+            "variable_meta": [{"name": "items", "type": "list"}],
         }
         manifest = {
             "format": "isoxya-project", "version": 1,
@@ -208,24 +195,10 @@ class ProjectRoundTripTest(unittest.TestCase):
             archive.writestr("manifest.json", json.dumps(manifest))
             archive.writestr("project.json", json.dumps(old))
 
-        loaded_state = load_app_state(
-            self.path, DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
-            include_view_state=True)
-        actions, loaded = loaded_state[0], loaded_state[1]
-        registry = loaded_state[-1]
-        self.assertEqual(loaded["items"].item_names, ["first", "second"])
-
-        self.assertTrue(save_app_state(
-            self.path, actions, loaded, DEFAULT_WEBDRIVER_CONFIG,
-            variable_meta=[item.to_storage() for item in registry]))
-        migrated = read_project_json(self.path)
-        self.assertEqual(migrated["schema_version"], SCHEMA_VERSION)
-        self.assertNotIn("variable_meta", migrated)
-        self.assertNotIn("variable_names", migrated)
-        self.assertEqual(migrated["variables"][0]["type"], "list")
-        self.assertEqual(
-            migrated["variables"][0]["list_names"],
-            {"": ["first", "second"]})
+        with self.assertRaisesRegex(
+                StateLoadError, "list of variable records"):
+            load_app_state(
+                self.path, DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG)
 
     def test_a_stale_declared_registry_entry_does_not_survive_a_save(self):
         meta = [
@@ -487,7 +460,7 @@ class ProjectRoundTripTest(unittest.TestCase):
                 "format": "isoxya-project", "version": 2,
             }))
             archive.writestr("project.json", json.dumps({
-                "schema_version": 1, "actions": [], "variables": {},
+                "schema_version": 1, "actions": [], "variables": [],
                 "webdriver_config": {},
             }))
         with self.assertRaisesRegex(ValueError, "archive version"):
@@ -496,7 +469,7 @@ class ProjectRoundTripTest(unittest.TestCase):
     def test_archive_manifest_is_required(self):
         with zipfile.ZipFile(self.path, "w") as archive:
             archive.writestr("project.json", json.dumps({
-                "schema_version": 1, "actions": [], "variables": {},
+                "schema_version": 1, "actions": [], "variables": [],
                 "webdriver_config": {},
             }))
         with self.assertRaisesRegex(ValueError, "manifest"):

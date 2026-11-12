@@ -257,11 +257,11 @@ class DetachedActionTest(unittest.TestCase):
             self.assertTrue(is_out_of_tree(
                 next(a for a in saved_actions if a["id"] == "a2")))
 
-    def test_old_separate_section_is_migrated_on_load(self):
+    def test_a_project_without_detached_actions_loads_its_tree(self):
         import os
         import tempfile
         with tempfile.TemporaryDirectory() as directory:
-            path = os.path.join(directory, "old.isy")
+            path = os.path.join(directory, "project.isy")
             actions = [normalize_action(a) for a in Target().actions[:1]
                        + Target().actions[2:]]
             self.assertTrue(save_app_state(
@@ -269,8 +269,6 @@ class DetachedActionTest(unittest.TestCase):
             loaded = load_app_state(
                 path, {}, DEFAULT_PROJECT_CONFIG,
                 include_view_state=True, include_detached=True)
-            # A file written before the tag existed had no detached section;
-            # the migration only runs for files that actually have one.
             self.assertEqual([a["id"] for a in loaded[0]], ["a1", "a3"])
 
 

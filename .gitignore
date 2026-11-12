@@ -25,9 +25,6 @@ build/
 *.AppImage
 *.flatpak
 
-# Historical release snapshots kept next to the source tree
-0.*/
-
 # Profile archives are user data, never source
 *.wsp
 

@@ -1,17 +1,14 @@
 # -*- coding: utf-8 -*-
-"""Project schema versions this release reads and writes.
+"""The only project schema this release reads and writes.
 
-Version 1 stored values in ``variables`` and their identity in a separate
-``variable_meta`` list.  Version 2 stores one record per variable in
-``variables``, so a value and its metadata cannot drift apart.  Version 1 is
-read as a migration input and version 2 is written; other versions are
-refused rather than guessed at.
+Version 1 stores one record per variable in ``variables``, so a value and its
+metadata cannot drift apart.  Files with any other schema version are refused
+rather than guessed at.
 """
 
 from isoxya.project.errors import StateLoadError
 
-SCHEMA_VERSION = 2
-READABLE_SCHEMA_VERSIONS = (1, SCHEMA_VERSION)
+SCHEMA_VERSION = 1
 
 
 def _version(value):
@@ -34,10 +31,9 @@ def validate_project_data(data):
         raise StateLoadError("The file does not contain a project object.")
 
     version = _version(data.get("schema_version"))
-    if version not in READABLE_SCHEMA_VERSIONS:
-        supported = " or ".join(str(item) for item in READABLE_SCHEMA_VERSIONS)
+    if version != SCHEMA_VERSION:
         raise StateLoadError(
             f"This project uses schema version {version}, but this app "
-            f"only supports schema version {supported}. Open or create "
+            f"only supports schema version {SCHEMA_VERSION}. Open or create "
             "a project with Isoxya 1.0.0 or later.")
     return data

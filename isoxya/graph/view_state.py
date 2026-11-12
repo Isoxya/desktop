@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""Validation and migration of the graph's view state.
+"""Validation and collection of the graph's view state.
 
 View state is cosmetic.  Bad entries are dropped with one warning each and
-never make a project unopenable.  Old ``graph_pos`` and ``collapsed`` keys on
-actions are migrated here and removed from the semantic action tree.
+never make a project unopenable.  Transient ``graph_pos`` and ``collapsed``
+keys on actions are collected here and removed from the semantic action tree.
 """
 
 import copy
@@ -238,7 +238,7 @@ def clean_document(raw, variables=None, warn=None):
     return document
 
 
-def migrate_actions(actions, view_state=None, warn=None):
+def collect_action_view_state(actions, view_state=None, warn=None):
     """Move ``graph_pos`` and ``collapsed`` out of ``actions``.
 
     The action dictionaries are changed in place.  Invalid positions are
@@ -254,7 +254,7 @@ def migrate_actions(actions, view_state=None, warn=None):
         collapsed = actions_section["collapsed"] = []
 
     def note(message):
-        LOG.debug("view_state migration: %s", message)
+        LOG.debug("view_state: %s", message)
         if warn is not None:
             warn(message)
 

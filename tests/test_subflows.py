@@ -167,17 +167,13 @@ class SchemaTest(unittest.TestCase):
         self.assertIs(validate_project_data(data), data)
         self.assertEqual(data["schema_version"], SCHEMA_VERSION)
 
-    def test_version_one_is_accepted_as_migration_input(self):
-        data = {"schema_version": 1, "actions": [], "variables": {"a": 1}}
-        self.assertIs(validate_project_data(data), data)
-
     def test_other_schema_versions_are_refused(self):
-        for version in (None, 0, 3, 4, SCHEMA_VERSION + 1):
+        for version in (None, 0, 2, 3, 4):
             with self.subTest(version=version):
                 with self.assertRaises(Exception):
                     validate_project_data({
                         "schema_version": version, "actions": [],
-                        "variables": {"a": 1},
+                        "variables": [],
                     })
 
     def test_non_object_is_refused(self):

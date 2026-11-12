@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 """AI provider API keys are per-provider and live in the keyring."""
 
-import contextlib
-import io
 import json
 import os
 import tempfile
@@ -14,9 +12,7 @@ from isoxya.ai.provider_keys import (
     get_provider_api_key, secret_name, set_provider_api_key,
 )
 from isoxya.ai.providers.base import _request_headers
-from isoxya.secrets import (
-    MemorySecretStore, SecretStoreUnavailable, set_secret_store,
-)
+from isoxya.secrets import MemorySecretStore, set_secret_store
 from isoxya.settings import ai_settings, storage
 
 
@@ -80,54 +76,19 @@ class ProviderKeyTest(unittest.TestCase):
         self.assertNotIn("api_key", state.ai_config)
         self.assertEqual(get_provider_api_key("groq"), "state-secret")
 
-    def test_legacy_plaintext_key_is_migrated_and_scrubbed(self):
+    def test_a_plaintext_settings_key_is_not_read(self):
         Path(self.path).write_text(json.dumps({
             "ai_config": {
                 "provider": "google",
                 "model": "gemini",
-                "api_key": "legacy-secret",
+                "api_key": "settings-secret",
             },
         }), encoding="utf-8")
 
         loaded = ai_settings.load_ai_settings()
 
-        self.assertEqual(get_provider_api_key("google"), "legacy-secret")
+        self.assertEqual(get_provider_api_key("google"), "")
         self.assertEqual(loaded["api_key"], "")
-        data = json.loads(Path(self.path).read_text(encoding="utf-8"))
-        self.assertNotIn("api_key", data["ai_config"])
-        self.assertEqual(data["ai_config"]["model"], "gemini")
-
-    def test_legacy_plaintext_key_is_scrubbed_when_the_keyring_fails(self):
-        class BrokenStore:
-            def get(self, key):
-                raise SecretStoreUnavailable("no keyring")
-
-            def set(self, key, value):
-                raise SecretStoreUnavailable("no keyring")
-
-            def delete(self, key):
-                raise SecretStoreUnavailable("no keyring")
-
-            def clear_all(self):
-                return False
-
-            def available(self):
-                return False
-
-        previous = set_secret_store(BrokenStore())
-        self.addCleanup(set_secret_store, previous)
-        Path(self.path).write_text(json.dumps({
-            "ai_config": {"provider": "groq", "api_key": "legacy-secret"},
-        }), encoding="utf-8")
-
-        with contextlib.redirect_stdout(io.StringIO()):
-            loaded = ai_settings.load_ai_settings()
-
-        # The current session can still use the key from memory, but the
-        # readable file no longer contains it.
-        self.assertEqual(loaded["api_key"], "legacy-secret")
-        data = json.loads(Path(self.path).read_text(encoding="utf-8"))
-        self.assertNotIn("api_key", data["ai_config"])
 
 
 if __name__ == "__main__":

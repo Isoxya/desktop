@@ -33,13 +33,13 @@ class ViewStateTest(unittest.TestCase):
         self.assertEqual(vs.expanded_for(state), ["user.name"])
         self.assertTrue(warnings)
 
-    def test_migration_moves_cosmetic_keys_out_of_actions(self):
+    def test_collecting_moves_cosmetic_keys_out_of_actions(self):
         actions = [{
             "id": "a1", "name": "Set_Variable", "assignment": "a = 1",
             "graph_pos": [4, 5], "collapsed": True,
             "children": [{"id": "a2", "name": "Comment", "graph_pos": "bad"}],
         }]
-        state = vs.migrate_actions(actions, warn=lambda _m: None)
+        state = vs.collect_action_view_state(actions, warn=lambda _m: None)
         self.assertNotIn("graph_pos", actions[0])
         self.assertNotIn("collapsed", actions[0])
         self.assertNotIn("graph_pos", actions[0]["children"][0])

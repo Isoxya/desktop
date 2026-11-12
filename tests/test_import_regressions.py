@@ -13,7 +13,7 @@ from isoxya.projects.importing import ProjectImporter
 
 def _write_archive(path, data=None):
     payload = dict(data if data is not None else {
-        "actions": [], "variables": {},
+        "actions": [], "variables": [],
     })
     payload.setdefault("schema_version", 1)
     with zipfile.ZipFile(path, "w") as archive:

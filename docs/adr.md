@@ -244,7 +244,7 @@ or a crash can freeze the UI, and code can mutate app state.
 
 - A runaway script no longer freezes Isoxya.
 - Subprocess mode is slower and cannot use live browser objects directly.
-- Existing projects keep working through the compatibility path.
+- Projects keep the same visible actions when Python isolation is enabled.
 
 ---
 
@@ -595,8 +595,9 @@ had no identity, and variable cards were a single immovable block.
 ### Decision
 
 - One `view_state` section stores action positions, collapse state, variable
-  cards, port bindings and per-level viewports.  Old `graph_pos`/`collapsed`
-  keys are migrated on load; only the new section is written.
+  cards, port bindings and per-level viewports.  Transient
+  `graph_pos`/`collapsed` keys on actions are collected into it; only the new
+  section is written.
 - A GTK-free variable registry (`isoxya.variables.registry`) is the source
   of truth for variable identity, scope, hidden/generated flags and type.
 - An action output has at most one destination.  Direct action-to-action wires
@@ -608,7 +609,8 @@ had no identity, and variable cards were a single immovable block.
 
 ### Consequences
 
-- Old projects open unchanged and gain registry entries on load.
+- Projects gain registry entries on load without changing their visible
+  actions.
 - Invalid cosmetic entries are dropped with one debug warning and never make a
   project unopenable.
 - Hidden values stay out of project/subflow boundaries, AI tools and exports.
@@ -710,7 +712,7 @@ state once on drop.
 - The graph cannot display a wire the project does not imply.
 - Orphaned generated values cannot survive a save/load cycle.
 - Cosmetic moves are deliberately not undoable.
-- Load migration moves legacy positions into view state and rebuilds the
+- Loading moves action positions into view state and rebuilds the
   derived registry; `validate_bindings` becomes the invariant check.
 
 ### Implementation status
@@ -836,18 +838,18 @@ Linux support independently of Isoxya.
 - The Flatpak manifest contains only the Python modules and the Isoxya
   module; it no longer downloads CEF or `cef2gtk`.
 
-## ADR 0017: Rename WebStudio to Isoxya
+## ADR 0017: Adopt the Isoxya identity
 
 - Status: accepted
 - Date: 2026-12-08
 
 ### Context
 
-The WebStudio name no longer matched the project and created avoidable
-collisions in package registries, search results, and repository ownership.
-The project moved to the `Isoxya/desktop` GitHub repository, and the desktop
-application needed a single new identity across Linux, Windows, packaging,
-documentation, settings, and the embedded CEF binding.
+The pre-release project name no longer matched the project and created
+avoidable collisions in package registries, search results, and repository
+ownership.  The project moved to the `Isoxya/desktop` GitHub repository, and
+the desktop application needed a single new identity across Linux, Windows,
+packaging, documentation, settings, and the embedded CEF binding.
 
 ### Decision
 
@@ -856,21 +858,20 @@ and documentation use **Isoxya**.  The Flatpak app ID is
 `io.github.isoxya.Isoxya`, the Python package is `isoxya`, and the project file
 extension is `.isy`.
 
-Existing `.webstudio` files are renamed by the user to `.isy`.  The archive
-format identifier changes to `isoxya-project`, but the reader also accepts the
-legacy `webstudio-project` identifier so renamed files continue to open.
+The project archive format identifier is `isoxya-project`; the project schema
+and archive versions are both 1.  There is no migration or compatibility path
+for files written before this identity: earlier builds were never released, so
+no project, settings, profile, or keyring data is carried forward.
 
-Settings, profiles, caches, and the desktop keyring use the new Isoxya names.
-This is a fresh start: old WebStudio data is intentionally not migrated.  The
+Settings, profiles, caches, and the desktop keyring use the Isoxya names.  The
 Windows CEF build fetches `cef2gtk` from
 `https://github.com/Isoxya/cef2gtk` at the same pinned commit, and the local
 cef2gtk checkout uses that repository as `origin`.
 
 ### Consequences
 
-- The old Flatpak and the new Isoxya Flatpak are separate installations.
-- Users must rename old project files manually; their contents still open.
-- Old settings, profiles, and saved keyring entries are not carried over.
+- The application starts with fresh settings, profiles, and project data.
+- Files from earlier pre-release builds are not read.
 - Release artifacts, file associations, single-instance names, and the tray
   identity all use Isoxya.
 - The CEF dependency is owned under the Isoxya organization while its code
@@ -881,8 +882,8 @@ cef2gtk checkout uses that repository as `origin`.
 - `isoxya/` replaces the old Python package, and all imports, tests, build
   files, desktop assets, icons, and Windows packaging use the new name.
 - `io.github.isoxya.Isoxya.yml` is the Flatpak manifest.
-- `isoxya/project/archive.py` writes `isoxya-project` and reads both current
-  and legacy format names.
+- `isoxya/project/archive.py` writes and reads only `isoxya-project`.
+- `isoxya/project/schema.py` reads and writes only schema version 1.
 - `tools/build-windows.ps1` downloads the pinned cef2gtk archive from the new
   repository; the archive hash is unchanged.
 

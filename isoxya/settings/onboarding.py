@@ -54,9 +54,6 @@ def onboarding_stage():
     """The next part of the tour, or ``welcome`` for a new installation."""
     section = read_app_settings().get(SECTION)
     stage = section.get(STAGE_KEY) if isinstance(section, dict) else None
-    if stage == "settings":
-        # The tour used to end with a settings stage; it is a view tutorial now.
-        return DONE
     return stage if stage in STAGES else WELCOME
 
 

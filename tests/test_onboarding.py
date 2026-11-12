@@ -42,10 +42,6 @@ class OnboardingStageTest(unittest.TestCase):
         self.assertEqual(self.data["ui_preferences"],
                          {"show_variable_thumbnails": False})
 
-    def test_a_legacy_settings_stage_counts_as_done(self):
-        self.data["onboarding"] = {"stage": "settings"}
-        self.assertEqual(onboarding.onboarding_stage(), onboarding.DONE)
-
     def test_views_are_remembered_and_can_be_reset(self):
         self.assertEqual(onboarding.views_seen(), [])
         onboarding.mark_view_seen("browser")
