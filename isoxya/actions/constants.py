@@ -32,9 +32,6 @@ KEY_NAMES = (
     "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
 )
 
-FOLDER_SORT_FIELDS = ("Name", "Size", "Modification Time")
-FOLDER_SORT_ORDERS = ("Ascending (Not Reversed)", "Descending (Reversed)")
-
 EXTRACT_SOURCES = ("page", "html", "shot", "variable")
 
 DOWNLOAD_ATTRIBUTES = ("src", "href", "data-src", "data-href")

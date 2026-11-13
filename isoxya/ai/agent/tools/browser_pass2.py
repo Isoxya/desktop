@@ -285,7 +285,7 @@ def execute_download(window, prepared):
 
 
 def _browser_module():
-    from isoxya.browser.ai import interface
+    from isoxya.ai.browser import interface
     return interface
 
 

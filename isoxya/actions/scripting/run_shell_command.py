@@ -96,12 +96,7 @@ from isoxya.platform.paths import normalize_user_path
 from isoxya.platform.shell import split_command
 from isoxya.secrets import redact_text
 
-
-def _truthy(value):
-    if isinstance(value, str):
-        return value.strip().lower() in ("1", "true", "yes", "on")
-    return bool(value)
-
+from isoxya.utils.text import truthy as _truthy
 
 def _timeout(ctx, raw):
     if raw in (None, ""):

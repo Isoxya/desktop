@@ -16,13 +16,7 @@ DECLARED = "declared"
 TRANSIENT = "transient"
 KINDS = frozenset((DECLARED, TRANSIENT))
 TRANSIENT_PREFIX = "__value_"
-# Older modules and project files called the same state "hidden".
-HIDDEN_PREFIX = TRANSIENT_PREFIX
-
 KNOWN_TYPES = frozenset(BY_NAME) | {"any"}
-KNOWN_SCOPES = frozenset(("project", "workflow")) | {
-    "subflow:" + str(name) for name in ()
-}
 
 
 class RegistryError(ValueError):
@@ -39,8 +33,8 @@ class Variable:
 
     def __init__(self, name, scope="project", kind=DECLARED, type="any",
                  has_initial=False, hidden=None, generated=None):
-        # ``hidden`` and ``generated`` are accepted only so old callers and
-        # stored metadata keep their meaning.  ``kind`` is the state.
+        # ``hidden`` and ``generated`` describe transient variable metadata;
+        # ``kind`` is the authoritative state.
         if hidden is not None:
             kind = TRANSIENT if hidden else DECLARED
         elif generated and kind == DECLARED:
@@ -225,16 +219,6 @@ def transient_names(registry):
     return [item.name for item in registry if item.kind == TRANSIENT]
 
 
-def visible_names(registry):
-    """Compatibility spelling for the declared names."""
-    return declared_names(registry)
-
-
-def hidden_names(registry):
-    """Compatibility spelling for the transient names."""
-    return transient_names(registry)
-
-
 def all_names(registry):
     return [item.name for item in registry]
 
@@ -298,17 +282,7 @@ def set_transient(registry, name, transient):
     return variable
 
 
-def set_hidden(registry, name, hidden):
-    """Compatibility spelling for :func:`set_transient`."""
-    return set_transient(registry, name, hidden)
-
-
 def derive_transients(actions, registry=None):
     """A registry whose entries include every value the actions use."""
     from isoxya.variables.library import reconcile
     return reconcile(actions, registry)
-
-
-def derive_hidden(actions, registry=None):
-    """Compatibility spelling for :func:`derive_transients`."""
-    return derive_transients(actions, registry)

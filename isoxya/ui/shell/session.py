@@ -10,20 +10,20 @@ from gi.repository import Gtk, Adw, GLib
 from isoxya.app.clone import clone_data
 from isoxya.app.shortcut_registry import primary_label
 from isoxya.app.document_sessions import switch_plan
-from isoxya.project import (
+from isoxya.projects.core import (
     StateLoadError,
     backup_state_file,
     load_app_state as read_state_file,
     save_app_state as write_state_file,
 )
-from isoxya.project.naming import is_safe_project_name
-from isoxya.project.subflows import (
+from isoxya.projects.core.naming import is_safe_project_name
+from isoxya.projects.core.subflows import (
     find_subflow, missing_subflow_references,
 )
 from isoxya.projects.recent import forget_project, remember_project
 from isoxya.settings.defaults import DEFAULT_PROJECT_CONFIG
 from isoxya.settings.execution import strip_execution_settings
-from isoxya.settings.ui.window import SettingsWindow
+from isoxya.ui.settings.window import SettingsWindow
 from isoxya.ui.shell.errors import report_status_error
 from isoxya.ui.shell.status_bar import clear_status_bar_outcome
 
@@ -562,15 +562,6 @@ class WindowSessionMixin:
 
     def open_settings_window(self, initial="preferences", *, transient_for=None):
         """Open (or raise) the Settings window with its sidebar of pages."""
-        # Project settings moved into the main window's Configure view.  Keep
-        # the old destination name working for saved shortcuts.
-        if initial == "project_settings":
-            self.show_center_view("configure")
-            return None
-        # Project management is now its own window.  Keep the old name working
-        # for shortcuts or callers that still ask Settings for it.
-        if initial == "project_manager":
-            return self.open_project_manager_window()
         existing = getattr(self, "_settings_window", None)
         if existing is not None:
             try:
@@ -746,7 +737,7 @@ class WindowSessionMixin:
             self.main_stack.set_visible_child_name("empty")
 
     @staticmethod
-    def _apply_profile_choice(config, profile_name, token=None):
+    def _apply_profile_choice(config, profile_name):
         """Point a loaded project config at an installed profile."""
         config["builtin_profile"] = profile_name
 
@@ -801,7 +792,6 @@ class WindowSessionMixin:
                 include_local_subflows=True,
                 include_extension=True,
                 include_view_state=True,
-                include_detached=True,
             )
 
         def done(value):
@@ -867,7 +857,7 @@ class WindowSessionMixin:
 
             if profile_name:
                 self._apply_profile_choice(
-                    webdriver_config, profile_name, profile_token)
+                    webdriver_config, profile_name)
 
             self._adopt_project(filepath, actions, variables, webdriver_config,
                                 locked=locked, chat=chat, ai_run=ai_run,
@@ -891,7 +881,7 @@ class WindowSessionMixin:
     def _open_project_with_extras(self, filepath, on_loaded,
                                   transient_for=None):
         """Open a bundle, asking about its embedded extras when it has any."""
-        from isoxya.projects.ui.bundle_open import open_bundle_project
+        from isoxya.ui.projects.bundle_open import open_bundle_project
 
         def ready(choice):
             if choice is None:

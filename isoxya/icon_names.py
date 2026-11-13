@@ -2,7 +2,7 @@
 """The app's icon vocabulary.
 
 Every icon the application draws is named here once.  The SVG files live in
-``isoxya/icons/Isoxya`` and are installed with the package, so a missing
+``assets/icons/Isoxya`` and are installed with the package, so a missing
 system icon theme cannot change or blank the app's own controls.
 
 The values are still ordinary GTK icon names; only this module may spell them.
@@ -18,7 +18,7 @@ BRAND_ICON = APP_ID
 
 THEME_NAME = "Isoxya"
 # A directory of icon themes: GTK looks for ``THEME_NAME`` inside it.
-THEME_ROOT = Path(__file__).resolve().parent / "icons"
+THEME_ROOT = Path(__file__).resolve().parent.parent / "assets" / "icons"
 BUNDLED_ICON_DIR = THEME_ROOT / THEME_NAME
 
 ICON_SUFFIX = "-symbolic"

@@ -62,9 +62,9 @@ def default_store():
     if backend.lower() in ("env", "environment"):
         from isoxya.secrets.env import EnvSecretStore
         return EnvSecretStore()
-    from isoxya.platform import secrets as platform_secrets
-    if platform_secrets.IS_WINDOWS:
-        return platform_secrets.backend()
+    from isoxya.secrets import session as session_secrets
+    if session_secrets.IS_WINDOWS:
+        return session_secrets.backend()
     from isoxya.secrets.libsecret import LibSecretStore
     return LibSecretStore()
 

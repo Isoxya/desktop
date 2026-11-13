@@ -9,7 +9,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Gtk, Adw, GLib
 
-from isoxya.app.workers import start_daemon_thread
+from isoxya.app.helpers import start_daemon_thread
 from isoxya.ui import file_dialogs
 
 

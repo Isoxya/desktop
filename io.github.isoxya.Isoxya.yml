@@ -7,8 +7,8 @@
 #       /tmp/isoxya-flatpak-build io.github.isoxya.Isoxya.yml
 # GNOME Builder uses the same file and the same root meson.build.
 #
-# Python dependencies are pinned in isoxya/requirements.txt and vendored as
-# wheels (with hashes) in isoxya/python-modules.json.  Change both together:
+# Python dependencies are pinned in packaging/requirements.txt and vendored as
+# wheels (with hashes) in packaging/python-modules.json.  Change both together:
 # the version in the pip3 install command must match the requirement pin and
 # the wheel that is listed.
 app-id: io.github.isoxya.Isoxya
@@ -39,7 +39,7 @@ cleanup-commands:
   - find /app -type d -name __pycache__ -prune -exec rm -rf {} +
   - find /app -type f -name '*.pyc' -delete
 modules:
-  - isoxya/python-modules.json
+  - packaging/python-modules.json
   - name: isoxya
     buildsystem: meson
     sources:

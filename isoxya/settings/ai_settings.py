@@ -18,8 +18,6 @@ def load_ai_settings(default_config=None):
 
     merged = copy.deepcopy(base)
     merged.update(stored)
-    # Response Format is no longer a global setting.
-    merged.pop("format", None)
     # Keys live in the keyring, never in the settings file.
     merged["api_key"] = ""
 
@@ -36,7 +34,6 @@ def save_ai_settings(ai_config):
     keys itself so ordinary saves never touch the keyring.
     """
     clean = dict(ai_config or {})
-    clean.pop("format", None)
     api_key = str(clean.pop("api_key", "") or "").strip()
     if api_key:
         from isoxya.ai.provider_keys import set_provider_api_key

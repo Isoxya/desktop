@@ -11,12 +11,12 @@ import glob
 import os
 
 from isoxya.app.paths import app_data_dir
-from isoxya.project.bundle import (
+from isoxya.projects.core.bundle import (
     bundle_profile, install_bundle_extras, set_project_profile,
 )
-from isoxya.project.chat_archive import rewrite_project_chat
-from isoxya.project.naming import is_safe_project_name, strip_project_extension
-from isoxya.project.persistence import load_app_state, save_app_state
+from isoxya.projects.core.chat_archive import rewrite_project_chat
+from isoxya.projects.core.naming import is_safe_project_name, strip_project_extension
+from isoxya.projects.core.persistence import load_app_state, save_app_state
 from isoxya.settings.defaults import DEFAULT_PROJECT_CONFIG, DEFAULT_VARIABLES
 from isoxya.utils.files import atomic_copy_file
 
@@ -118,7 +118,7 @@ def import_project(source, destination, install_profile=True,
             install_profile=install_profile)
         if not install_profile and profile_name:
             set_project_profile(
-                destination, profile_name, profile_token,
+                destination, profile_name,
                 replace_profile=profile.get("name"))
     rewrite_project_chat(destination, include_chat=include_chat)
     return destination

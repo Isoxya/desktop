@@ -44,8 +44,8 @@ class IsoxyaApp(Adw.Application):
         self._unfollow_runs = None
         self._add_background_actions()
         # Flows announce themselves when no window is in front.
-        from isoxya.ui.run_notifier import RunNotifier
-        from isoxya.ui.run_scheduler import shared_registry
+        from isoxya.ui.run.notifier import RunNotifier
+        from isoxya.ui.run.scheduler import shared_registry
         self.run_notifier = RunNotifier(self, shared_registry())
         # Dialogs are normal windows, so this covers them too: every icon-only
         # control gets its tooltip as its accessible name when it is shown.
@@ -157,7 +157,7 @@ class IsoxyaApp(Adw.Application):
     def _follow_runs_in_background(self):
         """Keep the notice and the desktop status true as flows run, finish
         or need attention while no window is open."""
-        from isoxya.ui.run_scheduler import shared_registry
+        from isoxya.ui.run.scheduler import shared_registry
 
         if self._unfollow_runs is not None:
             return
@@ -203,7 +203,7 @@ class IsoxyaApp(Adw.Application):
 
     def _runs_summary(self):
         from isoxya.runs.summary import summarize
-        from isoxya.ui.run_scheduler import shared_registry
+        from isoxya.ui.run.scheduler import shared_registry
 
         return summarize(shared_registry().all())
 
@@ -332,7 +332,7 @@ class IsoxyaApp(Adw.Application):
 
         # Imported lazily as well: the editor's UI modules are the heavy part
         # of startup and are not needed to show the project manager.
-        from isoxya.app.window import MyAppWindow
+        from isoxya.ui.shell.window import MyAppWindow
 
         window = MyAppWindow(application=self)
         self._main_window = window
@@ -379,7 +379,7 @@ class IsoxyaApp(Adw.Application):
         """Whether closing ``window`` would end the application while flows
         are still running.  With the background preference on they carry on,
         so closing is fine; otherwise the user is asked first."""
-        from isoxya.ui.run_scheduler import shared_registry
+        from isoxya.ui.run.scheduler import shared_registry
 
         if not shared_registry().active():
             return False
@@ -409,8 +409,8 @@ class IsoxyaApp(Adw.Application):
         Closing the last window stops them only when the application would
         end; with the preference on, they carry on.
         """
-        from isoxya.ui.run_confirm import ask_stop_runs
-        from isoxya.ui.run_scheduler import shared_registry
+        from isoxya.ui.run.confirm import ask_stop_runs
+        from isoxya.ui.run.scheduler import shared_registry
 
         registry = shared_registry()
         running = registry.active()
@@ -438,7 +438,7 @@ class IsoxyaApp(Adw.Application):
 
     def do_shutdown(self):
         """Release the hidden browsers of any runs still going."""
-        from isoxya.ui.run_scheduler import shared_registry
+        from isoxya.ui.run.scheduler import shared_registry
 
         try:
             shared_registry().stop_all()
@@ -523,7 +523,7 @@ class IsoxyaApp(Adw.Application):
 
         # Imported here so the project manager's page modules are only loaded
         # when the user actually needs them.
-        from isoxya.projects.ui.manager import ProjectsDialog
+        from isoxya.ui.projects.manager import ProjectsDialog
 
         manager = ProjectsDialog(
             main_window,

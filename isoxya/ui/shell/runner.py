@@ -16,8 +16,8 @@ from isoxya.actions.runtime.interpreter import (
 from isoxya.actions.runtime.recovery import continuation_root
 from isoxya.actions.runtime.support import snapshot_vars
 from isoxya.actions.runtime.process import stop_process
-from isoxya.actions.ui.user_prompt import UserPromptDialog
-from isoxya.project.subflows import apply_input_defaults
+from isoxya.ui.editor.dialogs.user_prompt import UserPromptDialog
+from isoxya.projects.core.subflows import apply_input_defaults
 from isoxya.secrets import redact_text, resolve_secret_refs
 from isoxya.settings.execution import execution_config
 from isoxya.settings.failure import (
@@ -34,7 +34,7 @@ from isoxya.app.events import (
 from isoxya.app.run_outcome import (
     FAILED, RUNNING, outcome_for_failed_event, outcome_for_finished,
 )
-from isoxya.app.workers import start_daemon_thread
+from isoxya.app.helpers import start_daemon_thread
 from isoxya.runs.notices import (
     ATTENTION, FAILED as NOTICE_FAILED, STOPPED as NOTICE_STOPPED,
     SUCCESS as NOTICE_SUCCESS,
@@ -49,6 +49,8 @@ from isoxya.ui.shell.status_bar import (
 )
 
 from isoxya.ui.icons import Icon
+
+from isoxya.ui.shell.run_button_state import show_run_in_progress
 
 class WindowRunnerMixin(WindowRunStopMixin):
     def _append_journal_status(self, status, text=None):
@@ -925,16 +927,7 @@ class WindowRunnerMixin(WindowRunStopMixin):
         self.active_process = None
         self.current_running_action = None
         self.clear_journal_view(clear_snapshot=True)
-        self.play_btn.set_label("Stop Automation")
-        self.play_btn.set_icon_name(Icon.STOP)
-        self.play_btn.set_tooltip_text("Stop the running automation")
-        self.play_btn.remove_css_class("suggested-action")
-        self.play_btn.add_css_class("destructive-action")
-        self.pause_btn.set_visible(True)
-        self.pause_btn.set_sensitive(True)
-        self.pause_btn.set_icon_name(Icon.PAUSE)
-        self.play_again_btn.set_visible(False)
-        self.set_app_interactive(False)
+        show_run_in_progress(self)
         if test_scope is not None:
             self.run_journal = None
             self.run_report = None

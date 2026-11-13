@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """Backend-neutral WebDriver-shaped helpers for the browser actions.
 
-The action catalog must not depend on Selenium.  This module owns the small
-subset of the WebDriver API the catalog uses: locator and key constants,
+The action catalog must not depend on external WebDriver packages.  This
+module owns the small subset of the WebDriver API the catalog uses: locator and key constants,
 waits, expected conditions, ``Select`` and the mouse action chains.  The
 built-in driver implements the same shape directly.
 """

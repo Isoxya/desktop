@@ -11,6 +11,13 @@ import os
 import unittest
 from pathlib import Path
 
+from isoxya.settings.defaults import (
+    DEFAULT_EXECUTION_CONFIG, DEFAULT_PROJECT_CONFIG,
+)
+
+# A config covering both scopes, for tests that need a full WebDriver template.
+DEFAULT_WEBDRIVER_CONFIG = {**DEFAULT_PROJECT_CONFIG, **DEFAULT_EXECUTION_CONFIG}
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PACKAGE_ROOT = REPO_ROOT / "isoxya"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -45,18 +52,19 @@ GTK_ALLOWED = (
     "isoxya/main.py",
     "isoxya/ui/",
     "isoxya/browser/builtin/",
-    "isoxya/browser/ai/",
+    "isoxya/ai/browser/",
     "isoxya/browser/headless.py",
     "isoxya/browser/cef2gtk/",
-    "isoxya/browser/chromium/",
+    "isoxya/browser/cdp/",
+    "isoxya/browser/driver_helpers.py",
     # Target locations, so a file that moves does not have to be re-added here.
-    "isoxya/actions/ui/",
-    "isoxya/variables/ui/",
-    "isoxya/ai/ui/",
-    "isoxya/browser/ui/",
-    "isoxya/settings/ui/",
-    "isoxya/projects/ui/",
-    "isoxya/command_palette/",
+    "isoxya/ui/editor/dialogs/",
+    "isoxya/ui/variables/",
+    "isoxya/ui/ai/",
+    "isoxya/ui/browser/",
+    "isoxya/ui/settings/",
+    "isoxya/ui/projects/",
+    "isoxya/ui/palette/",
     "isoxya/app/window.py",
 )
 
@@ -69,13 +77,13 @@ ACTION_BROWSER_ALLOWED = {
 
 UI_IMPORT_ROOTS = (
     "isoxya.ui",
-    "isoxya.command_palette",
-    "isoxya.actions.ui",
-    "isoxya.variables.ui",
-    "isoxya.ai.ui",
-    "isoxya.browser.ui",
-    "isoxya.settings.ui",
-    "isoxya.projects.ui",
+    "isoxya.ui.palette",
+    "isoxya.ui.editor.dialogs",
+    "isoxya.ui.variables",
+    "isoxya.ui.ai",
+    "isoxya.ui.browser",
+    "isoxya.ui.settings",
+    "isoxya.ui.projects",
 )
 
 

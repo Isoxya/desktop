@@ -97,8 +97,11 @@ def _cookie_to_dict(cookie):
             out["expiry"] = int(expiry)
     return out
 
+from isoxya.browser.driver_helpers import (
+    CookieHelpersMixin,
+)
 
-class BuiltinCookieMixin:
+class BuiltinCookieMixin(CookieHelpersMixin):
     @staticmethod
     def _cookie_manager(view):
         try:
@@ -166,14 +169,6 @@ class BuiltinCookieMixin:
             raise WebDriverException("The browser refused to %s." % label)
         return True
 
-    @staticmethod
-    def _cookie_matches_host(cookie, host):
-        domain = str(cookie.get("domain") or "").lstrip(".").lower()
-        host = str(host or "").lower()
-        if not domain or not host:
-            return False
-        return host == domain or host.endswith("." + domain)
-
     def _cookies_from_manager(self, view, uri):
         manager = self._cookie_manager(view)
         if manager is None or not hasattr(manager, "get_cookies") \
@@ -214,12 +209,6 @@ class BuiltinCookieMixin:
             return cookies or []
 
         return self._submit(job, "read cookies")
-
-    def get_cookie(self, name):
-        for cookie in self.get_cookies():
-            if cookie.get("name") == name:
-                return cookie
-        return None
 
     def _soup_cookie(self, cookie, view):
         """Build the Soup.Cookie object expected by WebKit.CookieManager."""

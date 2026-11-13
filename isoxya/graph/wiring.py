@@ -21,15 +21,8 @@ from isoxya.graph.rewire import rewrite_param
 from isoxya.variables import registry as variable_registry
 
 TRANSIENT_PREFIX = "__value_"
-# Compatibility spelling used by older callers and stored names.
-HIDDEN_PREFIX = TRANSIENT_PREFIX
 _NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
-_TYPE_TO_PORT = {
-    "string": TEXT, "integer": NUMBER, "float": NUMBER,
-    "boolean": BOOL, "dictionary": DICT, "list": LIST,
-    "file": FILE, "any": ANY,
-}
 _PORT_TO_TYPE = {
     TEXT: "string", NUMBER: "float", BOOL: "boolean", DICT: "dictionary",
     LIST: "list", FILE: "file", ANY: "any",
@@ -428,11 +421,6 @@ def restore_transient_references(actions, registry, cleanup=True):
     return registry
 
 
-def restore_hidden_references(actions, registry):
-    """Compatibility spelling for :func:`restore_transient_references`."""
-    return restore_transient_references(actions, registry)
-
-
 def _output_keys(action):
     spec = get_spec(str(action.get("name") or ""))
     if spec is None:
@@ -548,11 +536,6 @@ def disconnect_transient(target, name, source_id="", dest_id=""):
     return changed
 
 
-def disconnect_hidden(target, name, source_id="", dest_id=""):
-    """Compatibility spelling for :func:`disconnect_transient`."""
-    return disconnect_transient(target, name, source_id, dest_id)
-
-
 def promote_transient(target, old_name, new_name, position=(0, 0), level=""):
     """Promote a transient value and give it a declared variable card."""
     actions = _actions(target)
@@ -592,11 +575,6 @@ def promote_transient(target, old_name, new_name, position=(0, 0), level=""):
     cards = graph.setdefault("variable_cards", {})
     cards.setdefault(str(level), []).append(card)
     return variable
-
-
-def promote_hidden(target, old_name, new_name, position=(0, 0), level=""):
-    """Compatibility spelling for :func:`promote_transient`."""
-    return promote_transient(target, old_name, new_name, position, level)
 
 
 def _empty_for(type_name):
@@ -656,16 +634,6 @@ def _transient_writers(actions):
             if access is not None and access.root.startswith(TRANSIENT_PREFIX):
                 writers.add(access.root)
     return writers
-
-
-def _hidden_readers(actions):
-    """Compatibility spelling for :func:`_transient_readers`."""
-    return _transient_readers(actions)
-
-
-def _hidden_writers(actions):
-    """Compatibility spelling for :func:`_transient_writers`."""
-    return _transient_writers(actions)
 
 
 def _clear_writers(actions, name):

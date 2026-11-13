@@ -6,7 +6,7 @@ import os
 from gi.repository import Gtk, Adw, GLib
 
 from isoxya import variables as variable_module
-from isoxya.actions.ui.variable_dialog import AddOrEditVariableDialog
+from isoxya.ui.editor.dialogs.variable_dialog import AddOrEditVariableDialog
 from isoxya.app.scroll_anchor import capture_anchor, restored_value
 from isoxya.app.session import command_target
 from isoxya.command_engine.builders import (
@@ -18,7 +18,7 @@ from isoxya.command_engine.language import CommandError
 from isoxya.ui.animation import flash
 from isoxya.ui import file_dialogs
 from isoxya.ui.shell.errors import show_error_toast
-from isoxya.variables.ui.child_type_picker import ChildTypePickerDialog
+from isoxya.ui.variables.child_type_picker import ChildTypePickerDialog
 from isoxya.ui.dnd import attach_file_drop_target, attach_edge_autoscroll
 from isoxya.ui.editor.variables import (
     handle_external_drop, populate_var_children, populate_var_level,

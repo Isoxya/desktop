@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="isoxya/build-assets/io.github.isoxya.Isoxya.svg" width="112" alt="Isoxya icon">
+<img src="assets/build-assets/io.github.isoxya.Isoxya.svg" width="112" alt="Isoxya icon">
 
 # Isoxya
 
@@ -55,7 +55,7 @@ Download the latest build from the
 | Windows 10/11 x64 | setup `.exe` | Per-user install, Start Menu shortcut, `.isy` file association. |
 | Windows 10/11 x64 | portable `.zip` | Keeps settings and profiles beside the launcher. |
 
-Windows does not need WebView2 or Microsoft Edge installed. The Windows builds
+Windows needs no separate browser runtime installed. The Windows builds
 include their own GTK, Python, and browser runtime. Every release lists
 `SHA256SUMS` so you can verify your download.
 

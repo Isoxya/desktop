@@ -20,10 +20,10 @@ from gi.repository import Adw, GLib, Gtk
 from isoxya.app.session import command_target
 from isoxya.graph import extract, subflow_ops
 from isoxya.graph.edit import GraphEditError
-from isoxya.project.local_subflows import (
+from isoxya.projects.core.local_subflows import (
     find_local, is_local, unique_name, visible_subflows,
 )
-from isoxya.project.subflows import find_subflow
+from isoxya.projects.core.subflows import find_subflow
 
 
 class WindowLocalSubflowsMixin:

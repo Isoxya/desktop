@@ -17,13 +17,15 @@ from isoxya.actions.runtime.execution.journal import (
     RunJournal, canonical_project_hash, discard_journal, load_journal,
 )
 from isoxya.actions.runtime.support import snapshot_vars
-from isoxya.app.workers import start_daemon_thread
+from isoxya.app.helpers import start_daemon_thread
 from isoxya.settings.execution import (
     EXECUTION_SETTING_KEYS, execution_config,
 )
 
 from isoxya.ui.icons import Icon
 
+
+from isoxya.ui.shell.run_button_state import show_run_in_progress
 
 class WindowJournalMixin:
     def _journal_enabled(self):
@@ -185,16 +187,7 @@ class WindowJournalMixin:
         self.is_paused = False
         self.stop_requested = False
         self.active_process = None
-        self.play_btn.set_label("Stop Automation")
-        self.play_btn.set_icon_name(Icon.STOP)
-        self.play_btn.set_tooltip_text("Stop the running automation")
-        self.play_btn.remove_css_class("suggested-action")
-        self.play_btn.add_css_class("destructive-action")
-        self.pause_btn.set_visible(True)
-        self.pause_btn.set_sensitive(True)
-        self.pause_btn.set_icon_name(Icon.PAUSE)
-        self.play_again_btn.set_visible(False)
-        self.set_app_interactive(False)
+        show_run_in_progress(self)
         journal.mark_running()
         notify = getattr(self, "_notify_run_ui_observer", None)
         if callable(notify):

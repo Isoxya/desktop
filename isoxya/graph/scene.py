@@ -33,13 +33,13 @@ class Scene:
 
 
 def build_scene(actions, variables, container="", expanded=(), view_state=None,
-                wrap_width=None, registry=None, detached=(),
+                wrap_width=None, registry=None,
                 variable_cards=False, expanded_cards=()):
     """Build a complete scene from a snapshot of the document."""
     try:
         from isoxya.variables import library
         registry = library.reconcile(actions, registry, variables)
-        graph = build_graph(actions, variables, registry, detached=detached)
+        graph = build_graph(actions, variables, registry)
         while container and find_container(graph, container) is None:
             container = ""
         document = view_state if isinstance(view_state, dict) else {}

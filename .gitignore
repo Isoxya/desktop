@@ -27,6 +27,3 @@ build/
 
 # Profile archives are user data, never source
 *.wsp
-
-# Local browser driver copies are never bundled; keep them out of the repo.
-isoxya/drivers/chromedriver

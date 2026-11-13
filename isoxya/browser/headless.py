@@ -39,7 +39,7 @@ except Exception:
 
 from gi.repository import Gtk, Adw
 
-from isoxya.browser.ui.session import network_session
+from isoxya.ui.browser.session import network_session
 
 
 class HeadlessWindow:

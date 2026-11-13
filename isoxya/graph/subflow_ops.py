@@ -9,7 +9,7 @@ subflows.
 
 from isoxya.actions.tree import iter_actions
 from isoxya.graph.edit import GraphEditError, _guard
-from isoxya.project.local_subflows import (
+from isoxya.projects.core.local_subflows import (
     clean_name, find_local, local_record, name_problem,
 )
 

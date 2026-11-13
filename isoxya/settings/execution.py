@@ -14,52 +14,12 @@ EXECUTION_SETTING_KEYS = (
     "failure_snapshots",
 )
 
-# Browser, profile and selector choices belong to the open project.  Older
-# application settings stored them as defaults for future projects; they are
-# ignored and removed so a new project always starts from the embedded
-# browser and its Default profile.
-BROWSER_SETTING_KEYS = (
-    "browser",
-    "browser_type",
-    "profile",
-    "builtin_profile",
-    "default_selector",
-    # A project's failure behavior travels with the project file; it is not
-    # an installation preference, so it never belongs in app settings.
-    "on_run_end_fail",
-    "failure_wait",
-)
-
-# Settings from older releases that no longer have a meaning.  They are
-# removed when a project or the application settings are loaded or saved.
-# ``recorder_ignore_actions`` now lives in the application-wide recorder
-# preferences instead of a project's WebDriver config.
-RETIRED_SETTING_KEYS = ("verbose_logging", "recorder_ignore_actions")
-
-
-def strip_retired_settings(config):
-    """Return a config without settings that the app no longer supports."""
-    if not isinstance(config, dict):
-        return config
-    cleaned = dict(config)
-    for key in RETIRED_SETTING_KEYS:
-        cleaned.pop(key, None)
-    return cleaned
-
-
-def strip_browser_settings(config):
-    """Return an app config without project-only browser choices."""
-    cleaned = strip_retired_settings(config)
-    if not isinstance(cleaned, dict):
-        return cleaned
-    for key in BROWSER_SETTING_KEYS:
-        cleaned.pop(key, None)
-    return cleaned
-
-
 def strip_app_settings(config):
     """Return only the settings that are stored application-wide."""
-    return strip_browser_settings(config)
+    if not isinstance(config, dict):
+        return config
+    return {key: value for key, value in config.items()
+            if key in EXECUTION_SETTING_KEYS}
 
 
 def execution_config(parent_window):
@@ -78,10 +38,8 @@ def execution_config(parent_window):
 
 
 def strip_execution_settings(config):
-    """Return a project config without app-wide or retired settings."""
-    cleaned = strip_retired_settings(config)
-    if not isinstance(cleaned, dict):
-        return cleaned
-    for key in EXECUTION_SETTING_KEYS:
-        cleaned.pop(key, None)
-    return cleaned
+    """Return a project config without application-wide settings."""
+    if not isinstance(config, dict):
+        return config
+    return {key: value for key, value in config.items()
+            if key not in EXECUTION_SETTING_KEYS}

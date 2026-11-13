@@ -46,7 +46,7 @@ class TourStep:
 
 
 def _app_icon_path():
-    return Path(__file__).resolve().parents[1] / "build-assets" / f"{APP_ID}.svg"
+    return Path(__file__).resolve().parents[2] / "assets" / "build-assets" / f"{APP_ID}.svg"
 
 
 def _rounded_path(cr, x, y, width, height, radius):

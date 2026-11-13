@@ -13,14 +13,13 @@ from isoxya.ai.prompts import build_field_prompt, parse_json_object
 from isoxya.ai.providers.anthropic import (
     anthropic_chat_request, anthropic_generate_request,
     anthropic_model_details, anthropic_response_text,
-    list_anthropic_model_catalog, list_anthropic_models,
-    stream_anthropic_chat,
+    list_anthropic_model_catalog, stream_anthropic_chat,
 )
 from isoxya.ai.providers.base import (
     _http_error_message, _response_error, _timeout,
 )
 from isoxya.ai.providers.openai import (
-    list_openai_model_catalog, list_openai_models, openai_chat_request,
+    list_openai_model_catalog, openai_chat_request,
     openai_generate_request, openai_model_details, openai_response_text,
     stream_openai_chat,
 )
@@ -28,19 +27,6 @@ from isoxya.ai.providers.openai import (
 
 def _protocol(cfg):
     return provider_protocol(cfg.get("provider"))
-
-
-def list_models(config):
-    """The models the provider offers, in the order it lists them."""
-    cfg = normalize_config(config)
-    protocol = _protocol(cfg)
-    if protocol == "openai":
-        return list_openai_models(cfg, provider_info(cfg["provider"]))
-    if protocol == "anthropic":
-        return list_anthropic_models(cfg, provider_info(cfg["provider"]))
-    raise RuntimeError(
-        f"Provider '{provider_label(cfg['provider'])}' cannot list models."
-    )
 
 
 def list_model_catalog(config):

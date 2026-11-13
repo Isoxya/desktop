@@ -27,11 +27,8 @@ def is_builtin_config(config):
 def normalize_project_config(config):
     """Return project browser settings in their current built-in form.
 
-    Projects created before the built-in browser became the only backend may
-    still name Chrome, Firefox, a Flatpak application, or a profile directory.
-    Those choices have no supported equivalent: the project keeps working, but
-    it now opens in the embedded browser.  Unknown external-only fields are
-    dropped instead of being carried forward forever.
+    Browsers and profiles are chosen by the open project; only the embedded
+    browser is supported, so external values fall back to the built-in ones.
     """
     from isoxya.settings.defaults import (
         DEFAULT_PROJECT_CONFIG, DEFAULT_SELECTORS,
@@ -41,9 +38,6 @@ def normalize_project_config(config):
     )
 
     cleaned = dict(config) if isinstance(config, dict) else {}
-    for key in ("profile", "browser_app_id", "browser_exec"):
-        cleaned.pop(key, None)
-
     cleaned["browser"] = BROWSER_NAME
     cleaned["browser_type"] = BROWSER_TYPE
 

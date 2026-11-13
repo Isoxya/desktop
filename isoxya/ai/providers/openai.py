@@ -12,8 +12,9 @@ import urllib.parse
 import urllib.request
 
 from isoxya.ai.providers.base import (
-    _http_error_message, _request_headers, _response_error, _timeout,
-    build_options, normalize_tool_calls, provider_endpoint_url,
+    _http_error_message, _iter_sse_json, _request_headers, _response_error,
+    _timeout, build_options, normalize_tool_calls, provider_endpoint_url,
+    positive_int, request_json,
 )
 from isoxya.ai.transport import cancellable_urlopen
 
@@ -171,28 +172,18 @@ def openai_generate_request(cfg, info, text, images, system_prompt,
         endpoint="generate")
 
 
-def _openai_int(value):
-    if value is None or value == "":
-        return None
-    try:
-        number = int(float(value))
-    except (TypeError, ValueError):
-        return None
-    return number if number > 0 else None
-
-
 def _openai_context_window(entry):
     """A context limit, including Ollama's ``arch.context_length`` keys."""
     for source in ("context_window", "context_length", "max_context_length",
                    "max_input_tokens", "context"):
-        value = _openai_int(entry.get(source))
+        value = positive_int(entry.get(source))
         if value:
             return value
     lengths = []
     for key, value in entry.items():
         if not str(key or "").lower().endswith(".context_length"):
             continue
-        number = _openai_int(value)
+        number = positive_int(value)
         if number:
             lengths.append(number)
     return max(lengths) if lengths else None
@@ -223,7 +214,7 @@ def _openai_model_entry(entry):
                 (("max_tokens_per_minute", "tokens_per_minute", "tpm",
                   "rate_limit_tokens_per_minute"), "max_tokens_per_minute")):
             for source in sources:
-                value = _openai_int(entry.get(source))
+                value = positive_int(entry.get(source))
                 if value:
                     item[target] = value
                     break
@@ -257,31 +248,8 @@ def _openai_models_from_payload(payload):
 
 def _openai_models_payload(cfg, info):
     url = provider_endpoint_url(cfg, info, "models")
-    request = urllib.request.Request(
-        url, headers=_request_headers(cfg))
-    try:
-        with urllib.request.urlopen(
-                request, timeout=_timeout(cfg)) as response:
-            body = response.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as exc:
-        raise RuntimeError(
-            f"{_http_error_message(exc)} (from {url})") from exc
-    except urllib.error.URLError as exc:
-        raise RuntimeError(f"Could not reach {url}: {exc.reason}") from exc
-
-    try:
-        payload = json.loads(body)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(f"{url} did not return JSON: {body[:200]}") from exc
-    error = _response_error(payload)
-    if error:
-        raise RuntimeError("The provider reported an error: " + error)
+    payload = request_json(cfg, url)
     return payload
-
-
-def list_openai_models(cfg, info):
-    """The model names an OpenAI-compatible provider reports."""
-    return _openai_models_from_payload(_openai_models_payload(cfg, info))
 
 
 def list_openai_model_catalog(cfg, info):
@@ -313,26 +281,9 @@ def _openai_native_details(cfg, info, model, spec):
     if method == "POST":
         field = str(spec.get("model_field") or "model").strip() or "model"
         data = json.dumps({field: model}).encode("utf-8")
-    request = urllib.request.Request(
-        url, data=data, headers=_request_headers(cfg), method=method)
-    try:
-        with urllib.request.urlopen(
-                request, timeout=_timeout(cfg)) as response:
-            body = response.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as exc:
-        raise RuntimeError(
-            f"{_http_error_message(exc)} (from {url})") from exc
-    except urllib.error.URLError as exc:
-        raise RuntimeError(f"Could not reach {url}: {exc.reason}") from exc
-    try:
-        payload = json.loads(body)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(f"{url} did not return JSON: {body[:200]}") from exc
+    payload = request_json(cfg, url, data=data, method=method)
     if not isinstance(payload, dict):
         return {}
-    error = _response_error(payload)
-    if error:
-        raise RuntimeError("The provider reported an error: " + error)
     return _openai_details_entry(payload, model, spec)
 
 
@@ -351,24 +302,7 @@ def openai_model_details(cfg, info, model):
         base = provider_endpoint_url(cfg, info, "models").rstrip("/")
         quoted = urllib.parse.quote(model, safe="/")
         url = f"{base}/{quoted}"
-    request = urllib.request.Request(
-        url, headers=_request_headers(cfg))
-    try:
-        with urllib.request.urlopen(
-                request, timeout=_timeout(cfg)) as response:
-            body = response.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as exc:
-        raise RuntimeError(
-            f"{_http_error_message(exc)} (from {url})") from exc
-    except urllib.error.URLError as exc:
-        raise RuntimeError(f"Could not reach {url}: {exc.reason}") from exc
-    try:
-        payload = json.loads(body)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(f"{url} did not return JSON: {body[:200]}") from exc
-    error = _response_error(payload)
-    if error:
-        raise RuntimeError("The provider reported an error: " + error)
+    payload = request_json(cfg, url)
     if isinstance(payload, dict) and isinstance(payload.get("data"), dict):
         payload = payload["data"]
     return _openai_model_entry(payload)
@@ -405,44 +339,6 @@ def openai_response_text(data):
     if finish:
         raise RuntimeError(f"The provider returned no answer ({finish}).")
     raise RuntimeError("The provider returned no answer.")
-
-
-def _iter_openai_events(response):
-    """Yield parsed SSE data objects, with ``None`` for the ``[DONE]`` marker."""
-    data_lines = []
-    for raw in response:
-        line = raw.decode("utf-8", "replace").rstrip("\r\n")
-        if not line:
-            if data_lines:
-                payload = "\n".join(data_lines)
-                data_lines = []
-                if payload.strip() == "[DONE]":
-                    yield None
-                    return
-                try:
-                    yield json.loads(payload)
-                except json.JSONDecodeError:
-                    continue
-            continue
-        if line.startswith(":"):
-            continue
-        if line.startswith("data:"):
-            data_lines.append(line[5:].lstrip())
-        elif line.startswith(("event:", "id:", "retry:")):
-            continue
-        else:
-            # Some OpenAI-compatible servers omit SSE framing and send one
-            # JSON object per line.
-            data_lines.append(line)
-    if data_lines:
-        payload = "\n".join(data_lines)
-        if payload.strip() == "[DONE]":
-            yield None
-            return
-        try:
-            yield json.loads(payload)
-        except json.JSONDecodeError:
-            pass
 
 
 def _openai_token_usage(data):
@@ -538,7 +434,7 @@ def stream_openai_chat(cfg, url, request, on_chunk=None, should_stop=None):
     try:
         with cancellable_urlopen(request, timeout=_timeout(cfg),
                                    should_stop=should_stop) as response:
-            for data in _iter_openai_events(response):
+            for data in _iter_sse_json(response, done_marker="[DONE]"):
                 if data is None:
                     finished = True
                     break

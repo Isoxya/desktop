@@ -45,14 +45,6 @@ DEFAULT_EXECUTION_CONFIG = {
     "failure_snapshots": False,
 }
 
-# Backwards-compatible combined defaults.  Project persistence strips the
-# execution keys, and application settings strip the browser keys, so the two
-# scopes never bleed into one another.
-DEFAULT_WEBDRIVER_CONFIG = {
-    **DEFAULT_PROJECT_CONFIG,
-    **DEFAULT_EXECUTION_CONFIG,
-}
-
 # Application-wide presentation choices.  These are deliberately separate from
 # the WebDriver template: a new project should not inherit a UI preference as
 # if it were a browser setting.

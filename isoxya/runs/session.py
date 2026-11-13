@@ -28,7 +28,7 @@ from isoxya.app.events import (
 from isoxya.app.run_outcome import (
     RUNNING, outcome_for_failed_event, outcome_for_finished,
 )
-from isoxya.app.workers import start_daemon_thread
+from isoxya.app.helpers import start_daemon_thread
 from isoxya.browser.profiles.names import (
     DEFAULT_PROFILE, is_incognito, sanitize_profile_name,
 )

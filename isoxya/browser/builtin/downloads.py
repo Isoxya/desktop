@@ -21,25 +21,11 @@ from isoxya.browser.builtin.common import (
 _UNSAFE_NAME = re.compile(r"[^A-Za-z0-9._ ()-]+")
 
 
-def _safe_filename(name):
-    """A basename that cannot escape the staging directory."""
-    text = os.path.basename(str(name or "").replace("\\", "/")).strip()
-    text = _UNSAFE_NAME.sub("_", text).strip(" .")
-    return text or "download"
+from isoxya.browser.driver_helpers import (
+    _safe_filename, _unique_path, DownloadHelpersMixin,
+)
 
-
-def _unique_path(directory, name):
-    """A free path in ``directory``, keeping the original extension."""
-    stem, suffix = os.path.splitext(_safe_filename(name))
-    candidate = os.path.join(directory, stem + suffix)
-    counter = 2
-    while os.path.exists(candidate):
-        candidate = os.path.join(directory, "%s (%d)%s" % (stem, counter, suffix))
-        counter += 1
-    return candidate
-
-
-class BuiltinDownloadMixin:
+class BuiltinDownloadMixin(DownloadHelpersMixin):
 
     def _download_state(self):
         state = getattr(self, "_ws_downloads", None)
@@ -64,18 +50,6 @@ class BuiltinDownloadMixin:
         state = self._download_state()
         state["directory"] = os.path.abspath(
             os.path.expanduser(str(path))) if path else None
-
-    def _download_directory_main(self):
-        state = self._download_state()
-        directory = state.get("directory")
-        if not directory:
-            directory = state.get("temporary")
-            if not directory:
-                directory = tempfile.mkdtemp(prefix="isoxya-downloads-")
-                state["temporary"] = directory
-            state["directory"] = directory
-        os.makedirs(directory, exist_ok=True)
-        return directory
 
     def _hook_downloads(self, view):
         """Connect the profile's network session to this driver once."""
@@ -271,19 +245,6 @@ class BuiltinDownloadMixin:
                 getattr(error, "message", error) or "The browser download failed.")
             return
 
-    @staticmethod
-    def _public_download(record):
-        return {
-            "id": int(record.get("id") or 0),
-            "name": str(record.get("name") or "download"),
-            "path": str(record.get("path") or ""),
-            "url": str(record.get("url") or ""),
-            "mime": str(record.get("mime") or ""),
-            "status": str(record.get("status") or "pending"),
-            "error": record.get("error"),
-            "size": int(record.get("size") or 0),
-        }
-
     def downloads(self):
         """Metadata for downloads seen by this driver, without GObject values."""
         return [self._public_download(record)
@@ -304,32 +265,6 @@ class BuiltinDownloadMixin:
             except (TypeError, ValueError):
                 continue
         return None
-
-    def wait_for_download(self, timeout=60.0):
-        """Wait for the next finished download and return its metadata."""
-        timeout = max(0.0, float(timeout))
-        deadline = time.monotonic() + timeout
-        state = self._download_state()
-        while True:
-            if getattr(self.window, "stop_requested", False):
-                self.cancel_downloads()
-                raise TimeoutException(
-                    "Stopped by user while waiting for a browser download.")
-            for record in state["records"]:
-                if record.get("claimed"):
-                    continue
-                if record.get("status") == "finished":
-                    record["claimed"] = True
-                    return self._public_download(record)
-                if record.get("status") == "failed":
-                    record["claimed"] = True
-                    raise DownloadException(
-                        record.get("error") or "The browser download failed.")
-            if time.monotonic() >= deadline:
-                self.cancel_downloads()
-                raise TimeoutException(
-                    "No browser download finished within %.1fs" % timeout)
-            self.pump_main(min(0.05, max(0.0, deadline - time.monotonic())))
 
     def save_download(self, target, destination):
         """Copy a finished download to ``destination`` (a real path)."""
@@ -352,23 +287,6 @@ class BuiltinDownloadMixin:
         if os.path.realpath(source) != os.path.realpath(destination):
             shutil.copy2(source, destination)
         return destination
-
-    def consume_download(self, target):
-        """Remove a download's staging file after the action copied it."""
-        record = self._find_download(target)
-        if record is None:
-            return
-        path = record.get("path")
-        records = self._download_state()["records"]
-        try:
-            records.remove(record)
-        except ValueError:
-            pass
-        try:
-            if path and os.path.isfile(path):
-                os.remove(path)
-        except OSError:
-            pass
 
     def _unhook_downloads(self):
         """Disconnect this driver from shared network sessions."""
@@ -395,21 +313,3 @@ class BuiltinDownloadMixin:
                 pass
             record["status"] = "cancelled"
         self._cleanup_download_files()
-
-    def _cleanup_download_files(self):
-        state = self._download_state()
-        for record in state["records"]:
-            path = record.get("path")
-            try:
-                if path and os.path.isfile(path):
-                    os.remove(path)
-            except OSError:
-                pass
-        state["records"] = []
-        temporary = state.get("temporary")
-        if temporary:
-            try:
-                shutil.rmtree(temporary, ignore_errors=True)
-            except Exception:
-                pass
-            state["temporary"] = None

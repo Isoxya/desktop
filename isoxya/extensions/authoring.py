@@ -15,7 +15,7 @@ import tempfile
 from isoxya.extensions.manifest import (
     ACTION_ID_RE, ID_RE, ExtensionError, parse_extension,
 )
-from isoxya.project import save_app_state
+from isoxya.projects.core import save_app_state
 from isoxya.utils.files import atomic_copy_file
 
 

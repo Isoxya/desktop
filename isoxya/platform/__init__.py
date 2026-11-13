@@ -5,6 +5,6 @@ Everything in this package is GTK-free.  Linux keeps its XDG/libsecret/portal
 behavior; Windows uses the helpers here.
 """
 
-from isoxya.platform import capabilities, notifications, paths, process, secrets
+from isoxya.platform import capabilities, notifications, paths, process
 
-__all__ = ["capabilities", "notifications", "paths", "process", "secrets"]
+__all__ = ["capabilities", "notifications", "paths", "process"]

@@ -4,8 +4,7 @@
 The timeline interleaves the run's lifecycle statuses with its top-level
 actions, so the opening "Run started" status sits above the first action and
 the terminal status sits below the last one.  Action rows are updated in
-place as the journal advances.  This is the only execution record in the
-window; verbose logging has been removed.
+place as the journal advances.
 """
 
 import gi

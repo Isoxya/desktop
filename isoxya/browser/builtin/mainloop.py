@@ -16,8 +16,11 @@ from isoxya.browser.builtin.script import (
     _decode, _wrap, _wrap_async, javascript_to_python,
 )
 
+from isoxya.browser.driver_helpers import (
+    MainLoopHelpersMixin,
+)
 
-class BuiltinMainLoopMixin:
+class BuiltinMainLoopMixin(MainLoopHelpersMixin):
 
     def __init__(self, window):
         self.window = window
@@ -41,31 +44,6 @@ class BuiltinMainLoopMixin:
                 pass
         return broker
 
-    def _submit(self, fn, label="operation", timeout=None, interruptible=True):
-        if self._closed:
-            raise WebDriverException("The built-in browser session is closed (driver.quit() was called).")
-        if interruptible and getattr(self.window, "stop_requested", False):
-            raise TimeoutException("Stopped by user before %s" % label)
-        if timeout is None:
-            timeout = JOB_TIMEOUT
-        if threading.current_thread() is threading.main_thread():
-            # Already on the GTK main thread: run inline instead of deadlocking
-            # against our own idle callback.
-            return fn()
-        job = _Job(fn, label, interruptible)
-        GLib.idle_add(_run_job, job)
-        deadline = time.monotonic() + timeout
-        while not job.event.wait(0.02):
-            if job.interruptible and getattr(self.window, "stop_requested", False):
-                job.abandoned = True
-                raise TimeoutException("Stopped by user while %s" % label)
-            if time.monotonic() > deadline:
-                job.abandoned = True
-                raise TimeoutException("Timed out after %.0fs while %s" % (timeout, label))
-        if job.error is not None:
-            raise job.error
-        return job.result
-
     @staticmethod
     def _main_context():
         ctx = None
@@ -88,27 +66,6 @@ class BuiltinMainLoopMixin:
                 ctx.iteration(False)
             else:
                 time.sleep(0.002)
-
-    def pump_main(self, seconds=0.2):
-        """Iterate the GTK main loop for a moment.
-
-        Polling loops (``WebDriverWait``-style) that run on the main thread
-        have to keep the loop moving or page timers, loads and dialog signals
-        never fire.  On the worker thread this is only a short pause: GTK and
-        WebKit may be touched from the main loop alone.
-        """
-        if threading.current_thread() is not threading.main_thread():
-            time.sleep(float(seconds))
-            return
-        ctx = self._main_context()
-        deadline = time.monotonic() + max(0.0, float(seconds))
-        while time.monotonic() < deadline:
-            if getattr(self.window, "stop_requested", False):
-                return
-            if ctx.pending():
-                ctx.iteration(False)
-            else:
-                time.sleep(0.005)
 
     def _run_on(self, view, script, timeout=None, label="JavaScript"):
         if timeout is None:
@@ -192,12 +149,6 @@ class BuiltinMainLoopMixin:
 
         return self._submit(job, label, timeout)
 
-    def _js_async(self, body, label="async JavaScript", timeout=None,
-                  args_json="[]", frame_path=None):
-        return self._js_async_on(
-            self._current_handle, body, label, timeout,
-            args_json=args_json, frame_path=frame_path)
-
     def _js_on(self, handle, body, label="JavaScript", timeout=None, missing="window"):
         # WebDriver element references are scoped to the window that created
         # them.  Fail immediately instead of silently evaluating the token in
@@ -213,9 +164,6 @@ class BuiltinMainLoopMixin:
             return self._run_on(view, script, timeout, label)
 
         return self._submit(job, label, timeout)
-
-    def _js(self, body, label="JavaScript", timeout=None):
-        return self._js_on(self._current_handle, body, label, timeout)
 
     def _sync_views_main(self):
         pw = self.window
@@ -311,23 +259,6 @@ class BuiltinMainLoopMixin:
             raise NoSuchWindowException("No tab is open (handle %r)." % (handle,))
         return handle, view
 
-    def _ensure_visible_main(self):
-        pw = self.window
-        detached = getattr(pw, "detached_browser_window", None)
-        if detached is not None:
-            try:
-                detached.present()
-            except Exception:
-                pass
-            return
-        split = getattr(pw, "overlay_split_view", None)
-        if split is not None:
-            try:
-                if not split.get_show_sidebar():
-                    split.set_show_sidebar(True)
-            except Exception:
-                pass
-
     def startup(self):
         def job():
             self._ensure_visible_main()
@@ -337,15 +268,6 @@ class BuiltinMainLoopMixin:
 
         self._submit(job, "attach to the built-in browser")
         print("Built-in browser driver attached to the embedded browser panel.")
-
-    def implicitly_wait(self, seconds):
-        try:
-            self._implicit_wait = float(seconds)
-        except (TypeError, ValueError):
-            self._implicit_wait = 0.0
-
-    def set_page_load_timeout(self, seconds):
-        self._page_load_timeout = seconds
 
     def set_script_timeout(self, seconds):
         self._script_timeout = seconds

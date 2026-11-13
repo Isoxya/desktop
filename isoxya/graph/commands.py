@@ -268,20 +268,10 @@ def rename_transient(target, old_name, new_name):
     return changed
 
 
-def promote_hidden(target, old_name, new_name, position=(0, 0), level=""):
-    """Compatibility spelling for :func:`promote_transient`."""
-    return promote_transient(target, old_name, new_name, position, level)
-
-
-def rename_hidden(target, old_name, new_name):
-    """Compatibility spelling for :func:`rename_transient`."""
-    return rename_transient(target, old_name, new_name)
-
-
 __all__ = [
     "bind_input", "bind_output", "bind_variable_output_to_input",
     "clear_output", "connect_action_output", "detach_input",
-    "disconnect_edge", "disconnect_output", "promote_hidden",
-    "promote_transient", "rename_hidden", "rename_transient",
+    "disconnect_edge", "disconnect_output",
+    "promote_transient", "rename_transient",
     "set_output_to_variable", "set_setting", "unbind",
 ]

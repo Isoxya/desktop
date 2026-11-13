@@ -10,6 +10,8 @@ command engine can all use it.
 from dataclasses import dataclass
 
 from isoxya.actions.runtime.execution.errors import matches_error_filter
+from isoxya.utils.text import whole_number as _number
+
 from isoxya.actions.spec import RETRY_KEYS
 
 # Names that only read state or wait for it.  Repeating them cannot create a
@@ -56,14 +58,6 @@ def _whole_number(value, default):
     except (TypeError, ValueError):
         return default
     return max(0, number)
-
-
-def _number(value, default):
-    try:
-        number = float(str(value).strip())
-    except (TypeError, ValueError):
-        return default
-    return max(0.0, number)
 
 
 def retry_policy(action):

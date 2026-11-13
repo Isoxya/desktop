@@ -45,7 +45,7 @@ def _project_overview(window):
             "children": _child_count(value),
         })
 
-    from isoxya.project.subflows import input_rows
+    from isoxya.projects.core.subflows import input_rows
 
     subflows = []
     for subflow in getattr(window, "subflows", None) or []:
@@ -144,7 +144,7 @@ def _get_action(window, arguments):
 
 def _get_subflow(window, arguments):
     """Read one of the project's subflows: inputs and action tree."""
-    from isoxya.project.subflows import find_subflow, input_rows
+    from isoxya.projects.core.subflows import find_subflow, input_rows
 
     reference = str(arguments.get("id") or arguments.get("name")
                     or arguments.get("subflow") or "").strip()
@@ -182,7 +182,7 @@ def _get_subflow(window, arguments):
 
 def _list_subflows(window):
     """List every project subflow with its inputs and protection state."""
-    from isoxya.project.subflows import (
+    from isoxya.projects.core.subflows import (
         input_rows, subflow_call_settings, subflow_output_names,
     )
 
@@ -220,7 +220,7 @@ def _list_subflows(window):
 
 def _get_subflow_documentation(window, arguments):
     """Read the complete documentation for one project subflow."""
-    from isoxya.project.subflows import (
+    from isoxya.projects.core.subflows import (
         find_subflow, subflow_documentation,
     )
 
@@ -571,7 +571,7 @@ def _search_project(window, arguments):
                 })
 
     if kind in ("all", "subflow"):
-        from isoxya.project.subflows import input_rows
+        from isoxya.projects.core.subflows import input_rows
 
         for subflow in getattr(window, "subflows", None) or []:
             name = str(subflow.get("name") or "")

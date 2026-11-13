@@ -19,3 +19,17 @@ def natural_sort_key(value):
     # Compare the natural parts first; the spelling only breaks exact ties,
     # so a name that is a prefix ("a") stays before its extension ("a2").
     return natural, text
+
+
+def truthy(value):
+        if isinstance(value, str):
+            return value.strip().lower() in ("1", "true", "yes", "on")
+        return bool(value)
+
+
+def whole_number(value, default):
+        try:
+            number = float(str(value).strip())
+        except (TypeError, ValueError):
+            return default
+        return max(0.0, number)

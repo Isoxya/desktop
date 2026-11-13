@@ -60,7 +60,7 @@ def start_driver(parent_window, driver):
         from isoxya.browser.builtin import create_builtin_driver
         driver = create_builtin_driver(parent_window)
     elif backend.name == CEF2GTK:
-        from isoxya.browser.cef2gtk.factory import create_cef2gtk_driver
+        from isoxya.browser.cef2gtk.driver import create_cef2gtk_driver
         driver = create_cef2gtk_driver(parent_window)
     else:
         raise RuntimeError(

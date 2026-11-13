@@ -7,7 +7,7 @@ from isoxya.actions.runtime.execution.errors import ActionError
 from isoxya.actions.runtime.scope import RuntimeScope
 from isoxya.actions.spec import ActionSpec, Param, ParamType
 from isoxya.secrets import resolve_secret_refs
-from isoxya.project.subflows import (
+from isoxya.projects.core.subflows import (
     SUBFLOW_TAB_SEPARATE, apply_subflow_inputs, call_argument_problems,
     find_subflow, parse_argument_lines, subflow_call_settings,
 )
@@ -229,8 +229,7 @@ def _finish_subflow_call(ctx, name, driver, result):
              if isinstance(result, FlowResult)
              and result.kind is ControlFlow.RETURN else None)
     if value is not None:
-        # A project written before Return became a dictionary may still hand
-        # back one scalar.  Keep it available under its old save_to name.
+        # A returned value is stored as one value in the caller's output.
         value = ctx.detach(value)
 
     destination = str(ctx.action.get("save_to") or "").strip().lstrip("@")

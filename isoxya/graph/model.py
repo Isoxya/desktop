@@ -28,6 +28,13 @@ ORGANIZATION = ("Comment", "Comment_Note")
 _FLOWLESS = ORGANIZATION
 
 
+def role_of(action):
+    """The block role of an action, or an empty string."""
+    spec = get_spec(str(action.get("name") or ""))
+    return spec.block_role if spec is not None else ""
+
+
+
 @dataclass(eq=False)
 class Port:
     side: str
@@ -461,10 +468,10 @@ class _Builder:
                 nodes.append(node)
                 index += 1
                 continue
-            role = _role(action)
+            role = role_of(action)
             if role == "if":
                 chain = [action]
-                while index + len(chain) < len(actions) and _role(
+                while index + len(chain) < len(actions) and role_of(
                         actions[index + len(chain)]) in ("else_if", "else"):
                     chain.append(actions[index + len(chain)])
                 state, made = self._if_chain(chain, state, depth, parent)
@@ -476,7 +483,7 @@ class _Builder:
                 handlers = 0
                 while scan < len(actions):
                     follower = actions[scan]
-                    follower_role = _role(follower)
+                    follower_role = role_of(follower)
                     if follower_role in ("catch", "finally"):
                         chain.append(follower)
                         handlers += 1
@@ -633,7 +640,7 @@ class _Builder:
         outs = []
         base = state
         for action in chain:
-            role = _role(action)
+            role = role_of(action)
             node = self.make_node(action, depth, parent)
             io = self.ports_for(node)
             if role == "try":
@@ -667,11 +674,6 @@ def _readable(name):
     return " ".join(str(name or "").replace("_", " ").split())
 
 
-def _role(action):
-    spec = get_spec(str(action.get("name") or ""))
-    return spec.block_role if spec is not None else ""
-
-
 def _subtitle(action, spec):
     """One line that says what the action is set to do."""
     from isoxya.actions.spec import ParamType
@@ -693,7 +695,7 @@ def _subtitle(action, spec):
     return ""
 
 
-def build_graph(actions, variables=None, registry=None, detached=()):
+def build_graph(actions, variables=None, registry=None):
     """The graph of a project's action list.
 
     This is read-only: the caller's action dictionaries are never changed.

@@ -9,6 +9,7 @@ from isoxya.command_engine.language import SEPARATOR, escape_piece
 from isoxya.secrets import is_secret, redact_value
 
 
+from isoxya.utils.text import truthy as _as_bool
 class ToolError(Exception):
     """A tool call that the agent can answer and try again."""
 
@@ -118,12 +119,6 @@ def _json_result(value, limit=_JSON_LIMIT):
         {"truncated": True, "preview": text[:limit]},
         ensure_ascii=False,
     )
-
-def _as_bool(value):
-    """Accept the booleans a model sometimes writes as strings."""
-    if isinstance(value, str):
-        return value.strip().lower() in ("1", "true", "yes", "on")
-    return bool(value)
 
 def _encoded_length(value):
     """The JSON length of one value, or ``None`` when it cannot be encoded."""

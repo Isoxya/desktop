@@ -290,7 +290,7 @@ stage_appimage() {
   install -m 644 "$SOURCE/tools/assets/isoxya.desktop" \
     "$appdir/isoxya.desktop"
   install -m 644 \
-    "$SOURCE/isoxya/build-assets/io.github.isoxya.Isoxya.svg" \
+    "$SOURCE/assets/build-assets/io.github.isoxya.Isoxya.svg" \
     "$appdir/isoxya.svg"
   install -m 644 "$SOURCE/tools/assets/isoxya.png" \
     "$appdir/isoxya.png"

@@ -275,15 +275,14 @@ optionally a browser profile it was tested with.
 - Choosing a file or folder copies it into the project's private asset cache
   immediately, before the next save.  The running project therefore uses its
   own copy and the original can be moved or deleted at once.
-- Export produces the same archive plus optional `subflows/*.isy`
-  members and an optional `profile/*.wsp` member.
+- Export produces the same archive plus an optional `profile/*.wsp` member.
+  Project subflows live in the project file itself.
 - A profile can also be exchanged on its own as a `.isy` bundle with
   only `manifest.json` and one `profile/*.wsp` member.  `.wsp` remains the
   internal profile archive format; `.isy` is the exchange format.
 - The export dialog asks what to include.  The browser profile is off by
   default because it contains cookies and site sessions.
-- Importing a bundle installs its subflow projects into the app-level library.
-  If the bundle carries a browser profile, the app asks whether to install it;
+- If a bundle carries a browser profile, the app asks whether to install it;
   declining asks the user to choose an already-installed profile instead.
   Opening a bundle as a project uses the same prompt before it is loaded.
 - Save is atomic and keeps the previous archive as `.bak`.  The backup is a
@@ -294,9 +293,8 @@ optionally a browser profile it was tested with.
   recompressed for an ordinary action edit.
 - A full rebuild streams each asset into the archive and stores it without
   deflating it.  Files are never held in memory all at once.
-- Export clones a project with no old extras and appends the selected
-  subflows, profile and a new manifest.  It falls back to a streaming rewrite
-  only when an old profile or subflow must be removed.
+- Export clones a project and appends the selected profile and a new manifest.
+  It falls back to a streaming rewrite when an old profile must be removed.
 - Extracted assets keep their archived timestamps, so loading and saving a
   project again does not look like an asset change.
 
@@ -728,6 +726,9 @@ state once on drop.
 
 ## ADR 0015: Linux CEF compatibility mode
 
+> **Superseded.** This records the removed Linux Compatibility Mode setting.
+> ADR 0016 describes the current backend selection.
+
 - Status: superseded by ADR 0016
 - Date: 2026-12-07
 
@@ -780,13 +781,13 @@ verified, and stripped when packaged.
 
 ### Implementation status
 
-- `isoxya/settings/defaults.py` and `isoxya/settings/ui_preferences.py`
+- `isoxya/settings/defaults.py` and `isoxya/ui/settings_preferences.py`
   own the default and validation.
 - `isoxya/platform/capabilities.py` selects WebKitGTK or CEF on Linux and
   reports CEF availability.
 - `isoxya/browser/backends.py` caches the selection and resolves the
   `cef2gtk` runtime.
-- `isoxya/settings/ui/forms/browser_profile/layout.py` shows the Linux-only
+- `isoxya/ui/settings/forms/browser_profile/layout.py` shows the Linux-only
   switch; `isoxya/ui/shell/session.py` rebuilds tabs after a change.
 - The Flatpak manifest builds `cef2gtk` against CEF 134, installs the Python
   binding into the app's site-packages, and stages the stripped CEF runtime
@@ -882,8 +883,8 @@ cef2gtk checkout uses that repository as `origin`.
 - `isoxya/` replaces the old Python package, and all imports, tests, build
   files, desktop assets, icons, and Windows packaging use the new name.
 - `io.github.isoxya.Isoxya.yml` is the Flatpak manifest.
-- `isoxya/project/archive.py` writes and reads only `isoxya-project`.
-- `isoxya/project/schema.py` reads and writes only schema version 1.
+- `isoxya/projects/core/archive.py` writes and reads only `isoxya-project`.
+- `isoxya/projects/core/schema.py` reads and writes only schema version 1.
 - `tools/build-windows.ps1` downloads the pinned cef2gtk archive from the new
   repository; the archive hash is unchanged.
 
