@@ -5,18 +5,10 @@ The built-in browser is the only backend, so this source offers the
 built-in browser and its library profiles.
 """
 
-from isoxya.browser.selection import browser_token_for_config
+from isoxya.browser.selection import (
+    browser_choices as selectable_browsers, browser_token_for_config,
+)
 from isoxya.command_engine.language import SEPARATOR, escape_piece
-
-
-def selectable_browsers():
-    return [{
-        "label": "Built-in Browser",
-        "name": "Builtin",
-        "type": "builtin",
-        "app_id": "",
-        "exec": "",
-    }]
 
 
 def current_browser(palette, choices=None):

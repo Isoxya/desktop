@@ -10,12 +10,10 @@ virtual filesystem, and report what happened.
 import os
 import re
 import shutil
-import tempfile
-import time
 import urllib.parse
 
 from isoxya.browser.builtin.common import (
-    DownloadException, TimeoutException,
+    DownloadException,
 )
 
 _UNSAFE_NAME = re.compile(r"[^A-Za-z0-9._ ()-]+")

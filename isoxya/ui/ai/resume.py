@@ -13,6 +13,7 @@ from isoxya.ai.config import tool_calls_require_signatures
 from isoxya.app.helpers import start_daemon_thread
 from isoxya.secrets import redact_text
 
+from isoxya.ui.ai.common import prepare_calls_on_main
 from isoxya.ui.icons import Icon
 
 
@@ -240,8 +241,7 @@ class AIResumeMixin:
         self._ai_checkpoint(force=True)
 
         def prepare_calls(calls):
-            self._ai_call_main(
-                lambda: self._ai_prepare_tool_calls(calls, run_id))
+            prepare_calls_on_main(self, calls, run_id)
 
         def work():
             error = None

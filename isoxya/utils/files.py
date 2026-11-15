@@ -4,6 +4,7 @@
 import os
 import shutil
 import tempfile
+import time
 
 try:
     import fcntl
@@ -126,3 +127,21 @@ def atomic_copy_file(src, dest):
                 os.unlink(tmp_path)
             except OSError:
                 pass
+
+
+def timestamp_tag():
+    """A compact timestamp for backup names."""
+    return time.strftime("%Y%m%d-%H%M%S")
+
+
+def unique_path(path):
+    """A free path next to ``path``, keeping its extension."""
+    if not os.path.exists(path):
+        return path
+    base, extension = os.path.splitext(path)
+    counter = 1
+    candidate = f"{base}-{counter}{extension}"
+    while os.path.exists(candidate):
+        counter += 1
+        candidate = f"{base}-{counter}{extension}"
+    return candidate

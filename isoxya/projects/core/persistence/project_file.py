@@ -8,12 +8,10 @@ decoded is reported instead of being silently replaced by an empty one.
 
 import copy
 import os
-import time
 
 from isoxya import variables as variable_module
 from isoxya.actions.tree import (
     MAX_ACTION_DEPTH, ActionTreeError, action_path, ensure_action_ids,
-    walk_actions,
 )
 from isoxya.graph import view_state as view_state_module
 from isoxya.graph.geometry import finite_point
@@ -22,6 +20,10 @@ from isoxya.variables import storage as variable_storage
 from isoxya.browser.config import normalize_project_config
 from isoxya.projects.core.archive import (
     read_archive, read_project_json, write_archive,
+)
+from isoxya.utils.files import (
+    timestamp_tag as _timestamp,
+    unique_path as _unique_path,
 )
 from isoxya.projects.core.chat import _validate_ai_run, _validate_chat
 from isoxya.projects.core.errors import StateLoadError
@@ -42,21 +44,6 @@ from isoxya.settings.execution import strip_execution_settings
 from isoxya.utils.files import clone_file
 
 BACKUP_SUFFIX = ".bak"
-
-def _timestamp():
-    return time.strftime("%Y%m%d-%H%M%S")
-
-
-def _unique_path(path):
-    if not os.path.exists(path):
-        return path
-    base, ext = os.path.splitext(path)
-    counter = 1
-    candidate = f"{base}-{counter}{ext}"
-    while os.path.exists(candidate):
-        counter += 1
-        candidate = f"{base}-{counter}{ext}"
-    return candidate
 
 
 def backup_state_file(state_file_path, reason="backup"):

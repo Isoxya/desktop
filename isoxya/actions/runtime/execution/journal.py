@@ -24,6 +24,7 @@ from isoxya.secrets import (
     decode_secret_values, encode_secret_values, redact_value,
 )
 from isoxya.utils.files import atomic_write_text
+from isoxya.utils.lists import trim_oldest as trim_completed_entries
 from isoxya.variables import (
     BlobResolver, ProjectBlobStore, app_blob_cache, decode_file_values,
     encode_file_values,
@@ -43,16 +44,6 @@ JOURNAL_WRITE_EVERY = 20
 # changing recovery semantics.
 JOURNAL_MAX_COMPLETED = 1000
 
-
-def trim_completed_entries(entries, limit=JOURNAL_MAX_COMPLETED):
-    """Drop the oldest completed entries and return how many were removed."""
-    if not isinstance(entries, list):
-        return 0
-    overflow = len(entries) - max(0, int(limit))
-    if overflow <= 0:
-        return 0
-    del entries[:overflow]
-    return overflow
 
 # Only settings that change what a run does belong in the project hash.
 # Retired settings and the journal opt-in must not invalidate a saved run.

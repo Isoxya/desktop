@@ -5,7 +5,7 @@ from isoxya.actions.spec import (
     ActionSpec, Param, ParamType, save_to,
 )
 from isoxya.actions.constants import (
-    EXTRACT_SOURCES, ai_provider_labels, ai_provider_options,
+    EXTRACT_SOURCES,
 )
 from isoxya.actions.registry import action
 

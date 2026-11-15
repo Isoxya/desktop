@@ -4,9 +4,6 @@
 from isoxya.actions.spec import (
     ActionSpec, Param, ParamType, save_to,
 )
-from isoxya.actions.constants import (
-    ai_provider_labels, ai_provider_options,
-)
 from isoxya.actions.registry import action
 
 from isoxya.actions.ai.params import ai_settings_params

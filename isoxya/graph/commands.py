@@ -209,7 +209,6 @@ def _transient_type(target, name):
 def promote_transient(target, old_name, new_name, position=(0, 0), level=""):
     """Give a generated value a name, using ordinary project commands."""
     from isoxya.command_engine.language import SEPARATOR
-    from isoxya.graph import view_state as vs
     from isoxya.variables import name_problem
     problem = name_problem(new_name)
     if problem:

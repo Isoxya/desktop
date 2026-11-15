@@ -65,3 +65,9 @@ class AICommonMixin:
             return
         if cursor is not None:
             widget.set_cursor(cursor)
+
+
+def prepare_calls_on_main(owner, calls, run_id):
+    """Queue tool-call preparation on the owner's main-loop helper."""
+    owner._ai_call_main(
+        lambda: owner._ai_prepare_tool_calls(calls, run_id))

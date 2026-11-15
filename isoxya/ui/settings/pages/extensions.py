@@ -12,6 +12,7 @@ from isoxya.extensions.authoring import slug, write_extension
 from isoxya.extensions.manifest import ExtensionError
 from isoxya.extensions.store import get_store
 from isoxya.ui import file_dialogs
+from isoxya.ui.dialog_helpers import toast_to_parent
 from isoxya.ui.key_handling import close_on_escape
 
 from isoxya.ui.icons import Icon
@@ -176,9 +177,7 @@ class ExtensionsPage:
         return self.settings_window or self.parent_window
 
     def _toast(self, message):
-        overlay = getattr(self.parent_window, "toast_overlay", None)
-        if overlay is not None:
-            overlay.add_toast(Adw.Toast.new(message))
+        toast_to_parent(self, message)
 
     def _show_error(self, heading, body):
         show = getattr(self.parent_window, "_show_error_dialog", None)

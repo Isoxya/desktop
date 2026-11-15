@@ -23,7 +23,7 @@ from isoxya.actions.runtime.variable_paths import resolve_variable_path
 from isoxya.settings.execution import execution_config
 from isoxya.variables import reference_parts, type_label
 from isoxya.variables.references import split_var_path
-from isoxya.variables.tree import walk_path
+from isoxya.variables.tree import holds_value as _contains_identity, walk_path
 
 FOR_EACH_MODES = (
     "Auto", "List items", "Dictionary values", "Dictionary keys",
@@ -573,18 +573,6 @@ def _variable_location(runtime_vars, reference, parent_window,
             f"Cannot assign into a {type(container).__name__} "
             f"at '@{target}'.")
     return container, key
-
-
-def _contains_identity(value, target):
-    """Whether ``value`` is ``target`` or contains it as a container."""
-    if value is target:
-        return True
-    if isinstance(value, dict):
-        return any(_contains_identity(item, target)
-                   for item in value.values())
-    if isinstance(value, list):
-        return any(_contains_identity(item, target) for item in value)
-    return False
 
 
 def _move_variable(ctx):

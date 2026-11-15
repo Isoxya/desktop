@@ -17,7 +17,6 @@ from gi.repository import GLib
 
 from isoxya.browser.builtin.common import JOB_TIMEOUT
 from isoxya.browser.builtin.jobs import _Job, _run_job
-from isoxya.browser.builtin.script import _decode, _wrap, _wrap_async
 from isoxya.browser.compat import (
     DownloadException, TimeoutException, WebDriverException,
 )

@@ -11,7 +11,7 @@ the order of the list, so *connecting* one card to another is *moving* it to
 run right after that card, and the cards around its old place join up.
 """
 
-from isoxya.actions.registry import get_spec, normalize_action
+from isoxya.actions.registry import normalize_action
 from isoxya.actions.tree import (
     ActionTreeError, OUT_OF_TREE, action_list, action_path,
     ensure_action_ids, find_action_anywhere, holds, is_out_of_tree,

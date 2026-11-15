@@ -5,21 +5,20 @@ import json
 import time
 
 from isoxya.browser.builtin.common import (
-    InvalidSelectorException, NoSuchElementException, TimeoutException,
+    InvalidSelectorException, TimeoutException,
     WebDriverException, _CLICK_SEQ, _CONTEXT_SEQ, _HOVER_SEQ,
 )
-from isoxya.browser.builtin.element import BuiltinElement, _enc_arg
+from isoxya.browser.builtin.element import (
+    BuiltinElement, _enc_arg, find_element_on,
+)
 from isoxya.browser.builtin.script import _wrap
-from isoxya.browser.locators import SUPPORTED_BY, missing_element_message
+from isoxya.browser.locators import SUPPORTED_BY
 
 
 class BuiltinElementMixin:
 
     def find_element(self, by, value):
-        found = self.find_elements(by, value)
-        if not found:
-            raise NoSuchElementException(missing_element_message(by, value))
-        return found[0]
+        return find_element_on(self, by, value)
 
     def find_elements(self, by, value):
         if str(by) not in SUPPORTED_BY:

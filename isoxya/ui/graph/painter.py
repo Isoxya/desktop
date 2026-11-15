@@ -27,7 +27,7 @@ from isoxya.graph import ports as kinds
 from isoxya.graph.level import BOUNDARY_KINDS
 from isoxya.ui.graph.motion_paint import MotionPainter
 from isoxya.graph.layout import (
-    FLOW_IN, INDENT, MENU_GAP, MENU_H, MENU_W, OPEN_W, ROW_H, SUBTITLE_H,
+    FLOW_IN, INDENT, MENU_GAP, MENU_W, OPEN_W, ROW_H, SUBTITLE_H,
     TITLE_H, V_GAP, header_height, menu_rect, open_rect, pin_anchor_key,
     pin_offset, row_height,
 )

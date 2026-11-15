@@ -1,17 +1,15 @@
 # -*- coding: utf-8 -*-
 """Driver lifecycle and the worker-thread/main-loop bridge."""
 
-import threading
 import time
 
 from gi.repository import Gio, GLib
 
 from isoxya.browser.builtin.common import (
     JOB_TIMEOUT, JavascriptException, NoSuchWindowException,
-    StaleElementReferenceException, TimeoutException, WebDriverException,
+    StaleElementReferenceException, TimeoutException,
 )
 from isoxya.browser.builtin.dialogs import DialogBroker
-from isoxya.browser.builtin.jobs import _Job, _run_job
 from isoxya.browser.builtin.script import (
     _decode, _wrap, _wrap_async, javascript_to_python,
 )

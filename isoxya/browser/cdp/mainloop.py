@@ -1,12 +1,10 @@
 # -*- coding: utf-8 -*-
 """Worker-thread/main-loop bridge for the CDP driver."""
 
-import threading
 import time
 
 from gi.repository import GLib
 
-from isoxya.browser.builtin.jobs import _Job, _run_job
 from isoxya.browser.builtin.script import (
     _decode, _wrap, _wrap_async,
 )

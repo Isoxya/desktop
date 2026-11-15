@@ -18,7 +18,7 @@ from isoxya.app.session import command_target
 from isoxya.command_engine.engine import carry_out
 from isoxya.secrets import redact_text
 from isoxya.command_engine.language import (
-    SEPARATOR, CommandError,
+    CommandError,
 )
 from isoxya.ui.shell.errors import clear_status_error, show_error_toast
 
