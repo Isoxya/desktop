@@ -51,18 +51,20 @@ def _event_summary(event):
         ActionStarted, ActionFinished, ActionFailed, StatusUpdate,
         VariablesUpdated,
     )
+    # ASCII only: the log must print on consoles that are not UTF-8 (for
+    # example Windows cp1252), where a non-ASCII marker ends the run.
     if isinstance(event, ActionStarted):
-        return redact_text(f"  → {event.action.get('name', '?')}")
+        return redact_text(f"  -> {event.action.get('name', '?')}")
     if isinstance(event, ActionFinished):
         return redact_text(
-            f"  ✓ {event.action.get('name', '?')} ({event.status})")
+            f"  ok {event.action.get('name', '?')} ({event.status})")
     if isinstance(event, ActionFailed):
-        return redact_text(f"  ✗ {event.action.get('name', '?')} failed")
+        return redact_text(f"  FAILED {event.action.get('name', '?')}")
     if isinstance(event, StatusUpdate):
-        return redact_text(f"  · {event.text}")
+        return redact_text(f"  - {event.text}")
     if isinstance(event, VariablesUpdated):
-        return "  · variables updated"
-    return f"  · {type(event).__name__}"
+        return "  - variables updated"
+    return f"  - {type(event).__name__}"
 
 
 def _walk_action_paths(actions, prefix=()):
@@ -451,7 +453,10 @@ def run_project(path, variables=None, run_timeout=0, offscreen=False,
     window.subflows = subflows
     window.state_file_path = os.path.abspath(os.fspath(path))
     if run_timeout > 0:
+        # The interpreter reads the application-wide config first, so the
+        # command-line value must be set there as well.
         window.webdriver_config["run_timeout"] = run_timeout
+        window.default_webdriver_config["run_timeout"] = run_timeout
 
     if json_output or report_path:
         report = runtime["RunReport"](

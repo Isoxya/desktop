@@ -1,5 +1,4 @@
 # Tooling configuration only: WebStudio is packaged with Meson/Flatpak, not pip.
-# See REFACTOR_PLAN.md §5 Phase 0.
 
 [tool.pytest.ini_options]
 minversion = "7.0"

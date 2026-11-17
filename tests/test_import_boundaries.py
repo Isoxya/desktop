@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """Import boundaries keep the domain testable without GTK.
 
-The rules are in REFACTOR_PLAN.md §2.1.  They are checked from the source tree
-(no imports, so a broken GTK stack cannot hide a violation) and by importing
-the headless domain in a subprocess where ``gi`` is unavailable.
+The rules are checked from the source tree (no imports, so a broken GTK stack
+cannot hide a violation) and by importing the headless domain in a subprocess
+where ``gi`` is unavailable.
 """
 
 import ast
