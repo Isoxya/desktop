@@ -853,7 +853,7 @@ class WindowSessionMixin:
              subflow_protected, subflow_description,
              subflow_input_descriptions, subflow_tab_mode,
              subflow_tab_profile, local_subflows, extension,
-             view_state, variable_meta, _detached_actions) = loaded
+             view_state, variable_meta) = loaded
 
             if profile_name:
                 self._apply_profile_choice(
