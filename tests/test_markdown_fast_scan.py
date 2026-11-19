@@ -6,7 +6,7 @@ import re
 import unittest
 from unittest import mock
 
-from webstudio.ai.ui import markdown
+from isoxya.ai.ui import markdown
 
 
 ALPHABET = list("ab c.,\n") + [

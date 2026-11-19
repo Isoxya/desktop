@@ -5,8 +5,8 @@ import threading
 import time
 import unittest
 
-from webstudio.app.timestamps import command_timestamp, log_timestamp
-from webstudio.app.workers import start_daemon_thread
+from isoxya.app.timestamps import command_timestamp, log_timestamp
+from isoxya.app.workers import start_daemon_thread
 
 
 class AppServiceTest(unittest.TestCase):

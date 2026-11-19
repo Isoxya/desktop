@@ -6,16 +6,16 @@ import unittest
 
 from tests.support import REPO_ROOT
 
-PACKAGE = REPO_ROOT / "webstudio"
+PACKAGE = REPO_ROOT / "isoxya"
 
 # Windows that are meant to stay open when Esc is pressed: the import
 # progress window cannot be dismissed, the detached panels hand Esc to the
 # web page or panel inside them, and the tour owns Esc while it is showing.
 NOT_DIALOGS = {
-    "webstudio/projects/ui/import_project.py",
-    "webstudio/ui/shell/sidebar.py",
-    "webstudio/browser/headless.py",
-    "webstudio/ui/onboarding.py",
+    "isoxya/projects/ui/import_project.py",
+    "isoxya/ui/shell/sidebar.py",
+    "isoxya/browser/headless.py",
+    "isoxya/ui/onboarding.py",
 }
 
 CLASS_RE = re.compile(r"^class (\w+)\((?:Adw\.Window|Gtk\.Window)\b", re.M)

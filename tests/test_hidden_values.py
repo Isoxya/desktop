@@ -3,9 +3,9 @@
 
 import unittest
 
-from webstudio.graph import view_state as vs
-from webstudio.graph import wiring
-from webstudio.variables import registry as reg
+from isoxya.graph import view_state as vs
+from isoxya.graph import wiring
+from isoxya.variables import registry as reg
 
 
 class FakeTarget:

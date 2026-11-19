@@ -3,11 +3,11 @@
 
 import unittest
 
-from webstudio.app.events import (
+from isoxya.app.events import (
     ActionStarted, RunFailed, RunFinished, UserPrompt,
 )
-from webstudio.runs.session import RunSession
-from webstudio.runs.status import (
+from isoxya.runs.session import RunSession
+from isoxya.runs.status import (
     KIND_ATTENTION, KIND_FAILED, KIND_PAUSED, KIND_PROMPT, KIND_RUNNING,
     KIND_STARTING, KIND_STOPPED, KIND_STOPPING, KIND_SUCCESS, describe,
     format_elapsed,
@@ -16,7 +16,7 @@ from tests.test_run_session import FakeHeadless
 
 
 def make(**kwargs):
-    return RunSession("/p/a.webstudio", "a", [{"name": "Go"}], {}, {},
+    return RunSession("/p/a.isy", "a", [{"name": "Go"}], {}, {},
                       headless_factory=FakeHeadless, **kwargs)
 
 

@@ -3,11 +3,11 @@
 
 import unittest
 
-from webstudio.actions.registry import get_spec
-from webstudio.graph import binding, commands
-from webstudio.graph.model import IN, OUT, Port
-from webstudio.graph.scene import build_scene
-from webstudio.variables import registry as reg
+from isoxya.actions.registry import get_spec
+from isoxya.graph import binding, commands
+from isoxya.graph.model import IN, OUT, Port
+from isoxya.graph.scene import build_scene
+from isoxya.variables import registry as reg
 
 
 class Target:
@@ -161,7 +161,7 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(cards[0]["id"], "card_title")
 
     def test_invariant_checker_flags_half_wires(self):
-        from webstudio.graph.wiring import validate_bindings
+        from isoxya.graph.wiring import validate_bindings
         actions = [
             {"id": "a1", "name": "Get_Page_Title", "save_to": "__value_1"},
             {"id": "a2", "name": "String_Operation", "operation": "Length",

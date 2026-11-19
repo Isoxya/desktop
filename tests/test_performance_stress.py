@@ -5,10 +5,10 @@ import queue
 import time
 import unittest
 
-from webstudio.actions.registry import new_action
-from webstudio.actions.runtime.execution.report import RunReport
-from webstudio.actions.runtime.interpreter import execute_actions
-from webstudio.app.command_history import (
+from isoxya.actions.registry import new_action
+from isoxya.actions.runtime.execution.report import RunReport
+from isoxya.actions.runtime.interpreter import execute_actions
+from isoxya.app.command_history import (
     MAX_UNDO_BYTES, MAX_UNDO_STATES, UNDO_SIZE_KEY, estimate_state_size,
     trim_undo_stack,
 )

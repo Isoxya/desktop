@@ -7,7 +7,7 @@ refactor must reproduce this exactly, including order, while deleting the
 hand-maintained duplicate of the catalog list.
 """
 
-from webstudio.actions.registry import (
+from isoxya.actions.registry import (
     ACTION_CATALOG, ACTION_GROUPS, ACTION_SPECS, BLOCK_ACTIONS,
     SINGLE_ELEMENT_ACTIONS,
 )

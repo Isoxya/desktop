@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=Isoxya
+Comment=Web Automation & Scraping Studio
+Exec=isoxya
+Icon=isoxya
+Terminal=false
+Type=Application
+Categories=Development;Utility;
+Keywords=automation;scraping;browser;web;
+StartupNotify=true
+StartupWMClass=io.github.isoxya.Isoxya
+X-AppImage-Name=Isoxya

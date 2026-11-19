@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Local subflows in the real editor window.  Opt in with
-WEBSTUDIO_GTK_TESTS=1."""
+ISOXYA_GTK_TESTS=1."""
 
 import os
 import tempfile
@@ -14,7 +14,7 @@ def _calc(text):
     return {"name": "Math_Operation", "assignment": text}
 
 
-@unittest.skipUnless(os.environ.get("WEBSTUDIO_GTK_TESTS") == "1",
+@unittest.skipUnless(os.environ.get("ISOXYA_GTK_TESTS") == "1",
                      "opt-in GTK test")
 class LocalSubflowWindowTest(unittest.TestCase):
     @require_gtk
@@ -25,9 +25,9 @@ class LocalSubflowWindowTest(unittest.TestCase):
     def _checks(self, window, directory):
         from gi.repository import Gtk
 
-        from webstudio.actions.tree import ensure_action_ids
+        from isoxya.actions.tree import ensure_action_ids
 
-        path = os.path.join(directory, "p.webstudio")
+        path = os.path.join(directory, "p.isy")
         window.state_file_path = path
         window.actions[:] = [
             _setv("a = 2"), _calc("b = @a + 1"), _calc("c = @b * 10"),
@@ -65,8 +65,8 @@ class LocalSubflowWindowTest(unittest.TestCase):
         self.assertEqual(view.selection, set())
 
         # Extract two cards into a subflow of the project.
-        from webstudio.app.session import command_target
-        from webstudio.graph import extract
+        from isoxya.app.session import command_target
+        from isoxya.graph import extract
         extract.extract_to_local(
             command_target(window), ["a2", "a3"], "Scale")
         _spin(400)
@@ -124,7 +124,7 @@ class LocalSubflowWindowTest(unittest.TestCase):
                          {"library", "subflows", "detached"})
         self.assertEqual(window.library_stack.get_visible_child_name(),
                          "library")
-        from webstudio.ui.shell import shortcut_actions
+        from isoxya.ui.shell import shortcut_actions
         self.assertTrue(shortcut_actions.HANDLERS["view_subflows"](window))
         _spin(300)
         self.assertEqual(window.library_stack.get_visible_child_name(),
@@ -194,7 +194,7 @@ class LocalSubflowWindowTest(unittest.TestCase):
         window.actions.append(_setv("note = hello"))
         ensure_action_ids(window.actions)
         window.save_app_state()
-        from webstudio.project import load_app_state
+        from isoxya.project import load_app_state
         saved = load_app_state(
             path, {}, {}, include_local_subflows=True)
         self.assertEqual([a["name"] for a in saved[0]],
@@ -221,7 +221,7 @@ class LocalSubflowWindowTest(unittest.TestCase):
         self.assertEqual([r["name"] for r in window.local_subflows],
                          ["Scale"])
         self.assertEqual(len(window.local_subflows[0]["actions"]), 4)
-        from webstudio.project.subflows import find_subflow
+        from isoxya.project.subflows import find_subflow
         self.assertIs(find_subflow(window.subflows, "scale"),
                       window.local_subflows[0])
 

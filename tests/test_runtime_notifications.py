@@ -5,8 +5,8 @@ import queue
 import time
 import unittest
 
-from webstudio.actions.runtime.support import notify_vars
-from webstudio.app.events import VariableChanged, VariablesUpdated
+from isoxya.actions.runtime.support import notify_vars
+from isoxya.app.events import VariableChanged, VariablesUpdated
 
 
 class RuntimeVars(dict):

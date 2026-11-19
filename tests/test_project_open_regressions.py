@@ -7,16 +7,16 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from webstudio.project import StateLoadError, load_app_state, save_app_state
-from webstudio.projects.importing import ProjectImporter
-from webstudio.settings.defaults import DEFAULT_PROJECT_CONFIG, DEFAULT_VARIABLES
+from isoxya.project import StateLoadError, load_app_state, save_app_state
+from isoxya.projects.importing import ProjectImporter
+from isoxya.settings.defaults import DEFAULT_PROJECT_CONFIG, DEFAULT_VARIABLES
 
 
 class BrokenProjectStructureTest(unittest.TestCase):
     def setUp(self):
         self._temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self._temporary.cleanup)
-        self.path = Path(self._temporary.name) / "project.webstudio"
+        self.path = Path(self._temporary.name) / "project.isy"
 
     def load(self, payload):
         if isinstance(payload, str):
@@ -58,7 +58,7 @@ class ImportValidationTest(unittest.TestCase):
         self.addCleanup(self._temporary.cleanup)
         self.root = Path(self._temporary.name)
         self.library = self.root / "library"
-        self.source = self.root / "broken.webstudio"
+        self.source = self.root / "broken.isy"
         self.toasts = []
         self.errors = []
         self.opened = []

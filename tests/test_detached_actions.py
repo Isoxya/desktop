@@ -3,16 +3,16 @@
 
 import unittest
 
-from webstudio.actions.tree import (
+from isoxya.actions.tree import (
     OUT_OF_TREE, STRUCTURAL_KEYS, is_out_of_tree,
 )
-from webstudio.command_engine.engine import carry_out
-from webstudio.graph.scene import build_scene
-from webstudio.project.persistence.project_file import (
+from isoxya.command_engine.engine import carry_out
+from isoxya.graph.scene import build_scene
+from isoxya.project.persistence.project_file import (
     load_app_state, save_app_state,
 )
-from webstudio.settings.defaults import DEFAULT_PROJECT_CONFIG
-from webstudio.actions.registry import normalize_action
+from isoxya.settings.defaults import DEFAULT_PROJECT_CONFIG
+from isoxya.actions.registry import normalize_action
 
 
 class Target:
@@ -55,7 +55,7 @@ class DetachedActionTest(unittest.TestCase):
         self.assertEqual(target.undos, 1)
 
     def test_add_action_can_start_out_of_tree_in_one_command(self):
-        from webstudio.command_engine.handlers.actions import add_action
+        from isoxya.command_engine.handlers.actions import add_action
 
         target = Target()
         add_action(target, "Wait",
@@ -79,7 +79,7 @@ class DetachedActionTest(unittest.TestCase):
         gi.require_version("Gtk", "4.0")
         gi.require_version("Adw", "1")
         from gi.repository import Gtk
-        from webstudio.ui.shell.library_panel import WindowLibraryPanelMixin
+        from isoxya.ui.shell.library_panel import WindowLibraryPanelMixin
 
         class Window(WindowLibraryPanelMixin):
             def __init__(self, actions):
@@ -112,7 +112,7 @@ class DetachedActionTest(unittest.TestCase):
         gi.require_version("Gtk", "4.0")
         gi.require_version("Adw", "1")
         from gi.repository import Adw, Gtk
-        from webstudio.ui.shell.library_panel import WindowLibraryPanelMixin
+        from isoxya.ui.shell.library_panel import WindowLibraryPanelMixin
 
         class Window(WindowLibraryPanelMixin):
             def __init__(self):
@@ -138,7 +138,7 @@ class DetachedActionTest(unittest.TestCase):
         self.assertIsNotNone(window.detached_add_btn)
         self.assertIsNotNone(window.detached_stack)
 
-        from webstudio.actions.ui import action_dialogs
+        from isoxya.actions.ui import action_dialogs
         captured = {}
 
         class FakeDialog:
@@ -162,7 +162,7 @@ class DetachedActionTest(unittest.TestCase):
         self.assertTrue(captured["presented"])
 
     def test_tagged_action_keeps_only_its_incoming_flow_pin(self):
-        from webstudio.graph.layout import FLOW_IN
+        from isoxya.graph.layout import FLOW_IN
 
         target = Target()
         carry_out(target, "actions\\pop\\a2")
@@ -202,7 +202,7 @@ class DetachedActionTest(unittest.TestCase):
         self.assertTrue(is_out_of_tree(target.actions[1]))
 
     def test_graph_edits_find_a_tagged_action(self):
-        from webstudio.graph import commands
+        from isoxya.graph import commands
         target = Target()
         carry_out(target, "actions\\pop\\a2")
         self.assertTrue(
@@ -224,8 +224,8 @@ class DetachedActionTest(unittest.TestCase):
         self.assertIn("a2", ends)
 
     def test_wiring_a_tagged_action_back_clears_the_tag(self):
-        from webstudio.graph import edit
-        from webstudio.graph.level import NEXT
+        from isoxya.graph import edit
+        from isoxya.graph.level import NEXT
 
         target = Target()
         carry_out(target, "actions\\pop\\a2")
@@ -243,7 +243,7 @@ class DetachedActionTest(unittest.TestCase):
         import os
         import tempfile
         with tempfile.TemporaryDirectory() as directory:
-            path = os.path.join(directory, "hidden.webstudio")
+            path = os.path.join(directory, "hidden.isy")
             actions = [normalize_action(a) for a in Target().actions]
             actions[1]["out_of_tree"] = True
             self.assertTrue(save_app_state(
@@ -261,7 +261,7 @@ class DetachedActionTest(unittest.TestCase):
         import os
         import tempfile
         with tempfile.TemporaryDirectory() as directory:
-            path = os.path.join(directory, "old.webstudio")
+            path = os.path.join(directory, "old.isy")
             actions = [normalize_action(a) for a in Target().actions[:1]
                        + Target().actions[2:]]
             self.assertTrue(save_app_state(
@@ -276,7 +276,7 @@ class DetachedActionTest(unittest.TestCase):
 
 class DetachedHistoryRefreshTest(unittest.TestCase):
     def test_undo_and_redo_refresh_the_out_of_tree_list(self):
-        from webstudio.ui.shell.history import WindowHistoryMixin
+        from isoxya.ui.shell.history import WindowHistoryMixin
 
         class Stack:
             def set_visible_child_name(self, _name):

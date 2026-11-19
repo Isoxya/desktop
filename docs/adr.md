@@ -1,6 +1,6 @@
 # Architecture decisions
 
-These records capture the decisions behind WebStudio's execution model,
+These records capture the decisions behind Isoxya's execution model,
 project format, browser integration and graph editor.
 
 ## ADR 0001: Safe expression language
@@ -15,7 +15,7 @@ and would not be portable or testable.
 
 ### Decision
 
-WebStudio parses a small grammar itself:
+Isoxya parses a small grammar itself:
 
 ```text
 expression   := or
@@ -108,7 +108,7 @@ and made import/export rules diverge.
 
 ### Decision
 
-- Every subflow is a normal `.webstudio` project file.
+- Every subflow is a normal `.isy` project file.
 - Subflows are imported into an application-level library, not stored inside
   the project that calls them.
 - A subflow's Configure page chooses which of the imported project file's
@@ -242,7 +242,7 @@ or a crash can freeze the UI, and code can mutate app state.
 
 ### Consequences
 
-- A runaway script no longer freezes WebStudio.
+- A runaway script no longer freezes Isoxya.
 - Subprocess mode is slower and cannot use live browser objects directly.
 - Existing projects keep working through the compatibility path.
 
@@ -265,9 +265,9 @@ optionally a browser profile it was tested with.
 
 ### Decision
 
-- A new `.webstudio` file is a zip archive containing `project.json` and a
+- A new `.isy` file is a zip archive containing `project.json` and a
   `manifest.json`.
-- A plain JSON `.webstudio` file is not accepted.  Every project is saved as
+- A plain JSON `.isy` file is not accepted.  Every project is saved as
   an archive.
 - Existing file and folder paths in variables, and in file/folder project
   input defaults, are copied into `assets/` and replaced by tokens in
@@ -275,11 +275,11 @@ optionally a browser profile it was tested with.
 - Choosing a file or folder copies it into the project's private asset cache
   immediately, before the next save.  The running project therefore uses its
   own copy and the original can be moved or deleted at once.
-- Export produces the same archive plus optional `subflows/*.webstudio`
+- Export produces the same archive plus optional `subflows/*.isy`
   members and an optional `profile/*.wsp` member.
-- A profile can also be exchanged on its own as a `.webstudio` bundle with
+- A profile can also be exchanged on its own as a `.isy` bundle with
   only `manifest.json` and one `profile/*.wsp` member.  `.wsp` remains the
-  internal profile archive format; `.webstudio` is the exchange format.
+  internal profile archive format; `.isy` is the exchange format.
 - The export dialog asks what to include.  The browser profile is off by
   default because it contains cookies and site sessions.
 - Importing a bundle installs its subflow projects into the app-level library.
@@ -304,7 +304,7 @@ optionally a browser profile it was tested with.
 
 - A project can move between machines with its assets and shared flows.
 - A browser profile can be shared without a project, using the same
-  `.webstudio` exchange format.
+  `.isy` exchange format.
 - Every project is read and written in the archive format.
 - Asset paths are stable per project file location; importing a bundle
   rewrites them to the new project's asset directory.
@@ -429,7 +429,7 @@ to a window.  This is the first step towards them.
 - **Different projects, not the same one.**  Several projects can run at the
   same time.  Starting a project that is already running does not start a
   second run: the manager says so in a toast and flashes that project's card.
-- **A run is an object.**  `RunSession` (`webstudio/runs/session.py`) owns one
+- **A run is an object.**  `RunSession` (`isoxya/runs/session.py`) owns one
   run: its hidden browser, variables, status, journal entries, recovery state
   and outcome.  It has no widgets, so it can be tested without a display and
   can later be started by something other than a button.
@@ -536,9 +536,9 @@ cards already show every run, but only while it is in front.
 - **Nothing private leaves the application.**  The body is one short line.
   Failure messages are redacted before they are sent, because a message can
   quote a secret value.
-- **The policy is testable without GTK.**  `webstudio/runs/notices.py` decides
-  what a milestone is and what it says; `webstudio/ui/run_notifier.py` decides
-  whether anyone is looking and sends it; `webstudio/ui/shell/run_notice.py`
+- **The policy is testable without GTK.**  `isoxya/runs/notices.py` decides
+  what a milestone is and what it says; `isoxya/ui/run_notifier.py` decides
+  whether anyone is looking and sends it; `isoxya/ui/shell/run_notice.py`
   does the same for the editor's run.
 
 ### Consequences
@@ -566,7 +566,7 @@ hidden-value tokens would add more per-tile work.
 
 ### Decision
 
-`webstudio.graph.scene.build_scene()` builds a GTK-free `Scene` containing the
+`isoxya.graph.scene.build_scene()` builds a GTK-free `Scene` containing the
 graph, level, layout, variable cards, hidden tokens and a uniform-grid
 `GraphIndex`.  A view applies the whole scene only after every step succeeds.
 Painter/prefetch queries use `GraphIndex.in_box()`; the index includes cards,
@@ -597,7 +597,7 @@ had no identity, and variable cards were a single immovable block.
 - One `view_state` section stores action positions, collapse state, variable
   cards, port bindings and per-level viewports.  Old `graph_pos`/`collapsed`
   keys are migrated on load; only the new section is written.
-- A GTK-free variable registry (`webstudio.variables.registry`) is the source
+- A GTK-free variable registry (`isoxya.variables.registry`) is the source
   of truth for variable identity, scope, hidden/generated flags and type.
 - An action output has at most one destination.  Direct action-to-action wires
   create one hidden generated value with one producer and one reader.  Naming
@@ -716,12 +716,12 @@ state once on drop.
 ### Implementation status
 
 - Variable wiring, generated values, card cosmetics and wire hit-testing
-  follow this decision: `webstudio/graph/commands.py` turns gestures into
-  `actions/edit` commands, `webstudio/graph/binding.py` holds the pure rules,
-  and `webstudio/variables/library.py` reconciles declared and transient
+  follow this decision: `isoxya/graph/commands.py` turns gestures into
+  `actions/edit` commands, `isoxya/graph/binding.py` holds the pure rules,
+  and `isoxya/variables/library.py` reconciles declared and transient
   entries at load, save and edit boundaries.
 - Flow reordering, deleting an If/Catch chain and adding branch actions still
-  use the chain-aware helpers in `webstudio/graph/edit.py`.  The command set
+  use the chain-aware helpers in `isoxya/graph/edit.py`.  The command set
   does not yet express those compound edits; they are the remaining gap.
 
 ## ADR 0015: Linux CEF compatibility mode
@@ -750,7 +750,7 @@ instead.  It is off by default and is shown only on Linux; Windows always uses
 CEF and hides the row.
 
 The preference is a UI preference (`compatibility_mode`), validated and saved
-with the other browser-profile settings.  `webstudio/browser/backends.py`
+with the other browser-profile settings.  `isoxya/browser/backends.py`
 caches the selected backend process-wide, and `ApplicationState` refreshes the
 cache on load, reset and save.  Changing the preference rebuilds open browser
 tabs through the existing verified profile-rebuild path.
@@ -778,14 +778,14 @@ verified, and stripped when packaged.
 
 ### Implementation status
 
-- `webstudio/settings/defaults.py` and `webstudio/settings/ui_preferences.py`
+- `isoxya/settings/defaults.py` and `isoxya/settings/ui_preferences.py`
   own the default and validation.
-- `webstudio/platform/capabilities.py` selects WebKitGTK or CEF on Linux and
+- `isoxya/platform/capabilities.py` selects WebKitGTK or CEF on Linux and
   reports CEF availability.
-- `webstudio/browser/backends.py` caches the selection and resolves the
+- `isoxya/browser/backends.py` caches the selection and resolves the
   `cef2gtk` runtime.
-- `webstudio/settings/ui/forms/browser_profile/layout.py` shows the Linux-only
-  switch; `webstudio/ui/shell/session.py` rebuilds tabs after a change.
+- `isoxya/settings/ui/forms/browser_profile/layout.py` shows the Linux-only
+  switch; `isoxya/ui/shell/session.py` rebuilds tabs after a change.
 - The Flatpak manifest builds `cef2gtk` against CEF 134, installs the Python
   binding into the app's site-packages, and stages the stripped CEF runtime
   under the binding's `runtime/` directory.  AppImage builds reuse that tree.
@@ -806,7 +806,7 @@ path to test, and required X11/XWayland access inside the Flatpak.  The
 
 ### Decision
 
-WebStudio on Linux uses WebKitGTK 6.0 only.  The Compatibility Mode preference,
+Isoxya on Linux uses WebKitGTK 6.0 only.  The Compatibility Mode preference,
 the process-wide backend cache, the Linux CEF capability checks, the settings
 row, and the tab rebuild on backend change are removed.  The Flatpak no longer
 builds `cef2gtk` or stages a Linux CEF runtime, and the AppImage no longer
@@ -814,7 +814,7 @@ carries one.
 
 Windows keeps CEF off-screen rendering through the same `cef2gtk` binding and
 CEF 134 runtime.  The `cef2gtk` project keeps building and documenting its
-Linux support independently of WebStudio.
+Linux support independently of Isoxya.
 
 ### Consequences
 
@@ -822,16 +822,110 @@ Linux support independently of WebStudio.
   additional X11 permission.
 - Linux has one browser backend and one automation path; Windows keeps CEF.
 - Users who want CEF on Linux can use the `cef2gtk` library in their own
-  applications, but WebStudio does not expose that choice.
+  applications, but Isoxya does not expose that choice.
 - Browser behavior still has to be tested on each platform; Wine covers the
   GTK core, build tooling and mocked tests only.
 
 ### Implementation status
 
-- `webstudio/browser/backends.py` selects WebKitGTK on Linux and CEF on
+- `isoxya/browser/backends.py` selects WebKitGTK on Linux and CEF on
   Windows.
-- `webstudio/platform/capabilities.py` reports CEF availability only on
+- `isoxya/platform/capabilities.py` reports CEF availability only on
   Windows.
 - The `compatibility_mode` UI preference and its settings row are removed.
-- The Flatpak manifest contains only the Python modules and the WebStudio
+- The Flatpak manifest contains only the Python modules and the Isoxya
   module; it no longer downloads CEF or `cef2gtk`.
+
+## ADR 0017: Rename WebStudio to Isoxya
+
+- Status: accepted
+- Date: 2026-12-08
+
+### Context
+
+The WebStudio name no longer matched the project and created avoidable
+collisions in package registries, search results, and repository ownership.
+The project moved to the `Isoxya/desktop` GitHub repository, and the desktop
+application needed a single new identity across Linux, Windows, packaging,
+documentation, settings, and the embedded CEF binding.
+
+### Decision
+
+The product, Python package, executable, Flatpak app ID, Windows installer,
+and documentation use **Isoxya**.  The Flatpak app ID is
+`io.github.isoxya.Isoxya`, the Python package is `isoxya`, and the project file
+extension is `.isy`.
+
+Existing `.webstudio` files are renamed by the user to `.isy`.  The archive
+format identifier changes to `isoxya-project`, but the reader also accepts the
+legacy `webstudio-project` identifier so renamed files continue to open.
+
+Settings, profiles, caches, and the desktop keyring use the new Isoxya names.
+This is a fresh start: old WebStudio data is intentionally not migrated.  The
+Windows CEF build fetches `cef2gtk` from
+`https://github.com/Isoxya/cef2gtk` at the same pinned commit, and the local
+cef2gtk checkout uses that repository as `origin`.
+
+### Consequences
+
+- The old Flatpak and the new Isoxya Flatpak are separate installations.
+- Users must rename old project files manually; their contents still open.
+- Old settings, profiles, and saved keyring entries are not carried over.
+- Release artifacts, file associations, single-instance names, and the tray
+  identity all use Isoxya.
+- The CEF dependency is owned under the Isoxya organization while its code
+  and pinned revision remain unchanged.
+
+### Implementation status
+
+- `isoxya/` replaces the old Python package, and all imports, tests, build
+  files, desktop assets, icons, and Windows packaging use the new name.
+- `io.github.isoxya.Isoxya.yml` is the Flatpak manifest.
+- `isoxya/project/archive.py` writes `isoxya-project` and reads both current
+  and legacy format names.
+- `tools/build-windows.ps1` downloads the pinned cef2gtk archive from the new
+  repository; the archive hash is unchanged.
+
+## ADR 0018: Generate MCP integrations as extensions
+
+- Status: accepted
+- Date: 2026-12-08
+
+### Context
+
+MCP servers expose tools that would be useful as ordinary Isoxya actions, but
+putting MCP discovery, transport, credentials, and agent meta-tools into the
+core application would add a second integration model and permanent runtime
+state.  The extension format already supports custom actions backed by normal
+subflows.
+
+### Decision
+
+MCP support lives in a standalone generator outside the Isoxya tree.  The
+generator reads MCP server metadata and writes an ordinary `.isy` extension
+with one action per MCP tool, plus a launch/health-check action.  Generated
+tool actions run a fresh server process per call through a generated
+`Run_Python_Code` action that performs initialize, the initialized
+notification, and `tools/call` in one block.
+
+The generated extension embeds no secrets.  Environment and header values
+become action inputs.  When the generated code runs inside Flatpak and
+`/.flatpak-info` exists, commands are prefixed with `flatpak-spawn --host`.
+The generator requires zero core Isoxya changes.
+
+### Consequences
+
+- MCP tools appear in the same action catalog as built-in and extension
+  actions.
+- Each call pays the server startup cost and keeps no persistent session; v1
+  does not integrate with agent mode or maintain stateful MCP connections.
+- Credentials stay in action inputs or the user's environment rather than in
+  the generated extension.
+- The core application keeps its existing execution model and has no MCP
+  dependency.
+
+### Implementation status
+
+- The generator is a separate project and is not part of this repository.
+- Its output is validated by installing the generated extension and running
+  the generated actions in Isoxya.

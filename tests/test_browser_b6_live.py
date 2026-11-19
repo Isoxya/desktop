@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Live WebKit checks for the B6 headless browser; gated by WEBSTUDIO_GTK_TESTS."""
+"""Live WebKit checks for the B6 headless browser; gated by ISOXYA_GTK_TESTS."""
 
 import contextlib
 import io
@@ -10,18 +10,18 @@ import time
 import unittest
 from pathlib import Path
 
-from webstudio.cli import (
+from isoxya.cli import (
     _import_runtime, _load_project, _load_subflows, _project_hash,
     run_project,
 )
-from webstudio.actions.runtime.execution.journal import (
+from isoxya.actions.runtime.execution.journal import (
     RunJournal, discard_journal, load_journal,
 )
 
 
 @unittest.skipUnless(
-    os.environ.get("WEBSTUDIO_GTK_TESTS") == "1",
-    "set WEBSTUDIO_GTK_TESTS=1 where GTK 4 and WebKit 6 are installed",
+    os.environ.get("ISOXYA_GTK_TESTS") == "1",
+    "set ISOXYA_GTK_TESTS=1 where GTK 4 and WebKit 6 are installed",
 )
 class HeadlessBrowserLiveTest(unittest.TestCase):
     def _write_project(self, actions, variables=None):
@@ -39,7 +39,7 @@ class HeadlessBrowserLiveTest(unittest.TestCase):
             "variables": variables or {},
             "webdriver_config": config,
         }
-        fd, path = tempfile.mkstemp(suffix=".webstudio")
+        fd, path = tempfile.mkstemp(suffix=".isy")
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(project, handle)
         return path
@@ -176,15 +176,15 @@ class HeadlessBrowserLiveTest(unittest.TestCase):
                 os.unlink(report_path)
 
     def test_headless_json_output_redacts_secrets(self):
-        old_backend = os.environ.get("WEBSTUDIO_SECRET_BACKEND")
-        old_secret = os.environ.get("WEBSTUDIO_SECRET_API_KEY")
-        os.environ["WEBSTUDIO_SECRET_BACKEND"] = "env"
-        os.environ["WEBSTUDIO_SECRET_API_KEY"] = "supersecret"
+        old_backend = os.environ.get("ISOXYA_SECRET_BACKEND")
+        old_secret = os.environ.get("ISOXYA_SECRET_API_KEY")
+        os.environ["ISOXYA_SECRET_BACKEND"] = "env"
+        os.environ["ISOXYA_SECRET_API_KEY"] = "supersecret"
         path = self._write_project(
             [{"id": "a1", "name": "Comment", "content": "hello"}],
             variables={
                 "api_key": {
-                    "__webstudio_secret__": {"key": "api_key"},
+                    "__isoxya_secret__": {"key": "api_key"},
                 },
             })
         report_path = path + ".report.json"
@@ -205,13 +205,13 @@ class HeadlessBrowserLiveTest(unittest.TestCase):
                 self.assertNotIn("supersecret", handle.read())
         finally:
             if old_backend is None:
-                os.environ.pop("WEBSTUDIO_SECRET_BACKEND", None)
+                os.environ.pop("ISOXYA_SECRET_BACKEND", None)
             else:
-                os.environ["WEBSTUDIO_SECRET_BACKEND"] = old_backend
+                os.environ["ISOXYA_SECRET_BACKEND"] = old_backend
             if old_secret is None:
-                os.environ.pop("WEBSTUDIO_SECRET_API_KEY", None)
+                os.environ.pop("ISOXYA_SECRET_API_KEY", None)
             else:
-                os.environ["WEBSTUDIO_SECRET_API_KEY"] = old_secret
+                os.environ["ISOXYA_SECRET_API_KEY"] = old_secret
             os.unlink(path)
             if os.path.exists(report_path):
                 os.unlink(report_path)
@@ -261,7 +261,7 @@ class HeadlessBrowserLiveTest(unittest.TestCase):
 class HeadlessWindowStructureTest(unittest.TestCase):
     def test_headless_module_exists(self):
         source = (Path(__file__).resolve().parent.parent /
-                  "webstudio" / "browser" / "headless.py").read_text(
+                  "isoxya" / "browser" / "headless.py").read_text(
                       encoding="utf-8")
         for needle in (
             "class HeadlessWindow",
@@ -277,9 +277,9 @@ class HeadlessWindowStructureTest(unittest.TestCase):
 
     def test_cli_module_importable_without_gtk(self):
         source = (Path(__file__).resolve().parent.parent /
-                  "webstudio" / "cli.py").read_text(encoding="utf-8")
+                  "isoxya" / "cli.py").read_text(encoding="utf-8")
         # GTK-dependent imports must be lazy, inside functions.
-        self.assertNotIn("from webstudio.browser.headless import", source.split(
+        self.assertNotIn("from isoxya.browser.headless import", source.split(
             "def _import_runtime")[0])
         self.assertIn("def _import_runtime", source)
         self.assertIn("def run_project", source)

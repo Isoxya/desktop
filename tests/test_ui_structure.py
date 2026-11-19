@@ -10,7 +10,7 @@ from tests.support import REPO_ROOT
 
 class WindowStructureTest(unittest.TestCase):
     def test_the_window_class_only_composes_mixins(self):
-        path = REPO_ROOT / "webstudio" / "app" / "window.py"
+        path = REPO_ROOT / "isoxya" / "app" / "window.py"
         source = path.read_text(encoding="utf-8")
         tree = ast.parse(source)
         classes = [node for node in tree.body
@@ -23,35 +23,35 @@ class WindowStructureTest(unittest.TestCase):
 
     def test_the_old_window_and_list_modules_are_deleted(self):
         for relative in (
-            "webstudio/ui/window.py",
-            "webstudio/ui/window_actions.py",
-            "webstudio/ui/window_runner.py",
-            "webstudio/ui/window_sidebar.py",
-            "webstudio/ui/actions_list.py",
-            "webstudio/ui/variables_list.py",
-            "webstudio/ui/ai_panel.py",
+            "isoxya/ui/window.py",
+            "isoxya/ui/window_actions.py",
+            "isoxya/ui/window_runner.py",
+            "isoxya/ui/window_sidebar.py",
+            "isoxya/ui/actions_list.py",
+            "isoxya/ui/variables_list.py",
+            "isoxya/ui/ai_panel.py",
         ):
             self.assertFalse(
                 (REPO_ROOT / relative).exists(), f"{relative} still exists")
 
     def test_each_shell_panel_and_browser_package_exists(self):
         for relative in (
-            "webstudio/ui/shell/__init__.py",
-            "webstudio/ui/panels/__init__.py",
-            "webstudio/ui/editor/__init__.py",
-            "webstudio/browser/ui/__init__.py",
-            "webstudio/browser/ai/__init__.py",
-            "webstudio/ai/ui/__init__.py",
-            "webstudio/app/events.py",
+            "isoxya/ui/shell/__init__.py",
+            "isoxya/ui/panels/__init__.py",
+            "isoxya/ui/editor/__init__.py",
+            "isoxya/browser/ui/__init__.py",
+            "isoxya/browser/ai/__init__.py",
+            "isoxya/ai/ui/__init__.py",
+            "isoxya/app/events.py",
         ):
             self.assertTrue(
                 (REPO_ROOT / relative).is_file(), f"{relative} is missing")
 
     def test_app_starts_without_opening_a_project(self):
-        build = (REPO_ROOT / "webstudio" / "ui" / "shell" / "build.py"
+        build = (REPO_ROOT / "isoxya" / "ui" / "shell" / "build.py"
                  ).read_text(encoding="utf-8")
-        app = (REPO_ROOT / "webstudio" / "main.py").read_text(encoding="utf-8")
-        recent = (REPO_ROOT / "webstudio" / "projects" / "recent.py"
+        app = (REPO_ROOT / "isoxya" / "main.py").read_text(encoding="utf-8")
+        recent = (REPO_ROOT / "isoxya" / "projects" / "recent.py"
                   ).read_text(encoding="utf-8")
         self.assertIn("self._prepare_empty_project()", build)
         self.assertNotIn("_begin_initial_load", build)
@@ -61,21 +61,21 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("_a11y_pass_scheduled", app)
         self.assertIn("_a11y_pass_done", app)
         self.assertFalse(
-            (REPO_ROOT / "webstudio" / "ui" / "shell" / "loading.py").exists())
+            (REPO_ROOT / "isoxya" / "ui" / "shell" / "loading.py").exists())
 
     def test_obvious_edits_do_not_show_toasts(self):
         files = {
-            "history": REPO_ROOT / "webstudio" / "ui" / "shell" / "history.py",
-            "actions": REPO_ROOT / "webstudio" / "ui" / "panels" / "actions.py",
-            "variables": (REPO_ROOT / "webstudio" / "ui" / "panels" /
+            "history": REPO_ROOT / "isoxya" / "ui" / "shell" / "history.py",
+            "actions": REPO_ROOT / "isoxya" / "ui" / "panels" / "actions.py",
+            "variables": (REPO_ROOT / "isoxya" / "ui" / "panels" /
                           "variables.py"),
-            "recorder": (REPO_ROOT / "webstudio" / "browser" / "ui" /
+            "recorder": (REPO_ROOT / "isoxya" / "browser" / "ui" /
                          "recorder.py"),
-            "manager": (REPO_ROOT / "webstudio" / "projects" / "ui" /
+            "manager": (REPO_ROOT / "isoxya" / "projects" / "ui" /
                         "manager.py"),
-            "runner": (REPO_ROOT / "webstudio" / "ui" / "shell" /
+            "runner": (REPO_ROOT / "isoxya" / "ui" / "shell" /
                        "runner.py"),
-            "palette": (REPO_ROOT / "webstudio" / "command_palette" /
+            "palette": (REPO_ROOT / "isoxya" / "command_palette" /
                         "panel.py"),
         }
         sources = {name: path.read_text(encoding="utf-8")
@@ -108,28 +108,28 @@ class WindowStructureTest(unittest.TestCase):
             sources["runner"])
 
     def test_application_reset_runs_in_the_background(self):
-        lock = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+        lock = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                 "lock.py").read_text(encoding="utf-8")
         self.assertIn(
-            "from webstudio.ui.dialog_helpers import _run_bg", lock)
+            "from isoxya.ui.dialog_helpers import _run_bg", lock)
         self.assertIn(
             "_run_bg(\n            app_reset.reset_app_data", lock)
         self.assertIn("def _finish_app_reset", lock)
         self.assertNotIn("result = app_reset.reset_app_data()", lock)
 
     def test_project_manager_is_a_header_window_not_a_settings_page(self):
-        build = (REPO_ROOT / "webstudio" / "ui" / "shell" / "build.py"
+        build = (REPO_ROOT / "isoxya" / "ui" / "shell" / "build.py"
                  ).read_text(encoding="utf-8")
-        settings = (REPO_ROOT / "webstudio" / "settings" / "ui" /
+        settings = (REPO_ROOT / "isoxya" / "settings" / "ui" /
                     "window.py").read_text(encoding="utf-8")
-        session = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+        session = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                    "session.py").read_text(encoding="utf-8")
-        closing = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+        closing = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                    "closing.py").read_text(encoding="utf-8")
-        app = (REPO_ROOT / "webstudio" / "main.py").read_text(encoding="utf-8")
-        manager = (REPO_ROOT / "webstudio" / "projects" / "ui" /
+        app = (REPO_ROOT / "isoxya" / "main.py").read_text(encoding="utf-8")
+        manager = (REPO_ROOT / "isoxya" / "projects" / "ui" /
                    "manager.py").read_text(encoding="utf-8")
-        lock = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+        lock = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                 "lock.py").read_text(encoding="utf-8")
 
         self.assertIn("self.projects_btn = Gtk.Button", build)
@@ -180,7 +180,7 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("transient_for=transient_for", session)
 
     def test_settings_window_attaches_to_the_main_window(self):
-        settings = (REPO_ROOT / "webstudio" / "settings" / "ui" /
+        settings = (REPO_ROOT / "isoxya" / "settings" / "ui" /
                     "window.py").read_text(encoding="utf-8")
         self.assertIn(
             "super().__init__(transient_for=transient_for or parent, modal=True)",
@@ -188,7 +188,7 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("self.parent_window = parent", settings)
 
     def test_new_projects_start_without_actions_or_variables(self):
-        manager = (REPO_ROOT / "webstudio" / "projects" / "ui" /
+        manager = (REPO_ROOT / "isoxya" / "projects" / "ui" /
                    "manager.py").read_text(encoding="utf-8")
         create = manager[manager.index("def on_create_new_project"):]
         self.assertIn("variables = {}", create)
@@ -198,12 +198,12 @@ class WindowStructureTest(unittest.TestCase):
             create)
 
     def test_project_manager_shows_each_run_on_its_own_card(self):
-        root = REPO_ROOT / "webstudio" / "projects" / "ui"
+        root = REPO_ROOT / "isoxya" / "projects" / "ui"
         manager = (root / "manager.py").read_text(encoding="utf-8")
         cards = (root / "run_cards.py").read_text(encoding="utf-8")
         self.assertIn("ProjectRunCardsMixin", manager)
         self.assertIn(
-            'self._base_title = "WebStudio" if standalone else "Manage Projects"',
+            'self._base_title = "Isoxya" if standalone else "Manage Projects"',
             manager)
         self.assertIn("self._build_project_content()", manager)
         self.assertIn("self.manager_body.append(self.build_bottom_bar())",
@@ -218,9 +218,9 @@ class WindowStructureTest(unittest.TestCase):
         self.assertNotIn("load_app_state", cards)
 
         # The run itself lives in the session, not in the window.
-        session = (REPO_ROOT / "webstudio" / "runs" /
+        session = (REPO_ROOT / "isoxya" / "runs" /
                    "session.py").read_text(encoding="utf-8")
-        launch = (REPO_ROOT / "webstudio" / "runs" /
+        launch = (REPO_ROOT / "isoxya" / "runs" /
                   "launch.py").read_text(encoding="utf-8")
         self.assertIn("HeadlessWindow", session)
         self.assertIn("execute_actions", session)
@@ -232,9 +232,9 @@ class WindowStructureTest(unittest.TestCase):
         self.assertNotIn("_build_run_actions_list", cards)
 
     def test_browser_panel_recreates_its_last_tab(self):
-        tabs = (REPO_ROOT / "webstudio" / "browser" / "ui" /
+        tabs = (REPO_ROOT / "isoxya" / "browser" / "ui" /
                 "tabs.py").read_text(encoding="utf-8")
-        embedded = (REPO_ROOT / "webstudio" / "browser" / "ui" /
+        embedded = (REPO_ROOT / "isoxya" / "browser" / "ui" /
                     "embedded.py").read_text(encoding="utf-8")
         self.assertIn("def _ensure_browser_tab", tabs)
         self.assertIn("def on_browser_page_count_changed", tabs)
@@ -245,9 +245,9 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("_shutting_down", tabs)
 
     def test_browser_first_tab_is_seeded_before_panel_opens(self):
-        tabs = (REPO_ROOT / "webstudio" / "browser" / "ui" /
+        tabs = (REPO_ROOT / "isoxya" / "browser" / "ui" /
                 "tabs.py").read_text(encoding="utf-8")
-        build = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+        build = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                  "build.py").read_text(encoding="utf-8")
         self.assertIn("def _seed_browser_tab_on_map", tabs)
         self.assertIn('self.connect("map", self._seed_browser_tab_on_map)',
@@ -255,18 +255,18 @@ class WindowStructureTest(unittest.TestCase):
 
     def test_project_import_and_export_run_off_the_ui_thread(self):
         for relative in (
-            "webstudio/projects/ui/import_project.py",
-            "webstudio/projects/ui/export_dialog.py",
+            "isoxya/projects/ui/import_project.py",
+            "isoxya/projects/ui/export_dialog.py",
         ):
             source = (REPO_ROOT / relative).read_text(encoding="utf-8")
             self.assertIn("_run_bg(", source, relative)
 
     def test_import_and_export_offer_an_ai_chat_choice(self):
-        export = (REPO_ROOT / "webstudio" / "projects" / "ui" /
+        export = (REPO_ROOT / "isoxya" / "projects" / "ui" /
                   "export_dialog.py").read_text(encoding="utf-8")
-        importer = (REPO_ROOT / "webstudio" / "projects" /
+        importer = (REPO_ROOT / "isoxya" / "projects" /
                     "importing.py").read_text(encoding="utf-8")
-        prompt = (REPO_ROOT / "webstudio" / "browser" / "ui" /
+        prompt = (REPO_ROOT / "isoxya" / "browser" / "ui" /
                   "profile_prompt.py").read_text(encoding="utf-8")
         self.assertIn("AI chat", export)
         self.assertIn("include_chat", export)
@@ -276,7 +276,7 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("has_chat", prompt)
 
     def test_project_export_worker_captures_its_destination_path(self):
-        export = (REPO_ROOT / "webstudio" / "projects" / "ui" /
+        export = (REPO_ROOT / "isoxya" / "projects" / "ui" /
                   "export_dialog.py").read_text(encoding="utf-8")
         self.assertIn("def _export_to(self, path):", export)
         self.assertIn("profile = (self._profile_pair()", export)
@@ -286,9 +286,9 @@ class WindowStructureTest(unittest.TestCase):
         self.assertNotIn("subflow_checks", export)
 
     def test_profile_selection_syncs_after_the_dropdown_event(self):
-        config = (REPO_ROOT / "webstudio" / "settings" / "ui" / "forms" /
+        config = (REPO_ROOT / "isoxya" / "settings" / "ui" / "forms" /
                   "browser_profile" / "config.py").read_text(encoding="utf-8")
-        profiles = (REPO_ROOT / "webstudio" / "settings" / "ui" / "forms" /
+        profiles = (REPO_ROOT / "isoxya" / "settings" / "ui" / "forms" /
                     "browser_profile" / "profiles.py").read_text(
                         encoding="utf-8")
         self.assertIn("self._schedule_sync_from_window()", config)
@@ -297,7 +297,7 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("if model_changed:", profiles)
 
     def test_profile_manager_uses_standard_settings_page_margins(self):
-        manager = (REPO_ROOT / "webstudio" / "browser" / "ui" /
+        manager = (REPO_ROOT / "isoxya" / "browser" / "ui" /
                    "profile_manager.py").read_text(encoding="utf-8")
         self.assertIn("page = Adw.PreferencesPage()", manager)
         self.assertIn("self.profiles_group = Adw.PreferencesGroup()", manager)
@@ -305,7 +305,7 @@ class WindowStructureTest(unittest.TestCase):
         self.assertNotIn("content_box.set_margin_end(18)", manager)
 
     def test_profile_manager_can_create_a_new_profile(self):
-        manager = (REPO_ROOT / "webstudio" / "browser" / "ui" /
+        manager = (REPO_ROOT / "isoxya" / "browser" / "ui" /
                    "profile_manager.py").read_text(encoding="utf-8")
         self.assertIn("self.btn_create_profile", manager)
         self.assertIn('label="Create New Profile"', manager)
@@ -313,22 +313,22 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("browser_profiles.create_profile(cleaned)", manager)
         self.assertIn("import_bar.append(self.btn_create_profile)", manager)
 
-    def test_profile_exchange_uses_webstudio_bundles(self):
-        manager = (REPO_ROOT / "webstudio" / "browser" / "ui" /
+    def test_profile_exchange_uses_isoxya_bundles(self):
+        manager = (REPO_ROOT / "isoxya" / "browser" / "ui" /
                    "profile_manager.py").read_text(encoding="utf-8")
-        settings = (REPO_ROOT / "webstudio" / "settings" / "ui" / "forms" /
+        settings = (REPO_ROOT / "isoxya" / "settings" / "ui" / "forms" /
                     "browser_profile" / "profiles.py").read_text(
                         encoding="utf-8")
-        helpers = (REPO_ROOT / "webstudio" / "ui" /
+        helpers = (REPO_ROOT / "isoxya" / "ui" /
                    "file_dialogs.py").read_text(encoding="utf-8")
         self.assertIn("export_to_bundle", manager)
         self.assertIn("import_from_bundle", manager)
         self.assertIn("import_from_bundle", settings)
-        self.assertIn("*.webstudio", helpers)
+        self.assertIn("*.isy", helpers)
         self.assertNotIn("*.wsp", helpers)
 
     def test_variable_edit_controls_are_not_built_in_run_mode(self):
-        editor = (REPO_ROOT / "webstudio" / "ui" / "editor" /
+        editor = (REPO_ROOT / "isoxya" / "ui" / "editor" /
                   "variables.py").read_text(encoding="utf-8")
         self.assertIn(
             'run_mode = getattr(window, "is_running", False)', editor)
@@ -339,9 +339,9 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("r.set_reveal_child(True)", editor)
 
     def test_ai_send_button_is_disabled_in_run_mode(self):
-        chat = (REPO_ROOT / "webstudio" / "ai" / "ui" /
+        chat = (REPO_ROOT / "isoxya" / "ai" / "ui" /
                 "chat_view.py").read_text(encoding="utf-8")
-        lock = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+        lock = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                 "lock.py").read_text(encoding="utf-8")
         self.assertIn(
             'run_mode = bool(getattr(self, "is_running", False))', chat)
@@ -353,11 +353,11 @@ class WindowStructureTest(unittest.TestCase):
             lock)
 
     def test_variables_panel_accepts_files_dragged_from_other_apps(self):
-        panel = (REPO_ROOT / "webstudio" / "ui" / "panels" /
+        panel = (REPO_ROOT / "isoxya" / "ui" / "panels" /
                  "variables.py").read_text(encoding="utf-8")
-        editor = (REPO_ROOT / "webstudio" / "ui" / "editor" /
+        editor = (REPO_ROOT / "isoxya" / "ui" / "editor" /
                   "variables.py").read_text(encoding="utf-8")
-        dnd = (REPO_ROOT / "webstudio" / "ui" /
+        dnd = (REPO_ROOT / "isoxya" / "ui" /
                "dnd.py").read_text(encoding="utf-8")
         self.assertIn("attach_file_drop_target(", panel)
         self.assertIn("self.var_stack", panel)
@@ -371,7 +371,7 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("name_from_path", editor)
 
     def test_command_palette_button_is_disabled_in_run_mode(self):
-        lock = (REPO_ROOT / "webstudio" / "ui" / "shell" / "lock.py"
+        lock = (REPO_ROOT / "isoxya" / "ui" / "shell" / "lock.py"
                 ).read_text(encoding="utf-8")
         self.assertIn('search_btn = getattr(self, "search_btn", None)', lock)
         self.assertIn("search_btn.set_sensitive(interactive)", lock)
@@ -380,9 +380,9 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("configure_view.set_sensitive(interactive)", lock)
 
     def test_configure_view_sits_left_of_edit(self):
-        build = (REPO_ROOT / "webstudio" / "ui" / "shell" / "build.py"
+        build = (REPO_ROOT / "isoxya" / "ui" / "shell" / "build.py"
                  ).read_text(encoding="utf-8")
-        settings = (REPO_ROOT / "webstudio" / "settings" / "ui" /
+        settings = (REPO_ROOT / "isoxya" / "settings" / "ui" /
                     "window.py").read_text(encoding="utf-8")
         self.assertIn(
             'self.settings_btn = Gtk.Button(icon_name=Icon.APP_SETTINGS)',
@@ -395,7 +395,7 @@ class WindowStructureTest(unittest.TestCase):
         self.assertNotIn('"project_settings", "Project Settings"', settings)
 
     def test_center_view_switcher_uses_feature_icons(self):
-        build = (REPO_ROOT / "webstudio" / "ui" / "shell" / "build.py"
+        build = (REPO_ROOT / "isoxya" / "ui" / "shell" / "build.py"
                  ).read_text(encoding="utf-8")
         for name in ("Icon.SETTINGS", "Icon.ACTIONS", "Icon.GRAPH", "Icon.AI"):
             self.assertIn(f"icon_name={name}", build)
@@ -403,11 +403,11 @@ class WindowStructureTest(unittest.TestCase):
             self.assertNotIn(f'Gtk.ToggleButton(label="{label}")', build)
 
     def test_journal_and_history_are_shared_by_both_center_views(self):
-        build = (REPO_ROOT / "webstudio" / "ui" / "shell" / "build.py"
+        build = (REPO_ROOT / "isoxya" / "ui" / "shell" / "build.py"
                  ).read_text(encoding="utf-8")
-        status = (REPO_ROOT / "webstudio" / "ui" / "shell" / "status.py"
+        status = (REPO_ROOT / "isoxya" / "ui" / "shell" / "status.py"
                   ).read_text(encoding="utf-8")
-        history = (REPO_ROOT / "webstudio" / "ui" / "shell" / "history.py"
+        history = (REPO_ROOT / "isoxya" / "ui" / "shell" / "history.py"
                    ).read_text(encoding="utf-8")
         self.assertIn(
             "main_content_box.append(self.journal_revealer)", build)
@@ -421,11 +421,11 @@ class WindowStructureTest(unittest.TestCase):
         self.assertNotIn('show_center_view("actions")', history)
 
     def test_command_history_has_a_header_bar_and_empty_status(self):
-        build = (REPO_ROOT / "webstudio" / "ui" / "shell" / "build.py"
+        build = (REPO_ROOT / "isoxya" / "ui" / "shell" / "build.py"
                  ).read_text(encoding="utf-8")
-        history = (REPO_ROOT / "webstudio" / "ui" / "shell" / "history.py"
+        history = (REPO_ROOT / "isoxya" / "ui" / "shell" / "history.py"
                    ).read_text(encoding="utf-8")
-        style = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+        style = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                  "style_panels.py").read_text(encoding="utf-8")
         self.assertIn('label="Command History"', build)
         self.assertIn('label="No commands yet"', build)
@@ -438,11 +438,11 @@ class WindowStructureTest(unittest.TestCase):
         self.assertNotIn(".command-history-empty", style)
 
     def test_run_control_buttons_are_square_and_neutral(self):
-        status_bar = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+        status_bar = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                       "status_bar.py").read_text(encoding="utf-8")
-        style = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+        style = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                  "style_panels.py").read_text(encoding="utf-8")
-        runner = (REPO_ROOT / "webstudio" / "ui" / "shell" / "runner.py"
+        runner = (REPO_ROOT / "isoxya" / "ui" / "shell" / "runner.py"
                   ).read_text(encoding="utf-8")
         self.assertEqual(status_bar.count('"status-square-button"'), 3)
         self.assertNotIn(
@@ -454,7 +454,7 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("self.pause_btn.set_visible(False)", runner)
 
     def test_status_bar_click_copies_its_visible_text(self):
-        status_bar = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+        status_bar = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                       "status_bar.py").read_text(encoding="utf-8")
         self.assertIn("def current_status_text(bar):", status_bar)
         self.assertIn("def copy_status_text(bar, display=None):", status_bar)
@@ -472,13 +472,13 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn('Adw.Toast.new("Copied status to clipboard")', status_bar)
 
     def test_execution_settings_live_only_in_preferences(self):
-        layout = (REPO_ROOT / "webstudio" / "settings" / "ui" / "forms" /
+        layout = (REPO_ROOT / "isoxya" / "settings" / "ui" / "forms" /
                   "browser_profile" / "layout.py").read_text(
                       encoding="utf-8")
-        config = (REPO_ROOT / "webstudio" / "settings" / "ui" / "forms" /
+        config = (REPO_ROOT / "isoxya" / "settings" / "ui" / "forms" /
                   "browser_profile" / "config.py").read_text(
                       encoding="utf-8")
-        persistence = (REPO_ROOT / "webstudio" / "project" / "persistence" /
+        persistence = (REPO_ROOT / "isoxya" / "project" / "persistence" /
                        "project_file.py").read_text(encoding="utf-8")
         self.assertIn("self.execution_group = None", layout)
         self.assertIn("if self.mode == self.MODE_APP:", layout)
@@ -495,7 +495,7 @@ class WindowStructureTest(unittest.TestCase):
                       persistence)
 
     def test_debounced_project_saves_write_on_a_worker(self):
-        session = (REPO_ROOT / "webstudio" / "ui" / "shell" / "session.py"
+        session = (REPO_ROOT / "isoxya" / "ui" / "shell" / "session.py"
                    ).read_text(encoding="utf-8")
         self.assertIn("def _start_background_save", session)
         self.assertIn("def _background_save_worker", session)
@@ -505,12 +505,12 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("_save_synced_generation", session)
 
     def test_subflow_configure_hides_browser_settings_and_selects_inputs(self):
-        build = (REPO_ROOT / "webstudio" / "ui" / "shell" / "build.py"
+        build = (REPO_ROOT / "isoxya" / "ui" / "shell" / "build.py"
                  ).read_text(encoding="utf-8")
-        layout = (REPO_ROOT / "webstudio" / "settings" / "ui" / "forms" /
+        layout = (REPO_ROOT / "isoxya" / "settings" / "ui" / "forms" /
                   "browser_profile" / "layout.py").read_text(
                       encoding="utf-8")
-        session = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+        session = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                    "subflow_settings.py").read_text(encoding="utf-8")
         self.assertIn("win.editing_subflow()", build)
         self.assertIn("is_subflow=is_subflow", build)
@@ -533,13 +533,13 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("_on_subflow_input_description_changed", layout)
 
     def test_debug_options_hide_breakpoints_and_run_reports(self):
-        build = (REPO_ROOT / "webstudio" / "ui" / "shell" / "build.py"
+        build = (REPO_ROOT / "isoxya" / "ui" / "shell" / "build.py"
                  ).read_text(encoding="utf-8")
-        editor = (REPO_ROOT / "webstudio" / "ui" / "editor" / "actions.py"
+        editor = (REPO_ROOT / "isoxya" / "ui" / "editor" / "actions.py"
                   ).read_text(encoding="utf-8")
-        report = (REPO_ROOT / "webstudio" / "ui" / "shell" / "report.py"
+        report = (REPO_ROOT / "isoxya" / "ui" / "shell" / "report.py"
                   ).read_text(encoding="utf-8")
-        settings = (REPO_ROOT / "webstudio" / "settings" / "ui" / "forms" /
+        settings = (REPO_ROOT / "isoxya" / "settings" / "ui" / "forms" /
                     "browser_profile" / "layout.py").read_text(
                         encoding="utf-8")
         self.assertIn("apply_debug_options(rebuild=False)", build)
@@ -551,9 +551,9 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("_on_debug_options_toggled", settings)
 
     def test_action_delete_does_not_shadow_gio_action_map(self):
-        panel = (REPO_ROOT / "webstudio" / "ui" / "panels" / "actions.py"
+        panel = (REPO_ROOT / "isoxya" / "ui" / "panels" / "actions.py"
                  ).read_text(encoding="utf-8")
-        editor = (REPO_ROOT / "webstudio" / "ui" / "editor" / "actions.py"
+        editor = (REPO_ROOT / "isoxya" / "ui" / "editor" / "actions.py"
                   ).read_text(encoding="utf-8")
         self.assertNotIn("def remove_action(", panel)
         self.assertIn(".delete_action(", editor)

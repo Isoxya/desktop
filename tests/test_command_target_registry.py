@@ -3,10 +3,10 @@
 
 import unittest
 
-from webstudio.app.session import WindowCommandTarget
-from webstudio.graph.model import IN, OUT, Port
-from webstudio.graph import wiring
-from webstudio.graph.scene import build_scene
+from isoxya.app.session import WindowCommandTarget
+from isoxya.graph.model import IN, OUT, Port
+from isoxya.graph import wiring
+from isoxya.graph.scene import build_scene
 
 
 class FakeWindow:
@@ -59,7 +59,7 @@ class CommandTargetRegistryTest(unittest.TestCase):
         self.assertEqual([token.root for token in scene.level.tokens], [name])
 
     def test_direct_wire_survives_the_two_command_batch(self):
-        from webstudio.graph import commands
+        from isoxya.graph import commands
 
         actions = [
             {"id": "a1", "name": "Get_Page_Title", "save_to": "page_title"},
@@ -85,7 +85,7 @@ class CommandTargetRegistryTest(unittest.TestCase):
     def test_view_state_is_shared_with_the_window(self):
         window = FakeWindow([])
         target = WindowCommandTarget(window)
-        from webstudio.graph import view_state as vs
+        from isoxya.graph import view_state as vs
         self.assertIsInstance(target.view_state, dict)
         self.assertIs(target.view_state, window.view_state)
         self.assertIsInstance(window.view_state, dict)

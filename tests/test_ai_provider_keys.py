@@ -10,14 +10,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from webstudio.ai.provider_keys import (
+from isoxya.ai.provider_keys import (
     get_provider_api_key, secret_name, set_provider_api_key,
 )
-from webstudio.ai.providers.base import _request_headers
-from webstudio.secrets import (
+from isoxya.ai.providers.base import _request_headers
+from isoxya.secrets import (
     MemorySecretStore, SecretStoreUnavailable, set_secret_store,
 )
-from webstudio.settings import ai_settings, storage
+from isoxya.settings import ai_settings, storage
 
 
 class ProviderKeyTest(unittest.TestCase):
@@ -68,7 +68,7 @@ class ProviderKeyTest(unittest.TestCase):
         self.assertEqual(ai_settings.load_ai_settings()["api_key"], "")
 
     def test_application_state_keeps_the_key_out_of_its_live_config(self):
-        from webstudio.app.application_state import ApplicationState
+        from isoxya.app.application_state import ApplicationState
 
         state = ApplicationState(
             webdriver_config={},

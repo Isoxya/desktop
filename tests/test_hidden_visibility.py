@@ -5,17 +5,17 @@ import os
 import tempfile
 import unittest
 
-from webstudio.project.persistence.project_file import (
+from isoxya.project.persistence.project_file import (
     load_app_state, save_app_state,
 )
-from webstudio.settings.defaults import DEFAULT_PROJECT_CONFIG
-from webstudio.variables import registry as reg
+from isoxya.settings.defaults import DEFAULT_PROJECT_CONFIG
+from isoxya.variables import registry as reg
 
 
 class HiddenVisibilityTest(unittest.TestCase):
     def test_hidden_names_are_filtered_from_saved_boundaries(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = os.path.join(directory, "hidden.webstudio")
+            path = os.path.join(directory, "hidden.isy")
             meta = [
                 reg.Variable("user").to_storage(),
                 reg.Variable("__value_1", hidden=True,

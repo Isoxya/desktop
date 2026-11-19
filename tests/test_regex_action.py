@@ -5,7 +5,7 @@ import re
 import types
 import unittest
 
-from webstudio.actions.registry import (
+from isoxya.actions.registry import (
     ACTION_SCHEMA, get_spec, normalize_action,
 )
 
@@ -70,7 +70,7 @@ class RegExSpecTest(unittest.TestCase):
 
 class RegExRunTest(unittest.TestCase):
     def _run(self, action, variables=None):
-        from webstudio.actions.scripting.regex_match_extract import run
+        from isoxya.actions.scripting.regex_match_extract import run
 
         variables = variables or {}
         action = {"save_to": "result", **action}

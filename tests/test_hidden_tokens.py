@@ -3,11 +3,11 @@
 
 import unittest
 
-from webstudio.graph.layout import hit_test, layout_level
-from webstudio.graph.level import build_level
-from webstudio.graph.model import IN, OUT, Port, build_graph
-from webstudio.graph import wiring
-from webstudio.variables import registry as reg
+from isoxya.graph.layout import hit_test, layout_level
+from isoxya.graph.level import build_level
+from isoxya.graph.model import IN, OUT, Port, build_graph
+from isoxya.graph import wiring
+from isoxya.variables import registry as reg
 
 
 def make_scene():

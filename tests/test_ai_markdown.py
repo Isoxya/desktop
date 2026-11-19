@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from tests.support import REPO_ROOT, require_gtk
-from webstudio.ai.ui.markdown import (
+from isoxya.ai.ui.markdown import (
     markdown_blocks,
     set_label_markup,
     table_column_widths,
@@ -196,7 +196,7 @@ class AIMarkdownTest(unittest.TestCase):
 
     def test_chat_views_use_the_markdown_renderer(self):
         for name in ("chat_view.py", "editing.py", "resume.py"):
-            path = REPO_ROOT / "webstudio" / "ai" / "ui" / name
+            path = REPO_ROOT / "isoxya" / "ai" / "ui" / name
             self.assertIn(
                 "set_markdown",
                 path.read_text(encoding="utf-8"),
@@ -204,7 +204,7 @@ class AIMarkdownTest(unittest.TestCase):
 
     def test_markdown_tables_use_bounded_widgets(self):
         source = (
-            REPO_ROOT / "webstudio" / "ai" / "ui" / "markdown_view.py"
+            REPO_ROOT / "isoxya" / "ai" / "ui" / "markdown_view.py"
         ).read_text(encoding="utf-8")
         self.assertIn("Gtk.Grid()", source)
         self.assertIn("Gtk.ScrolledWindow()", source)
@@ -218,7 +218,7 @@ class AIMarkdownTest(unittest.TestCase):
 
     def test_model_messages_use_one_width_for_text_and_tables(self):
         chat_source = (
-            REPO_ROOT / "webstudio" / "ai" / "ui" / "chat_view.py"
+            REPO_ROOT / "isoxya" / "ai" / "ui" / "chat_view.py"
         ).read_text(encoding="utf-8")
         self.assertIn(
             "text.set_halign(Gtk.Align.START if mine else Gtk.Align.FILL)",
@@ -232,7 +232,7 @@ class AIMarkdownTest(unittest.TestCase):
         # Pango's WORD_CHAR mode reports the full unwrapped line as its
         # minimum width, so one long code block can widen the whole panel.
         source = (
-            REPO_ROOT / "webstudio" / "ai" / "ui" / "markdown_view.py"
+            REPO_ROOT / "isoxya" / "ai" / "ui" / "markdown_view.py"
         ).read_text(encoding="utf-8")
         self.assertIn("Gtk.WrapMode.WORD)", source)
         self.assertNotIn("Gtk.WrapMode.WORD_CHAR", source)
@@ -254,7 +254,7 @@ class StreamingMarkdownTest(unittest.TestCase):
         return "\n".join(parts)
 
     def test_a_streamed_answer_ends_up_like_a_full_render(self):
-        from webstudio.ai.ui.markdown_view import MarkdownView
+        from isoxya.ai.ui.markdown_view import MarkdownView
 
         full = ("# Title\n\nFirst **paragraph** with `code`.\n\n"
                 "- one\n- two\n\n```\ncode block\n```\n\nLast words here.")
@@ -268,7 +268,7 @@ class StreamingMarkdownTest(unittest.TestCase):
                          self._text(reference).replace("\n", ""))
 
     def test_a_chunk_only_touches_the_last_block(self):
-        from webstudio.ai.ui.markdown_view import MarkdownView
+        from isoxya.ai.ui.markdown_view import MarkdownView
 
         view = MarkdownView()
         view.stream_markdown("First paragraph.\n\nSecond")
@@ -284,7 +284,7 @@ class StreamingMarkdownTest(unittest.TestCase):
         self.assertEqual(second.get_next_sibling().get_text(), "Third")
 
     def test_a_shorter_text_removes_blocks_and_set_markdown_resets(self):
-        from webstudio.ai.ui.markdown_view import MarkdownView
+        from isoxya.ai.ui.markdown_view import MarkdownView
 
         view = MarkdownView()
         view.stream_markdown("One\n\nTwo\n\nThree")

@@ -9,8 +9,8 @@ from unittest import mock
 
 from tests.support import REPO_ROOT, require_gtk
 from tests.test_run_session import FakeHeadless, make
-from webstudio.app.events import RunFailed, RunFinished, UserPrompt
-from webstudio.runs.summary import RunsSummary, summarize
+from isoxya.app.events import RunFailed, RunFinished, UserPrompt
+from isoxya.runs.summary import RunsSummary, summarize
 
 
 def working():
@@ -74,7 +74,7 @@ class ApplicationCase(unittest.TestCase):
 
     def app(self, *, others=False, background=False, quitting=False,
             running=None):
-        from webstudio.main import WebStudioApp
+        from isoxya.main import IsoxyaApp
 
         asked = []
         stopped = []
@@ -83,11 +83,11 @@ class ApplicationCase(unittest.TestCase):
             stop_all=lambda: stopped.append(True))
 
         class App:
-            confirm_closing = WebStudioApp.confirm_closing
-            closing_would_end_runs = WebStudioApp.closing_would_end_runs
-            quit_completely = WebStudioApp.quit_completely
+            confirm_closing = IsoxyaApp.confirm_closing
+            closing_would_end_runs = IsoxyaApp.closing_would_end_runs
+            quit_completely = IsoxyaApp.quit_completely
             _window_run_in_progress = staticmethod(
-                WebStudioApp._window_run_in_progress)
+                IsoxyaApp._window_run_in_progress)
 
             def __init__(self):
                 self._quitting = quitting
@@ -120,9 +120,9 @@ class ApplicationCase(unittest.TestCase):
             app.asked.append((parent, count, action))
             app.on_stop, app.on_cancel = on_stop, on_cancel
 
-        with mock.patch("webstudio.ui.run_scheduler.shared_registry",
+        with mock.patch("isoxya.ui.run_scheduler.shared_registry",
                         return_value=app.registry), \
-                mock.patch("webstudio.ui.run_confirm.ask_stop_runs", ask):
+                mock.patch("isoxya.ui.run_confirm.ask_stop_runs", ask):
             result = app.confirm_closing(window, lambda: proceeded.append(1))
         return result, proceeded
 
@@ -220,9 +220,9 @@ class EditorRunInQuestionTest(ApplicationCase):
 class QuitCompletelyTest(ApplicationCase):
     def run_quit(self, app, editor=None):
         app._main_window = editor
-        with mock.patch("webstudio.ui.run_scheduler.shared_registry",
+        with mock.patch("isoxya.ui.run_scheduler.shared_registry",
                         return_value=app.registry), \
-                mock.patch("webstudio.ui.run_confirm.ask_stop_runs",
+                mock.patch("isoxya.ui.run_confirm.ask_stop_runs",
                            lambda parent, count, action, on_stop,
                            on_cancel=None: app.asked.append(
                                (parent, count, action, on_stop))):
@@ -257,8 +257,8 @@ class QuitCompletelyTest(ApplicationCase):
 
 class EditorCloseTest(unittest.TestCase):
     def editor(self, confirm, quitting=False):
-        from webstudio.ui.shell.closing import WindowClosingMixin
-        from webstudio.ui.shell.session import WindowSessionMixin
+        from isoxya.ui.shell.closing import WindowClosingMixin
+        from isoxya.ui.shell.session import WindowSessionMixin
 
         calls = []
 
@@ -461,7 +461,7 @@ class StopRunThenTest(unittest.TestCase):
     """The editor's side of Stop and Quit."""
 
     def host(self, **state):
-        from webstudio.ui.shell.run_stop import WindowRunStopMixin
+        from isoxya.ui.shell.run_stop import WindowRunStopMixin
 
         class Host(WindowRunStopMixin):
             def __init__(self):
@@ -518,7 +518,7 @@ class StopRunThenTest(unittest.TestCase):
         host = self.host()
         calls = []
         host.stop_run_then(lambda: calls.append(1))
-        with mock.patch("webstudio.ui.shell.run_stop.GLib.idle_add",
+        with mock.patch("isoxya.ui.shell.run_stop.GLib.idle_add",
                         lambda function: function()):
             host._continue_after_stop()
             host._continue_after_stop()
@@ -527,7 +527,7 @@ class StopRunThenTest(unittest.TestCase):
 
     def test_without_a_pending_stop_nothing_is_scheduled(self):
         host = self.host()
-        with mock.patch("webstudio.ui.shell.run_stop.GLib.idle_add") as idle:
+        with mock.patch("isoxya.ui.shell.run_stop.GLib.idle_add") as idle:
             host._continue_after_stop()
         idle.assert_not_called()
 
@@ -536,8 +536,8 @@ def run_host():
     """A runner host with the widgets run mode touches, for GTK tests."""
     from gi.repository import Gtk
 
-    from webstudio.ui.shell.report import WindowReportMixin
-    from webstudio.ui.shell.runner import WindowRunnerMixin
+    from isoxya.ui.shell.report import WindowReportMixin
+    from isoxya.ui.shell.runner import WindowRunnerMixin
 
     class Host(WindowRunnerMixin, WindowReportMixin):
         def __init__(self):
@@ -599,7 +599,7 @@ class RunEndContinuesQuitTest(unittest.TestCase):
         host = run_host()
         calls = []
         host._stop_then = lambda: calls.append(1)
-        with mock.patch("webstudio.ui.shell.run_stop.GLib.idle_add",
+        with mock.patch("isoxya.ui.shell.run_stop.GLib.idle_add",
                         lambda function: function()):
             host._exit_run_mode("done")
         self.assertEqual(calls, [1])
@@ -610,7 +610,7 @@ class RunEndContinuesQuitTest(unittest.TestCase):
         host = run_host()
         calls = []
         host._stop_then = lambda: calls.append(1)
-        with mock.patch("webstudio.ui.shell.run_stop.GLib.idle_add",
+        with mock.patch("isoxya.ui.shell.run_stop.GLib.idle_add",
                         lambda function: function()):
             host._finish_run_success("done")
         self.assertEqual(calls, [1])
@@ -626,7 +626,7 @@ class RunEndContinuesQuitTest(unittest.TestCase):
         host.ui_queue.put(RunFailed(
             message="boom", failed_index=None, snapshot={},
             failed_action=None))
-        with mock.patch("webstudio.ui.shell.run_stop.GLib.idle_add",
+        with mock.patch("isoxya.ui.shell.run_stop.GLib.idle_add",
                         lambda function: function()):
             host.process_ui_queue()
         self.assertEqual(calls, [1])
@@ -639,37 +639,37 @@ class RunEndContinuesQuitTest(unittest.TestCase):
 class BackgroundNoticeTest(unittest.TestCase):
     def setUp(self):
         patcher = mock.patch(
-            "webstudio.main.Gio.Notification.new", FakeNote)
+            "isoxya.main.Gio.Notification.new", FakeNote)
         patcher.start()
         self.addCleanup(patcher.stop)
         # Exercise the GNotification path even on a Windows test host.
         patcher = mock.patch(
-            "webstudio.platform.notifications.native_notifications_available",
+            "isoxya.platform.notifications.native_notifications_available",
             return_value=False)
         patcher.start()
         self.addCleanup(patcher.stop)
         patcher = mock.patch(
-            "webstudio.platform.notifications.notifications_available",
+            "isoxya.platform.notifications.notifications_available",
             return_value=True)
         patcher.start()
         self.addCleanup(patcher.stop)
         patcher = mock.patch(
-            "webstudio.platform.notifications.background_mode",
+            "isoxya.platform.notifications.background_mode",
             return_value="portal")
         patcher.start()
         self.addCleanup(patcher.stop)
 
     def app(self, summary):
-        from webstudio.main import WebStudioApp
+        from isoxya.main import IsoxyaApp
 
         sent = []
         statuses = []
 
         class App:
-            _notify_background = WebStudioApp._notify_background
-            _runs_summary = WebStudioApp._runs_summary
+            _notify_background = IsoxyaApp._notify_background
+            _runs_summary = IsoxyaApp._runs_summary
             _background_portal_enabled = staticmethod(
-                WebStudioApp._background_portal_enabled)
+                IsoxyaApp._background_portal_enabled)
 
             def __init__(self):
                 self._background_notice = None
@@ -687,7 +687,7 @@ class BackgroundNoticeTest(unittest.TestCase):
         return app
 
     def notify(self, app):
-        with mock.patch("webstudio.ui.background_portal.set_status",
+        with mock.patch("isoxya.ui.background_portal.set_status",
                         app.statuses.append):
             app._notify_background()
 
@@ -747,9 +747,9 @@ class BackgroundNoticeTest(unittest.TestCase):
         app._background_notice = ("old", False)
         tray = SimpleNamespace(notify=mock.Mock())
         with mock.patch(
-                "webstudio.platform.notifications.native_notifications_available",
+                "isoxya.platform.notifications.native_notifications_available",
                 return_value=True), mock.patch(
-                    "webstudio.platform.notifications.get_native_notifier",
+                    "isoxya.platform.notifications.get_native_notifier",
                     return_value=tray):
             app._notify_background()
         tray.notify.assert_not_called()
@@ -759,7 +759,7 @@ class BackgroundNoticeTest(unittest.TestCase):
 @require_gtk
 class SourceTest(unittest.TestCase):
     def test_the_background_follows_the_registry_only_while_it_lasts(self):
-        source = (REPO_ROOT / "webstudio" / "main.py").read_text(
+        source = (REPO_ROOT / "isoxya" / "main.py").read_text(
             encoding="utf-8")
         self.assertIn("self._follow_runs_in_background()", source)
         self.assertIn("self._unfollow_runs()", source)

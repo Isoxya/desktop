@@ -3,18 +3,18 @@
 
 import unittest
 
-from webstudio.actions.registry import ACTION_SPECS, new_action
-from webstudio.actions.spec import ParamType
-from webstudio.actions.tree import ensure_action_ids
-from webstudio.graph import edit
-from webstudio.graph.edit import GraphEditError
-from webstudio.graph.layout import (
+from isoxya.actions.registry import ACTION_SPECS, new_action
+from isoxya.actions.spec import ParamType
+from isoxya.actions.tree import ensure_action_ids
+from isoxya.graph import edit
+from isoxya.graph.edit import GraphEditError
+from isoxya.graph.layout import (
     ROW_H, card_rows, card_size, hit_test, layout_level, anchor_card,
     row_height,
 )
-from webstudio.graph.level import build_level, field_value
-from webstudio.graph.model import build_graph
-from webstudio.variables import registry as reg
+from isoxya.graph.level import build_level, field_value
+from isoxya.graph.model import build_graph
+from isoxya.variables import registry as reg
 from tests.test_extract_subflow import Target, setv
 from tests.test_graph_level import level_of
 
@@ -275,7 +275,7 @@ class FillTest(unittest.TestCase):
                                (ParamType.SELECT, False),
                                (ParamType.BOOLEAN, False),
                                (ParamType.CODE, False)):
-            from webstudio.actions.spec import Param
+            from isoxya.actions.spec import Param
             param = Param("k", "K", kind)
             self.assertEqual(
                 param.allows_variable or param.type is ParamType.VARIABLE,

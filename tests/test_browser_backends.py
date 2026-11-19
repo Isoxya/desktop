@@ -8,9 +8,9 @@ import unittest
 from unittest import mock
 
 from tests.support import PACKAGE_ROOT, imports_prefix, module_level_imports
-from webstudio.browser import backends
-from webstudio.browser.chromium import environment, runtime
-from webstudio.platform import capabilities
+from isoxya.browser import backends
+from isoxya.browser.chromium import environment, runtime
+from isoxya.platform import capabilities
 
 
 def _touch(path):
@@ -71,10 +71,10 @@ class BackendSelectionTest(unittest.TestCase):
         caps = mock.Mock(IS_WINDOWS=True, IS_LINUX=False)
         with mock.patch.object(backends, "_capabilities", return_value=caps), \
                 mock.patch(
-                    "webstudio.browser.chromium.binding_available",
+                    "isoxya.browser.chromium.binding_available",
                     return_value=False), \
                 mock.patch(
-                    "webstudio.browser.chromium.runtime.find_runtime",
+                    "isoxya.browser.chromium.runtime.find_runtime",
                     return_value=None):
             info = backends.webview2_info()
         self.assertEqual(info.name, backends.WEBVIEW2)
@@ -87,10 +87,10 @@ class BackendSelectionTest(unittest.TestCase):
             "123.0.1.2", r"C:\Program Files (x86)\EdgeWebView\Application\123")
         with mock.patch.object(backends, "_capabilities", return_value=caps), \
                 mock.patch(
-                    "webstudio.browser.chromium.binding_available",
+                    "isoxya.browser.chromium.binding_available",
                     return_value=False), \
                 mock.patch(
-                    "webstudio.browser.chromium.runtime.find_runtime",
+                    "isoxya.browser.chromium.runtime.find_runtime",
                     return_value=installed):
             info = backends.webview2_info()
         self.assertFalse(info.available)
@@ -103,10 +103,10 @@ class BackendSelectionTest(unittest.TestCase):
             "123.0.1.2", r"C:\Program Files (x86)\EdgeWebView\Application\123")
         with mock.patch.object(backends, "_capabilities", return_value=caps), \
                 mock.patch(
-                    "webstudio.browser.chromium.binding_available",
+                    "isoxya.browser.chromium.binding_available",
                     return_value=True), \
                 mock.patch(
-                    "webstudio.browser.chromium.runtime.find_runtime",
+                    "isoxya.browser.chromium.runtime.find_runtime",
                     return_value=installed):
             info = backends.webview2_info()
         self.assertTrue(info.available)
@@ -124,7 +124,7 @@ class BackendSelectionTest(unittest.TestCase):
         caps = mock.Mock(IS_WINDOWS=True, IS_LINUX=False)
         with mock.patch.object(backends, "_capabilities", return_value=caps), \
                 mock.patch(
-                    "webstudio.browser.cef2gtk.native.find_runtime",
+                    "isoxya.browser.cef2gtk.native.find_runtime",
                     return_value=None):
             info = backends.cef2gtk_info()
         self.assertEqual(info.name, backends.CEF2GTK)
@@ -135,14 +135,14 @@ class BackendSelectionTest(unittest.TestCase):
         caps = mock.Mock(IS_WINDOWS=True, IS_LINUX=False)
         with mock.patch.object(backends, "_capabilities", return_value=caps), \
                 mock.patch(
-                    "webstudio.browser.cef2gtk.native.find_runtime",
-                    return_value=r"C:\WebStudio\cef2gtk\runtime"):
+                    "isoxya.browser.cef2gtk.native.find_runtime",
+                    return_value=r"C:\Isoxya\cef2gtk\runtime"):
             info = backends.cef2gtk_info()
         self.assertEqual(info.name, backends.CEF2GTK)
         self.assertTrue(info.available)
         self.assertEqual(info.runtime_version, "CEF 134")
         self.assertEqual(
-            info.runtime_path, r"C:\WebStudio\cef2gtk\runtime")
+            info.runtime_path, r"C:\Isoxya\cef2gtk\runtime")
 
     def test_unavailable_messages_name_the_platform_fix(self):
         webkit = backends.BackendInfo(
@@ -162,7 +162,7 @@ class BackendSelectionTest(unittest.TestCase):
 
 class BindingTest(unittest.TestCase):
     def test_binding_requires_the_loader(self):
-        from webstudio.browser import chromium
+        from isoxya.browser import chromium
 
         with mock.patch.object(chromium, "BINDING_AVAILABLE", True), \
                 mock.patch.object(
@@ -310,14 +310,14 @@ class RuntimeTest(unittest.TestCase):
 class WindowsImportTest(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32", "Windows-only import smoke")
     def test_builtin_and_headless_import_without_webkit(self):
-        from webstudio.browser import builtin, headless
+        from isoxya.browser import builtin, headless
         self.assertFalse(builtin.HAS_WEBKIT)
         self.assertFalse(headless.HAS_WEBKIT)
 
     @unittest.skipUnless(sys.platform == "win32", "Windows-only import smoke")
     def test_windows_selects_cef2gtk_without_a_runtime(self):
         with mock.patch(
-                "webstudio.browser.cef2gtk.native.find_runtime",
+                "isoxya.browser.cef2gtk.native.find_runtime",
                 return_value=None):
             info = backends.select_backend()
         self.assertEqual(info.name, backends.CEF2GTK)
@@ -325,11 +325,11 @@ class WindowsImportTest(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "Windows-only import smoke")
     def test_headless_window_starts_without_a_browser_backend(self):
-        from webstudio.browser.headless import HeadlessWindow
+        from isoxya.browser.headless import HeadlessWindow
         window = HeadlessWindow()
         try:
             with mock.patch(
-                    "webstudio.browser.cef2gtk.native.find_runtime",
+                    "isoxya.browser.cef2gtk.native.find_runtime",
                     return_value=None):
                 window.start()
             self.assertIsNone(window.web_view)
@@ -338,14 +338,14 @@ class WindowsImportTest(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "Windows-only import smoke")
     def test_start_driver_reports_the_missing_backend(self):
-        from webstudio.actions.runtime.browser import start_driver
+        from isoxya.actions.runtime.browser import start_driver
         parent = type("Window", (), {
             "stop_requested": False,
             "active_driver": None,
             "run_id": "",
         })()
         with mock.patch(
-                "webstudio.browser.cef2gtk.native.find_runtime",
+                "isoxya.browser.cef2gtk.native.find_runtime",
                 return_value=None):
             with self.assertRaises(RuntimeError) as caught:
                 start_driver(parent, None)
@@ -369,7 +369,7 @@ class EnvironmentTest(unittest.TestCase):
                 clear=False):
             self.assertEqual(
                 environment.user_data_folder(),
-                os.path.join(local, "WebStudio", "WebView2"))
+                os.path.join(local, "Isoxya", "WebView2"))
 
     def test_named_profile_options(self):
         options = environment.environment_options("Work")

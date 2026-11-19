@@ -6,11 +6,11 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from webstudio.ai.client import (
+from isoxya.ai.client import (
     describe_model, list_model_catalog, list_models, run_prompt,
 )
-from webstudio.ai.config import normalize_config, provider_info
-from webstudio.ai.providers.openai import (
+from isoxya.ai.config import normalize_config, provider_info
+from isoxya.ai.providers.openai import (
     openai_chat_request, stream_openai_chat,
 )
 

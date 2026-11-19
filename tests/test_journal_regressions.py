@@ -5,12 +5,12 @@ import queue
 import unittest
 
 from tests.support import require_gtk
-from webstudio.actions.registry import action, new_action
-from webstudio.actions.runtime.execution.errors import ActionError
-from webstudio.actions.runtime.execution.journal import RunJournal
-from webstudio.actions.runtime.execution.report import RunReport
-from webstudio.actions.runtime.interpreter import execute_actions
-from webstudio.actions.spec import ActionSpec
+from isoxya.actions.registry import action, new_action
+from isoxya.actions.runtime.execution.errors import ActionError
+from isoxya.actions.runtime.execution.journal import RunJournal
+from isoxya.actions.runtime.execution.report import RunReport
+from isoxya.actions.runtime.interpreter import execute_actions
+from isoxya.actions.spec import ActionSpec
 
 
 def _fail(ctx):
@@ -128,7 +128,7 @@ class JournalRegressionTest(unittest.TestCase):
 
     @require_gtk
     def test_nested_journal_rows_are_indented(self):
-        from webstudio.ui.shell.journal_view import JournalActionRow
+        from isoxya.ui.shell.journal_view import JournalActionRow
 
         row = JournalActionRow()
         row.update({

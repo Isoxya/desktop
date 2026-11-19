@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """Desktop notifications for flows that nobody is watching.
 
-The rules live in ``webstudio.runs.notices`` (what is worth a notice and what
-it says), ``webstudio.ui.run_notifier`` (when nobody is looking, and the
-buttons) and ``webstudio.ui.shell.run_notice`` (the editor's own run).
+The rules live in ``isoxya.runs.notices`` (what is worth a notice and what
+it says), ``isoxya.ui.run_notifier`` (when nobody is looking, and the
+buttons) and ``isoxya.ui.shell.run_notice`` (the editor's own run).
 """
 
 import unittest
@@ -11,15 +11,15 @@ from types import SimpleNamespace
 from unittest import mock
 
 from tests.test_run_session import FakeHeadless
-from webstudio.app.events import RunFailed, RunFinished, UserPrompt
-from webstudio.app.run_outcome import FAILED, STOPPED
-from webstudio.runs.notices import (
+from isoxya.app.events import RunFailed, RunFinished, UserPrompt
+from isoxya.app.run_outcome import FAILED, STOPPED
+from isoxya.runs.notices import (
     ATTENTION, FAILED as NOTICE_FAILED, HIGH, LOW, MilestoneTracker, NORMAL,
     PROMPT, STARTED, STOPPED as NOTICE_STOPPED, SUCCESS as NOTICE_SUCCESS,
     make_notice, milestone, notice_for, notice_key,
 )
-from webstudio.runs.session import RunSession
-from webstudio.runs.status import KIND_RUNNING, KIND_STARTING, describe
+from isoxya.runs.session import RunSession
+from isoxya.runs.status import KIND_RUNNING, KIND_STARTING, describe
 
 try:
     from gi.repository import GLib
@@ -32,7 +32,7 @@ requires_gi = unittest.skipUnless(
 
 
 def make(**kwargs):
-    return RunSession("/p/a.webstudio", "a", [{"name": "Go"}], {}, {},
+    return RunSession("/p/a.isy", "a", [{"name": "Go"}], {}, {},
                       headless_factory=FakeHeadless, **kwargs)
 
 
@@ -83,13 +83,13 @@ class MilestoneTest(unittest.TestCase):
 
 class NoticeKeyTest(unittest.TestCase):
     def test_a_project_keeps_one_slot(self):
-        self.assertEqual(notice_key("/p/a.webstudio"),
-                         notice_key("/p/a.webstudio"))
-        self.assertNotEqual(notice_key("/p/a.webstudio"),
-                            notice_key("/p/b.webstudio"))
+        self.assertEqual(notice_key("/p/a.isy"),
+                         notice_key("/p/a.isy"))
+        self.assertNotEqual(notice_key("/p/a.isy"),
+                            notice_key("/p/b.isy"))
 
     def test_the_slot_is_short_and_has_no_separators(self):
-        key = notice_key("/home/someone/Projects/my project.webstudio")
+        key = notice_key("/home/someone/Projects/my project.isy")
         self.assertTrue(key.startswith("flow-"))
         self.assertEqual(len(key), len("flow-") + 16)
         self.assertTrue(key.replace("-", "").isalnum())
@@ -131,12 +131,12 @@ class NoticeTextTest(unittest.TestCase):
 
     def test_only_a_run_with_a_path_offers_buttons(self):
         self.assertEqual(
-            make_notice("k", "a", ATTENTION, "", "/p/a.webstudio").buttons,
+            make_notice("k", "a", ATTENTION, "", "/p/a.isy").buttons,
             ("retry", "skip"))
         self.assertEqual(
             make_notice("k", "a", ATTENTION).buttons, ())
         self.assertEqual(
-            make_notice("k", "a", NOTICE_SUCCESS, "", "/p/a.webstudio").buttons,
+            make_notice("k", "a", NOTICE_SUCCESS, "", "/p/a.isy").buttons,
             ())
 
     def test_a_triggered_run_says_what_started_it(self):
@@ -145,8 +145,8 @@ class NoticeTextTest(unittest.TestCase):
         notice = notice_for(run, STARTED)
         self.assertEqual(notice.title, "a started")
         self.assertEqual(notice.body, "Started by a schedule.")
-        self.assertEqual(notice.key, notice_key("/p/a.webstudio"))
-        self.assertEqual(notice.path, "/p/a.webstudio")
+        self.assertEqual(notice.key, notice_key("/p/a.isy"))
+        self.assertEqual(notice.path, "/p/a.isy")
 
     def test_a_finished_run_says_how_long_it_took(self):
         run = finished()
@@ -179,7 +179,7 @@ class NoticeTextTest(unittest.TestCase):
         self.assertEqual(notice_for(run, NOTICE_FAILED).body, "It failed.")
 
     def test_a_secret_in_a_failure_message_never_leaves_the_app(self):
-        from webstudio.secrets import redaction
+        from isoxya.secrets import redaction
 
         redaction.remember_secret("hunter2-value")
         self.addCleanup(redaction.clear_known_secrets)
@@ -327,19 +327,19 @@ class NotifierCase(unittest.TestCase):
         # platform has a notification service.  MissingBackendTest overrides
         # this to cover the platform gate.
         patcher = mock.patch(
-            "webstudio.platform.notifications.notifications_available",
+            "isoxya.platform.notifications.notifications_available",
             return_value=True)
         patcher.start()
         self.addCleanup(patcher.stop)
         # These cases use the GNotification fake even when the host is Windows.
         patcher = mock.patch(
-            "webstudio.platform.notifications.native_notifications_available",
+            "isoxya.platform.notifications.native_notifications_available",
             return_value=False)
         patcher.start()
         self.addCleanup(patcher.stop)
 
     def notifier(self, windows=()):
-        from webstudio.ui.run_notifier import RunNotifier
+        from isoxya.ui.run_notifier import RunNotifier
 
         app = FakeApp(windows)
         registry = FakeRegistry()
@@ -358,7 +358,7 @@ class MissingBackendTest(NotifierCase):
     def test_no_notification_backend_sends_nothing(self):
         notifier, app, _registry = self.notifier()
         with mock.patch(
-                "webstudio.platform.notifications.notifications_available",
+                "isoxya.platform.notifications.notifications_available",
                 return_value=False):
             self.show(notifier, app, finished())
             self.assertFalse(notifier.announce_editor_run(
@@ -403,13 +403,13 @@ class ManagerRunTest(NotifierCase):
         self.show(notifier, app, run)
         self.assertEqual(len(app.sent), 1)
         ident, note = app.sent[0]
-        self.assertEqual(ident, notice_key("/p/a.webstudio"))
+        self.assertEqual(ident, notice_key("/p/a.isy"))
         self.assertEqual(note.title, "a started")
         self.assertEqual(note.body, "Started by a schedule.")
         self.assertEqual(note.default_action, "app.show")
         self.assertEqual(note.buttons,
-                         [("Stop", "app.run-stop", "/p/a.webstudio")])
-        from webstudio.ui.run_notifier import PRIORITIES
+                         [("Stop", "app.run-stop", "/p/a.isy")])
+        from isoxya.ui.run_notifier import PRIORITIES
 
         self.assertEqual(note.priority, PRIORITIES[LOW])
 
@@ -425,7 +425,7 @@ class ManagerRunTest(NotifierCase):
         run.started_at = run.finished_at - 3
         self.show(notifier, app, run)
         ident, note = app.sent[0]
-        self.assertEqual(ident, notice_key("/p/a.webstudio"))
+        self.assertEqual(ident, notice_key("/p/a.isy"))
         self.assertEqual(note.title, "a finished")
         self.assertEqual(note.body, "Finished in 0:03.")
 
@@ -437,9 +437,9 @@ class ManagerRunTest(NotifierCase):
         self.assertEqual(note.title, "a needs your attention")
         self.assertIn("Retry or skip it.", note.body)
         self.assertEqual(note.buttons,
-                         [("Retry", "app.run-retry", "/p/a.webstudio"),
-                          ("Skip", "app.run-skip", "/p/a.webstudio")])
-        from webstudio.ui.run_notifier import PRIORITIES
+                         [("Retry", "app.run-retry", "/p/a.isy"),
+                          ("Skip", "app.run-skip", "/p/a.isy")])
+        from isoxya.ui.run_notifier import PRIORITIES
 
         self.assertEqual(note.priority, PRIORITIES[HIGH])
 
@@ -450,7 +450,7 @@ class ManagerRunTest(NotifierCase):
         _ident, note = app.sent[0]
         self.assertEqual(note.title, "a is waiting for your answer")
         self.assertEqual(note.buttons,
-                         [("Stop", "app.run-stop", "/p/a.webstudio")])
+                         [("Stop", "app.run-stop", "/p/a.isy")])
 
     def test_a_stopped_run_is_announced(self):
         notifier, app, _registry = self.notifier()
@@ -466,15 +466,15 @@ class ManagerRunTest(NotifierCase):
         self.assertEqual(len(app.sent), 1)
         run.pending_prompt = None
         self.show(notifier, app, run)
-        self.assertEqual(app.withdrawn, [notice_key("/p/a.webstudio")])
+        self.assertEqual(app.withdrawn, [notice_key("/p/a.isy")])
 
     def test_dismissing_a_result_withdraws_its_notice(self):
         notifier, app, _registry = self.notifier()
         run = finished()
         self.show(notifier, app, run)
         self.assertEqual(len(app.sent), 1)
-        notifier.registry.announce("/p/a.webstudio", None)
-        self.assertEqual(app.withdrawn, [notice_key("/p/a.webstudio")])
+        notifier.registry.announce("/p/a.isy", None)
+        self.assertEqual(app.withdrawn, [notice_key("/p/a.isy")])
 
     def test_every_active_notice_can_be_withdrawn_together(self):
         notifier, app, _registry = self.notifier()
@@ -483,7 +483,7 @@ class ManagerRunTest(NotifierCase):
         self.assertTrue(notifier.has_active_notice())
         notifier.withdraw_all()
         self.assertFalse(notifier.has_active_notice())
-        self.assertEqual(app.withdrawn, [notice_key("/p/a.webstudio")])
+        self.assertEqual(app.withdrawn, [notice_key("/p/a.isy")])
 
     def test_stopping_everything_on_quit_is_silent(self):
         notifier, app, registry = self.notifier()
@@ -516,7 +516,7 @@ class ManagerRunTest(NotifierCase):
         self.assertEqual([n.title for _i, n in app.sent],
                          ["a needs your attention", "a finished"])
         self.assertEqual([i for i, _n in app.sent][-1],
-                         notice_key("/p/a.webstudio"))
+                         notice_key("/p/a.isy"))
 
 
 @requires_gi
@@ -528,14 +528,14 @@ class NotifierActionsTest(NotifierCase):
 
     def test_retry_skips_and_stops_reach_the_registry(self):
         notifier, app, registry = self.notifier()
-        for name, path in (("run-retry", "/p/a.webstudio"),
-                           ("run-skip", "/p/b.webstudio"),
-                           ("run-stop", "/p/c.webstudio")):
+        for name, path in (("run-retry", "/p/a.isy"),
+                           ("run-skip", "/p/b.isy"),
+                           ("run-stop", "/p/c.isy")):
             app.actions[name].activate(GLib.Variant("s", path))
         self.assertEqual(registry.calls, [
-            ("recover", "/p/a.webstudio", True),
-            ("recover", "/p/b.webstudio", False),
-            ("stop", "/p/c.webstudio"),
+            ("recover", "/p/a.isy", True),
+            ("recover", "/p/b.isy", False),
+            ("stop", "/p/c.isy"),
         ])
         self.assertEqual(notifier.registry, registry)
 
@@ -546,19 +546,19 @@ class RealRegistryTest(unittest.TestCase):
 
     def setUp(self):
         patcher = mock.patch(
-            "webstudio.platform.notifications.notifications_available",
+            "isoxya.platform.notifications.notifications_available",
             return_value=True)
         patcher.start()
         self.addCleanup(patcher.stop)
         # These cases use the GNotification fake even when the host is Windows.
         patcher = mock.patch(
-            "webstudio.platform.notifications.native_notifications_available",
+            "isoxya.platform.notifications.native_notifications_available",
             return_value=False)
         patcher.start()
         self.addCleanup(patcher.stop)
         from tests.test_run_registry import ManualScheduler, builder
-        from webstudio.runs.registry import RunRegistry
-        from webstudio.ui.run_notifier import RunNotifier
+        from isoxya.runs.registry import RunRegistry
+        from isoxya.ui.run_notifier import RunNotifier
 
         self.scheduler = ManualScheduler()
         self.registry = RunRegistry(self.scheduler, builder())
@@ -567,13 +567,13 @@ class RealRegistryTest(unittest.TestCase):
                                     notification=FakeNote)
 
     def test_a_triggered_start_is_announced_once_in_its_projects_slot(self):
-        self.registry.start("/p/a.webstudio", trigger="a schedule")
+        self.registry.start("/p/a.isy", trigger="a schedule")
         self.assertEqual(len(self.app.sent), 1)
-        self.assertEqual(self.app.sent[0][0], notice_key("/p/a.webstudio"))
+        self.assertEqual(self.app.sent[0][0], notice_key("/p/a.isy"))
         self.assertEqual(self.app.sent[0][1].body, "Started by a schedule.")
 
     def test_a_failure_reaches_the_notice_through_a_tick(self):
-        run = self.registry.start("/p/a.webstudio")
+        run = self.registry.start("/p/a.isy")
         self.assertEqual(self.app.sent, [])
         # A run that has been launched, then failed.
         run.started_at = 100.0
@@ -584,7 +584,7 @@ class RealRegistryTest(unittest.TestCase):
                          ["a needs your attention"])
 
     def test_stopping_everything_on_quit_sends_nothing(self):
-        run = self.registry.start("/p/a.webstudio")
+        run = self.registry.start("/p/a.isy")
         run.started_at = 100.0
         run.apply(RunFailed(message="boom", failed_index=0, snapshot={}))
         run.in_progress = False
@@ -596,7 +596,7 @@ class RealRegistryTest(unittest.TestCase):
 
 class EditorNoticeTest(unittest.TestCase):
     def editor(self, notifier, run_id="r1", test_run=False):
-        from webstudio.ui.shell import run_notice
+        from isoxya.ui.shell import run_notice
 
         window = SimpleNamespace(
             run_id=run_id,
@@ -658,7 +658,7 @@ class EditorNoticeTest(unittest.TestCase):
         self.assertEqual(calls[0][1], "Project")
 
     def test_a_failure_line_is_redacted_and_kept_to_one_line(self):
-        from webstudio.secrets import redaction
+        from isoxya.secrets import redaction
 
         redaction.remember_secret("hunter2-value")
         self.addCleanup(redaction.clear_known_secrets)
@@ -682,14 +682,14 @@ class WiringTest(unittest.TestCase):
     def test_the_application_owns_one_notifier(self):
         from tests.support import REPO_ROOT
 
-        source = (REPO_ROOT / "webstudio" / "main.py").read_text(
+        source = (REPO_ROOT / "isoxya" / "main.py").read_text(
             encoding="utf-8")
         self.assertIn("self.run_notifier = RunNotifier(", source)
 
     def test_the_editor_announces_each_ending(self):
         from tests.support import REPO_ROOT
 
-        source = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+        source = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                   "runner.py").read_text(encoding="utf-8")
         self.assertIn("announce_editor_run(", source)
         self.assertIn("withdraw_editor_run(self)", source)

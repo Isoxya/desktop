@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""GTK checks for the permanent Incognito row; gated by WEBSTUDIO_GTK_TESTS."""
+"""GTK checks for the permanent Incognito row; gated by ISOXYA_GTK_TESTS."""
 
 import os
 import tempfile
 import unittest
 
-from webstudio.browser import profiles
+from isoxya.browser import profiles
 
 _HAS_GTK = True
 try:
@@ -16,7 +16,7 @@ try:
 
     from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
-    from webstudio.browser.ui.profile_manager import (  # noqa: E402
+    from isoxya.browser.ui.profile_manager import (  # noqa: E402
         ProfileManagerDialog,
     )
 except Exception:  # pragma: no cover - only on machines without GTK
@@ -26,8 +26,8 @@ except Exception:  # pragma: no cover - only on machines without GTK
 
 
 @unittest.skipUnless(
-    os.environ.get("WEBSTUDIO_GTK_TESTS") == "1" and _HAS_GTK,
-    "set WEBSTUDIO_GTK_TESTS=1 where GTK 4 and libadwaita are installed",
+    os.environ.get("ISOXYA_GTK_TESTS") == "1" and _HAS_GTK,
+    "set ISOXYA_GTK_TESTS=1 where GTK 4 and libadwaita are installed",
 )
 class IncognitoProfileManagerLiveTest(unittest.TestCase):
     def setUp(self):

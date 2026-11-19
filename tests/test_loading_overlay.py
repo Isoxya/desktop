@@ -6,7 +6,7 @@ import threading
 import unittest
 
 from tests.support import REPO_ROOT, require_gtk
-from webstudio.app.loading import BackgroundRead
+from isoxya.app.loading import BackgroundRead
 
 
 class BackgroundReadTest(unittest.TestCase):
@@ -27,7 +27,7 @@ class BackgroundReadTest(unittest.TestCase):
         self.assertNotEqual(seen.get("thread"), main_thread)
 
     def test_session_uses_the_worker_path(self):
-        source = (REPO_ROOT / "webstudio" / "ui" / "shell" /
+        source = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                   "session.py").read_text(encoding="utf-8")
         tree = ast.parse(source)
         loader = next(
@@ -48,7 +48,7 @@ class BackgroundReadTest(unittest.TestCase):
 class LoadingOverlayTest(unittest.TestCase):
     def _window(self, read_result):
         from gi.repository import Gtk
-        from webstudio.ui.shell import session as session_module
+        from isoxya.ui.shell import session as session_module
 
         class FakeWindow(session_module.WindowSessionMixin):
             def __init__(self):
@@ -75,7 +75,7 @@ class LoadingOverlayTest(unittest.TestCase):
     def _patch_reader(self, reader):
         from unittest import mock
 
-        from webstudio.ui.shell import session as session_module
+        from isoxya.ui.shell import session as session_module
 
         return mock.patch.object(
             session_module, "read_state_file", side_effect=reader)
@@ -90,7 +90,7 @@ class LoadingOverlayTest(unittest.TestCase):
                     False, "", {})
 
         with self._patch_reader(reader):
-            self.assertTrue(window.load_project_from_path("/tmp/x.webstudio"))
+            self.assertTrue(window.load_project_from_path("/tmp/x.isy"))
 
         self.assertTrue(observed.get("visible"))
 
@@ -102,7 +102,7 @@ class LoadingOverlayTest(unittest.TestCase):
                     False, "", {})
 
         with self._patch_reader(reader):
-            window.load_project_from_path("/tmp/x.webstudio")
+            window.load_project_from_path("/tmp/x.isy")
 
         self.assertFalse(window.loading_layer.get_visible())
 
@@ -113,7 +113,7 @@ class LoadingOverlayTest(unittest.TestCase):
             raise ValueError("damaged archive")
 
         with self._patch_reader(reader):
-            self.assertFalse(window.load_project_from_path("/tmp/x.webstudio"))
+            self.assertFalse(window.load_project_from_path("/tmp/x.isy"))
 
         self.assertFalse(window.loading_layer.get_visible())
         self.assertTrue(window.errors)

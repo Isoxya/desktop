@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from webstudio.browser.chromium import loader
+from isoxya.browser.chromium import loader
 
 
 def _touch(path):

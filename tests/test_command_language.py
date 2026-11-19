@@ -5,13 +5,13 @@ import json
 import unittest
 
 from tests.support import SNAPSHOTS
-from webstudio.command_engine.builders import (
+from isoxya.command_engine.builders import (
     settings_command, variable_add_command, variable_delete_command,
     variable_edit_command, variable_parent_command,
 )
-from webstudio.command_engine.definitions import COMMANDS, KIND_INFO
-from webstudio.command_engine.engine import is_complete
-from webstudio.command_engine.language import (
+from isoxya.command_engine.definitions import COMMANDS, KIND_INFO
+from isoxya.command_engine.engine import is_complete
+from isoxya.command_engine.language import (
     CommandError, canonical_action_name, escape_piece, parse_command,
     read_action_name, split_arguments, split_line,
 )

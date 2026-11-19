@@ -5,15 +5,15 @@ import types
 import unittest
 import queue
 
-from webstudio.actions.registry import (
+from isoxya.actions.registry import (
     ACTION_SPECS, get_spec, normalize_action, validate_action,
 )
-from webstudio.actions.runtime.interpreter import execute_actions
-from webstudio.actions.runtime.variable_paths import (
+from isoxya.actions.runtime.interpreter import execute_actions
+from isoxya.actions.runtime.variable_paths import (
     is_dynamic_path, resolve_variable_params, resolve_variable_path,
     validate_variable_path_expression,
 )
-from webstudio.actions.spec import ParamType
+from isoxya.actions.spec import ParamType
 
 
 class DynamicPathSpecTest(unittest.TestCase):
@@ -153,7 +153,7 @@ class DynamicPathRuntimeTest(unittest.TestCase):
         )
 
     def test_copy_writes_to_the_resolved_destination(self):
-        from webstudio.actions.core_actions import _copy_variable
+        from isoxya.actions.core_actions import _copy_variable
 
         variables = {"index": 1, "draft": "hello", "item_1": ""}
         ctx = self._ctx({
@@ -167,7 +167,7 @@ class DynamicPathRuntimeTest(unittest.TestCase):
         self.assertEqual(variables["item_1"], "hello")
 
     def test_move_reads_from_the_resolved_source(self):
-        from webstudio.actions.core_actions import _move_variable
+        from isoxya.actions.core_actions import _move_variable
 
         variables = {"index": 1, "item_1": "hello", "published": ""}
         ctx = self._ctx({
@@ -182,7 +182,7 @@ class DynamicPathRuntimeTest(unittest.TestCase):
         self.assertNotIn("item_1", variables)
 
     def test_output_save_to_resolves_a_dynamic_path(self):
-        from webstudio.actions.runtime.values import set_variable_target
+        from isoxya.actions.runtime.values import set_variable_target
 
         variables = {"index": 2}
         set_variable_target(
@@ -191,7 +191,7 @@ class DynamicPathRuntimeTest(unittest.TestCase):
         self.assertEqual(variables["result_2"], "done")
 
     def test_action_context_output_resolves_a_dynamic_path(self):
-        from webstudio.actions.runtime.context import ActionContext
+        from isoxya.actions.runtime.context import ActionContext
 
         ctx = ActionContext(
             None, {"save_to": '= "result_" + @index'},

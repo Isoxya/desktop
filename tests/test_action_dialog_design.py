@@ -5,7 +5,7 @@ import unittest
 from unittest import mock
 
 from tests.support import require_gtk
-from webstudio.actions.ui.titles import action_title, matches
+from isoxya.actions.ui.titles import action_title, matches
 
 
 class TitlesTest(unittest.TestCase):
@@ -61,8 +61,8 @@ class ActionDialogDesignTest(unittest.TestCase):
         Adw.init()
 
     def dialog(self, name, is_new=True, **parent_extra):
-        from webstudio.actions.registry import new_action
-        from webstudio.actions.ui.action_dialog import ActionDialog
+        from isoxya.actions.registry import new_action
+        from isoxya.actions.ui.action_dialog import ActionDialog
 
         parent = _parent(**parent_extra)
         self.addCleanup(parent.destroy)
@@ -134,7 +134,7 @@ class ActionDialogDesignTest(unittest.TestCase):
     def test_saving_runs_the_command_and_closes(self):
         dialog, parent = self.dialog("Wait")
         with mock.patch(
-                "webstudio.actions.ui.action_dialog.carry_out",
+                "isoxya.actions.ui.action_dialog.carry_out",
                 return_value="") as carry_out:
             closed = []
             dialog.close = lambda: closed.append(1)
@@ -145,16 +145,16 @@ class ActionDialogDesignTest(unittest.TestCase):
         self.assertEqual(closed, [1])
 
     def test_a_failed_save_shows_the_message_and_keeps_the_dialog(self):
-        from webstudio.command_engine.language import CommandError
+        from isoxya.command_engine.language import CommandError
 
         dialog, _p = self.dialog("Wait")
         closed = []
         dialog.close = lambda: closed.append(1)
         with mock.patch(
-                "webstudio.actions.ui.action_dialog.carry_out",
+                "isoxya.actions.ui.action_dialog.carry_out",
                 side_effect=CommandError("Nothing to save.")), \
                 mock.patch(
-                    "webstudio.actions.ui.action_dialog.report_status_error"):
+                    "isoxya.actions.ui.action_dialog.report_status_error"):
             dialog.save_button.emit("clicked")
         self.assertEqual(closed, [])
         self.assertTrue(dialog.error_banner.get_revealed())
@@ -181,13 +181,13 @@ class ActionDialogDesignTest(unittest.TestCase):
 
     def test_every_action_still_builds_its_complete_form(self):
         """No setting of any action was lost in the redesign."""
-        from webstudio.actions.registry import ACTION_SPECS
+        from isoxya.actions.registry import ACTION_SPECS
 
         parent = _parent()
         self.addCleanup(parent.destroy)
         for spec in ACTION_SPECS:
-            from webstudio.actions.registry import new_action
-            from webstudio.actions.ui.action_dialog import ActionDialog
+            from isoxya.actions.registry import new_action
+            from isoxya.actions.ui.action_dialog import ActionDialog
 
             dialog = ActionDialog(
                 parent, new_action(spec.name, parent), is_new=True)
@@ -214,7 +214,7 @@ class AddActionDialogDesignTest(unittest.TestCase):
         Adw.init()
 
     def dialog(self):
-        from webstudio.actions.ui.action_dialogs import AddActionDialog
+        from isoxya.actions.ui.action_dialogs import AddActionDialog
 
         parent = _parent()
         self.addCleanup(parent.destroy)
@@ -308,9 +308,9 @@ class AddActionDialogDesignTest(unittest.TestCase):
                 opened.append("present")
 
         with mock.patch(
-                "webstudio.actions.ui.action_dialogs.EditActionDialog",
+                "isoxya.actions.ui.action_dialogs.EditActionDialog",
                 Editor), mock.patch(
-                "webstudio.actions.ui.action_dialogs.restore_host_anchor"):
+                "isoxya.actions.ui.action_dialogs.restore_host_anchor"):
             dialog.on_action_chosen("Wait")
         self.assertEqual(opened[0]["action_item"]["name"], "Wait")
         self.assertTrue(opened[0]["is_new"])

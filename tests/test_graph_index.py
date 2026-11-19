@@ -3,9 +3,9 @@
 
 import unittest
 
-from webstudio.graph.index import build_index
-from webstudio.graph.layout import Box
-from webstudio.graph.scene import build_scene
+from isoxya.graph.index import build_index
+from isoxya.graph.layout import Box
+from isoxya.graph.scene import build_scene
 
 
 def actions():

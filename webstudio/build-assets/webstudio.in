@@ -1,6 +1,0 @@
-#!/usr/bin/env bash
-export PATH="@BINDIR@:$PATH"
-export PYTHONPATH="@DATADIR@/webstudio:$PYTHONPATH"
-# Do not set GTK_ACCESSIBILITY=0 or NO_AT_BRIDGE=1 here: those disable the
-# accessibility bus, which leaves screen readers with nothing to read.
-exec python3 "@DATADIR@/webstudio/webstudio/main.py" "$@"

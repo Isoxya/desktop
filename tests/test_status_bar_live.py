@@ -41,7 +41,7 @@ class StatusBarCopyLiveTest(unittest.TestCase):
             return Gtk.Button()
 
     def setUp(self):
-        from webstudio.ui.shell.status_bar import build_run_status_bar
+        from isoxya.ui.shell.status_bar import build_run_status_bar
 
         self.host = self.Host()
         self.bar = build_run_status_bar(self.host)
@@ -72,7 +72,7 @@ class StatusBarCopyLiveTest(unittest.TestCase):
             "view-refresh-symbolic")
 
     def test_visible_run_status_is_copied(self):
-        from webstudio.ui.shell.status_bar import (
+        from isoxya.ui.shell.status_bar import (
             copy_status_text, current_status_text,
         )
 
@@ -89,7 +89,7 @@ class StatusBarCopyLiveTest(unittest.TestCase):
         self.assertEqual(display.clipboard.value, "Running: Fill the cart")
 
     def test_visible_command_status_is_copied_when_the_run_is_idle(self):
-        from webstudio.ui.shell.status_bar import current_status_text
+        from isoxya.ui.shell.status_bar import current_status_text
 
         self.host.status_label.set_visible(False)
         self.host.command_status_label.set_text(
@@ -102,7 +102,7 @@ class StatusBarCopyLiveTest(unittest.TestCase):
 
     def test_the_status_text_and_its_free_space_are_clickable(self):
         from gi.repository import Gtk
-        from webstudio.ui.shell.status_bar import _copy_status_clicked
+        from isoxya.ui.shell.status_bar import _copy_status_clicked
 
         self.host.status_label.set_text("Ready")
         self.host.status_label.set_visible(True)
@@ -125,7 +125,7 @@ class StatusBarCopyLiveTest(unittest.TestCase):
             "Copied status to clipboard", self.host.toast_overlay.messages)
 
     def test_a_user_facing_error_keeps_the_status_bar_neutral(self):
-        from webstudio.ui.shell.errors import report_status_error
+        from isoxya.ui.shell.errors import report_status_error
 
         report_status_error(
             self.host, "Could not save the project", heading="Save Failed")
@@ -138,7 +138,7 @@ class StatusBarCopyLiveTest(unittest.TestCase):
         self.assertFalse(self.host.command_status_label.get_visible())
 
     def test_a_run_failure_still_tints_the_status_bar(self):
-        from webstudio.ui.shell.errors import report_status_error
+        from isoxya.ui.shell.errors import report_status_error
 
         report_status_error(
             self.host, "Execution failed: boom",
@@ -147,7 +147,7 @@ class StatusBarCopyLiveTest(unittest.TestCase):
         self.assertTrue(self.host.status_bar_box.has_css_class("run-failed"))
 
     def test_error_toast_reports_and_shows_the_message(self):
-        from webstudio.ui.shell.errors import show_error_toast
+        from isoxya.ui.shell.errors import show_error_toast
 
         show_error_toast(self.host, "Could not delete the variable")
 
@@ -157,7 +157,7 @@ class StatusBarCopyLiveTest(unittest.TestCase):
 
     def test_idle_error_keeps_the_status_row_on_screen(self):
         from gi.repository import Gtk
-        from webstudio.ui.shell.runner import WindowRunnerMixin
+        from isoxya.ui.shell.runner import WindowRunnerMixin
 
         class Host:
             is_running = False
@@ -182,7 +182,7 @@ class StatusBarCopyLiveTest(unittest.TestCase):
         self.assertFalse(host.command_status_marquee.get_visible())
 
     def test_buttons_are_not_treated_as_copy_background(self):
-        from webstudio.ui.shell.status_bar import _status_bar_target_is_control
+        from isoxya.ui.shell.status_bar import _status_bar_target_is_control
 
         self.assertTrue(
             _status_bar_target_is_control(self.bar, self.host.play_btn))
@@ -193,7 +193,7 @@ class StatusBarCopyLiveTest(unittest.TestCase):
 
     def test_the_bars_padding_and_gaps_also_copy(self):
         from gi.repository import GLib, Gtk
-        from webstudio.ui.shell.status_bar import (
+        from isoxya.ui.shell.status_bar import (
             _status_bar_clicked, _status_bar_target_is_control,
         )
 

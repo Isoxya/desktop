@@ -3,11 +3,11 @@
 
 import unittest
 
-from webstudio.graph.layout import layout_level
-from webstudio.graph.level import build_level
-from webstudio.graph.model import build_graph
-from webstudio.graph import view_state as vs
-from webstudio.variables import registry as reg
+from isoxya.graph.layout import layout_level
+from isoxya.graph.level import build_level
+from isoxya.graph.model import build_graph
+from isoxya.graph import view_state as vs
+from isoxya.variables import registry as reg
 
 
 def scene(variables, instances=()):
@@ -59,7 +59,7 @@ class VariableCardTest(unittest.TestCase):
                              for edge in level.data_edges))
 
     def test_auto_arrange_clears_variable_card_positions(self):
-        from webstudio.graph import edit
+        from isoxya.graph import edit
 
         state = vs.empty_document()
         state["actions"]["positions"] = {
@@ -395,8 +395,8 @@ class VariableCardTest(unittest.TestCase):
         self.assertNotIn(("v:user", "a2"), edges)
 
     def test_each_wire_can_use_its_own_instance(self):
-        from webstudio.graph.level import wire_binding_key
-        from webstudio.graph.model import IN
+        from isoxya.graph.level import wire_binding_key
+        from isoxya.graph.model import IN
 
         variables = {"user": "Alice"}
         actions = [
@@ -433,7 +433,7 @@ class VariableCardTest(unittest.TestCase):
         self.assertNotIn(("v:user", "a2"), edges)
 
     def test_a_saved_card_for_a_transient_is_not_rebuilt(self):
-        from webstudio.variables import library
+        from isoxya.variables import library
 
         actions = [{"id": "a1", "name": "Assert_Value",
                     "expression": "@typed > 0"}]

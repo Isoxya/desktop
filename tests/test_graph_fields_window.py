@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Wiring the settings of an action in the real Graph view.  Opt in with
-WEBSTUDIO_GTK_TESTS=1."""
+ISOXYA_GTK_TESTS=1."""
 
 import os
 import unittest
@@ -9,7 +9,7 @@ from tests.support import require_gtk
 from tests.test_graph_view import _run_in_window, _spin
 
 
-@unittest.skipUnless(os.environ.get("WEBSTUDIO_GTK_TESTS") == "1",
+@unittest.skipUnless(os.environ.get("ISOXYA_GTK_TESTS") == "1",
                      "opt-in GTK test")
 class GraphFieldsWindowTest(unittest.TestCase):
     @require_gtk
@@ -17,8 +17,8 @@ class GraphFieldsWindowTest(unittest.TestCase):
         _run_in_window(self._checks)
 
     def _checks(self, window):
-        from webstudio.actions.registry import new_action
-        from webstudio.actions.tree import ensure_action_ids
+        from isoxya.actions.registry import new_action
+        from isoxya.actions.tree import ensure_action_ids
 
         first = {"name": "Set_Variable", "assignment": "a = 1"}
         opened = new_action("Open_URL")

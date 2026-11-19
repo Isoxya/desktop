@@ -9,8 +9,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.support import REPO_ROOT, require_gtk
-from webstudio.browser.ui import frame_scripts
-from webstudio.browser.ui.recorder_actions import (
+from isoxya.browser.ui import frame_scripts
+from isoxya.browser.ui.recorder_actions import (
     drop_empty_frame_switches,
     flatten_actions,
     format_frame_path,
@@ -28,16 +28,16 @@ class RecorderPreferencesPageTest(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.path = os.path.join(self.directory.name, "app_settings.json")
-        from webstudio.settings import storage
+        from isoxya.settings import storage
         self.patch = patch.object(storage, "APP_SETTINGS_PATH", self.path)
         self.patch.start()
         self.addCleanup(self.patch.stop)
 
     def test_toggling_a_recorder_filter_saves_an_app_preference(self):
-        from webstudio.settings.recorder_preferences import (
+        from isoxya.settings.recorder_preferences import (
             save_recorder_ignore_actions,
         )
-        from webstudio.settings.ui.pages.recorder import RecorderPage
+        from isoxya.settings.ui.pages.recorder import RecorderPage
 
         class Parent:
             def __init__(self):
@@ -68,7 +68,7 @@ class RecorderPreferencesPageTest(unittest.TestCase):
             data["recorder_preferences"]["ignore_actions"], ["Type_Text"])
 
     def test_page_starts_with_the_installation_filters(self):
-        from webstudio.settings.ui.pages.recorder import RecorderPage
+        from isoxya.settings.ui.pages.recorder import RecorderPage
 
         class Parent:
             pass
@@ -207,22 +207,22 @@ class RecorderActionsTest(unittest.TestCase):
         self.assertIn("eyedropper: false", js)
         self.assertIn("flush: true", js)
         self.assertIn(json.dumps('CSS "Selector"'), js)
-        self.assertIn("window.__webstudioApplyMode", js)
+        self.assertIn("window.__isoxyaApplyMode", js)
         quiet = frame_scripts.apply_mode_js(False, False, "XPath", flush=False)
         self.assertIn("flush: false", quiet)
 
     def test_frame_script_carries_the_iframe_bridge(self):
         for marker in (
-            "__webstudioFrameBridge",
-            "__webstudioApplyMode",
-            "__webstudioReady",
+            "__isoxyaFrameBridge",
+            "__isoxyaApplyMode",
+            "__isoxyaReady",
             "getFramePath",
             "frame_path",
             "recorderHandler",
             "xpathHandler",
             "flush: true",
-            "__webstudioRecorderDiscardPending",
-            "__webstudioEnsureEyedropperStyle",
+            "__isoxyaRecorderDiscardPending",
+            "__isoxyaEnsureEyedropperStyle",
         ):
             self.assertIn(marker, frame_scripts.FRAME_SCRIPT)
 
@@ -274,7 +274,7 @@ class RecorderActionsTest(unittest.TestCase):
         self.assertIn("drag_source", frame_scripts.FRAME_SCRIPT)
 
     def test_tabs_install_a_user_script_in_every_frame(self):
-        tabs_path = REPO_ROOT / "webstudio" / "browser" / "ui" / "tabs.py"
+        tabs_path = REPO_ROOT / "isoxya" / "browser" / "ui" / "tabs.py"
         source = tabs_path.read_text(encoding="utf-8")
         self.assertIn("FRAME_SCRIPT", source)
         self.assertIn("WebKit.UserScript.new", source)
@@ -284,7 +284,7 @@ class RecorderActionsTest(unittest.TestCase):
         self.assertIn("flush=False", source)
 
     def test_committed_loads_reapply_capture_mode(self):
-        panel_path = REPO_ROOT / "webstudio" / "browser" / "ui" / "panel.py"
+        panel_path = REPO_ROOT / "isoxya" / "browser" / "ui" / "panel.py"
         source = panel_path.read_text(encoding="utf-8")
         committed = source.index("LoadEvent.COMMITTED")
         finished = source.index("LoadEvent.FINISHED", committed)
@@ -292,7 +292,7 @@ class RecorderActionsTest(unittest.TestCase):
                       source[committed:finished])
 
     def test_recorder_uses_frame_switches_and_ignores_stale_events(self):
-        recorder_path = REPO_ROOT / "webstudio" / "browser" / "ui" / "recorder.py"
+        recorder_path = REPO_ROOT / "isoxya" / "browser" / "ui" / "recorder.py"
         source = recorder_path.read_text(encoding="utf-8")
         self.assertIn("wrap_action_with_frame", source)
         self.assertIn("flatten_actions", source)
@@ -310,7 +310,7 @@ class RecorderActionsTest(unittest.TestCase):
         self.assertIn("RECORDER_PROBE_TIMEOUT", source)
 
     def test_recorder_handles_new_event_types(self):
-        recorder_path = REPO_ROOT / "webstudio" / "browser" / "ui" / "recorder.py"
+        recorder_path = REPO_ROOT / "isoxya" / "browser" / "ui" / "recorder.py"
         source = recorder_path.read_text(encoding="utf-8")
         self.assertIn('"Double_Click_Element"', source)
         self.assertIn('"Right_Click_Element"', source)

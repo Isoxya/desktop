@@ -11,7 +11,7 @@ from tests.support import require_gtk
 @unittest.skipUnless(sys.platform == "win32", "WebView2 inspector test")
 class WebView2InspectorTest(unittest.TestCase):
     def test_native_window_signals_and_controller(self):
-        from webstudio.browser.chromium.inspector import WebView2Inspector
+        from isoxya.browser.chromium.inspector import WebView2Inspector
 
         class FakeController:
             closed = False
@@ -43,7 +43,7 @@ class WebView2InspectorTest(unittest.TestCase):
         self.assertEqual(events, ["open", "closed"])
 
     def test_closed_or_failed_controller_is_rejected(self):
-        from webstudio.browser.chromium.inspector import (
+        from isoxya.browser.chromium.inspector import (
             WebView2Inspector, WebView2InspectorError)
 
         class FakeController:

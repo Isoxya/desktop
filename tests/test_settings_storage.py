@@ -10,16 +10,16 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from webstudio.ai.config import DEFAULT_AI_CONFIG
-from webstudio.settings import (
+from isoxya.ai.config import DEFAULT_AI_CONFIG
+from isoxya.settings import (
     ai_settings, recorder_preferences, storage, ui_preferences,
 )
-from webstudio.settings.defaults import (
+from isoxya.settings.defaults import (
     APP_SETTINGS_PATH, DEFAULT_EXECUTION_CONFIG, DEFAULT_PROJECT_CONFIG,
     DEFAULT_RECORDER_IGNORE_ACTIONS, DEFAULT_SELECTORS,
     DEFAULT_UI_PREFERENCES, DEFAULT_VARIABLES, DEFAULT_WEBDRIVER_CONFIG,
 )
-from webstudio.settings.execution import strip_execution_settings
+from isoxya.settings.execution import strip_execution_settings
 
 
 class DefaultsTest(unittest.TestCase):
@@ -120,7 +120,7 @@ class AppSettingsStorageTest(unittest.TestCase):
 
     def test_recent_projects_do_not_leak_into_the_execution_config(self):
         Path(self.path).write_text(
-            json.dumps({"recent_projects": ["/tmp/demo.webstudio"]}),
+            json.dumps({"recent_projects": ["/tmp/demo.isy"]}),
             encoding="utf-8")
         loaded = storage.load_app_settings()
         self.assertEqual(loaded, DEFAULT_EXECUTION_CONFIG)
@@ -131,7 +131,7 @@ class AppSettingsStorageTest(unittest.TestCase):
             json.dumps({
                 "browser": "Chromium",
                 "run_timeout": 45,
-                "recent_projects": ["/tmp/demo.webstudio"],
+                "recent_projects": ["/tmp/demo.isy"],
             }),
             encoding="utf-8")
         loaded = storage.load_app_settings()
@@ -144,7 +144,7 @@ class AppSettingsStorageTest(unittest.TestCase):
             json.dumps({
                 "browser": "Firefox",
                 "run_timeout": 45,
-                "recent_projects": ["/tmp/demo.webstudio"],
+                "recent_projects": ["/tmp/demo.isy"],
             }),
             encoding="utf-8")
         self.assertTrue(storage.save_app_settings({"run_timeout": 60}))
@@ -153,7 +153,7 @@ class AppSettingsStorageTest(unittest.TestCase):
         self.assertNotIn("run_timeout", data)
         self.assertEqual(data["webdriver_config"]["run_timeout"], 60)
         self.assertEqual(data["recent_projects"],
-                         ["/tmp/demo.webstudio"])
+                         ["/tmp/demo.isy"])
 
     def test_ui_preferences_round_trip_and_preserve_other_sections(self):
         Path(self.path).write_text(

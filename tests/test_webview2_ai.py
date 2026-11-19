@@ -6,9 +6,9 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from webstudio.browser.ai.bridge import evaluate
-from webstudio.browser.ai.dialog import WebView2AIDialogBroker, broker_for
-from webstudio.browser.ai.downloads import AIDownloads
+from isoxya.browser.ai.bridge import evaluate
+from isoxya.browser.ai.dialog import WebView2AIDialogBroker, broker_for
+from isoxya.browser.ai.downloads import AIDownloads
 
 
 class _FakeView:
@@ -132,7 +132,7 @@ class WebView2AIDownloadTest(unittest.TestCase):
 
 class WebView2AIScreenshotTest(unittest.TestCase):
     def test_webview2_screenshot_uses_the_host_capture(self):
-        from webstudio.browser.ai.screenshot import screenshot
+        from isoxya.browser.ai.screenshot import screenshot
 
         class FakePage:
             def get_title(self):

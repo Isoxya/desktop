@@ -3,7 +3,7 @@
 
 import unittest
 
-from webstudio import variables as v
+from isoxya import variables as v
 
 
 class VariableNameTest(unittest.TestCase):

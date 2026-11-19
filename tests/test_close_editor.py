@@ -7,8 +7,8 @@ import unittest
 class EditorCloseRequestTest(unittest.TestCase):
     def test_the_editor_asks_the_application_to_close_it(self):
         from types import SimpleNamespace
-        from webstudio.ui.shell.closing import WindowClosingMixin
-        from webstudio.ui.shell.session import WindowSessionMixin
+        from isoxya.ui.shell.closing import WindowClosingMixin
+        from isoxya.ui.shell.session import WindowSessionMixin
 
         asked = []
         application = SimpleNamespace(

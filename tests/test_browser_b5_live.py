@@ -1,18 +1,18 @@
 # -*- coding: utf-8 -*-
-"""Live WebKit checks for the B5 locator tester; gated by WEBSTUDIO_GTK_TESTS."""
+"""Live WebKit checks for the B5 locator tester; gated by ISOXYA_GTK_TESTS."""
 
 import os
 import time
 import unittest
 from types import SimpleNamespace
 
-from webstudio.actions.spec import Param, ParamType
-from webstudio.browser.locator_probe import LocatorProbeError, probe_locator
+from isoxya.actions.spec import Param, ParamType
+from isoxya.browser.locator_probe import LocatorProbeError, probe_locator
 
 
 @unittest.skipUnless(
-    os.environ.get("WEBSTUDIO_GTK_TESTS") == "1",
-    "set WEBSTUDIO_GTK_TESTS=1 where GTK 4 and WebKit 6 are installed",
+    os.environ.get("ISOXYA_GTK_TESTS") == "1",
+    "set ISOXYA_GTK_TESTS=1 where GTK 4 and WebKit 6 are installed",
 )
 class BuiltinBrowserB5LiveTest(unittest.TestCase):
     HTML = """<!doctype html><html><body>
@@ -34,7 +34,7 @@ class BuiltinBrowserB5LiveTest(unittest.TestCase):
         except Exception as exc:  # pragma: no cover - environment gated
             raise unittest.SkipTest("GTK/WebKit is not available: %s" % exc)
 
-        from webstudio.browser.builtin.driver import BuiltinBrowserDriver
+        from isoxya.browser.builtin.driver import BuiltinBrowserDriver
 
         cls.gtk_window = Gtk.Window()
         cls.gtk_window.set_default_size(800, 600)
@@ -129,7 +129,7 @@ class BuiltinBrowserB5LiveTest(unittest.TestCase):
         self.assertTrue(result["visible"])
 
     def test_locator_editor_test_button_shows_the_result(self):
-        from webstudio.actions.ui.dialog_views import LocatorTextView
+        from isoxya.actions.ui.dialog_views import LocatorTextView
 
         param = Param(
             "locator_value", "Locator Value", ParamType.TEXT)

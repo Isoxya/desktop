@@ -6,9 +6,9 @@ import unittest
 from unittest.mock import Mock, patch
 
 try:
-    from webstudio.main import WebStudioApp
+    from isoxya.main import IsoxyaApp
 except Exception as _import_error:  # GTK/Gdk is broken on some CI hosts.
-    WebStudioApp = None
+    IsoxyaApp = None
     _IMPORT_ERROR = _import_error
 else:
     _IMPORT_ERROR = None
@@ -51,30 +51,30 @@ class _FakeApp:
         self.editor.shown = True
 
     def do_open(self, files, n_files, hint):
-        return WebStudioApp.do_open(self, files, n_files, hint)
+        return IsoxyaApp.do_open(self, files, n_files, hint)
 
     def open_paths(self, paths):
-        return WebStudioApp.open_paths(self, paths)
+        return IsoxyaApp.open_paths(self, paths)
 
     def _open_startup_files(self, paths):
-        return WebStudioApp._open_startup_files(self, paths)
+        return IsoxyaApp._open_startup_files(self, paths)
 
 
-@unittest.skipIf(WebStudioApp is None, "GTK/Adwaita is not importable here")
+@unittest.skipIf(IsoxyaApp is None, "GTK/Adwaita is not importable here")
 class DesktopOpenTest(unittest.TestCase):
     def test_a_project_file_is_opened_after_activation(self):
         app = _FakeApp()
         scheduled = []
         with patch(
-                "webstudio.main.GLib.idle_add",
+                "isoxya.main.GLib.idle_add",
                 side_effect=lambda callback, *args: scheduled.append(
                     (callback, args)) or 0):
-            app.do_open([_FakeFile("/tmp/example.webstudio")], 1, "")
+            app.do_open([_FakeFile("/tmp/example.isy")], 1, "")
         self.assertTrue(app.activated)
         self.assertEqual(len(scheduled), 1)
         callback, args = scheduled[0]
         callback(*args)
-        self.assertEqual(app.editor.opened[0][0], "/tmp/example.webstudio")
+        self.assertEqual(app.editor.opened[0][0], "/tmp/example.isy")
         self.assertEqual(
             app.editor.opened[0][1].__func__,
             _FakeApp._show_main_window,
@@ -83,27 +83,27 @@ class DesktopOpenTest(unittest.TestCase):
 
     def test_non_file_arguments_are_ignored(self):
         app = _FakeApp()
-        with patch("webstudio.main.GLib.idle_add") as idle:
+        with patch("isoxya.main.GLib.idle_add") as idle:
             app.do_open([_FakeFile(None)], 1, "")
         idle.assert_not_called()
 
 
-@unittest.skipIf(WebStudioApp is None, "GTK/Adwaita is not importable here")
+@unittest.skipIf(IsoxyaApp is None, "GTK/Adwaita is not importable here")
 class SecondLaunchTest(unittest.TestCase):
     def test_a_second_launch_forwards_files_without_switches(self):
-        from webstudio import main as main_module
+        from isoxya import main as main_module
 
         instance = Mock()
         instance.acquire.return_value = False
         with patch(
-                "webstudio.platform.single_instance.SingleInstance",
+                "isoxya.platform.single_instance.SingleInstance",
                 return_value=instance), patch.object(
                     sys, "argv",
-                    ["webstudio", "--gapplication-service",
-                     r"C:\projects\demo.webstudio"]):
+                    ["isoxya", "--gapplication-service",
+                     r"C:\projects\demo.isy"]):
             self.assertEqual(main_module.main(), 0)
         instance.forward.assert_called_once_with(
-            [r"C:\projects\demo.webstudio"])
+            [r"C:\projects\demo.isy"])
 
 
 if __name__ == "__main__":

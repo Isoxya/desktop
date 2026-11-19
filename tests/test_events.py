@@ -3,7 +3,7 @@
 
 import unittest
 
-from webstudio.app.events import (
+from isoxya.app.events import (
     Highlight, RunFailed, RunFinished, StatusUpdate,
     UserPrompt, VariablesUpdated,
 )

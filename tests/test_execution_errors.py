@@ -3,10 +3,10 @@
 
 import unittest
 
-from webstudio.actions.runtime.execution.errors import (
+from isoxya.actions.runtime.execution.errors import (
     ActionError, as_action_error, error_code, matches_error_filter,
 )
-from webstudio.browser import compat
+from isoxya.browser import compat
 
 
 class ActionErrorTest(unittest.TestCase):

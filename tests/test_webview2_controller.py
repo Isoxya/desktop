@@ -5,7 +5,7 @@ import ctypes
 import unittest
 from unittest import mock
 
-from webstudio.browser.chromium import com, controller
+from isoxya.browser.chromium import com, controller
 
 
 class _FakeComPtr:

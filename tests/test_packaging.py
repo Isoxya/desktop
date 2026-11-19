@@ -16,7 +16,7 @@ class PackagingTest(unittest.TestCase):
             re.search(r"package_dirs = \[(.*?)\]", meson, re.S).group(1)))
         on_disk = {
             path.parent.name
-            for path in (ROOT / "webstudio").glob("*/__init__.py")}
+            for path in (ROOT / "isoxya").glob("*/__init__.py")}
         self.assertEqual(
             on_disk - listed, set(),
             "add these packages to package_dirs in meson.build")

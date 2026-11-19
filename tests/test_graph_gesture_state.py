@@ -3,8 +3,8 @@
 
 import unittest
 
-from webstudio.ui.graph.interaction import GraphInput
-from webstudio.ui.graph.view import GraphView
+from isoxya.ui.graph.interaction import GraphInput
+from isoxya.ui.graph.view import GraphView
 
 
 class FakeOverlay:
@@ -66,7 +66,7 @@ class GestureTest(unittest.TestCase):
         self.assertIs(view._popover, popover)
 
     def test_marquee_selects_cards_it_touches(self):
-        from webstudio.graph.layout import Box
+        from isoxya.graph.layout import Box
 
         class Card:
             movable = True
@@ -121,7 +121,7 @@ class GestureTest(unittest.TestCase):
         self.assertEqual(view.state.selected, "a2")
 
     def test_control_marquee_adds_to_the_selection(self):
-        from webstudio.graph.layout import Box
+        from isoxya.graph.layout import Box
 
         class Card:
             movable = True

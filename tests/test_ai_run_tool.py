@@ -6,10 +6,10 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from webstudio.ai.agent.tools.common import ToolError
-from webstudio.ai.agent.tools.registry import execute_tool, prepare_tool
-from webstudio.ai.agent.tools.run import _run_outcome
-from webstudio.app.events import RunFailed, RunFinished
+from isoxya.ai.agent.tools.common import ToolError
+from isoxya.ai.agent.tools.registry import execute_tool, prepare_tool
+from isoxya.ai.agent.tools.run import _run_outcome
+from isoxya.app.events import RunFailed, RunFinished
 
 
 def _project():
@@ -178,7 +178,7 @@ class _WaitHost:
 
 class DeferredWaitTest(unittest.TestCase):
     def _waiter(self, result, done=True):
-        from webstudio.ai.agent.tools.run import TestRunWaiter
+        from isoxya.ai.agent.tools.run import TestRunWaiter
 
         waiter = TestRunWaiter()
         waiter.result = result
@@ -187,7 +187,7 @@ class DeferredWaitTest(unittest.TestCase):
         return waiter
 
     def _host(self):
-        from webstudio.ai.ui.tool_runner import AIToolRunnerMixin
+        from isoxya.ai.ui.tool_runner import AIToolRunnerMixin
 
         class Host(_WaitHost, AIToolRunnerMixin):
             def _ai_call_main(self, callback):
@@ -218,7 +218,7 @@ class DeferredWaitTest(unittest.TestCase):
         self.assertEqual(host.status, "error")
 
     def test_cancelling_the_answer_stops_the_run(self):
-        from webstudio.ai.agent import loop as agent_module
+        from isoxya.ai.agent import loop as agent_module
 
         host = self._host()
         waiter = self._waiter({}, done=False)
@@ -233,7 +233,7 @@ class RunnerScopeTest(unittest.TestCase):
     def _host(self):
         import queue
 
-        from webstudio.ui.shell.runner import WindowRunnerMixin
+        from isoxya.ui.shell.runner import WindowRunnerMixin
 
         class Host(WindowRunnerMixin):
             def __init__(self):
@@ -283,7 +283,7 @@ class RunnerScopeTest(unittest.TestCase):
                 return events
 
     def test_the_worker_runs_only_the_overridden_actions(self):
-        from webstudio.app.events import ActionStarted, RunStarted
+        from isoxya.app.events import ActionStarted, RunStarted
 
         host = self._host()
         host.worker_thread_func(
@@ -297,7 +297,7 @@ class RunnerScopeTest(unittest.TestCase):
         self.assertEqual(ran, ["a2"])
 
     def test_a_failure_names_the_scoped_action(self):
-        from webstudio.app.events import RunFailed
+        from isoxya.app.events import RunFailed
 
         host = self._host()
         bad = {"id": "b1", "name": "Set_Variable", "assignment": "broken"}
@@ -330,7 +330,7 @@ class RunnerScopeTest(unittest.TestCase):
         stop.assert_not_called()
 
     def test_a_finished_test_run_reports_and_returns_to_editing(self):
-        from webstudio.app.events import RunFinished
+        from isoxya.app.events import RunFinished
 
         host = self._host()
         seen = []
@@ -344,7 +344,7 @@ class RunnerScopeTest(unittest.TestCase):
         self.assertIsNone(host._test_run_on_finish)
 
     def test_a_stopped_test_run_does_not_exit_again(self):
-        from webstudio.app.events import RunFinished
+        from isoxya.app.events import RunFinished
 
         host = self._host()
         seen = []

@@ -3,9 +3,9 @@
 
 import unittest
 
-from webstudio.graph.model import IN, OUT, Port
-from webstudio.graph import wiring
-from webstudio.variables import registry as reg
+from isoxya.graph.model import IN, OUT, Port
+from isoxya.graph import wiring
+from isoxya.variables import registry as reg
 
 
 class FakeTarget:
@@ -85,8 +85,8 @@ class WiringTest(unittest.TestCase):
         name = wiring.connect_action_output(target, "a1", out, "a2", inp)
         self.assertEqual(source["save_to"], name)
         self.assertEqual(dest["assignment"], f"{name} = @{name}")
-        from webstudio.graph.model import build_graph
-        from webstudio.graph.level import build_level
+        from isoxya.graph.model import build_graph
+        from isoxya.graph.level import build_level
         graph = build_graph(target.actions, {}, target.variable_meta)
         self.assertEqual(len(graph.data_edges), 1)
         self.assertEqual(len(build_level(graph).tokens), 1)

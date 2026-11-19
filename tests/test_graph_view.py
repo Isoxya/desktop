@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """The Graph view in the real editor window: what the pointer does to the
-workflow.  Opt in with WEBSTUDIO_GTK_TESTS=1."""
+workflow.  Opt in with ISOXYA_GTK_TESTS=1."""
 
 import os
 import time
@@ -32,12 +32,12 @@ def _run_in_window(checks):
 
     def activate(app):
         try:
-            import webstudio.ui.shell.session as session
+            import isoxya.ui.shell.session as session
             session.remember_project = lambda *a, **k: None
-            import webstudio.ui.view_tutorials as tutorials
+            import isoxya.ui.view_tutorials as tutorials
             tutorials.maybe_show_view_tutorial = lambda *a, **k: None
-            from webstudio.app.window import MyAppWindow
-            from webstudio.ui.shell.styles import install_window_css
+            from isoxya.app.window import MyAppWindow
+            from isoxya.ui.shell.styles import install_window_css
 
             install_window_css()
             window = MyAppWindow(application=app)
@@ -52,7 +52,7 @@ def _run_in_window(checks):
             app.quit()
 
     app = Adw.Application(
-        application_id="com.github.allaeddineomc.webstudio",
+        application_id="io.github.isoxya.Isoxya",
         flags=Gio.ApplicationFlags.NON_UNIQUE)
     app.connect("activate", activate)
     app.run(["tests"])
@@ -64,7 +64,7 @@ def _setv(text):
     return {"name": "Set_Variable", "assignment": text}
 
 
-@unittest.skipUnless(os.environ.get("WEBSTUDIO_GTK_TESTS") == "1",
+@unittest.skipUnless(os.environ.get("ISOXYA_GTK_TESTS") == "1",
                      "opt-in GTK test")
 class GraphViewEditingTest(unittest.TestCase):
     @require_gtk
@@ -72,9 +72,9 @@ class GraphViewEditingTest(unittest.TestCase):
         _run_in_window(self._checks)
 
     def _checks(self, window):
-        from webstudio.actions.tree import ensure_action_ids
-        from webstudio.graph.layout import TITLE_H, pin_anchor_key
-        from webstudio.graph.level import IMPLICIT_ELSE
+        from isoxya.actions.tree import ensure_action_ids
+        from isoxya.graph.layout import TITLE_H, pin_anchor_key
+        from isoxya.graph.level import IMPLICIT_ELSE
 
         window.actions[:] = [
             _setv("a = 1"), _setv("b = 2"),

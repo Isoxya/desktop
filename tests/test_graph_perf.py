@@ -5,8 +5,8 @@ import os
 import time
 import unittest
 
-from webstudio.graph.index import build_index
-from webstudio.graph.scene import build_scene
+from isoxya.graph.index import build_index
+from isoxya.graph.scene import build_scene
 
 
 def tree(size):
@@ -14,8 +14,8 @@ def tree(size):
              "assignment": f"v{index} = {index}"} for index in range(size)]
 
 
-@unittest.skipUnless(os.environ.get("WEBSTUDIO_GRAPH_BENCH"),
-                     "set WEBSTUDIO_GRAPH_BENCH=1 to run")
+@unittest.skipUnless(os.environ.get("ISOXYA_GRAPH_BENCH"),
+                     "set ISOXYA_GRAPH_BENCH=1 to run")
 class GraphPerformanceTest(unittest.TestCase):
     def test_report_build_and_index_times(self):
         for size in (500, 1000, 2000, 5000):

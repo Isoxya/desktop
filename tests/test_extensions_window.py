@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Extensions in the real editor window.  Opt in with WEBSTUDIO_GTK_TESTS=1."""
+"""Extensions in the real editor window.  Opt in with ISOXYA_GTK_TESTS=1."""
 
 import os
 import tempfile
@@ -10,7 +10,7 @@ from tests.test_extensions import greet_record, section, write
 from tests.test_graph_view import _run_in_window, _spin
 
 
-@unittest.skipUnless(os.environ.get("WEBSTUDIO_GTK_TESTS") == "1",
+@unittest.skipUnless(os.environ.get("ISOXYA_GTK_TESTS") == "1",
                      "opt-in GTK test")
 class ExtensionWindowTest(unittest.TestCase):
     @require_gtk
@@ -19,14 +19,14 @@ class ExtensionWindowTest(unittest.TestCase):
             _run_in_window(lambda window: self._checks(window, directory))
 
     def _checks(self, window, directory):
-        from webstudio.actions import registry
-        from webstudio.actions.registry import ACTION_CATALOG, new_action
-        from webstudio.actions.tree import ensure_action_ids
-        from webstudio.actions.ui.action_dialogs import (
+        from isoxya.actions import registry
+        from isoxya.actions.registry import ACTION_CATALOG, new_action
+        from isoxya.actions.tree import ensure_action_ids
+        from isoxya.actions.ui.action_dialogs import (
             AddActionDialog, EditActionDialog,
         )
-        from webstudio.extensions.store import ExtensionStore
-        from webstudio.settings.ui.pages.extensions import ExtensionsPage
+        from isoxya.extensions.store import ExtensionStore
+        from isoxya.settings.ui.pages.extensions import ExtensionsPage
 
         store = ExtensionStore(os.path.join(directory, "installed"),
                                os.path.join(directory, "state.json"))
@@ -52,7 +52,7 @@ class ExtensionWindowTest(unittest.TestCase):
         _spin(300)
 
         # Installing makes the action known, and the page lists it.
-        path = write(os.path.join(directory, "acme.webstudio"))
+        path = write(os.path.join(directory, "acme.isy"))
         extension = page.install_path(path)
         _spin(400)
         self.assertEqual(extension.id, "acme")
@@ -94,7 +94,7 @@ class ExtensionWindowTest(unittest.TestCase):
 
         # Publishing writes a file that installs.
         window.local_subflows[:] = [greet_record("Wave")]
-        made = os.path.join(directory, "made.webstudio")
+        made = os.path.join(directory, "made.isy")
         result = page.publish(made, "My Tools", "1", "", "", [
             window.local_subflows[0]])
         self.assertEqual(result.id, "my_tools")

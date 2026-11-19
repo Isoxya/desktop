@@ -3,7 +3,7 @@
 
 import unittest
 
-from webstudio.variables.paging import (
+from isoxya.variables.paging import (
     LARGE_CONTAINER, merge_dict_page, merge_list_page, page_slice,
     should_collapse_container,
 )

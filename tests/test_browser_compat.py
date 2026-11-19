@@ -8,7 +8,7 @@ from tests.support import (
     PACKAGE_ROOT, imports_prefix, module_level_imports, python_files,
     relative_path,
 )
-from webstudio.browser import compat
+from isoxya.browser import compat
 
 
 class _Element:
@@ -67,8 +67,8 @@ class BrowserCompatTest(unittest.TestCase):
         violations = []
         for path in python_files():
             relative = relative_path(path)
-            if not (relative.startswith("webstudio/actions/web/")
-                    or relative == "webstudio/actions/runtime/browser.py"):
+            if not (relative.startswith("isoxya/actions/web/")
+                    or relative == "isoxya/actions/runtime/browser.py"):
                 continue
             names = module_level_imports(path)
             if imports_prefix(names, "selenium"):
@@ -134,12 +134,12 @@ class BrowserCompatTest(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    os.environ.get("WEBSTUDIO_GTK_TESTS") == "1",
-    "set WEBSTUDIO_GTK_TESTS=1 where GTK 4 and WebKit 6 are installed",
+    os.environ.get("ISOXYA_GTK_TESTS") == "1",
+    "set ISOXYA_GTK_TESTS=1 where GTK 4 and WebKit 6 are installed",
 )
 class BuiltinMainLoopReliabilityTest(unittest.TestCase):
     def _driver(self):
-        from webstudio.browser.builtin.mainloop import BuiltinMainLoopMixin
+        from isoxya.browser.builtin.mainloop import BuiltinMainLoopMixin
 
         class Window:
             stop_requested = False

@@ -3,7 +3,7 @@
 
 import unittest
 
-from webstudio.ui.shell.layout import WindowLayoutMixin
+from isoxya.ui.shell.layout import WindowLayoutMixin
 
 
 class FakeSplit:

@@ -4,25 +4,25 @@ summed up on a block, where cards go, and every change the graph can make."""
 
 import unittest
 
-from webstudio.actions.tree import ensure_action_ids
-from webstudio.graph import edit
-from webstudio.graph import ports
-from webstudio.graph import view_state as vs
-from webstudio.graph.edit import GraphEditError
-from webstudio.graph.layout import (
+from isoxya.actions.tree import ensure_action_ids
+from isoxya.graph import edit
+from isoxya.graph import ports
+from isoxya.graph import view_state as vs
+from isoxya.graph.edit import GraphEditError
+from isoxya.graph.layout import (
     FLOW_IN, H_GAP, MARGIN, hit_test, layout_level, menu_rect,
     pin_anchor_key,
 )
-from webstudio.graph.level import (
+from isoxya.graph.level import (
     END, IMPLICIT_ELSE, INPUTS, NEXT, OUTPUTS, SOURCE, START, build_level,
 )
-from webstudio.graph.model import build_graph
-from webstudio.graph.refs import Access
-from webstudio.graph.rewire import (
+from isoxya.graph.model import build_graph
+from isoxya.graph.refs import Access
+from isoxya.graph.rewire import (
     RewireError, fill_param, fillable_params, reference_text,
     replace_in_expression, replace_in_text, rewrite_param,
 )
-from webstudio.variables import registry as reg
+from isoxya.variables import registry as reg
 
 
 def setv(assignment):
@@ -282,11 +282,11 @@ class SharedReadTest(unittest.TestCase):
 
 class VariableCardShapeTest(unittest.TestCase):
     def test_variable_card_width_fits_its_name_type_and_copy_button(self):
-        from webstudio.variables import registry as reg
+        from isoxya.variables import registry as reg
         actions = [{"id": "a1", "name": "Set_Variable", "assignment": "d = 1"}]
         scene = build_graph(actions, {}, [reg.Variable("d", type="string")])
         card = build_level(scene).cards["v:d"]
-        from webstudio.graph.layout import CARD_W, card_size
+        from isoxya.graph.layout import CARD_W, card_size
         width, _height = card_size(card)
         self.assertEqual(card.variable_type, "string")
         self.assertLess(width, CARD_W)
@@ -678,7 +678,7 @@ class LayoutLevelTest(unittest.TestCase):
         row = hit_test(level, layout, anchor[0] + 40, anchor[1])
         self.assertEqual((row.kind, row.near), ("port", False))
         block = layout.boxes["a3"]
-        from webstudio.graph.layout import open_rect
+        from isoxya.graph.layout import open_rect
         button = open_rect(block)
         self.assertEqual(hit_test(level, layout, button.x + 5,
                                   button.y + 5).kind, "open")
@@ -892,13 +892,13 @@ class RewireTest(unittest.TestCase):
 
     def test_an_assignment_changes_only_the_right_side_and_subscripts(self):
         action = setv("old.x = @old.x * @i")
-        from webstudio.actions.registry import get_spec
+        from isoxya.actions.registry import get_spec
         spec = get_spec("Set_Variable").params[0]
         self.assertTrue(rewrite_param(action, spec, self.old, "@q"))
         self.assertEqual(action["assignment"], "old.x = @q * @i")
 
     def test_a_variable_setting_keeps_its_at_sign(self):
-        from webstudio.actions.registry import get_spec
+        from isoxya.actions.registry import get_spec
         spec = get_spec("List_Operation").param("list")
         action = {"name": "List_Operation", "list": "@old.x"}
         self.assertTrue(rewrite_param(action, spec, self.old, "@q"))
@@ -917,7 +917,7 @@ class RewireTest(unittest.TestCase):
             reference_text("items", ("…",))
 
     def test_empty_settings_take_the_variable_and_text_is_extended(self):
-        from webstudio.actions.registry import get_spec
+        from isoxya.actions.registry import get_spec
         param = get_spec("Open_URL").param("url")
         action = {"name": "Open_URL", "url": ""}
         fill_param(action, param, "@a")
@@ -974,7 +974,7 @@ class RewireTest(unittest.TestCase):
 
 class ScrollMotionTest(unittest.TestCase):
     def test_a_wheel_notch_moves_a_step_and_a_touchpad_far_less(self):
-        from webstudio.graph.motion import WHEEL_PAN, pan_distance
+        from isoxya.graph.motion import WHEEL_PAN, pan_distance
         self.assertEqual(pan_distance(1, wheel=True), WHEEL_PAN)
         # A touchpad sends many small events; each must move the picture by
         # about the distance of the fingers, not by a whole notch.
@@ -984,13 +984,13 @@ class ScrollMotionTest(unittest.TestCase):
         self.assertEqual(pan_distance(0, wheel=False), 0)
 
     def test_both_directions_move_by_the_same_rule(self):
-        from webstudio.graph.motion import pan_distance
+        from isoxya.graph.motion import pan_distance
         # No axis is favoured, so a diagonal drag keeps its direction.
         self.assertEqual(pan_distance(4, wheel=False) / 4,
                          pan_distance(9, wheel=False) / 9)
 
     def test_zooming_in_and_out_cancel_and_stay_gentle_on_a_touchpad(self):
-        from webstudio.graph.motion import zoom_factor
+        from isoxya.graph.motion import zoom_factor
         for wheel in (True, False):
             self.assertGreater(zoom_factor(-2, wheel), 1)
             self.assertLess(zoom_factor(2, wheel), 1)
@@ -1002,8 +1002,8 @@ class ScrollMotionTest(unittest.TestCase):
 
 class CosmeticKeyTest(unittest.TestCase):
     def test_a_position_is_not_a_setting(self):
-        from webstudio.actions.render_state import action_signature
-        from webstudio.actions.tree import COSMETIC_KEYS, STRUCTURAL_KEYS
+        from isoxya.actions.render_state import action_signature
+        from isoxya.actions.tree import COSMETIC_KEYS, STRUCTURAL_KEYS
         a = {"name": "Wait", "seconds": "1", "id": "a1"}
         b = dict(a, graph_pos=[5, 6])
         self.assertEqual(action_signature(a), action_signature(b))
@@ -1011,7 +1011,7 @@ class CosmeticKeyTest(unittest.TestCase):
         self.assertTrue(set(COSMETIC_KEYS) <= set(STRUCTURAL_KEYS))
 
     def test_a_position_does_not_change_the_run_journal_fingerprint(self):
-        from webstudio.actions.runtime.execution.journal import (
+        from isoxya.actions.runtime.execution.journal import (
             _canonical_actions,
         )
         a = [{"name": "Wait", "id": "a1", "children": []}]
@@ -1020,10 +1020,10 @@ class CosmeticKeyTest(unittest.TestCase):
         self.assertEqual(_canonical_actions(a), _canonical_actions(b))
 
     def test_a_position_cannot_be_set_by_hand_in_a_command(self):
-        from webstudio.command_engine.checks.actions import (
+        from isoxya.command_engine.checks.actions import (
             check_action_settings,
         )
-        from webstudio.command_engine.language import CommandError
+        from isoxya.command_engine.language import CommandError
         with self.assertRaises(CommandError):
             check_action_settings("Wait", {"graph_pos": "1"}.items())
 

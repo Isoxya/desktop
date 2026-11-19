@@ -5,14 +5,14 @@ import queue
 import time
 import unittest
 
-from webstudio.actions.registry import _REGISTERED, action, new_action
-from webstudio.actions.retry import (
+from isoxya.actions.registry import _REGISTERED, action, new_action
+from isoxya.actions.retry import (
     RetryPolicy, is_idempotent, retry_policy, should_retry,
 )
-from webstudio.actions.runtime.execution.errors import ActionError
-from webstudio.actions.runtime.interpreter import execute_actions
-from webstudio.actions.runtime.support import snapshot_vars
-from webstudio.actions.spec import ActionSpec
+from isoxya.actions.runtime.execution.errors import ActionError
+from isoxya.actions.runtime.interpreter import execute_actions
+from isoxya.actions.runtime.support import snapshot_vars
+from isoxya.actions.spec import ActionSpec
 
 
 class FakeWindow:
@@ -202,7 +202,7 @@ class RetryInterpreterTest(unittest.TestCase):
 
         variables = {}
         with mock.patch(
-                "webstudio.actions.runtime.interpreter.time.monotonic",
+                "isoxya.actions.runtime.interpreter.time.monotonic",
                 new=fake_monotonic):
             with self.assertRaises(ActionError) as raised:
                 execute_actions(

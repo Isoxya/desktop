@@ -10,12 +10,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.support import PACKAGE_ROOT, REPO_ROOT, python_files
-from webstudio.project import load_app_state, save_app_state
-from webstudio.project.archive import read_archive
-from webstudio.project.bundle import export_bundle
-from webstudio.projects import library, recent
-from webstudio.settings import storage
-from webstudio.settings.defaults import (
+from isoxya.project import load_app_state, save_app_state
+from isoxya.project.archive import read_archive
+from isoxya.project.bundle import export_bundle
+from isoxya.projects import library, recent
+from isoxya.settings import storage
+from isoxya.settings.defaults import (
     DEFAULT_PROJECT_CONFIG, DEFAULT_WEBDRIVER_CONFIG,
 )
 
@@ -24,12 +24,12 @@ class ProjectsLibraryTest(unittest.TestCase):
     def test_project_paths_and_names(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = library.project_path("demo", tmp)
-            self.assertEqual(path, os.path.join(tmp, "demo.webstudio"))
+            self.assertEqual(path, os.path.join(tmp, "demo.isy"))
             self.assertEqual(library.project_name(path), "demo")
-            self.assertEqual(library.project_name("a.webstudio.bak"), "a.webstudio.bak")
+            self.assertEqual(library.project_name("a.isy.bak"), "a.isy.bak")
 
     def test_project_search_matches_name_or_path(self):
-        path = "/tmp/My_Project.webstudio"
+        path = "/tmp/My_Project.isy"
         self.assertTrue(library.project_matches(path, ""))
         self.assertTrue(library.project_matches(path, "my_pro"))
         self.assertTrue(library.project_matches(path, "MY_PROJECT"))
@@ -39,26 +39,26 @@ class ProjectsLibraryTest(unittest.TestCase):
 
     def test_list_export_import_rename_delete(self):
         with tempfile.TemporaryDirectory() as tmp:
-            source = os.path.join(tmp, "source.webstudio")
+            source = os.path.join(tmp, "source.isy")
             Path(source).write_text('{"actions": []}', encoding="utf-8")
             self.assertEqual(library.list_projects(tmp), [source])
 
             exported = library.export_project(source, os.path.join(tmp, "out"))
-            self.assertTrue(exported.endswith(".webstudio"))
+            self.assertTrue(exported.endswith(".isy"))
             self.assertTrue(os.path.isfile(exported))
 
-            imported = library.import_project(source, os.path.join(tmp, "in.webstudio"))
+            imported = library.import_project(source, os.path.join(tmp, "in.isy"))
             self.assertTrue(os.path.isfile(imported))
 
             renamed = library.rename_project(imported, "renamed")
-            self.assertEqual(renamed, os.path.join(tmp, "renamed.webstudio"))
+            self.assertEqual(renamed, os.path.join(tmp, "renamed.isy"))
             self.assertTrue(os.path.isfile(renamed))
 
             library.delete_project(renamed)
             self.assertFalse(os.path.exists(renamed))
 
     def test_import_project_repoints_the_separate_tab_profile(self):
-        from webstudio.browser import profiles
+        from isoxya.browser import profiles
 
         with tempfile.TemporaryDirectory() as tmp:
             old_data = profiles.DATA_ROOT
@@ -75,17 +75,17 @@ class ProjectsLibraryTest(unittest.TestCase):
                     "browser": "Builtin", "browser_type": "builtin",
                     "builtin_profile": "Embedded",
                 })
-                source = os.path.join(tmp, "source.webstudio")
+                source = os.path.join(tmp, "source.isy")
                 self.assertTrue(save_app_state(
                     source, [], {}, config,
                     subflow_tab_mode="separate",
                     subflow_tab_profile="Embedded"))
-                bundle = os.path.join(tmp, "bundle.webstudio")
+                bundle = os.path.join(tmp, "bundle.isy")
                 export_bundle(
                     source, bundle, ("Embedded", profiles.BUILTIN_TOKEN))
                 profiles.delete_profile(profiles.BUILTIN_TOKEN, "Embedded")
 
-                destination = os.path.join(tmp, "in.webstudio")
+                destination = os.path.join(tmp, "in.isy")
                 library.import_project(
                     bundle, destination, install_profile=False,
                     profile_name="Installed",
@@ -148,10 +148,10 @@ class RecentProjectsTest(unittest.TestCase):
         return path
 
     def test_recent_projects_are_newest_first(self):
-        first = self._write("first.webstudio")
-        second = self._write("second.webstudio")
+        first = self._write("first.isy")
+        second = self._write("second.isy")
         managed = self._write(
-            "managed.webstudio", os.path.join(self.root, "projects"))
+            "managed.isy", os.path.join(self.root, "projects"))
 
         self.assertTrue(recent.remember_project(first))
         self.assertTrue(recent.remember_project(second))
@@ -165,8 +165,8 @@ class RecentProjectsTest(unittest.TestCase):
         self.assertEqual(recent.recent_projects(), [second])
 
     def test_recent_projects_ignore_stale_paths(self):
-        visible = self._write("visible.webstudio")
-        missing = os.path.join(self.root, "missing.webstudio")
+        visible = self._write("visible.isy")
+        missing = os.path.join(self.root, "missing.isy")
         data = {
             "recent_projects": [missing, visible],
             "unrelated": {"kept": True},
@@ -192,35 +192,35 @@ class SettingsModuleLayoutTest(unittest.TestCase):
 
     def test_new_modules_exist(self):
         for relative in (
-            "webstudio/ui/dialog_helpers.py",
-            "webstudio/projects/library.py",
-            "webstudio/projects/recent.py",
-            "webstudio/projects/ui/manager.py",
-            "webstudio/settings/ui/window.py",
-            "webstudio/settings/ui/forms/browser_profile/__init__.py",
-            "webstudio/settings/ui/forms/browser_profile/dialog.py",
-            "webstudio/settings/ui/forms/browser_profile/layout.py",
-            "webstudio/settings/ui/forms/browser_profile/profiles.py",
-            "webstudio/settings/ui/forms/browser_profile/name.py",
-            "webstudio/settings/ui/forms/browser_profile/config.py",
-            "webstudio/settings/ui/forms/browser_profile/actions.py",
-            "webstudio/settings/ui/forms/ai_provider.py",
-            "webstudio/settings/ui/pages/shortcuts.py",
-            "webstudio/settings/ui/pages/about.py",
-            "webstudio/settings/onboarding.py",
-            "webstudio/ui/onboarding.py",
-            "webstudio/browser/ui/profile_manager.py",
-            "webstudio/actions/ui/user_prompt.py",
-            "webstudio/actions/ui/rows.py",
-            "webstudio/actions/ui/variable_selector.py",
-            "webstudio/actions/ui/variable_dialog.py",
-            "webstudio/actions/ui/action_dialogs.py",
-            "webstudio/actions/ui/action_dialog.py",
-            "webstudio/actions/ui/dialog_views.py",
-            "webstudio/actions/ui/dialog_special.py",
-            "webstudio/ui/shell/style_core.py",
-            "webstudio/ui/shell/style_panels.py",
-            "webstudio/variables/ui/child_type_picker.py",
+            "isoxya/ui/dialog_helpers.py",
+            "isoxya/projects/library.py",
+            "isoxya/projects/recent.py",
+            "isoxya/projects/ui/manager.py",
+            "isoxya/settings/ui/window.py",
+            "isoxya/settings/ui/forms/browser_profile/__init__.py",
+            "isoxya/settings/ui/forms/browser_profile/dialog.py",
+            "isoxya/settings/ui/forms/browser_profile/layout.py",
+            "isoxya/settings/ui/forms/browser_profile/profiles.py",
+            "isoxya/settings/ui/forms/browser_profile/name.py",
+            "isoxya/settings/ui/forms/browser_profile/config.py",
+            "isoxya/settings/ui/forms/browser_profile/actions.py",
+            "isoxya/settings/ui/forms/ai_provider.py",
+            "isoxya/settings/ui/pages/shortcuts.py",
+            "isoxya/settings/ui/pages/about.py",
+            "isoxya/settings/onboarding.py",
+            "isoxya/ui/onboarding.py",
+            "isoxya/browser/ui/profile_manager.py",
+            "isoxya/actions/ui/user_prompt.py",
+            "isoxya/actions/ui/rows.py",
+            "isoxya/actions/ui/variable_selector.py",
+            "isoxya/actions/ui/variable_dialog.py",
+            "isoxya/actions/ui/action_dialogs.py",
+            "isoxya/actions/ui/action_dialog.py",
+            "isoxya/actions/ui/dialog_views.py",
+            "isoxya/actions/ui/dialog_special.py",
+            "isoxya/ui/shell/style_core.py",
+            "isoxya/ui/shell/style_panels.py",
+            "isoxya/variables/ui/child_type_picker.py",
         ):
             self.assertTrue((REPO_ROOT / relative).is_file(), relative)
 
@@ -273,7 +273,7 @@ class SettingsModuleLayoutTest(unittest.TestCase):
         source = (PACKAGE_ROOT / "settings" / "ui" / "pages" / "about.py").read_text(
             encoding="utf-8")
         self.assertIn("__version__", source)
-        self.assertIn("from webstudio.ui.icons import APP_ID, Icon", source)
+        self.assertIn("from isoxya.ui.icons import APP_ID, Icon", source)
         self.assertIn("subtitle=APP_ID", source)
         self.assertIn("GNU General Public License", source)
         self.assertIn("GPL-3.0-or-later", source)

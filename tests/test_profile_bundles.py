@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Profile exchange uses profile-only ``.webstudio`` bundles."""
+"""Profile exchange uses profile-only ``.isy`` bundles."""
 
 import json
 import os
@@ -7,10 +7,10 @@ import tempfile
 import unittest
 import zipfile
 
-from webstudio.browser import profiles
-from webstudio.project import save_app_state
-from webstudio.project.archive import ARCHIVE_FORMAT
-from webstudio.settings.defaults import DEFAULT_WEBDRIVER_CONFIG
+from isoxya.browser import profiles
+from isoxya.project import save_app_state
+from isoxya.project.archive import ARCHIVE_FORMAT
+from isoxya.settings.defaults import DEFAULT_WEBDRIVER_CONFIG
 
 
 class ProfileBundleTest(unittest.TestCase):
@@ -37,9 +37,9 @@ class ProfileBundleTest(unittest.TestCase):
             handle.write(data)
         return root
 
-    def test_export_writes_a_profile_only_webstudio_bundle(self):
+    def test_export_writes_a_profile_only_isoxya_bundle(self):
         self._make_profile()
-        destination = os.path.join(self._tmp.name, "Shared.webstudio")
+        destination = os.path.join(self._tmp.name, "Shared.isy")
         result = profiles.export_to_bundle(
             "Shared", profiles.BUILTIN_TOKEN, destination)
         self.assertEqual(result, destination)
@@ -47,7 +47,7 @@ class ProfileBundleTest(unittest.TestCase):
         with zipfile.ZipFile(destination) as archive:
             names = archive.namelist()
             self.assertIn("manifest.json", names)
-            self.assertIn("profile/Shared.webstudio.wsp", names)
+            self.assertIn("profile/Shared.isoxya.wsp", names)
             self.assertNotIn("project.json", names)
             self.assertFalse(
                 any(name.startswith("subflows/") for name in names))
@@ -59,11 +59,11 @@ class ProfileBundleTest(unittest.TestCase):
         self.assertEqual(manifest["kind"], "profile")
         self.assertIsNone(manifest["project"])
         self.assertNotIn("subflows", manifest)
-        self.assertEqual(manifest["profile"], "Shared.webstudio.wsp")
+        self.assertEqual(manifest["profile"], "Shared.isoxya.wsp")
 
-    def test_import_restores_a_profile_from_a_webstudio_bundle(self):
+    def test_import_restores_a_profile_from_a_isoxya_bundle(self):
         self._make_profile(data="saved cookie")
-        destination = os.path.join(self._tmp.name, "Shared.webstudio")
+        destination = os.path.join(self._tmp.name, "Shared.isy")
         profiles.export_to_bundle(
             "Shared", profiles.BUILTIN_TOKEN, destination)
         profiles.delete_profile(profiles.BUILTIN_TOKEN, "Shared")
@@ -80,7 +80,7 @@ class ProfileBundleTest(unittest.TestCase):
             self.assertEqual(handle.read(), "saved cookie")
 
     def test_import_rejects_a_project_bundle_without_a_profile(self):
-        project = os.path.join(self._tmp.name, "project.webstudio")
+        project = os.path.join(self._tmp.name, "project.isy")
         save_app_state(project, [], {}, DEFAULT_WEBDRIVER_CONFIG)
         with self.assertRaisesRegex(ValueError, "no browser profile"):
             profiles.import_from_bundle(project)

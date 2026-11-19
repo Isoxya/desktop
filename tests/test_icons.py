@@ -5,7 +5,7 @@ import re
 import unittest
 
 from tests.support import REPO_ROOT
-from webstudio.ui import icons
+from isoxya.ui import icons
 
 RAW_ICON = re.compile(r"""(['"])([a-z0-9-]+-symbolic)\1""")
 
@@ -63,8 +63,8 @@ class BundledIconTest(unittest.TestCase):
 
     def test_only_the_icon_module_spells_icon_names(self):
         offenders = []
-        for path in (REPO_ROOT / "webstudio").rglob("*.py"):
-            if path == REPO_ROOT / "webstudio" / "icon_names.py":
+        for path in (REPO_ROOT / "isoxya").rglob("*.py"):
+            if path == REPO_ROOT / "isoxya" / "icon_names.py":
                 continue
             for number, line in enumerate(
                     path.read_text(encoding="utf-8").splitlines(), 1):

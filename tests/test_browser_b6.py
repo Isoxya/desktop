@@ -7,7 +7,7 @@ importing the GTK-dependent headless window.
 
 import unittest
 
-from webstudio.cli import _parse_assignments
+from isoxya.cli import _parse_assignments
 
 
 class ParseVariablesTest(unittest.TestCase):

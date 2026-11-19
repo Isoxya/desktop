@@ -8,10 +8,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from webstudio.app.application_state import ApplicationState
-from webstudio.ai.config import DEFAULT_AI_CONFIG
-from webstudio.settings import storage
-from webstudio.settings.defaults import (
+from isoxya.app.application_state import ApplicationState
+from isoxya.ai.config import DEFAULT_AI_CONFIG
+from isoxya.settings import storage
+from isoxya.settings.defaults import (
     DEFAULT_EXECUTION_CONFIG, DEFAULT_UI_PREFERENCES,
 )
 

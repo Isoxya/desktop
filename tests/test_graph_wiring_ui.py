@@ -4,11 +4,11 @@
 import unittest
 from unittest.mock import MagicMock
 
-from webstudio.graph.layout import Box
-from webstudio.graph.level import build_level
-from webstudio.graph.model import IN, OUT, build_graph
-from webstudio.graph.scene import build_scene
-from webstudio.ui.graph.interaction import GraphInput
+from isoxya.graph.layout import Box
+from isoxya.graph.level import build_level
+from isoxya.graph.model import IN, OUT, build_graph
+from isoxya.graph.scene import build_scene
+from isoxya.ui.graph.interaction import GraphInput
 
 
 class Hit:
@@ -74,12 +74,12 @@ class DropView(GraphInput):
         self.refresh()
 
     def refresh(self):
-        from webstudio.graph.layout import layout_level
-        from webstudio.variables.registry import derive_hidden
+        from isoxya.graph.layout import layout_level
+        from isoxya.variables.registry import derive_hidden
         self.graph = build_graph(
             self.actions, {}, derive_hidden(self.actions, self.variable_meta))
         self.level = build_level(self.graph)
-        from webstudio.graph import view_state as vs
+        from isoxya.graph import view_state as vs
         positions = vs.positions_for(self.view_state) if isinstance(
             self.view_state, dict) else {}
         positions = dict(positions)
@@ -141,7 +141,7 @@ class CardMenuView(GraphInput):
 
 class DropTest(unittest.TestCase):
     def _variable_level(self, connected):
-        from webstudio.variables import registry as reg
+        from isoxya.variables import registry as reg
 
         actions = ([{"id": "a1", "name": "Set_Variable",
                      "assignment": "user = 'Alice'"}]
@@ -151,7 +151,7 @@ class DropTest(unittest.TestCase):
         return build_level(graph, "", (), variable_cards=True)
 
     def _top_right_hit(self, level):
-        from webstudio.graph.layout import (
+        from isoxya.graph.layout import (
             hit_test, layout_level, menu_rect,
         )
 
@@ -233,7 +233,7 @@ class DropTest(unittest.TestCase):
         self.assertEqual(actions[0]["save_to"], "__value_1")
         self.assertEqual(actions[1]["text"], "@__value_1")
         # Generated values are derived from the actions, not stored.
-        from webstudio.variables.registry import derive_hidden
+        from isoxya.variables.registry import derive_hidden
         derived = derive_hidden(actions, view.variable_meta)
         self.assertEqual([v.name for v in derived], ["__value_1"])
         # The window rebuilds the scene after command_changed().
@@ -310,8 +310,8 @@ class DropTest(unittest.TestCase):
         self.assertEqual(actions[1]["prompt"], "@title")
 
     def test_hovering_a_per_setting_port_finds_its_wire(self):
-        from webstudio.graph.layout import hit_test
-        from webstudio.ui.graph.painter import Painter
+        from isoxya.graph.layout import hit_test
+        from isoxya.ui.graph.painter import Painter
         actions = [
             {"id": "a1", "name": "Set_Variable", "assignment": "d = text"},
             {"id": "a2", "name": "String_Operation", "operation": "Trim",
@@ -330,7 +330,7 @@ class DropTest(unittest.TestCase):
                          [("a1", "a2")])
 
     def test_wire_can_be_hit_and_removed(self):
-        from webstudio.graph.layout import _curve_point, hit_test
+        from isoxya.graph.layout import _curve_point, hit_test
         actions = [
             {"id": "a1", "name": "Get_Page_Title", "save_to": "page_title"},
             {"id": "a2", "name": "String_Operation", "operation": "Length",
@@ -357,7 +357,7 @@ class DropTest(unittest.TestCase):
         self.assertEqual(view.level.tokens, [])
 
     def test_double_clicking_a_wire_removes_it(self):
-        from webstudio.graph.layout import _curve_point, hit_test
+        from isoxya.graph.layout import _curve_point, hit_test
         actions = [
             {"id": "a1", "name": "Get_Page_Title", "save_to": "page_title"},
             {"id": "a2", "name": "String_Operation", "operation": "Length",
@@ -431,8 +431,8 @@ class DropTest(unittest.TestCase):
         self.assertEqual(len(view.level.tokens), 1)
 
     def test_drop_on_another_instance_of_the_same_variable_is_cosmetic(self):
-        from webstudio.graph import view_state as vs
-        from webstudio.variables import registry as reg
+        from isoxya.graph import view_state as vs
+        from isoxya.variables import registry as reg
 
         # ``page_title`` is Get_Page_Title's default destination, so it is not
         # a real output edge.  Use a destination the user actually chose.
@@ -457,7 +457,7 @@ class DropTest(unittest.TestCase):
             {"kind": "var", "side": OUT, "card": "a1", "port": source},
             Hit("chosen_title_copy", sink), 0, 0)
         self.assertEqual(view.toasts, [])
-        from webstudio.graph.level import wire_binding_key
+        from isoxya.graph.level import wire_binding_key
 
         self.assertEqual(actions[0]["save_to"], "chosen_title")
         self.assertEqual(vs.bindings_for(view.view_state), {
@@ -466,8 +466,8 @@ class DropTest(unittest.TestCase):
         })
 
     def test_drop_on_a_variable_card_sets_the_output(self):
-        from webstudio.graph.scene import build_scene
-        from webstudio.variables import registry as reg
+        from isoxya.graph.scene import build_scene
+        from isoxya.variables import registry as reg
         # ``source_value`` is a real, non-default output.  ``d`` is a declared
         # variable with a project value, so it has a primary card to drop onto.
         actions = [{"id": "a1", "name": "Get_Page_Title",
@@ -489,8 +489,8 @@ class DropTest(unittest.TestCase):
         self.assertEqual(actions[0]["save_to"], "d")
 
     def test_hidden_circle_stays_put_after_a_card_drop(self):
-        from webstudio.graph import wiring
-        from webstudio.variables import registry as reg
+        from isoxya.graph import wiring
+        from isoxya.variables import registry as reg
         actions = [
             {"id": "a1", "name": "Get_Page_Title", "save_to": "__value_1"},
             {"id": "a2", "name": "String_Operation", "operation": "Length",
@@ -504,7 +504,7 @@ class DropTest(unittest.TestCase):
         before = view.layout.tokens[token.id]
         # Circles have their own place, like variable cards; dragging a card
         # must not drag the circle along.
-        from webstudio.ui.graph.painter import Overlay
+        from isoxya.ui.graph.painter import Overlay
         view.overlay = Overlay(moving="a2", moving_offset=(60, 40))
         view._drop_card()
         after = view.layout.tokens[token.id]
@@ -512,8 +512,8 @@ class DropTest(unittest.TestCase):
         self.assertEqual(wiring.cleanup_orphans(view), [])
 
     def test_dragging_a_circle_paints_it_at_the_live_offset(self):
-        from webstudio.ui.graph.painter import Painter
-        from webstudio.variables import registry as reg
+        from isoxya.ui.graph.painter import Painter
+        from isoxya.variables import registry as reg
         actions = [
             {"id": "a1", "name": "Get_Page_Title", "save_to": "__value_1"},
             {"id": "a2", "name": "String_Operation", "operation": "Length",
@@ -539,7 +539,7 @@ class DropTest(unittest.TestCase):
         self.assertEqual(wires[0][1], moved)
 
     def test_dragging_a_card_moves_only_its_end_of_each_wire(self):
-        from webstudio.ui.graph.painter import Painter
+        from isoxya.ui.graph.painter import Painter
         actions = [
             {"id": "a1", "name": "Get_Page_Title", "save_to": "__value_1"},
             {"id": "a2", "name": "String_Operation", "operation": "Length",
@@ -577,8 +577,8 @@ class DropTest(unittest.TestCase):
 
     def test_dropping_a_sidebar_variable_creates_a_graph_instance(self):
         import json
-        from webstudio.ui.graph.view import GraphView
-        from webstudio.variables import registry as reg
+        from isoxya.ui.graph.view import GraphView
+        from isoxya.variables import registry as reg
         view = DropView([])
         view.variables = {"d": {}}
         view.variable_meta = [reg.Variable("d")]
@@ -600,8 +600,8 @@ class DropTest(unittest.TestCase):
             view, None, json.dumps(["missing"]), 0, 0))
 
     def test_removing_a_wire_to_a_variable_card_sends_an_edit_command(self):
-        from webstudio.app.session import WindowCommandTarget
-        from webstudio.variables import registry as reg
+        from isoxya.app.session import WindowCommandTarget
+        from isoxya.variables import registry as reg
 
         class Window:
             def __init__(self):
@@ -694,7 +694,7 @@ class ExpansionStateTest(unittest.TestCase):
     """Expanding one variable card leaves the other instances alone."""
 
     def test_toggling_a_card_opens_only_that_instance(self):
-        from webstudio.ui.graph.view import GraphView
+        from isoxya.ui.graph.view import GraphView
 
         view = GraphView.__new__(GraphView)
         view.expanded_cards = {}

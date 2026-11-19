@@ -4,9 +4,9 @@ variables travel between cards, and where the cards go."""
 
 import unittest
 
-from webstudio.graph import ports
-from webstudio.graph.model import IN, OUT, build_graph
-from webstudio.graph.refs import (
+from isoxya.graph import ports
+from isoxya.graph.model import IN, OUT, build_graph
+from isoxya.graph.refs import (
     DYNAMIC, parse_access, path_label, scan_expression, scan_text,
 )
 

@@ -12,7 +12,7 @@ from tests.support import require_gtk
 @unittest.skipUnless(sys.platform == "win32", "Win32 CEF host test")
 class ScrollDirectionTest(unittest.TestCase):
     def _wheel_call(self, dx, dy):
-        from webstudio.browser.cef2gtk.host import Cef2GtkHost
+        from isoxya.browser.cef2gtk.host import Cef2GtkHost
 
         library = mock.Mock()
         host = mock.Mock()

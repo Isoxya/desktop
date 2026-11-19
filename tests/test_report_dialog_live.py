@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Live GTK check for paged run reports; run with WEBSTUDIO_GTK_TESTS=1."""
+"""Live GTK check for paged run reports; run with ISOXYA_GTK_TESTS=1."""
 
 import os
 import unittest
@@ -11,8 +11,8 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gtk  # noqa: E402
 
-from webstudio.actions.runtime.execution.report import RunReport  # noqa: E402
-from webstudio.ui.shell.report import (  # noqa: E402
+from isoxya.actions.runtime.execution.report import RunReport  # noqa: E402
+from isoxya.ui.shell.report import (  # noqa: E402
     REPORT_PAGE_SIZE, WindowReportMixin,
 )
 
@@ -26,8 +26,8 @@ def _walk(widget):
 
 
 @unittest.skipUnless(
-    os.environ.get("WEBSTUDIO_GTK_TESTS") == "1",
-    "set WEBSTUDIO_GTK_TESTS=1 where GTK 4 and libadwaita are installed",
+    os.environ.get("ISOXYA_GTK_TESTS") == "1",
+    "set ISOXYA_GTK_TESTS=1 where GTK 4 and libadwaita are installed",
 )
 class ReportDialogLiveTest(unittest.TestCase):
     @classmethod

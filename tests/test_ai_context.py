@@ -4,8 +4,8 @@
 import unittest
 from unittest import mock
 
-from webstudio.ai import context
-from webstudio.ai.client import build_agent_messages
+from isoxya.ai import context
+from isoxya.ai.client import build_agent_messages
 
 
 class ContextWindowTest(unittest.TestCase):
@@ -146,9 +146,9 @@ class SummarizeConversationTest(unittest.TestCase):
             return {"content": "A short summary."}
 
         with mock.patch(
-                "webstudio.ai.rate_limit.effective_tokens_per_minute",
+                "isoxya.ai.rate_limit.effective_tokens_per_minute",
                 return_value=0), mock.patch(
-                    "webstudio.ai.client.stream_chat", side_effect=fake_stream):
+                    "isoxya.ai.client.stream_chat", side_effect=fake_stream):
             summary = context.summarize_conversation(
                 {"provider": "openai", "model": "m"},
                 self._chat(),
@@ -162,7 +162,7 @@ class SummarizeConversationTest(unittest.TestCase):
         self.assertNotIn("recent answer", sent)
 
     def test_a_conversation_that_already_fits_is_not_summarized(self):
-        with mock.patch("webstudio.ai.client.stream_chat") as stream:
+        with mock.patch("isoxya.ai.client.stream_chat") as stream:
             with self.assertRaises(context.CompactionNotNeeded):
                 context.summarize_conversation(
                     {"provider": "openai", "model": "m"},

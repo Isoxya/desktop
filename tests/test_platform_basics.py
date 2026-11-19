@@ -5,8 +5,8 @@ import os
 import unittest
 from unittest import mock
 
-from webstudio.platform import capabilities, notifications, paths, process, shell
-from webstudio.platform.paths import downloads_dir, normalize_user_path
+from isoxya.platform import capabilities, notifications, paths, process, shell
+from isoxya.platform.paths import downloads_dir, normalize_user_path
 
 
 class PlatformTest(unittest.TestCase):
@@ -89,8 +89,8 @@ class PlatformTest(unittest.TestCase):
     def test_windows_command_line_splitting(self):
         self.assertEqual(
             shell.split_command(
-                r'"C:\Program Files\WebStudio\app.exe" --flag "a b"'),
-            [r"C:\Program Files\WebStudio\app.exe", "--flag", "a b"])
+                r'"C:\Program Files\Isoxya\app.exe" --flag "a b"'),
+            [r"C:\Program Files\Isoxya\app.exe", "--flag", "a b"])
         # Single quotes are ordinary characters to CommandLineToArgvW.
         self.assertEqual(
             shell.split_command("echo 'one two'"),
@@ -138,9 +138,9 @@ class PlatformTest(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows drive path")
     def test_palette_windows_path_reaches_the_home_directory(self):
-        from webstudio.actions import registry  # noqa: F401
-        from webstudio.actions.runtime.vfs import home_path
-        from webstudio.actions.scripting.run_shell_command import (
+        from isoxya.actions import registry  # noqa: F401
+        from isoxya.actions.runtime.vfs import home_path
+        from isoxya.actions.scripting.run_shell_command import (
             _working_directory,
         )
 
@@ -162,7 +162,7 @@ class PlatformTest(unittest.TestCase):
 
     def test_downloads_override_is_honoured(self):
         with mock.patch.dict(
-                os.environ, {"WEBSTUDIO_DOWNLOADS_DIR": "~/MyDownloads"}):
+                os.environ, {"ISOXYA_DOWNLOADS_DIR": "~/MyDownloads"}):
             self.assertEqual(downloads_dir(),
                              os.path.abspath(os.path.expanduser(
                                  "~/MyDownloads")))

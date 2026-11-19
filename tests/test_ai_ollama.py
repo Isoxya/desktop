@@ -6,9 +6,9 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from webstudio.ai.client import describe_model
-from webstudio.ai.config import normalize_config
-from webstudio.ai.providers.openai import _openai_context_window
+from isoxya.ai.client import describe_model
+from isoxya.ai.config import normalize_config
+from isoxya.ai.providers.openai import _openai_context_window
 
 
 class _OllamaShowHandler(BaseHTTPRequestHandler):

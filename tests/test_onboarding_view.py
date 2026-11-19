@@ -17,7 +17,7 @@ class TourOverlayTest(unittest.TestCase):
         return host
 
     def _tour(self, steps, on_finish=None, on_skip=None):
-        from webstudio.ui.onboarding import show_tour
+        from isoxya.ui.onboarding import show_tour
 
         host = self._host()
         tour = show_tour(host, steps, on_finish=on_finish, on_skip=on_skip)
@@ -33,7 +33,7 @@ class TourOverlayTest(unittest.TestCase):
             pass
 
     def _steps(self):
-        from webstudio.ui.onboarding import TourStep
+        from isoxya.ui.onboarding import TourStep
 
         return [TourStep("One"), TourStep("Two"), TourStep("Three")]
 
@@ -83,7 +83,7 @@ class TourOverlayTest(unittest.TestCase):
             tour.dim = real_dim
 
     def test_offscreen_targets_do_not_stretch_the_highlight(self):
-        from webstudio.ui.onboarding import TourStep
+        from isoxya.ui.onboarding import TourStep
 
         def target(x, y, width, height):
             return SimpleNamespace(
@@ -152,7 +152,7 @@ class TourOverlayTest(unittest.TestCase):
         self.assertEqual(skipped, [1])
 
     def test_a_step_note_runs_when_it_is_shown(self):
-        from webstudio.ui.onboarding import TourStep
+        from isoxya.ui.onboarding import TourStep
 
         shown = []
         steps = [
@@ -170,14 +170,14 @@ class StepBuilderTest(unittest.TestCase):
     def test_the_manager_tour_points_at_create_and_open(self):
         from gi.repository import Gtk
 
-        from webstudio.ui.onboarding import manager_steps
+        from isoxya.ui.onboarding import manager_steps
 
         create = Gtk.Button(label="Create")
         open_file = Gtk.Button(label="Open")
         steps = manager_steps(SimpleNamespace(
             btn_new_project=create, btn_open_file=open_file))
         self.assertEqual(len(steps), 2)
-        self.assertEqual(steps[0].title, "Welcome to WebStudio")
+        self.assertEqual(steps[0].title, "Welcome to Isoxya")
         self.assertTrue(steps[0].hero)
         self.assertEqual(steps[0].icon_size, 96)
         self.assertEqual(steps[1].targets, (create, open_file))
@@ -185,7 +185,7 @@ class StepBuilderTest(unittest.TestCase):
                          ["Create New", "Open File"])
 
     def test_the_welcome_explains_what_the_app_does(self):
-        from webstudio.ui.onboarding import manager_steps
+        from isoxya.ui.onboarding import manager_steps
 
         welcome = manager_steps(SimpleNamespace())[0]
         self.assertIn("without writing code", welcome.body)
@@ -196,7 +196,7 @@ class StepBuilderTest(unittest.TestCase):
     def test_the_editor_tour_points_at_buttons_and_opens_nothing(self):
         from gi.repository import Gtk
 
-        from webstudio.ui.onboarding import editor_steps
+        from isoxya.ui.onboarding import editor_steps
 
         names = ("var_sidebar_toggle_btn", "settings_btn", "projects_btn",
                  "center_view_switcher", "browser_sidebar_toggle_btn",
@@ -223,7 +223,7 @@ class ViewTutorialTest(unittest.TestCase):
         import copy
         from unittest import mock
 
-        from webstudio.settings import onboarding
+        from isoxya.settings import onboarding
 
         self.onboarding = onboarding
         self.store = {"onboarding": {"stage": "done"}}
@@ -263,7 +263,7 @@ class ViewTutorialTest(unittest.TestCase):
             tour._skip()
 
     def test_every_view_has_a_tutorial_with_real_targets(self):
-        from webstudio.ui.view_tutorials import view_steps
+        from isoxya.ui.view_tutorials import view_steps
 
         window = self._window()
         for view in self.onboarding.VIEWS:
@@ -275,7 +275,7 @@ class ViewTutorialTest(unittest.TestCase):
             self.assertTrue(all(step.on_show is None for step in steps))
 
     def test_the_first_open_shows_the_tutorial_and_marks_it_seen(self):
-        from webstudio.ui.view_tutorials import maybe_show_view_tutorial
+        from isoxya.ui.view_tutorials import maybe_show_view_tutorial
 
         window = self._window()
         tour = maybe_show_view_tutorial(window, "library")
@@ -289,13 +289,13 @@ class ViewTutorialTest(unittest.TestCase):
         self.assertIsNone(maybe_show_view_tutorial(window, "library"))
 
     def test_nothing_shows_while_the_first_run_tour_is_pending(self):
-        from webstudio.ui.view_tutorials import maybe_show_view_tutorial
+        from isoxya.ui.view_tutorials import maybe_show_view_tutorial
 
         self.onboarding.set_onboarding_stage("editor")
         self.assertIsNone(maybe_show_view_tutorial(self._window(), "browser"))
 
     def test_a_view_that_is_not_open_shows_nothing(self):
-        from webstudio.ui.view_tutorials import maybe_show_view_tutorial
+        from isoxya.ui.view_tutorials import maybe_show_view_tutorial
 
         window = self._window(_browser_shown=False)
         self.assertIsNone(maybe_show_view_tutorial(window, "browser"))
@@ -303,7 +303,7 @@ class ViewTutorialTest(unittest.TestCase):
         self.assertIsNone(maybe_show_view_tutorial(window, "configure"))
 
     def test_another_tour_on_screen_blocks_a_tutorial(self):
-        from webstudio.ui.view_tutorials import maybe_show_view_tutorial
+        from isoxya.ui.view_tutorials import maybe_show_view_tutorial
 
         window = self._window(_interface_tour=object())
         self.assertIsNone(maybe_show_view_tutorial(window, "library"))
@@ -311,7 +311,7 @@ class ViewTutorialTest(unittest.TestCase):
     def test_the_settings_tutorial_skips_hidden_rows(self):
         from gi.repository import Gtk
 
-        from webstudio.ui.view_tutorials import view_steps
+        from isoxya.ui.view_tutorials import view_steps
 
         class Split:
             collapsed = False
@@ -335,7 +335,7 @@ class ViewTutorialTest(unittest.TestCase):
 @require_gtk
 class TextPlacementTest(unittest.TestCase):
     def test_text_is_placed_next_to_the_highlight(self):
-        from webstudio.ui.onboarding import TourOverlay
+        from isoxya.ui.onboarding import TourOverlay
 
         place = TourOverlay._text_position
         # No highlight: centered.
@@ -359,7 +359,7 @@ class TextPlacementTest(unittest.TestCase):
                          (300, 250))
 
     def test_small_movements_do_not_count_as_jumps(self):
-        from webstudio.ui.onboarding import TourOverlay
+        from isoxya.ui.onboarding import TourOverlay
 
         self.assertFalse(TourOverlay._pos_changed((100, 100), (101, 102)))
         self.assertTrue(TourOverlay._pos_changed((100, 100), (104, 100)))
@@ -380,7 +380,7 @@ class OnboardingFlowTest(unittest.TestCase):
         import copy
         from unittest import mock
 
-        from webstudio.settings import onboarding
+        from isoxya.settings import onboarding
 
         self.onboarding = onboarding
         store = {}
@@ -391,27 +391,27 @@ class OnboardingFlowTest(unittest.TestCase):
             patcher = mock.patch.object(onboarding, name, side_effect=side)
             patcher.start()
             self.addCleanup(patcher.stop)
-        idle = mock.patch("webstudio.main.GLib.idle_add",
+        idle = mock.patch("isoxya.main.GLib.idle_add",
                           side_effect=lambda fn, *a: fn(*a))
         idle.start()
         self.addCleanup(idle.stop)
         self.tutorials = []
         tutorial = mock.patch(
-            "webstudio.ui.view_tutorials.maybe_show_view_tutorial",
+            "isoxya.ui.view_tutorials.maybe_show_view_tutorial",
             side_effect=lambda window, view: self.tutorials.append(view))
         tutorial.start()
         self.addCleanup(tutorial.stop)
 
     def _app(self, **extra):
-        from webstudio.main import WebStudioApp
+        from isoxya.main import IsoxyaApp
 
         stub = SimpleNamespace(**extra)
         for name in ("_on_manager_tour_finished", "_on_editor_tour_finished",
                      "_maybe_show_editor_onboarding", "_dismiss_tours",
                      "start_onboarding", "stop_onboarding",
                      "_show_onboarding_on_manager"):
-            setattr(stub, name, getattr(WebStudioApp, name).__get__(stub))
-        stub._skip_onboarding = WebStudioApp._skip_onboarding
+            setattr(stub, name, getattr(IsoxyaApp, name).__get__(stub))
+        stub._skip_onboarding = IsoxyaApp._skip_onboarding
         return stub
 
     def test_the_manager_tour_hands_over_to_an_open_editor(self):

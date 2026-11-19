@@ -3,7 +3,7 @@
 
 import unittest
 
-from webstudio.graph import view_state as vs
+from isoxya.graph import view_state as vs
 
 
 class ViewStateTest(unittest.TestCase):

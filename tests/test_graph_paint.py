@@ -5,10 +5,10 @@ import unittest
 
 import cairo
 
-from webstudio.graph.layout import Box, layout_level
-from webstudio.graph.scene import build_scene
-from webstudio.ui.graph.painter import DARK, PaintState, Painter
-from webstudio.variables import registry as reg
+from isoxya.graph.layout import Box, layout_level
+from isoxya.graph.scene import build_scene
+from isoxya.ui.graph.painter import DARK, PaintState, Painter
+from isoxya.variables import registry as reg
 
 
 class PaintTest(unittest.TestCase):
@@ -31,7 +31,7 @@ class PaintTest(unittest.TestCase):
                       PaintState(zoom=1.0), None)
         painter.paint_overlay(cr, scene.level, scene.layout, view,
                               PaintState(zoom=1.0), __import__(
-                                  "webstudio.ui.graph.painter",
+                                  "isoxya.ui.graph.painter",
                                   fromlist=["Overlay"]).Overlay(), {})
 
     def test_wire_culling_includes_the_curve_bulge(self):

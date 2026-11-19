@@ -4,7 +4,7 @@
 import unittest
 
 from tests.support import PACKAGE_ROOT, imported_modules, imports_prefix
-from webstudio.browser.config import (
+from isoxya.browser.config import (
     BROWSER_LABEL, BROWSER_NAME, BROWSER_TYPE, BUILTIN_TOKEN, is_builtin_config,
 )
 
@@ -20,14 +20,14 @@ class BrowserConfigTest(unittest.TestCase):
         self.assertEqual(BROWSER_NAME, "Builtin")
         self.assertEqual(BROWSER_TYPE, "builtin")
         self.assertEqual(BROWSER_LABEL, "Built-in Browser")
-        self.assertEqual(BUILTIN_TOKEN, "webstudio")
+        self.assertEqual(BUILTIN_TOKEN, "isoxya")
 
     def test_profile_library_does_not_import_the_webkit_driver(self):
         names = set()
         for path in sorted((PACKAGE_ROOT / "browser" / "profiles").glob("*.py")):
             names |= imported_modules(path)
         self.assertFalse(
-            imports_prefix(names, "webstudio.browser.builtin"),
+            imports_prefix(names, "isoxya.browser.builtin"),
             "browser/profiles/ must use browser/config.py, not builtin.py")
 
 

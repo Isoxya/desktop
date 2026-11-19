@@ -1,0 +1,56 @@
+# The only Flatpak manifest in the tree.
+#
+# Build from the repository root (the state dir is skipped so the source copy
+# does not eat itself):
+#   flatpak-builder --user --install --force-clean .flatpak-builder \
+#       io.github.isoxya.Isoxya.yml
+# GNOME Builder uses the same file and the same root meson.build.
+#
+# Python dependencies are pinned in isoxya/requirements.txt and vendored as
+# wheels (with hashes) in isoxya/python-modules.json.  Change both together:
+# the version in the pip3 install command must match the requirement pin and
+# the wheel that is listed.
+app-id: io.github.isoxya.Isoxya
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: isoxya
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --share=network
+  - --device=dri
+  - --socket=fallback-x11
+  - --socket=session-bus
+  - --own-name=io.github.isoxya.Isoxya
+  - --talk-name=org.a11y.Bus
+  - --talk-name=org.freedesktop.portal.*
+  # GTK's built-in chooser cannot see host files inside the sandbox; the
+  # document portal must be used instead.
+  - --env=GTK_USE_PORTAL=1
+  # Save_to_Disk and Load_from_Disk are rooted at the home directory.  In the
+  # sandbox the home directory itself is private, so expose the standard user
+  # folders those actions are meant to exchange files with.
+  - --filesystem=xdg-desktop
+  - --filesystem=xdg-documents
+  - --filesystem=xdg-download
+cleanup-commands:
+  - find /app -type d -name __pycache__ -prune -exec rm -rf {} +
+  - find /app -type f -name '*.pyc' -delete
+modules:
+  - isoxya/python-modules.json
+  - name: isoxya
+    buildsystem: meson
+    sources:
+      - type: dir
+        path: .
+        skip:
+          - ".git"
+          - ".gitignore"
+          - ".flatpak-builder"
+          - ".ruff_cache"
+          - "old-versions"
+          - "0.*"
+          - "_build"
+          - "*.wsp"
+          - "*.flatpak"

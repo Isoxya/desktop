@@ -8,10 +8,10 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
-from webstudio.actions.registry import ACTION_SCHEMA
-from webstudio.actions.runtime.vfs import cleanup_run, for_run
-from webstudio.actions.web.interactions.upload_file import _source
-from webstudio.variables import BlobRef, FileValue
+from isoxya.actions.registry import ACTION_SCHEMA
+from isoxya.actions.runtime.vfs import cleanup_run, for_run
+from isoxya.actions.web.interactions.upload_file import _source
+from isoxya.variables import BlobRef, FileValue
 
 
 class FakeUploadContext:
@@ -35,8 +35,8 @@ class UploadSourceTest(unittest.TestCase):
             list(regions.options), ["Visible Viewport", "Full Page", "Element"])
 
     def test_builtin_profiles_use_distinct_data_and_cookie_stores(self):
-        from webstudio.browser.profiles import paths
-        from webstudio.browser.ui import session
+        from isoxya.browser.profiles import paths
+        from isoxya.browser.ui import session
 
         old = (paths.DATA_ROOT, paths.CACHE_ROOT, paths.LIBRARY_ROOT)
         with tempfile.TemporaryDirectory() as tmp:

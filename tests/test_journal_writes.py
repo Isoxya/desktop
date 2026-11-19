@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-from webstudio.actions.runtime.execution import journal as journal_module
-from webstudio.actions.runtime.execution.journal import (
+from isoxya.actions.runtime.execution import journal as journal_module
+from isoxya.actions.runtime.execution.journal import (
     JOURNAL_MAX_COMPLETED, RunJournal,
 )
 
@@ -20,7 +20,7 @@ class JournalWriteTests(unittest.TestCase):
 
     def journal(self):
         return RunJournal(
-            os.path.join(self.temp.name, "demo.webstudio"),
+            os.path.join(self.temp.name, "demo.isy"),
             "hash-1", "run-1", 5, path=self.path)
 
     def test_actions_are_coalesced_but_flush_forces_a_write(self):

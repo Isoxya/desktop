@@ -6,7 +6,7 @@ from pathlib import Path
 
 from tests.support import require_gtk
 
-PACKAGE_ROOT = Path(__file__).resolve().parents[1] / "webstudio"
+PACKAGE_ROOT = Path(__file__).resolve().parents[1] / "isoxya"
 
 
 class VariableSelectorSharedCodeTest(unittest.TestCase):
@@ -45,7 +45,7 @@ class VariableSelectorTreeTest(unittest.TestCase):
         from gi.repository import Adw
 
         from tests.support import FakeParentWindow
-        from webstudio.actions.ui.variable_selector import (
+        from isoxya.actions.ui.variable_selector import (
             VariableSelectorPopup,
         )
 
@@ -127,7 +127,7 @@ class VariableDropDeliveryTest(unittest.TestCase):
 
         from gi.repository import Adw, GLib, Gtk
 
-        from webstudio.ui.editor.variables import (
+        from isoxya.ui.editor.variables import (
             install_variable_list_drop, register_variable_drop,
             variable_entry,
         )
@@ -171,7 +171,7 @@ class VariableDropDeliveryTest(unittest.TestCase):
 
         from gi.repository import Adw, GLib, Gtk
 
-        from webstudio.ui.editor.variables import (
+        from isoxya.ui.editor.variables import (
             install_variable_list_drop, register_variable_drop,
             variable_entry,
         )

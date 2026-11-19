@@ -1,16 +1,16 @@
 <div align="center">
 
-<img src="webstudio/build-assets/com.github.allaeddineomc.webstudio.svg" width="112" alt="WebStudio icon">
+<img src="isoxya/build-assets/io.github.isoxya.Isoxya.svg" width="112" alt="Isoxya icon">
 
-# WebStudio
+# Isoxya
 
 **Build browser automations visually, run them, and keep the projects as files.**
 
 </div>
 
-WebStudio is a desktop app for building browser automations as connected
+Isoxya is a desktop app for building browser automations as connected
 flows. You arrange actions on a graph, wire data between them, and run the
-flow in an embedded browser. Projects are single `.webstudio` files you can
+flow in an embedded browser. Projects are single `.isy` files you can
 copy, back up, and share.
 
 It runs on Linux (GTK4, libadwaita, WebKitGTK) and Windows 10/11 x64 (GTK4,
@@ -43,16 +43,24 @@ libadwaita, CEF).
 Secret values are stored in your desktop keyring, not in project files, and
 API keys are kept out of the settings file.
 
+## Upgrading from WebStudio
+
+Isoxya is a fresh application identity: it uses the new
+`io.github.isoxya.Isoxya` app ID and new settings/data directories, so old
+WebStudio settings and profiles are not migrated automatically. Rename
+existing `.webstudio` project files to `.isy`; the archive contents are still
+readable, including projects written before the rename.
+
 ## Install
 
 Download the latest build from the
-[releases page](https://github.com/allaeddineomc/webstudio/releases).
+[releases page](https://github.com/Isoxya/desktop/releases).
 
 | Platform | Package | Notes |
 | --- | --- | --- |
 | Linux x64 | `.flatpak` | Recommended. Uses the GNOME runtime and WebKitGTK. |
 | Linux x64 | `.AppImage` | Self-contained; larger than a host-library build. |
-| Windows 10/11 x64 | setup `.exe` | Per-user install, Start Menu shortcut, `.webstudio` file association. |
+| Windows 10/11 x64 | setup `.exe` | Per-user install, Start Menu shortcut, `.isy` file association. |
 | Windows 10/11 x64 | portable `.zip` | Keeps settings and profiles beside the launcher. |
 
 Windows does not need WebView2 or Microsoft Edge installed. The Windows builds
@@ -64,7 +72,7 @@ Platform details and limitations are in
 
 ## AI providers
 
-WebStudio includes provider manifests for Ollama, LM Studio, OpenAI,
+Isoxya includes provider manifests for Ollama, LM Studio, OpenAI,
 Anthropic, Google Gemini, Groq, Mistral AI, xAI, DeepSeek, Cohere, Alibaba
 Qwen, Moonshot AI (Kimi), Z.ai (GLM), Perplexity, and Meta Model API.
 
@@ -90,10 +98,10 @@ execution model, or graph wiring.
 
 ## License
 
-WebStudio is free software licensed under the
+Isoxya is free software licensed under the
 [GNU General Public License v3.0 or later](COPYING).
 
 The Windows embedded browser uses [CEF](https://bitbucket.org/chromiumembedded/cef)
-through [cef2gtk](https://github.com/allaeddineomc/cef2gtk), which is also free
+through [cef2gtk](https://github.com/Isoxya/cef2gtk), which is also free
 software. GTK, libadwaita, and WebKitGTK are provided by their respective
 projects.

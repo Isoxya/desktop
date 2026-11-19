@@ -7,8 +7,8 @@ import unittest
 import uuid
 from unittest import mock
 
-from webstudio.icon_names import APP_ID
-from webstudio.platform import single_instance
+from isoxya.icon_names import APP_ID
+from isoxya.platform import single_instance
 
 
 class SingleInstanceTest(unittest.TestCase):
@@ -77,10 +77,10 @@ class SingleInstanceTest(unittest.TestCase):
                 mock.patch.object(
                     single_instance, "_pipe_client",
                     return_value=connection):
-            self.assertTrue(lock.forward(["/tmp/one.webstudio"]))
+            self.assertTrue(lock.forward(["/tmp/one.isy"]))
         self.assertEqual(
             json.loads(connection.payload.decode("utf-8")),
-            {"paths": ["/tmp/one.webstudio"]})
+            {"paths": ["/tmp/one.isy"]})
         self.assertTrue(connection.closed)
 
     def test_an_empty_forward_still_activates_the_running_instance(self):
@@ -101,9 +101,9 @@ class SingleInstanceTest(unittest.TestCase):
         lock._on_open = opened.append
         with mock.patch.object(single_instance, "_schedule") as schedule:
             lock._dispatch(
-                json.dumps({"paths": ["/tmp/two.webstudio"]}).encode("utf-8"))
+                json.dumps({"paths": ["/tmp/two.isy"]}).encode("utf-8"))
         schedule.assert_called_once_with(opened.append,
-                                         ["/tmp/two.webstudio"])
+                                         ["/tmp/two.isy"])
 
     def test_a_supplied_scheduler_gets_the_open_callback(self):
         lock = single_instance.SingleInstance("test")
@@ -112,9 +112,9 @@ class SingleInstanceTest(unittest.TestCase):
         lock._on_open = opened.append
         lock._scheduler = scheduler
         lock._dispatch(
-            json.dumps({"paths": ["/tmp/two.webstudio"]}).encode("utf-8"))
+            json.dumps({"paths": ["/tmp/two.isy"]}).encode("utf-8"))
         scheduler.assert_called_once_with(
-            opened.append, ["/tmp/two.webstudio"])
+            opened.append, ["/tmp/two.isy"])
         self.assertEqual(opened, [])
 
     def test_a_malformed_request_is_ignored(self):
@@ -126,7 +126,7 @@ class SingleInstanceTest(unittest.TestCase):
 
     @unittest.skipUnless(single_instance.IS_WINDOWS, "Windows named mutex")
     def test_a_named_mutex_is_exclusive_and_reusable(self):
-        name = "Local\\WebStudio-test-" + uuid.uuid4().hex
+        name = "Local\\Isoxya-test-" + uuid.uuid4().hex
         first = single_instance.SingleInstance(name)
         second = single_instance.SingleInstance(name)
         try:
@@ -147,8 +147,8 @@ class SingleInstanceTest(unittest.TestCase):
 
         suffix = uuid.uuid4().hex
         first = single_instance.SingleInstance(
-            "Local\\WebStudio-test-" + suffix,
-            r"\\.\pipe\WebStudio-test-" + suffix)
+            "Local\\Isoxya-test-" + suffix,
+            r"\\.\pipe\Isoxya-test-" + suffix)
         second = single_instance.SingleInstance(
             first.name, first.pipe_name)
         opened = []
@@ -159,8 +159,8 @@ class SingleInstanceTest(unittest.TestCase):
         try:
             self.assertTrue(first.acquire())
             self.assertTrue(first.listen(on_open))
-            self.assertTrue(second.forward([r"C:\tmp\one.webstudio"]))
-            self.assertTrue(second.forward([r"C:\tmp\two.webstudio"]))
+            self.assertTrue(second.forward([r"C:\tmp\one.isy"]))
+            self.assertTrue(second.forward([r"C:\tmp\two.isy"]))
             context = GLib.MainContext.default()
             deadline = time.monotonic() + 5.0
             while len(opened) < 2 and time.monotonic() < deadline:
@@ -171,7 +171,7 @@ class SingleInstanceTest(unittest.TestCase):
             first.release()
             second.release()
         self.assertEqual(
-            opened, [r"C:\tmp\one.webstudio", r"C:\tmp\two.webstudio"])
+            opened, [r"C:\tmp\one.isy", r"C:\tmp\two.isy"])
 
 
 if __name__ == "__main__":

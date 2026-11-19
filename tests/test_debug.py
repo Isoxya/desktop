@@ -5,10 +5,10 @@ import queue
 import threading
 import unittest
 
-from webstudio.actions.registry import new_action
-from webstudio.actions.runtime.debug import DebugController
-from webstudio.actions.runtime.interpreter import execute_actions
-from webstudio.app.events import ActionFinished, ActionStarted
+from isoxya.actions.registry import new_action
+from isoxya.actions.runtime.debug import DebugController
+from isoxya.actions.runtime.interpreter import execute_actions
+from isoxya.app.events import ActionFinished, ActionStarted
 
 
 class FakeWindow:

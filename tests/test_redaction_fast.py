@@ -4,8 +4,8 @@
 import time
 import unittest
 
-from webstudio.secrets import redaction
-from webstudio.secrets.values import SecretRef, SecretStr
+from isoxya.secrets import redaction
+from isoxya.secrets.values import SecretRef, SecretStr
 
 
 class RedactionTest(unittest.TestCase):

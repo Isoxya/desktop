@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Extensions: custom actions shipped in a .webstudio file."""
+"""Extensions: custom actions shipped in a .isy file."""
 
 import copy
 import json
@@ -7,21 +7,21 @@ import os
 import tempfile
 import unittest
 
-from webstudio.actions import registry
-from webstudio.actions.registry import (
+from isoxya.actions import registry
+from isoxya.actions.registry import (
     ACTION_CATALOG, ACTION_SCHEMA, ACTION_SPECS, get_spec, new_action,
     normalize_action, validate_action,
 )
-from webstudio.actions.runtime.interpreter import execute_actions
-from webstudio.actions.spec import ParamType
-from webstudio.actions.ui.titles import action_title
-from webstudio.command_engine.language import ACTION_NAMES
-from webstudio.extensions.manifest import (
+from isoxya.actions.runtime.interpreter import execute_actions
+from isoxya.actions.spec import ParamType
+from isoxya.actions.ui.titles import action_title
+from isoxya.command_engine.language import ACTION_NAMES
+from isoxya.extensions.manifest import (
     ExtensionError, action_key, build_extension, parse_extension,
 )
-from webstudio.extensions.store import ExtensionStore
-from webstudio.project import load_app_state, save_app_state
-from webstudio.project.local_subflows import local_record
+from isoxya.extensions.store import ExtensionStore
+from isoxya.project import load_app_state, save_app_state
+from isoxya.project.local_subflows import local_record
 from tests.test_subflows import FakeWindow
 
 
@@ -96,7 +96,7 @@ class Temp(unittest.TestCase):
         for extension_id in list(store.extensions):
             registry.unregister_extension(extension_id)
 
-    def file(self, name="acme.webstudio", **kwargs):
+    def file(self, name="acme.isy", **kwargs):
         return write(os.path.join(self.root, name), **kwargs)
 
 
@@ -162,7 +162,7 @@ class ParseTest(Temp):
                 "params": {"nope": {"label": "x"}}}]),
         }
         for label, extension in cases.items():
-            path = os.path.join(self.root, "x.webstudio")
+            path = os.path.join(self.root, "x.isy")
             if os.path.exists(path):
                 os.remove(path)
             if extension == {"extension": None}:
@@ -186,15 +186,15 @@ class ParseTest(Temp):
                 parse_extension(self.file(records=[record]))
 
     def test_a_plain_project_is_not_an_extension(self):
-        path = os.path.join(self.root, "p.webstudio")
+        path = os.path.join(self.root, "p.isy")
         save_app_state(path, [setv("a = 1")], {}, {})
         with self.assertRaises(ExtensionError):
             parse_extension(path)
         with self.assertRaises(ExtensionError):
-            parse_extension(os.path.join(self.root, "missing.webstudio"))
+            parse_extension(os.path.join(self.root, "missing.isy"))
 
     def test_garbage_is_refused_not_crashed_on(self):
-        path = os.path.join(self.root, "junk.webstudio")
+        path = os.path.join(self.root, "junk.isy")
         with open(path, "wb") as handle:
             handle.write(b"not a zip")
         with self.assertRaises(ExtensionError):
@@ -301,7 +301,7 @@ class StoreTest(Temp):
         extension, previous = store.install(self.file())
         self.assertIsNone(previous)
         self.assertTrue(os.path.isfile(extension.path))
-        self.assertEqual(os.path.basename(extension.path), "acme.webstudio")
+        self.assertEqual(os.path.basename(extension.path), "acme.isy")
         fresh = self.restart()
         fresh.load_all()
         self.assertEqual([e.id for e in fresh.listed()], ["acme"])
@@ -321,7 +321,7 @@ class StoreTest(Temp):
     def test_a_refused_file_changes_nothing(self):
         store = self.store()
         store.install(self.file())
-        bad = os.path.join(self.root, "bad.webstudio")
+        bad = os.path.join(self.root, "bad.isy")
         write(bad, extension=section(actions=[]))
         with self.assertRaises(ExtensionError):
             store.install(bad)
@@ -362,28 +362,28 @@ class StoreTest(Temp):
     def test_one_broken_file_does_not_stop_the_others(self):
         store = self.store()
         store.install(self.file())
-        junk = os.path.join(store.directory, "junk.webstudio")
+        junk = os.path.join(store.directory, "junk.isy")
         with open(junk, "wb") as handle:
             handle.write(b"nope")
-        other = os.path.join(store.directory, "wrong_name.webstudio")
+        other = os.path.join(store.directory, "wrong_name.isy")
         write(other)
         fresh = self.restart()
         fresh.load_all()
         self.assertEqual([e.id for e in fresh.listed()], ["acme"])
         self.assertEqual(sorted(name for name, _msg in fresh.problems),
-                         ["junk.webstudio", "wrong_name.webstudio"])
+                         ["junk.isy", "wrong_name.isy"])
         self.assertIsNotNone(get_spec("acme__Greet"))
 
     def test_a_missing_folder_is_an_empty_store(self):
         store = self.store()
         self.assertEqual(store.load_all(), {})
         with self.assertRaises(ExtensionError):
-            store.install(os.path.join(self.root, "nothing.webstudio"))
+            store.install(os.path.join(self.root, "nothing.isy"))
 
 
 class AuthoringTest(Temp):
     def test_names_become_ids(self):
-        from webstudio.extensions.authoring import action_id, slug
+        from isoxya.extensions.authoring import action_id, slug
         self.assertEqual(slug("ACME Tools!"), "acme_tools")
         self.assertEqual(slug("1st"), "extension_1st")
         self.assertEqual(slug("!!!"), "extension")
@@ -394,8 +394,8 @@ class AuthoringTest(Temp):
         self.assertEqual(action_id("???"), "Action")
 
     def test_a_published_file_installs_and_runs(self):
-        from webstudio.extensions.authoring import write_extension
-        path = os.path.join(self.root, "made.webstudio")
+        from isoxya.extensions.authoring import write_extension
+        path = os.path.join(self.root, "made.isy")
         records = [greet_record("Greet someone"), greet_record("Wave")]
         extension = write_extension(
             path, "My Tools", "0.1", "Me", "Handy.", records)
@@ -410,17 +410,17 @@ class AuthoringTest(Temp):
         self.assertEqual(variables["wave_result"]["total"], 2)
 
     def test_the_chosen_subflows_are_copied_not_moved(self):
-        from webstudio.extensions.authoring import write_extension
+        from isoxya.extensions.authoring import write_extension
         records = [greet_record()]
-        write_extension(os.path.join(self.root, "m.webstudio"), "Tools", "",
+        write_extension(os.path.join(self.root, "m.isy"), "Tools", "",
                         "", "", records)
         records[0]["actions"].append(setv("x = 1"))
-        reread = parse_extension(os.path.join(self.root, "m.webstudio"))
+        reread = parse_extension(os.path.join(self.root, "m.isy"))
         self.assertEqual(len(reread.actions[0].record["actions"]), 3)
 
     def test_nothing_is_written_for_a_bad_request(self):
-        from webstudio.extensions.authoring import write_extension
-        path = os.path.join(self.root, "none.webstudio")
+        from isoxya.extensions.authoring import write_extension
+        path = os.path.join(self.root, "none.isy")
         with self.assertRaises(ExtensionError):
             write_extension(path, "Tools", "", "", "", [])
         record = local_record("Greet", [{"name": "No_Such"}], {})
@@ -438,13 +438,13 @@ class ProjectRoundTripTest(Temp):
         records, extension = loaded[-2], loaded[-1]
         self.assertEqual(extension["id"], "acme")
         self.assertEqual([r["name"] for r in records], ["Greet"])
-        again = os.path.join(self.root, "again.webstudio")
+        again = os.path.join(self.root, "again.isy")
         save_app_state(again, [], {}, {}, local_subflows=records,
                        extension=extension)
         self.assertEqual(parse_extension(again).id, "acme")
 
     def test_a_project_without_the_section_loads_none(self):
-        path = os.path.join(self.root, "p.webstudio")
+        path = os.path.join(self.root, "p.isy")
         save_app_state(path, [], {}, {})
         self.assertIsNone(load_app_state(
             path, {}, {}, include_extension=True)[-1])

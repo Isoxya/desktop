@@ -5,7 +5,7 @@ import json
 import unittest
 from types import SimpleNamespace
 
-from webstudio.ai.agent.tools.registry import execute_tool, prepare_tool
+from isoxya.ai.agent.tools.registry import execute_tool, prepare_tool
 
 
 class FakeJournal:
@@ -38,7 +38,7 @@ class ExecutionJournalToolTest(unittest.TestCase):
     def failed_journal(self):
         return {
             "run_id": "run-123",
-            "project_path": "/projects/demo.webstudio",
+            "project_path": "/projects/demo.isy",
             "action_count": 3,
             "next_index": 2,
             "status": "failed",

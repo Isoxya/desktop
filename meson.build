@@ -3,28 +3,28 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # GNOME Builder opens this project directly, and the Flatpak manifest
-# (com.github.allaeddineomc.webstudio.yml) builds from the repository root with
+# (io.github.isoxya.Isoxya.yml) builds from the repository root with
 # this same file.  There is no second copy to keep in sync.
 #
-# Release version: webstudio/__init__.py is the single source.  It is read here
+# Release version: isoxya/__init__.py is the single source.  It is read here
 # at configure time, so a release only has to change one file.
 
 project(
-  'webstudio',
+  'isoxya',
   version: run_command(
     'python3', '-c',
     'import ast, sys; t = ast.parse(open(sys.argv[1]).read()); v = [n.value.value for n in t.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "__version__"]; print(v[0] if v else sys.exit("no __version__ in " + sys.argv[1]))',
-    join_paths(meson.current_source_dir(), 'webstudio', '__init__.py'),
+    join_paths(meson.current_source_dir(), 'isoxya', '__init__.py'),
     check: true,
   ).stdout().strip(),
   meson_version: '>= 0.60.0',
   license: 'GPL-3.0-or-later',
 )
 
-app_source = 'webstudio'
+app_source = 'isoxya'
 datadir = join_paths(get_option('prefix'), get_option('datadir'))
 bindir = join_paths(get_option('prefix'), get_option('bindir'))
-package_dir = join_paths(get_option('datadir'), 'webstudio', 'webstudio')
+package_dir = join_paths(get_option('datadir'), 'isoxya', 'isoxya')
 
 package_dirs = ['actions', 'ai', 'app', 'browser', 'command_engine', 'command_palette', 'extensions', 'graph', 'icons', 'platform', 'project', 'projects', 'runs', 'secrets', 'settings', 'ui', 'utils', 'variables']
 foreach directory : package_dirs
@@ -58,7 +58,7 @@ install_data(
   join_paths(
     app_source,
     'build-assets',
-    'com.github.allaeddineomc.webstudio.desktop',
+    'io.github.isoxya.Isoxya.desktop',
   ),
   install_dir: join_paths(get_option('datadir'), 'applications'),
 )
@@ -66,7 +66,7 @@ install_data(
   join_paths(
     app_source,
     'build-assets',
-    'com.github.allaeddineomc.webstudio.svg',
+    'io.github.isoxya.Isoxya.svg',
   ),
   install_dir: join_paths(
     get_option('datadir'),
@@ -87,15 +87,15 @@ install_data(
 # alongside the other installed files.
 install_data(
   'COPYING',
-  install_dir: join_paths(datadir, 'licenses', 'webstudio'),
+  install_dir: join_paths(datadir, 'licenses', 'isoxya'),
 )
 
 conf = configuration_data()
 conf.set('BINDIR', bindir)
 conf.set('DATADIR', datadir)
 configure_file(
-  input: join_paths(app_source, 'build-assets', 'webstudio.in'),
-  output: 'webstudio',
+  input: join_paths(app_source, 'build-assets', 'isoxya.in'),
+  output: 'isoxya',
   configuration: conf,
   install_dir: get_option('bindir'),
   install_mode: 'rwxr-xr-x',

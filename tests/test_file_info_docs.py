@@ -5,10 +5,10 @@ import types
 import unittest
 
 from tests.support import require_gtk
-from webstudio.actions.documentation import (
+from isoxya.actions.documentation import (
     documentation_entries, retry_documentation_entries,
 )
-from webstudio.actions.registry import ACTION_SPECS, get_spec
+from isoxya.actions.registry import ACTION_SPECS, get_spec
 
 
 def _notes():
@@ -94,7 +94,7 @@ class ActionDialogDocumentationTest(unittest.TestCase):
     def test_action_dialog_shows_documentation(self):
         from gi.repository import Adw, Gtk
 
-        from webstudio.actions.ui.action_dialog import ActionDialog
+        from isoxya.actions.ui.action_dialog import ActionDialog
 
         parent = _parent()
         dialog = ActionDialog(parent, {"name": "File_Info"})
@@ -120,7 +120,7 @@ class ActionDialogDocumentationTest(unittest.TestCase):
     def test_setting_help_is_only_in_documentation(self):
         from gi.repository import Adw, Gtk
 
-        from webstudio.actions.ui.action_dialog import ActionDialog
+        from isoxya.actions.ui.action_dialog import ActionDialog
 
         parent = _parent()
         dialog = ActionDialog(parent, {"name": "Copy_Variable"})
@@ -149,7 +149,7 @@ class ActionDialogDocumentationTest(unittest.TestCase):
     def test_description_stays_outside_documentation(self):
         from gi.repository import Gtk
 
-        from webstudio.actions.ui.action_dialog import ActionDialog
+        from isoxya.actions.ui.action_dialog import ActionDialog
 
         parent = _parent()
         dialog = ActionDialog(parent, {"name": "Copy_Variable"})
@@ -170,7 +170,7 @@ class ActionDialogDocumentationTest(unittest.TestCase):
     def test_documentation_is_above_retry(self):
         from gi.repository import Adw
 
-        from webstudio.actions.ui.action_dialog import ActionDialog
+        from isoxya.actions.ui.action_dialog import ActionDialog
 
         parent = _parent()
         dialog = ActionDialog(parent, {"name": "Copy_Variable"})
@@ -190,7 +190,7 @@ class ActionDialogDocumentationTest(unittest.TestCase):
     def test_retry_documentation_is_a_collapsed_subsection(self):
         from gi.repository import Adw, Gtk
 
-        from webstudio.actions.ui.action_dialog import ActionDialog
+        from isoxya.actions.ui.action_dialog import ActionDialog
 
         parent = _parent()
         dialog = ActionDialog(parent, {"name": "Copy_Variable"})
@@ -216,7 +216,7 @@ class ActionDialogDocumentationTest(unittest.TestCase):
         self.assertIn("Extra runs after the first failure", text)
 
     def test_subflow_documentation_is_below_selection(self):
-        from webstudio.actions.ui.action_dialog import ActionDialog
+        from isoxya.actions.ui.action_dialog import ActionDialog
 
         parent = _parent(subflows=[])
         dialog = ActionDialog(parent, {"name": "Call_Subflow"})

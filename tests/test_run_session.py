@@ -8,13 +8,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from webstudio.app.events import (
+from isoxya.app.events import (
     ActionFailed, ActionFinished, ActionStarted, RunFailed, RunFinished,
     RunStarted, StatusUpdate,
 )
-from webstudio.app.run_outcome import FAILED, STOPPED, SUCCESS
-from webstudio.runs import launch, session as session_module
-from webstudio.runs.session import (
+from isoxya.app.run_outcome import FAILED, STOPPED, SUCCESS
+from isoxya.runs import launch, session as session_module
+from isoxya.runs.session import (
     AFTER_FAILURE_ASK, AFTER_FAILURE_END, AFTER_FAILURE_RETRY,
     AFTER_FAILURE_SKIP, PHASE_NEEDS_ATTENTION, PHASE_PAUSED, PHASE_RUNNING,
     PHASE_STARTING, PHASE_STOPPING, RunSession,
@@ -56,7 +56,7 @@ class FakeHeadless:
 
 def make(actions=None, config=None, **kwargs):
     return RunSession(
-        "/tmp/example.webstudio", "example",
+        "/tmp/example.isy", "example",
         actions if actions is not None else [{"name": "Go"}, {"name": "Stop"}],
         {"a": 1}, config or {}, headless_factory=FakeHeadless, **kwargs)
 
@@ -469,7 +469,7 @@ class TeardownTest(SessionCase):
 class LaunchTest(unittest.TestCase):
     def test_a_damaged_project_is_refused_with_a_reason(self):
         with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "bad.webstudio"
+            path = Path(folder) / "bad.isy"
             path.write_text("not a project", encoding="utf-8")
             with self.assertRaises(launch.RunRefused) as raised:
                 launch.build_session(str(path))
@@ -480,7 +480,7 @@ class LaunchTest(unittest.TestCase):
         with mock.patch.object(launch.project_library, "project_name",
                                lambda path: "Empty"):
             with self.assertRaises(launch.RunRefused) as raised:
-                launch.build_session("/tmp/x.webstudio", loaded_state=state)
+                launch.build_session("/tmp/x.isy", loaded_state=state)
         self.assertEqual(str(raised.exception),
                          "'Empty' has no actions to run.")
 
@@ -490,8 +490,8 @@ class LaunchTest(unittest.TestCase):
                                lambda: {"run_timeout": 30}), \
                 mock.patch.object(launch, "run_subflows", lambda path: ["s"]):
             run = launch.build_session(
-                "/tmp/x.webstudio", loaded_state=state)
-        self.assertEqual(run.project_path, "/tmp/x.webstudio")
+                "/tmp/x.isy", loaded_state=state)
+        self.assertEqual(run.project_path, "/tmp/x.isy")
         self.assertEqual(run.actions, [{"name": "Go"}])
         self.assertEqual(run.variables, {"v": 1})
         self.assertEqual(run.config["builtin_profile"], "Work")
@@ -503,17 +503,17 @@ class LaunchTest(unittest.TestCase):
         state = ([{"name": "Go"}], {}, {}, [])
         with mock.patch.object(launch, "load_app_settings", lambda: {}), \
                 mock.patch.object(launch, "run_subflows", lambda path: []):
-            run = launch.build_session("/tmp/x.webstudio", loaded_state=state)
+            run = launch.build_session("/tmp/x.isy", loaded_state=state)
         self.assertIsNone(run.deadline)
 
     def test_a_real_project_file_is_read(self):
-        from webstudio.project import save_app_state
-        from webstudio.settings.defaults import (
+        from isoxya.project import save_app_state
+        from isoxya.settings.defaults import (
             DEFAULT_PROJECT_CONFIG, DEFAULT_VARIABLES,
         )
 
         with tempfile.TemporaryDirectory() as folder:
-            path = str(Path(folder) / "p.webstudio")
+            path = str(Path(folder) / "p.isy")
             save_app_state(
                 path, [{"id": "a1", "name": "Wait", "seconds": "1"}],
                 dict(DEFAULT_VARIABLES), dict(DEFAULT_PROJECT_CONFIG))
