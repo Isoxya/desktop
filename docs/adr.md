@@ -9,9 +9,9 @@ Status: accepted
 
 ### Context
 
-Conditions and math were limited to one comparison or one of `+`, `-`, `*`.
-Extending them with `eval` would make project files execute arbitrary Python
-and would not be portable or testable.
+Conditions and math need a predictable, portable grammar. Using `eval` would
+let project files execute arbitrary Python and would not be portable or
+testable.
 
 ### Decision
 
@@ -61,8 +61,9 @@ Status: accepted
 
 ### Context
 
-Blocks used to return a boolean meaning "a Break happened". That cannot carry
-`Continue`, and it made nested blocks guess whether a result was local.
+Block results must carry more than a boolean: `Continue` and `Stop` need to
+reach the right level without nested blocks guessing whether a result was
+local.
 
 ### Decision
 
@@ -87,67 +88,6 @@ true, and it keeps the chain closed after a true branch.
 - Control flow is explicit and testable.
 - Existing callers that ignored the second value keep working.
 - `Return` uses the same result type to carry the returned dictionary.
-
----
-
-## ADR 0003: Subflows are project files
-
-> **Superseded in part.** The application-wide subflow library described here
-> was removed. Shared reusable behavior is published as an extension; subflows
-> that belong to one project are stored in that project (ADR 0009).
-
-
-Status: accepted
-
-### Context
-
-The first subflow design stored a second action list inside a project with
-explicit typed parameters, outputs, and a `.wssubflow` file type.  That made a
-subflow a different kind of document from a project, duplicated the editor,
-and made import/export rules diverge.
-
-### Decision
-
-- Every subflow is a normal `.isy` project file.
-- Subflows are imported into an application-level library, not stored inside
-  the project that calls them.
-- A subflow's Configure page chooses which of the imported project file's
-  top-level variables are exposed as inputs of `Call_Subflow`.  A project that
-  predates this setting exposes every variable, preserving its old contract.
-- A subflow also stores a reserved `Protected Subflow` flag.  It currently has
-  no runtime effect; later subflow commands will use it to guard library
-  operations.
-- The call block stores `variable=value` input lines.  A value may be a
-  literal or an `@variable`; omitted values keep the project file's defaults.
-- The `Return` action sends a dictionary of variable names and their current
-  values to the caller.  An empty list means every local variable.
-- Literal argument values are checked against the project variable's type
-  before the subflow body starts.
-- The caller stores that dictionary as one value in the `save_to` output
-  variable.  It does not merge the returned names into the caller's
-  variables, so a returned name cannot overwrite an unrelated project
-  variable.  With no output variable, the returned dictionary is discarded.
-- A subflow gets a local `RuntimeScope`; reads fall through to the caller,
-  writes stay local, and only returned names cross back.
-- Recursion is capped and errors include the call stack.
-- A missing subflow project leaves the call block in place, keeps its input and
-  output configuration, marks the block in the UI, and names the missing
-  subflow when the project is opened.
-- The subflow settings page lists and manages library files only.  The open
-  subflow's Configure page chooses its exposed input variables; its `Return`
-  action still defines the output dictionary.
-- Saving a project to the subflow library copies the project file.  The
-  original stays where it was and remains available to the project manager.
-
-### Consequences
-
-- One editor, one save format, and one import path serve projects and subflows.
-- Subflow projects are shared by every project.
-- The library is application state; opening a project does not mutate it.
-- Old embedded subflow data is not written by the new schema.
-- A call with no output variable discards the returned dictionary instead of
-  writing returned names into the caller's variables, so a subflow cannot
-  accidentally overwrite an unrelated project variable.
 
 ---
 
@@ -242,75 +182,9 @@ or a crash can freeze the UI, and code can mutate app state.
 
 ### Consequences
 
-- A runaway script no longer freezes Isoxya.
+- Runaway scripts cannot freeze Isoxya.
 - Subprocess mode is slower and cannot use live browser objects directly.
 - Projects keep the same visible actions when Python isolation is enabled.
-
----
-
-## ADR 0007: Zip project archives and portable exports
-
-> **Amended.** Bundles no longer carry or install subflow projects. Shared
-> behavior travels as an extension; project subflows are part of the project
-> file already.
-
-
-Status: superseded by ADR 0008
-
-### Context
-
-A project is more than JSON.  File and folder variables point at assets that
-must travel with it, and a shared flow may also need the subflow projects and
-optionally a browser profile it was tested with.
-
-### Decision
-
-- A new `.isy` file is a zip archive containing `project.json` and a
-  `manifest.json`.
-- A plain JSON `.isy` file is not accepted.  Every project is saved as
-  an archive.
-- Existing file and folder paths in variables, and in file/folder project
-  input defaults, are copied into `assets/` and replaced by tokens in
-  `project.json`.  Loading extracts them and writes working paths back.
-- Choosing a file or folder copies it into the project's private asset cache
-  immediately, before the next save.  The running project therefore uses its
-  own copy and the original can be moved or deleted at once.
-- Export produces the same archive plus an optional `profile/*.wsp` member.
-  Project subflows live in the project file itself.
-- A profile can also be exchanged on its own as a `.isy` bundle with
-  only `manifest.json` and one `profile/*.wsp` member.  `.wsp` remains the
-  internal profile archive format; `.isy` is the exchange format.
-- The export dialog asks what to include.  The browser profile is off by
-  default because it contains cookies and site sessions.
-- If a bundle carries a browser profile, the app asks whether to install it;
-  declining asks the user to choose an already-installed profile instead.
-  Opening a bundle as a project uses the same prompt before it is loaded.
-- Save is atomic and keeps the previous archive as `.bak`.  The backup is a
-  hardlink when the filesystem supports it.
-- If the assets have not changed, a save clones the archive copy-on-write and
-  appends only new `project.json` and `manifest.json` members.  Zip readers use
-  the last member with a given name, so the large assets are never read or
-  recompressed for an ordinary action edit.
-- A full rebuild streams each asset into the archive and stores it without
-  deflating it.  Files are never held in memory all at once.
-- Export clones a project and appends the selected profile and a new manifest.
-  It falls back to a streaming rewrite when an old profile must be removed.
-- Extracted assets keep their archived timestamps, so loading and saving a
-  project again does not look like an asset change.
-
-### Consequences
-
-- A project can move between machines with its assets and shared flows.
-- A browser profile can be shared without a project, using the same
-  `.isy` exchange format.
-- Every project is read and written in the archive format.
-- Asset paths are stable per project file location; importing a bundle
-  rewrites them to the new project's asset directory.
-- Editing actions on a project with gigabytes of assets is fast and writes
-  only a few kilobytes; the archive itself grows slowly as old project
-  versions accumulate.
-- Filesystems without copy-on-write clones fall back to a normal copy, so the
-  optimization is transparent rather than required.
 
 ---
 
@@ -320,10 +194,9 @@ Status: accepted
 
 ### Context
 
-ADR 0007 treated files and folders as filesystem paths.  Choosing a file copied
-it into a project asset cache, saves rewrote `assets/` tokens, and every open
-extracted the assets again.  That model made files look like mutable paths,
-made folders a separate variable type, and duplicated large project data.
+Files and folders must behave as values, not mutable filesystem paths. A
+separate folder type and asset-token rewrites would duplicate large project
+data and make open/save expensive.
 
 ### Decision
 
@@ -359,16 +232,14 @@ made folders a separate variable type, and duplicated large project data.
 
 ## ADR 0009: Subflows live inside a project
 
-Status: accepted (extends ADR 0003)
+Status: accepted
 
 ### Context
 
-ADR 0003 made every subflow a project file in an application-wide library.
-That library has since been removed: shared reusable behavior is published as
-an extension, while a subflow that belongs to one project should travel inside
-that project.  A library also made small helpers awkward: the project did not
-contain its own steps, editing the helper changed every project that called it,
-and making one meant saving and importing a separate file.
+Shared reusable behavior is published as an extension, while a subflow that
+belongs to one project travels inside that project. An application-level
+library would leave the project without its own steps and make editing a
+helper change every project that called it.
 
 ### Decision
 
@@ -475,7 +346,7 @@ to a window.  This is the first step towards them.
 
 ### Consequences
 
-- The manager no longer blocks switching projects while a run is active.
+- The manager allows switching projects while a run is active.
 - Moving run state into `RunSession` removes about a dozen fields from the
   manager window and lets the same object serve a run list, the detail view, a
   notification and, later, triggers.
@@ -535,7 +406,7 @@ cards already show every run, but only while it is in front.
   Failure messages are redacted before they are sent, because a message can
   quote a secret value.
 - **The policy is testable without GTK.**  `isoxya/runs/notices.py` decides
-  what a milestone is and what it says; `isoxya/ui/run_notifier.py` decides
+  what a milestone is and what it says; `isoxya/ui/run/notifier.py` decides
   whether anyone is looking and sends it; `isoxya/ui/shell/run_notice.py`
   does the same for the editor's run.
 
@@ -558,9 +429,9 @@ cards already show every run, but only while it is in front.
 
 ### Context
 
-The graph painter used to walk every card and wire for every cached tile.  At
-5,000 actions that made zoom and selection expensive, and variable cards and
-hidden-value tokens would add more per-tile work.
+The graph painter must serve zoom and selection at 5,000 actions without
+walking every card and wire for every cached tile. Variable cards and
+transient-value tokens would add more per-tile work.
 
 ### Decision
 
@@ -724,120 +595,35 @@ state once on drop.
   use the chain-aware helpers in `isoxya/graph/edit.py`.  The command set
   does not yet express those compound edits; they are the remaining gap.
 
-## ADR 0015: Linux CEF compatibility mode
-
-> **Superseded.** This records the removed Linux Compatibility Mode setting.
-> ADR 0016 describes the current backend selection.
-
-- Status: superseded by ADR 0016
-- Date: 2026-12-07
-
-### Context
-
-Windows uses CEF off-screen rendering for the embedded browser.  Linux used
-WebKitGTK only, so the two platforms exercised different browser engines,
-automation paths and rendering bugs.  Some sites and workflows behave
-differently in WebKitGTK, and users need a way to run the same CEF engine on
-Linux without making CEF the default and without turning the setting into a
-general backend picker.
-
-CEF is also required to run inside the Flatpak sandbox.  Chromium's zygote and
-sandbox cannot start reliably there, and CEF's Linux runtime is large enough
-that it must be staged and stripped deliberately.
-
-### Decision
-
-Linux keeps WebKitGTK as its default browser backend.  A boolean application
-setting named **Compatibility Mode** selects the CEF off-screen backend
-instead.  It is off by default and is shown only on Linux; Windows always uses
-CEF and hides the row.
-
-The preference is a UI preference (`compatibility_mode`), validated and saved
-with the other browser-profile settings.  `isoxya/browser/backends.py`
-caches the selected backend process-wide, and `ApplicationState` refreshes the
-cache on load, reset and save.  Changing the preference rebuilds open browser
-tabs through the existing verified profile-rebuild path.
-
-Linux CEF uses the same `cef2gtk` C ABI and Python binding as Windows.  The
-native host adds `--disable-gpu` and `--no-zygote` on Linux and runs with
-CEF's sandbox disabled.  This is a deliberate compatibility choice for
-Flatpak and similar sandboxes, not a security improvement.  CEF 134 is pinned
-on both platforms; the runtime is fetched from the official CEF builds,
-verified, and stripped when packaged.
-
-### Consequences
-
-- Linux users can choose the CEF engine without losing the lighter WebKitGTK
-  default.
-- The setting is not a general backend selector, so there is no combinatorial
-  backend matrix in the UI or tests.
-- A missing CEF runtime is reported as unavailable rather than silently
-  falling back to WebKitGTK.
-- Packaged Linux builds are larger because they carry the CEF runtime.
-- CEF on Linux runs without the Chromium sandbox or zygote.  This is required
-  for Flatpak and similar sandboxes.
-- Browser behavior still has to be tested on each platform; Wine covers the
-  GTK core, build tooling and mocked tests only.
-
-### Implementation status
-
-- `isoxya/settings/defaults.py` and `isoxya/ui/settings_preferences.py`
-  own the default and validation.
-- `isoxya/platform/capabilities.py` selects WebKitGTK or CEF on Linux and
-  reports CEF availability.
-- `isoxya/browser/backends.py` caches the selection and resolves the
-  `cef2gtk` runtime.
-- `isoxya/ui/settings/forms/browser_profile/layout.py` shows the Linux-only
-  switch; `isoxya/ui/shell/session.py` rebuilds tabs after a change.
-- The Flatpak manifest builds `cef2gtk` against CEF 134, installs the Python
-  binding into the app's site-packages, and stages the stripped CEF runtime
-  under the binding's `runtime/` directory.  AppImage builds reuse that tree.
-
-## ADR 0016: Drop the Linux CEF option
+## ADR 0016: Browser backends by platform
 
 - Status: accepted
 - Date: 2026-12-07
-- Supersedes: ADR 0015
 
 ### Context
 
-ADR 0015 added a Linux-only Compatibility Mode that selected the CEF
-off-screen backend as an alternative to WebKitGTK.  In practice the extra
-engine increased the Linux package size, added a second browser automation
-path to test, and required X11/XWayland access inside the Flatpak.  The
-`cef2gtk` library itself remains useful on Linux for other applications.
+Linux and Windows need one predictable automation path each. Two engine
+choices on one platform would double the behavior to test and enlarge Linux
+packages with a second runtime.
 
 ### Decision
 
-Isoxya on Linux uses WebKitGTK 6.0 only.  The Compatibility Mode preference,
-the process-wide backend cache, the Linux CEF capability checks, the settings
-row, and the tab rebuild on backend change are removed.  The Flatpak no longer
-builds `cef2gtk` or stages a Linux CEF runtime, and the AppImage no longer
-carries one.
-
-Windows keeps CEF off-screen rendering through the same `cef2gtk` binding and
-CEF 134 runtime.  The `cef2gtk` project keeps building and documenting its
-Linux support independently of Isoxya.
+Isoxya on Linux uses WebKitGTK 6.0. Windows uses CEF off-screen rendering
+through the `cef2gtk` binding and CEF 134 runtime. The `cef2gtk` project keeps
+building and documenting its Linux support independently of Isoxya.
 
 ### Consequences
 
-- Linux artifacts are smaller and no longer need the CEF runtime or an
-  additional X11 permission.
 - Linux has one browser backend and one automation path; Windows keeps CEF.
-- Users who want CEF on Linux can use the `cef2gtk` library in their own
-  applications, but Isoxya does not expose that choice.
+- Linux artifacts do not carry a CEF runtime or need X11/XWayland access.
 - Browser behavior still has to be tested on each platform; Wine covers the
   GTK core, build tooling and mocked tests only.
 
 ### Implementation status
 
-- `isoxya/browser/backends.py` selects WebKitGTK on Linux and CEF on
-  Windows.
-- `isoxya/platform/capabilities.py` reports CEF availability only on
-  Windows.
-- The `compatibility_mode` UI preference and its settings row are removed.
-- The Flatpak manifest contains only the Python modules and the Isoxya
-  module; it no longer downloads CEF or `cef2gtk`.
+- `isoxya/browser/backends.py` selects WebKitGTK on Linux and CEF on Windows.
+- `isoxya/platform/capabilities.py` reports CEF availability only on Windows.
+- The Flatpak manifest contains only the Python modules and the Isoxya module.
 
 ## ADR 0017: Adopt the Isoxya identity
 
@@ -846,11 +632,8 @@ Linux support independently of Isoxya.
 
 ### Context
 
-The pre-release project name no longer matched the project and created
-avoidable collisions in package registries, search results, and repository
-ownership.  The project moved to the `Isoxya/desktop` GitHub repository, and
-the desktop application needed a single new identity across Linux, Windows,
-packaging, documentation, settings, and the embedded CEF binding.
+The desktop application uses one identity across Linux, Windows, packaging,
+documentation, settings, and the embedded CEF binding.
 
 ### Decision
 
@@ -860,9 +643,7 @@ and documentation use **Isoxya**.  The Flatpak app ID is
 extension is `.isy`.
 
 The project archive format identifier is `isoxya-project`; the project schema
-and archive versions are both 1.  There is no migration or compatibility path
-for files written before this identity: earlier builds were never released, so
-no project, settings, profile, or keyring data is carried forward.
+and archive versions are both 1.
 
 Settings, profiles, caches, and the desktop keyring use the Isoxya names.  The
 Windows CEF build fetches `cef2gtk` from
@@ -871,8 +652,6 @@ cef2gtk checkout uses that repository as `origin`.
 
 ### Consequences
 
-- The application starts with fresh settings, profiles, and project data.
-- Files from earlier pre-release builds are not read.
 - Release artifacts, file associations, single-instance names, and the tray
   identity all use Isoxya.
 - The CEF dependency is owned under the Isoxya organization while its code
@@ -880,8 +659,8 @@ cef2gtk checkout uses that repository as `origin`.
 
 ### Implementation status
 
-- `isoxya/` replaces the old Python package, and all imports, tests, build
-  files, desktop assets, icons, and Windows packaging use the new name.
+- The Python package, imports, tests, build files, desktop assets, icons,
+  and Windows packaging use the `isoxya` name.
 - `io.github.isoxya.Isoxya.yml` is the Flatpak manifest.
 - `isoxya/projects/core/archive.py` writes and reads only `isoxya-project`.
 - `isoxya/projects/core/schema.py` reads and writes only schema version 1.
