@@ -15,8 +15,6 @@ line-length = 100
 extend-exclude = [
     "_build",
     ".flatpak-builder",
-    "old-versions",
-    "0.*",
 ]
 
 [tool.ruff.lint]

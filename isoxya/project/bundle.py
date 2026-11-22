@@ -18,9 +18,6 @@ from isoxya.project.chat_archive import (
 )
 from isoxya.utils.files import clone_file
 
-# Legacy bundles may still contain members under ``subflows/``.  Export
-# strips them; import ignores them because subflows now live in the project.
-BUNDLE_SUBFLOWS = "subflows/"
 BUNDLE_PROFILE = "profile/"
 BUNDLE_VERSION = 1
 
@@ -76,7 +73,6 @@ def _copy_project_members(original, target, skip_members=()):
         seen.add(name)
         if name in skipped or name.endswith("/") \
                 or name == MANIFEST_MEMBER \
-                or name.startswith(BUNDLE_SUBFLOWS) \
                 or name.startswith(BUNDLE_PROFILE):
             continue
         info = original.getinfo(name)
@@ -143,10 +139,9 @@ def export_bundle(source, destination, profile=None, include_chat=True):
     project_data = read_project_json(source)
     has_chat_member = CHAT_MEMBER in names
     chat = read_project_chat(source) if include_chat else []
-    has_old_extras = any(
-        name.startswith(BUNDLE_SUBFLOWS) or name.startswith(BUNDLE_PROFILE)
-        for name in names)
-    fast_path = (not has_old_extras
+    has_profile_member = any(
+        name.startswith(BUNDLE_PROFILE) for name in names)
+    fast_path = (not has_profile_member
                  and (include_chat or not has_chat_member))
 
     manifest = {
@@ -158,7 +153,7 @@ def export_bundle(source, destination, profile=None, include_chat=True):
     }
     manifest.update({
         key: value for key, value in old.items()
-        if key not in ("format", "version", "subflows", "profile", "bundle")
+        if key not in ("format", "version", "profile", "bundle")
     })
     manifest["format"] = ARCHIVE_FORMAT
     manifest["version"] = ARCHIVE_VERSION
@@ -481,7 +476,7 @@ def set_project_profile(path, profile_name, token=None, replace_profile=None):
 
 
 __all__ = [
-    "BUNDLE_PROFILE", "BUNDLE_SUBFLOWS", "BUNDLE_VERSION",
+    "BUNDLE_PROFILE", "BUNDLE_VERSION",
     "bundle_profile", "bundle_profile_members", "export_bundle",
     "export_profile_bundle", "import_profile_bundle",
     "install_bundle_extras", "set_project_profile",

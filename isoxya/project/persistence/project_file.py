@@ -145,7 +145,7 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
         saved_actions, registry, variables)
     saved_view_state = view_state_module.clean_document(
         view_state, variable_registry.all_names(registry))
-    view_state_module.migrate_actions(saved_actions, saved_view_state)
+    view_state_module.collect_action_view_state(saved_actions, saved_view_state)
 
     state_data = {
         "schema_version": SCHEMA_VERSION,
@@ -391,39 +391,22 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
             "The file does not contain a project: it has no 'actions' list.")
     actions = data["actions"]
     _validate_actions(actions)
-    # Projects written before out-of-tree was a tag kept popped actions in a
-    # separate section.  Bring them back into the tree with the tag set.
-    old_detached = data.get("detached_actions")
-    if isinstance(old_detached, list):
-        for item in old_detached:
-            if isinstance(item, dict):
-                item["out_of_tree"] = True
-                actions.append(item)
     ensure_action_ids(actions)
 
     def _clean_note(message):
         import logging
         logging.debug("project view state: %s", message)
 
-    raw_variables = data.get(
-        "variables", copy.deepcopy(default_variables))
-    if isinstance(raw_variables, list):
-        # Schema 2: one record per variable, with record-local list names.
-        variables, raw_meta = variable_storage.decode_records(
-            decode_secret_values(raw_variables), _clean_note)
-        variables = variable_module.as_variable_lists(variables)
-    elif isinstance(raw_variables, dict):
-        # Schema 1: values and the registry were separate sections.
-        variables = decode_secret_values(raw_variables)
-        remembered_names = data.get("variable_names", {})
-        if not isinstance(remembered_names, dict):
-            remembered_names = {}
-        variables = variable_module.as_variable_lists(
-            variables, remembered_names)
-        raw_meta = data.get("variable_meta")
-    else:
+    raw_variables = data.get("variables")
+    if raw_variables is None:
+        raw_variables = variable_storage.encode(
+            copy.deepcopy(default_variables), ())
+    if not isinstance(raw_variables, list):
         raise StateLoadError(
             "'variables' must be a list of variable records.")
+    variables, raw_meta = variable_storage.decode_records(
+        decode_secret_values(raw_variables), _clean_note)
+    variables = variable_module.as_variable_lists(variables)
 
     registry = variable_registry.normalize(raw_meta, variables, _clean_note)
     from isoxya.variables import library as variable_library
@@ -431,7 +414,7 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
     view_state = view_state_module.clean_document(
         data.get("view_state"), variable_registry.all_names(registry),
         _clean_note)
-    view_state_module.migrate_actions(actions, view_state, _clean_note)
+    view_state_module.collect_action_view_state(actions, view_state, _clean_note)
     for action_id, point in view_state_module.positions_for(view_state).items():
         try:
             _path, action = action_path(actions, action_id)
@@ -450,10 +433,8 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
         "webdriver_config", copy.deepcopy(default_webdriver_config))
     if not isinstance(webdriver_config, dict):
         raise StateLoadError("'webdriver_config' is not a dictionary.")
-    # Older projects stored execution limits or verbose logging here.  They
-    # are ignored in favour of the application-wide values, and dropped when
-    # saved again.  External browser choices are likewise reduced to the
-    # built-in browser so an old project opens without a missing backend.
+    # Execution limits and verbose logging are application-wide, and external
+    # browser choices reduce to the built-in browser.
     webdriver_config = normalize_project_config(
         strip_execution_settings(webdriver_config))
 

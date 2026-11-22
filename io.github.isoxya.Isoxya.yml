@@ -50,8 +50,6 @@ modules:
           - ".gitignore"
           - ".flatpak-builder"
           - ".ruff_cache"
-          - "old-versions"
-          - "0.*"
           - "_build"
           - "*.wsp"
           - "*.flatpak"

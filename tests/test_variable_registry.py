@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Variable registry migration, validation and filtering."""
+"""Variable registry normalization, validation and filtering."""
 
 import unittest
 

@@ -43,14 +43,6 @@ libadwaita, CEF).
 Secret values are stored in your desktop keyring, not in project files, and
 API keys are kept out of the settings file.
 
-## Upgrading from WebStudio
-
-Isoxya is a fresh application identity: it uses the new
-`io.github.isoxya.Isoxya` app ID and new settings/data directories, so old
-WebStudio settings and profiles are not migrated automatically. Rename
-existing `.webstudio` project files to `.isy`; the archive contents are still
-readable, including projects written before the rename.
-
 ## Install
 
 Download the latest build from the

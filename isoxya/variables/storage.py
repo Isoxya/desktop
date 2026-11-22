@@ -1,14 +1,10 @@
 # -*- coding: utf-8 -*-
 """Store project variables and their registry metadata in one JSON section.
 
-A current project writes ``project.json`` with a single ``variables`` list.
-Each record holds a top-level variable's name, value (when it has one), and
-the registry fields the graph and variable panel need.  Metadata is therefore
+A project writes ``project.json`` with a single ``variables`` list.  Each
+record holds a top-level variable's name, value (when it has one), and the
+registry fields the graph and variable panel need.  Metadata is therefore
 never a parallel section that can drift away from the values.
-
-Version 1 projects used a value dictionary plus a ``variable_meta`` list.
-:func:`decode_records` is only for the current list form; the persistence
-layer keeps reading the old pair through the registry normalizer.
 """
 
 from isoxya import variables as variable_module
@@ -100,10 +96,3 @@ def decode_records(raw, warn=None):
             value = variable_module.as_variable_lists(value, names)
         values[name] = value
     return values, meta
-
-
-def values_from_section(raw):
-    """The variable values in either storage shape, without registry work."""
-    if isinstance(raw, list):
-        return decode_records(raw)[0]
-    return raw if isinstance(raw, dict) else {}

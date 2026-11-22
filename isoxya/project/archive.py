@@ -2,9 +2,7 @@
 """The zip-based project container and its flat file values.
 
 A ``.isy`` file is a zip archive with ``project.json`` at its root.
-All schema and archive versions start at 1.  Archives renamed from WebStudio
-may still carry the legacy ``webstudio-project`` format name; the contents
-use the same layout and are accepted when opened.
+The schema and archive versions are both 1; other versions are refused.
 
 Files are ordinary immutable :class:`FileValue` variables.  Their bytes live
 in flat ``files/<sha256>`` members and ``project.json`` stores a compact
@@ -37,9 +35,7 @@ from isoxya.variables.file_value import (
 )
 
 ARCHIVE_FORMAT = "isoxya-project"
-LEGACY_ARCHIVE_FORMAT = "webstudio-project"
 ARCHIVE_VERSION = 1
-SUPPORTED_ARCHIVE_FORMATS = (ARCHIVE_FORMAT, LEGACY_ARCHIVE_FORMAT)
 PROJECT_MEMBER = "project.json"
 MANIFEST_MEMBER = "manifest.json"
 BACKUP_SUFFIX = ".bak"
@@ -204,7 +200,7 @@ def _prepare_project(data, existing_sizes):
     prepared = dict(data)
     raw_variables = data.get("variables")
     if raw_variables is None:
-        raw_variables = {}
+        raw_variables = []
     prepared["variables"] = _prepare_file_values(
         raw_variables, existing_sizes, entries, sizes)
     raw_inputs = data.get("inputs")
@@ -512,7 +508,7 @@ def read_project_json(path):
                 archive.read(MANIFEST_MEMBER).decode("utf-8") or "{}")
             if not isinstance(manifest, dict):
                 raise ValueError("The project archive manifest is not an object.")
-            if manifest.get("format") not in SUPPORTED_ARCHIVE_FORMATS:
+            if manifest.get("format") != ARCHIVE_FORMAT:
                 raise ValueError("Not a Isoxya project archive.")
             if manifest.get("version") != ARCHIVE_VERSION:
                 raise ValueError(
@@ -542,7 +538,7 @@ def read_archive(path):
                 archive.read(MANIFEST_MEMBER).decode("utf-8") or "{}")
             if not isinstance(manifest, dict):
                 raise ValueError("The project archive manifest is not an object.")
-            if manifest.get("format") not in SUPPORTED_ARCHIVE_FORMATS:
+            if manifest.get("format") != ARCHIVE_FORMAT:
                 raise ValueError("Not a Isoxya project archive.")
             if manifest.get("version") != ARCHIVE_VERSION:
                 raise ValueError(
@@ -568,8 +564,7 @@ def read_archive(path):
 
 
 __all__ = [
-    "ARCHIVE_FORMAT", "ARCHIVE_VERSION", "LEGACY_ARCHIVE_FORMAT",
-    "SUPPORTED_ARCHIVE_FORMATS",
+    "ARCHIVE_FORMAT", "ARCHIVE_VERSION",
     "BACKUP_SUFFIX", "MANIFEST_MEMBER", "PROJECT_MEMBER",
     "is_archive", "read_archive", "read_project_json", "write_archive",
 ]
