@@ -1,0 +1,121 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install Ruff
+        run: python -m pip install --disable-pip-version-check ruff==0.13.1
+      - name: Check
+        run: python -m ruff check . --output-format=github
+
+  package:
+    name: Meson install
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Meson
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends meson ninja-build
+      - name: Configure
+        run: meson setup _build --prefix=/usr --buildtype=release
+      - name: Compile
+        run: meson compile -C _build
+      - name: Install
+        run: DESTDIR="$PWD/_stage" meson install -C _build
+      - name: Verify install layout
+        run: |
+          test -x _stage/usr/bin/isoxya
+          test -f _stage/usr/share/isoxya/isoxya/main.py
+          test -f _stage/usr/share/applications/io.github.isoxya.Isoxya.desktop
+
+  test:
+    name: Tests
+    runs-on: ubuntu-24.04
+    env:
+      CEF2GTK_BINDINGS: ${{ github.workspace }}/.ci/cef2gtk/python
+      GTK_A11Y: none
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # The Windows backend tests import the cef2gtk binding while mocking it.
+      - uses: actions/checkout@v7
+        with:
+          repository: Isoxya/cef2gtk
+          ref: 7950794745b0fb9c55d684ad85763d56cce74067
+          path: .ci/cef2gtk
+          persist-credentials: false
+      - name: Install GTK and WebKit
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+            python3-gi \
+            python3-gi-cairo \
+            python3-cairo \
+            gir1.2-gtk-4.0 \
+            gir1.2-adw-1 \
+            gir1.2-webkit-6.0 \
+            libgtk-4-1 \
+            libadwaita-1-0 \
+            libwebkitgtk-6.0-4 \
+            xvfb \
+            dbus \
+            dbus-x11
+      # GTK is imported by the headless suite, so give it a display and a bus.
+      - name: Run headless tests
+        run: dbus-run-session -- xvfb-run -a python3 -m unittest -q
+
+  gtk-smoke:
+    name: GTK smoke
+    runs-on: ubuntu-24.04
+    env:
+      GTK_A11Y: none
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install GTK and WebKit
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+            python3-gi \
+            python3-gi-cairo \
+            python3-cairo \
+            gir1.2-gtk-4.0 \
+            gir1.2-adw-1 \
+            gir1.2-webkit-6.0 \
+            libgtk-4-1 \
+            libadwaita-1-0 \
+            libwebkitgtk-6.0-4 \
+            xvfb \
+            dbus \
+            dbus-x11
+      - name: Import and launch
+        run: >-
+          dbus-run-session --
+          env ISOXYA_GTK_TESTS=1
+          xvfb-run -a python3 -m unittest -q tests.ui.test_gtk_smoke
