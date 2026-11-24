@@ -16,8 +16,6 @@ from isoxya.graph.rewire import (
 )
 
 TRANSIENT_PREFIX = "__value_"
-# Compatibility spelling used by older callers and saved names.
-HIDDEN_PREFIX = TRANSIENT_PREFIX
 ASSIGNMENT_ACTIONS = frozenset(("Set_Variable", "Math_Operation"))
 
 # A port kind maps to the Python types its variables hold.  An empty tuple is
@@ -146,7 +144,7 @@ def next_hidden_name(actions):
 
 
 __all__ = [
-    "ANY", "HIDDEN_PREFIX", "TRANSIENT_PREFIX", "accepted_types",
+    "ANY", "TRANSIENT_PREFIX", "accepted_types",
     "can_connect", "insert_reference", "is_assignment", "next_hidden_name",
     "next_transient_name", "reference_root", "remove_reference",
 ]

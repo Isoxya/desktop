@@ -559,8 +559,7 @@
           "key": "subflow",
           "label": "Subflow",
           "required": true,
-          "source": "subflow_ref",
-          "local_only": true
+          "source": "subflow_ref"
         },
         {
           "key": "name",
@@ -583,8 +582,7 @@
           "key": "subflow",
           "label": "Subflow",
           "required": true,
-          "source": "subflow_ref",
-          "local_only": true
+          "source": "subflow_ref"
         }
       ]
     }

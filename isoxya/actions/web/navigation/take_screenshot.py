@@ -92,8 +92,7 @@ def run(ctx):
             saved = driver.save_screenshot(
                 local, region="full" if region == "Full Page" else "visible")
         except TypeError:
-            # External/legacy drivers only expose save_screenshot(path); they
-            # still get the visible viewport default.
+            # Drivers that only take a path still get the visible viewport.
             saved = driver.save_screenshot(local)
     if not saved:
         raise RuntimeError(f"Could not capture screenshot {name}")

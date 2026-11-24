@@ -3,6 +3,8 @@
 
 import json
 import os
+import urllib.error
+import urllib.request
 
 from isoxya import __version__
 from isoxya.ai.config import DEFAULT_AI_CONFIG, OPTION_SPECS
@@ -140,8 +142,12 @@ def build_options(config):
             continue
     return options
 
-def _iter_sse_json(response):
-    """Yield the JSON objects of a Server-Sent Events response."""
+def _iter_sse_json(response, done_marker=None):
+    """Yield the JSON objects of a Server-Sent Events response.
+
+    ``done_marker`` lets OpenAI-compatible streams signal completion with a
+    plain ``[DONE]`` data line; callers then receive a single ``None``.
+    """
     data_lines = []
     for raw in response:
         line = raw.decode("utf-8", "replace").rstrip("\r\n")
@@ -149,6 +155,9 @@ def _iter_sse_json(response):
             if data_lines:
                 payload = "\n".join(data_lines)
                 data_lines = []
+                if done_marker and payload.strip() == done_marker:
+                    yield None
+                    return
                 try:
                     yield json.loads(payload)
                 except json.JSONDecodeError:
@@ -165,10 +174,54 @@ def _iter_sse_json(response):
             data_lines.append(line)
     if data_lines:
         payload = "\n".join(data_lines)
+        if done_marker and payload.strip() == done_marker:
+            yield None
+            return
         try:
             yield json.loads(payload)
         except json.JSONDecodeError:
             pass
+
+def positive_int(value):
+    """A positive whole number from a provider metadata value, or ``None``."""
+    if value is None or value == "":
+        return None
+    try:
+        number = int(float(value))
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+def request_json(config, url, data=None, method=None, stream=False):
+    """Send one provider request and return its decoded JSON payload.
+
+    All providers share the same transport error handling: HTTP and URL
+    failures become messages that name the endpoint, and a provider-reported
+    error in the payload is raised before the caller interprets the response.
+    """
+    request = urllib.request.Request(
+        url, data=data, headers=_request_headers(config, stream=stream),
+        method=method,
+    )
+    try:
+        with urllib.request.urlopen(
+                request, timeout=_timeout(config)) as response:
+            body = response.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(
+            f"{_http_error_message(exc)} (from {url})") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"Could not reach {url}: {exc.reason}") from exc
+    try:
+        payload = json.loads(body)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"{url} did not return JSON: {body[:200]}") from exc
+    error = _response_error(payload)
+    if error:
+        raise RuntimeError("The provider reported an error: " + error)
+    return payload
+
 
 def normalize_tool_calls(calls):
     """Turn provider tool calls into the small shape the agent loop uses.

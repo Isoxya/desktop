@@ -77,7 +77,7 @@ COMMANDS = [
             "kind": "subflow",
             "steps": [
                 {"key": "subflow", "label": "Subflow", "required": True,
-                 "source": "subflow_ref", "local_only": True},
+                 "source": "subflow_ref"},
                 {"key": "name", "label": "New name", "required": True,
                  "source": "value"},
             ],
@@ -94,7 +94,7 @@ COMMANDS = [
             "kind": "subflow",
             "steps": [{
                 "key": "subflow", "label": "Subflow", "required": True,
-                "source": "subflow_ref", "local_only": True,
+                "source": "subflow_ref",
             }],
         },
     },

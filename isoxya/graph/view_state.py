@@ -6,7 +6,6 @@ never make a project unopenable.  Transient ``graph_pos`` and ``collapsed``
 keys on actions are collected here and removed from the semantic action tree.
 """
 
-import copy
 import logging
 
 from isoxya.graph.geometry import finite_number, finite_point, finite_scale
@@ -331,11 +330,6 @@ def expanded_for(document, level=""):
     expanded = graph_section(document).get("expanded", {})
     values = expanded.get(str(level), []) if isinstance(expanded, dict) else []
     return list(values) if isinstance(values, list) else []
-
-
-def copy_state(document):
-    """A deep copy suitable for undo snapshots."""
-    return copy.deepcopy(document) if isinstance(document, dict) else empty_document()
 
 
 def rename_variable(document, old, new):

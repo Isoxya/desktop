@@ -237,22 +237,6 @@ def reconcile(actions, registry=None, values=None):
     return variable_registry.order_by_values(entries, values)
 
 
-def ensure_transient(actions, registry, name):
-    """Find or create a transient entry for ``name`` while it is in use."""
-    entry = variable_registry.find(registry, name)
-    if entry is not None:
-        if entry.kind == DECLARED:
-            raise variable_registry.RegistryError(
-                f"'{name}' is already a normal variable.")
-        return entry
-    usage = scan_usage(actions).get(name)
-    if usage is None:
-        raise variable_registry.RegistryError(
-            f"'{name}' is not used by this project.")
-    return variable_registry.add(
-        registry, name, kind=TRANSIENT, type=usage.type_name)
-
-
 def promote(registry, name, new_name=None):
     """Turn a transient entry into a declared variable."""
     entry = variable_registry.find(registry, name)
@@ -305,16 +289,3 @@ def names_needing_promotion(registry, before_actions, after_actions):
                 or previous.writes != used.writes):
             names.append(name)
     return names
-
-
-def reused_transients(actions, registry):
-    """Transient registry entries read by more than one setting."""
-    usage = scan_usage(actions)
-    reused = []
-    for entry in registry:
-        if entry.kind != TRANSIENT:
-            continue
-        used = usage.get(entry.name)
-        if used is not None and not used.defined and used.read_count > 1:
-            reused.append(entry.name)
-    return reused

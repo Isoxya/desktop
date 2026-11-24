@@ -10,8 +10,8 @@ from gi.repository import GLib
 
 from isoxya.graph import subflow_ops
 from isoxya.graph.edit import GraphEditError
-from isoxya.project.local_subflows import is_local
-from isoxya.project.subflows import find_subflow
+from isoxya.projects.core.local_subflows import is_local
+from isoxya.projects.core.subflows import find_subflow
 
 
 class GraphSubflows:

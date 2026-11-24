@@ -4,7 +4,7 @@
 import time
 
 from isoxya.browser.config import normalize_project_config
-from isoxya.project import load_app_state
+from isoxya.projects.core import load_app_state
 from isoxya.projects import library as project_library
 from isoxya.runs.session import RunSession
 from isoxya.settings.defaults import (
@@ -20,7 +20,7 @@ class RunRefused(Exception):
 
 def run_subflows(project_path):
     """The subflows a call can name while the project runs."""
-    from isoxya.project.local_subflows import read_local_subflows
+    from isoxya.projects.core.local_subflows import read_local_subflows
 
     try:
         return read_local_subflows(project_path)

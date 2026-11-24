@@ -3,7 +3,7 @@
 
 import copy
 
-from isoxya.project.subflows import (
+from isoxya.projects.core.subflows import (
     SUBFLOW_TAB_SEPARATE, normalize_subflow_tab_mode,
 )
 

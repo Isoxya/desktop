@@ -21,23 +21,14 @@ from isoxya.graph.geometry import finite_point
 from isoxya.graph.level import (
     END, IMPLICIT_ELSE, NEXT, START, binding_key, wire_binding_key,
 )
-from isoxya.graph.refs import Access
-from isoxya.graph.rewire import (
-    RewireError, fill_param, output_name, reference_text, rewrite_output,
-    rewrite_param, write_assignment_reference,
-)
 
+from isoxya.graph.model import role_of
 
 class GraphEditError(ValueError):
     """The change was refused; the message says why."""
 
 
 _FOLLOWERS = {"if": ("else_if", "else"), "try": ("catch", "finally")}
-
-
-def _role(action):
-    spec = get_spec(str(action.get("name") or ""))
-    return spec.block_role if spec is not None else ""
 
 
 def _index_of(items, action):
@@ -50,10 +41,10 @@ def _index_of(items, action):
 def unit_length(items, index):
     """How many actions move together with the one at ``index``: an If with
     its Else If and Else, or a Try with its Catch and Finally."""
-    followers = _FOLLOWERS.get(_role(items[index]), ())
+    followers = _FOLLOWERS.get(role_of(items[index]), ())
     count = 1
     while (followers and index + count < len(items)
-           and _role(items[index + count]) in followers):
+           and role_of(items[index + count]) in followers):
         count += 1
     return count
 
@@ -90,7 +81,7 @@ def container_list(target, container_id=""):
 
 
 def _movable(items, index):
-    role = _role(items[index])
+    role = role_of(items[index])
     if role in ("catch", "finally"):
         raise GraphEditError(
             "Catch and Finally stay with their Try. Move the Try instead.")
@@ -115,7 +106,7 @@ def _cosmetic_changed(target):
 
 # -- order ------------------------------------------------------------------ #
 def _followers(action):
-    role = _role(action)
+    role = role_of(action)
     if role in ("if", "else_if", "else"):
         return ("else_if", "else")
     if role in ("try", "catch", "finally"):
@@ -129,7 +120,7 @@ def _after(destination, anchor):
     index = _index_of(destination, anchor)
     followers = _followers(anchor)
     while (index + 1 < len(destination)
-           and _role(destination[index + 1]) in followers):
+           and role_of(destination[index + 1]) in followers):
         index += 1
     return index + 1
 
@@ -138,8 +129,8 @@ def _check_anchor(destination, anchor):
     index = _index_of(destination, anchor)
     following = (destination[index + 1]
                  if index + 1 < len(destination) else None)
-    if (_role(anchor) in ("try", "catch") and following is not None
-            and _role(following) in ("catch", "finally")):
+    if (role_of(anchor) in ("try", "catch") and following is not None
+            and role_of(following) in ("catch", "finally")):
         raise GraphEditError(
             "Connect from the last of Try, Catch and Finally, or the "
             "action would end up between them.")
@@ -225,7 +216,7 @@ def branch_list(target, head_id, pin):
     holding = action_list(target.actions, path)
     index = _index_of(holding, head)
     end = index + unit_length(holding, index)
-    if _role(holding[end - 1]) == "else":
+    if role_of(holding[end - 1]) == "else":
         return holding[end - 1]["children"]
     made = normalize_action({"name": "Else_Block"})
     holding.insert(end, made)
@@ -251,10 +242,10 @@ def ensure_else(target, head_id):
     path, head = _find(target, head_id)
     holding = action_list(target.actions, path)
     index = _index_of(holding, head)
-    if _role(head) != "if":
+    if role_of(head) != "if":
         raise GraphEditError("Only an If has Else paths.")
     end = index + unit_length(holding, index)
-    if _role(holding[end - 1]) == "else":
+    if role_of(holding[end - 1]) == "else":
         return holding[end - 1]["children"]
     target.push_undo_state()
     made = normalize_action({"name": "Else_Block"})
@@ -271,16 +262,16 @@ def add_branch(target, head_id, role="else_if"):
     index = _index_of(holding, head)
     count = unit_length(holding, index)
     members = holding[index:index + count]
-    if _role(head) != "if":
+    if role_of(head) != "if":
         raise GraphEditError("Only an If has Else paths.")
     if role == "else":
-        if any(_role(member) == "else" for member in members):
+        if any(role_of(member) == "else" for member in members):
             raise GraphEditError("This If already has an Else.")
         name, position = "Else_Block", index + count
     else:
         name = "Else_If"
         position = index + count - (
-            1 if _role(members[-1]) == "else" else 0)
+            1 if role_of(members[-1]) == "else" else 0)
     target.push_undo_state()
     made = normalize_action({"name": name})
     holding.insert(position, made)
@@ -311,7 +302,7 @@ def delete_card(target, action_id):
     path, action = _find(target, action_id)
     holding = action_list(target.actions, path)
     index = _index_of(holding, action)
-    role = _role(action)
+    role = role_of(action)
     if role in ("catch", "finally"):
         raise GraphEditError(
             "Catch and Finally stay with their Try. Delete the Try instead.")
@@ -334,7 +325,7 @@ def _saved_positions(target):
     return positions if isinstance(positions, dict) else None
 
 
-def set_position(target, action_id, x, y, undo=True):
+def set_position(target, action_id, x, y):
     """Remember where a card was put, including the Start and End cards."""
     _guard(target)
     point = finite_point((x, y))
@@ -389,28 +380,7 @@ def freeze_layout(target, boxes):
     return changed
 
 
-def clear_positions(target, action_ids):
-    """Let the cards be placed automatically again."""
-    _guard(target)
-    positions = _saved_positions(target)
-    ids = []
-    for action_id in action_ids:
-        _path, action = _find(target, action_id)
-        key = str(action_id)
-        if ((positions is not None and key in positions)
-                or "graph_pos" in action):
-            ids.append((action, key))
-    if not ids:
-        return 0
-    for action, key in ids:
-        if positions is not None:
-            positions.pop(key, None)
-        action.pop("graph_pos", None)
-    _cosmetic_changed(target)
-    return len(ids)
-
-
-def set_variable_card_position(target, card_id, x, y, undo=True):
+def set_variable_card_position(target, card_id, x, y):
     """Move one variable-card instance, leaving the variable's data alone."""
     _guard(target)
     point = finite_point((x, y))
@@ -614,105 +584,6 @@ def clear_all_positions(target):
 
 
 # -- variables ----------------------------------------------------------------- #
-def set_input(target, owner_id, port, source_root, source_path=()):
-    """Make the action ``owner_id`` read ``source`` where it read ``port``."""
-    _guard(target)
-    if not owner_id:
-        raise GraphEditError(
-            "That input belongs to an action inside the block. Open the "
-            "block to change it.")
-    try:
-        new = reference_text(source_root, source_path)
-    except RewireError as exc:
-        raise GraphEditError(str(exc)) from exc
-    _path, action = _find(target, owner_id)
-    spec = get_spec(str(action.get("name") or ""))
-    old = Access(port.root, tuple(port.path))
-    edited = dict(action)
-    changed = False
-    for key in port.params:
-        param = spec.param(key) if spec is not None else None
-        changed |= rewrite_param(edited, param or key, old, new)
-    if not changed:
-        raise GraphEditError("The action did not change.")
-    target.push_undo_state()
-    action.clear()
-    action.update(edited)
-    _changed(target)
-    return new
-
-
-def set_output(target, owner_id, port, variable_root, variable_path=()):
-    """Make the action ``owner_id`` save into a different variable, where it
-    saved into ``port``."""
-    _guard(target)
-    if not owner_id:
-        raise GraphEditError(
-            "That output belongs to an action inside the block. Open the "
-            "block to change it.")
-    try:
-        name = output_name(variable_root, variable_path)
-    except RewireError as exc:
-        raise GraphEditError(str(exc)) from exc
-    _path, action = _find(target, owner_id)
-    spec = get_spec(str(action.get("name") or ""))
-    edited = dict(action)
-    changed = False
-    for key in port.params:
-        param = spec.param(key) if spec is not None else None
-        changed |= rewrite_output(
-            edited, param or key, variable_root, variable_path)
-    if not changed:
-        raise GraphEditError("The action did not change.")
-    target.push_undo_state()
-    action.clear()
-    action.update(edited)
-    _changed(target)
-    return name
-
-
-def fill_output(target, action_id, param_key, variable_root,
-                variable_path=()):
-    """Make a result setting that names no variable yet save into one."""
-    _guard(target)
-    try:
-        name = output_name(variable_root, variable_path)
-    except RewireError as exc:
-        raise GraphEditError(str(exc)) from exc
-    _path, action = _find(target, action_id)
-    spec = get_spec(str(action.get("name") or ""))
-    param = spec.param(param_key) if spec is not None else None
-    if param is None:
-        raise GraphEditError("That setting does not exist.")
-    edited = dict(action)
-    if not rewrite_output(edited, param, variable_root, variable_path):
-        raise GraphEditError("The action did not change.")
-    target.push_undo_state()
-    action.clear()
-    action.update(edited)
-    _changed(target)
-    return name
-
-
-def fill_input(target, action_id, param_key, source_root, source_path=()):
-    """Write a variable into a setting that did not use one."""
-    _guard(target)
-    try:
-        new = reference_text(source_root, source_path)
-    except RewireError as exc:
-        raise GraphEditError(str(exc)) from exc
-    _path, action = _find(target, action_id)
-    spec = get_spec(str(action.get("name") or ""))
-    param = spec.param(param_key) if spec is not None else None
-    if param is None:
-        raise GraphEditError("That setting does not exist.")
-    target.push_undo_state()
-    if not write_assignment_reference(action, param_key, new):
-        fill_param(action, param, new)
-    _changed(target)
-    return new
-
-
 def connect_flow(target, source_id, pin, destination_id, container_id=""):
     """Run ``destination_id`` right after the path ``pin`` of ``source_id``.
 

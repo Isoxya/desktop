@@ -13,7 +13,7 @@ from isoxya.app.command_history import (
     trim_command_history, trim_undo_stack,
 )
 from isoxya.app.document_sessions import DocumentSessions
-from isoxya.app.timestamps import command_timestamp
+from isoxya.app.helpers import command_timestamp
 from isoxya.app.session import command_target
 from isoxya.command_engine.engine import carry_out
 from isoxya.secrets import redact_text

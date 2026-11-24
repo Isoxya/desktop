@@ -10,7 +10,7 @@ import json
 import threading
 import time
 
-from isoxya.browser.chromium.cdp import (
+from isoxya.browser.cdp.errors import (
     CDPCancelledError, CDPClosedError, CDPCommandError, CDPError,
     CDPProtocolError, CDPTimeoutError,
 )

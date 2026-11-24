@@ -4,7 +4,7 @@
 from gi.repository import Gtk, Adw, GLib, Gdk, GObject
 
 from isoxya.actions.render_state import diff_render_state, render_state
-from isoxya.actions.ui.action_dialogs import AddActionDialog, EditActionDialog
+from isoxya.ui.editor.dialogs.action_dialogs import AddActionDialog, EditActionDialog
 from isoxya.actions.tree import ensure_action_ids, holds, walk_actions
 from isoxya.app.command_history import trim_undo_stack
 from isoxya.app.scroll_anchor import (

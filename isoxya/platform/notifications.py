@@ -18,7 +18,7 @@ def native_notifications_available():
 
 def notifications_available():
     """Whether some notification backend is available."""
-    return native_notifications_available() or not IS_WINDOWS
+    return True
 
 
 def background_available():

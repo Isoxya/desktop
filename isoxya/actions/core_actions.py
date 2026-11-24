@@ -886,7 +886,7 @@ def _continue(ctx):
 
 
 def _return_value(ctx):
-    from isoxya.project.subflows import return_dictionary
+    from isoxya.projects.core.subflows import return_dictionary
 
     value = return_dictionary(
         ctx.runtime_vars, ctx.action.get("variables") or "")

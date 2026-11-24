@@ -225,7 +225,7 @@ def import_from_file(src_path):
 
 def import_from_bundle(src_path):
     """Import a profile from a ``.isy`` exchange bundle."""
-    from isoxya.project.bundle import import_profile_bundle
+    from isoxya.projects.core.bundle import import_profile_bundle
     return import_profile_bundle(src_path)
 
 def export_to_file(name, token, dest_path):
@@ -261,7 +261,7 @@ def export_to_bundle(name, token, dest_path):
     if is_incognito(name):
         raise ValueError(
             "The Incognito profile is temporary and cannot be exported.")
-    from isoxya.project.bundle import export_profile_bundle
+    from isoxya.projects.core.bundle import export_profile_bundle
     return export_profile_bundle(name, token, dest_path)
 
 def duplicate_profile(token, name, new_name):

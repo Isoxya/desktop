@@ -65,11 +65,10 @@ def sanitize_profile_name(name):
     return name[:80]
 
 
-def browser_token(_browser_name, _browser_type=None):
-    """Archive token of a browser.
+def browser_token():
+    """The built-in browser token.
 
-    The built-in browser is the only browser backend, so every browser name
-    maps to the built-in token.
+    The built-in browser is the only backend, so every archive uses it.
     """
     return BUILTIN_TOKEN
 

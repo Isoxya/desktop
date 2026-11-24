@@ -693,17 +693,8 @@ def add_variable_cards(builder, instances=None, hidden_cards=()):
 
 
 def binding_key(side, root, path=()):
-    """The view-state key for the card instance a variable port attaches to.
-
-    This is the legacy, variable-wide key.  It is still read so projects saved
-    before per-wire bindings keep their layout, but new moves write
-    :func:`wire_binding_key` instead.
-    """
+    """The variable-wide view-state key for a variable port attachment."""
     return ":".join([side, str(root)] + [str(part) for part in path])
-
-
-# Kept for callers that still use the old private name.
-_binding_key = binding_key
 
 
 def wire_binding_key(side, root, path, owner, port_key):

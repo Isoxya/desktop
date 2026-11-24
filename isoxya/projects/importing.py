@@ -7,8 +7,8 @@ flow here means import failures are testable without a display, and every
 failure path reports through the same callbacks.
 """
 
-from isoxya.project.bundle import bundle_profile
-from isoxya.project.chat_archive import project_has_chat
+from isoxya.projects.core.bundle import bundle_profile
+from isoxya.projects.core.chat_archive import project_has_chat
 from isoxya.projects import library as project_library
 
 

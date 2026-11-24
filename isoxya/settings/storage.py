@@ -13,10 +13,7 @@ import os
 from isoxya.settings.defaults import (
     APP_SETTINGS_PATH, DEFAULT_EXECUTION_CONFIG,
 )
-from isoxya.settings.execution import (
-    BROWSER_SETTING_KEYS, EXECUTION_SETTING_KEYS, RETIRED_SETTING_KEYS,
-    strip_app_settings,
-)
+from isoxya.settings.execution import strip_app_settings
 from isoxya.utils.files import atomic_write_text
 
 
@@ -63,26 +60,13 @@ def load_app_settings(default_config=None):
 
     Unknown/failed reads fall back to ``DEFAULT_EXECUTION_CONFIG`` so the app
     always has usable settings; a corrupt file is never allowed to crash it.
-    Browser keys in older files are deliberately ignored.
     """
     import copy
 
     base = strip_app_settings(copy.deepcopy(
         default_config if default_config is not None
         else DEFAULT_EXECUTION_CONFIG))
-    data = read_app_settings()
-    stored = data.get("webdriver_config")
-    if stored is None:
-        # Files written before the settings were grouped still hold the
-        # webdriver config at the top level.  Recent files may be written
-        # beside such an older file, so keep those actual execution keys.
-        if "ai_config" in data or "ui_preferences" in data:
-            stored = {}
-        elif "recent_projects" in data:
-            stored = {key: value for key, value in data.items()
-                      if key != "recent_projects"}
-        else:
-            stored = data
+    stored = read_app_settings().get("webdriver_config")
     if not isinstance(stored, dict):
         return base
     merged = copy.deepcopy(base)
@@ -94,15 +78,9 @@ def save_app_settings(execution_config):
     """Persist the application-wide execution settings atomically.
 
     Returns ``True`` on success.  A write failure is reported but never fatal.
-    Browser/profile choices are stripped here as a final guard, and the other
+    Only application-wide execution settings are stored here; the other
     sections of the settings file are kept as they are.
     """
     data = read_app_settings()
-    # Old flat files may still have execution/browser keys at the top level.
-    # They are now represented by ``webdriver_config`` and must not linger.
-    obsolete = (BROWSER_SETTING_KEYS + EXECUTION_SETTING_KEYS
-                + RETIRED_SETTING_KEYS)
-    for key in obsolete:
-        data.pop(key, None)
     data["webdriver_config"] = strip_app_settings(execution_config)
     return write_app_settings(data)

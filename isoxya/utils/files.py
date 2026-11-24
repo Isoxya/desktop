@@ -50,7 +50,7 @@ def clone_file(src, dest):
     return dest
 
 
-def _fsync_dir(directory):
+def fsync_dir(directory):
     """Best-effort fsync of a directory so a rename survives a power loss."""
     try:
         fd = os.open(directory, os.O_RDONLY)
@@ -90,7 +90,7 @@ def atomic_write_text(path, text, encoding="utf-8"):
             os.chmod(tmp_path, existing_mode)
         os.replace(tmp_path, path)
         tmp_path = None
-        _fsync_dir(directory)
+        fsync_dir(directory)
     finally:
         if tmp_path is not None:
             try:
@@ -119,7 +119,7 @@ def atomic_copy_file(src, dest):
             pass
         os.replace(tmp_path, dest)
         tmp_path = None
-        _fsync_dir(directory)
+        fsync_dir(directory)
     finally:
         if tmp_path is not None:
             try:

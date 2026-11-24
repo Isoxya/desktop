@@ -39,24 +39,14 @@ SPEC = ActionSpec(
 )
 
 
+from isoxya.actions.logic.validation import validate
+
 def run(ctx):
     expression = str(ctx.action.get("expression") or "")
     if not evaluate_expression(
             expression, ctx.runtime_vars, ctx.pw, strict=True):
         message = str(ctx.action.get("message") or "").strip() or expression
         raise AssertionError(message)
-
-
-def validate(action, wanted, variables, subflows=None):
-    if wanted is not None and "expression" not in wanted:
-        return []
-    text = str(action.get("expression") or "").strip()
-    if not text:
-        return []
-    problem = validate_expression(text)
-    if problem:
-        return [f'"Expression" is not valid: {problem}']
-    return []
 
 
 ACTION = action(SPEC, run=run, validate=validate)

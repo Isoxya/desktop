@@ -10,6 +10,8 @@ the worker share exactly the same interpretation of the stored values.
 from dataclasses import dataclass
 import fnmatch
 
+from isoxya.utils.text import whole_number as _number
+
 MAX_AUTO_RETRIES = 3
 BASE_RETRY_DELAY = 1.5
 DEFAULT_RETRY_BACKOFF = 2.0
@@ -50,14 +52,6 @@ def _whole_number(value, default):
     except (TypeError, ValueError):
         return default
     return max(0, min(MAX_RETRY_ATTEMPTS, number))
-
-
-def _number(value, default):
-    try:
-        number = float(str(value).strip())
-    except (TypeError, ValueError):
-        return default
-    return max(0.0, number)
 
 
 def retry_config(config=None):
@@ -127,5 +121,3 @@ def should_retry(error, retries, config=None):
 def retry_delay(attempt, config=None):
     """Seconds to wait before retry number ``attempt`` (1-based)."""
     return retry_config(config).delay_for(attempt)
-
-

@@ -5,7 +5,7 @@ from isoxya.command_engine.handlers.common import no_arguments, words_only
 from isoxya.command_engine.language import CommandError
 from isoxya.graph import extract, subflow_ops
 from isoxya.graph.edit import GraphEditError
-from isoxya.project.subflows import find_subflow
+from isoxya.projects.core.subflows import find_subflow
 
 
 def _plain(arguments_text, most, what):

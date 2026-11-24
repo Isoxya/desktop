@@ -12,10 +12,10 @@ from isoxya.command_engine.checks.common import (
     project_is_locked, settings_of,
 )
 from isoxya.command_engine.definitions import setting_keys_for
-from isoxya.project.naming import (
+from isoxya.projects.core.naming import (
     is_safe_project_name, strip_project_extension,
 )
-from isoxya.project.subflows import (
+from isoxya.projects.core.subflows import (
     SUBFLOW_TAB_SEPARATE, normalize_subflow_tab_mode,
     normalize_subflow_tab_profile,
 )

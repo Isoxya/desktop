@@ -8,7 +8,7 @@ embedded panel needs the widget toolkit.  Exports are therefore lazy.
 
 _EXPORTS = {
     "create_browser_sidebar_widget": (
-        "isoxya.browser.ui.embedded", "create_browser_sidebar_widget"),
+        "isoxya.ui.browser.embedded", "create_browser_sidebar_widget"),
 }
 
 __all__ = list(_EXPORTS)

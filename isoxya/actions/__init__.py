@@ -9,10 +9,10 @@ working through :pep:`562` module ``__getattr__``.
 
 _EXPORTS = {
     "ACTION_CATALOG": ("isoxya.actions.registry", "ACTION_CATALOG"),
-    "AddActionDialog": ("isoxya.actions.ui.action_dialogs", "AddActionDialog"),
-    "EditActionDialog": ("isoxya.actions.ui.action_dialogs", "EditActionDialog"),
+    "AddActionDialog": ("isoxya.ui.editor.dialogs.action_dialogs", "AddActionDialog"),
+    "EditActionDialog": ("isoxya.ui.editor.dialogs.action_dialogs", "EditActionDialog"),
     "AddOrEditVariableDialog": (
-        "isoxya.actions.ui.variable_dialog", "AddOrEditVariableDialog"),
+        "isoxya.ui.editor.dialogs.variable_dialog", "AddOrEditVariableDialog"),
     "execute_actions": (
         "isoxya.actions.runtime.interpreter", "execute_actions"),
     "resolve_val": ("isoxya.actions.runtime.values", "resolve_val"),

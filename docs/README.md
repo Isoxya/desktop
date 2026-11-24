@@ -23,7 +23,7 @@ off-screen rendering (OSR) mode through the bundled `cef2gtk` library.
 - Windows 10 or Windows 11, x64.
 - The installer or portable ZIP from the release build.  Both bundle the
   Python, GTK4, libadwaita, and CEF runtime files they need.
-- No separate WebView2 or Microsoft Edge runtime installation is required.
+- No separate browser runtime installation is required.
 
 ### What works
 

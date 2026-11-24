@@ -22,11 +22,11 @@ from isoxya.actions.tree import (
 )
 from isoxya.graph import ports as kinds
 from isoxya.graph.edit import (
-    GraphEditError, _find, _guard, _index_of, _role, unit_length,
+    GraphEditError, _find, _guard, _index_of, unit_length,
 )
-from isoxya.graph.model import build_graph
+from isoxya.graph.model import build_graph, role_of
 from isoxya.graph.rewire import reference_text
-from isoxya.project.local_subflows import (
+from isoxya.projects.core.local_subflows import (
     find_local, local_record, name_problem, clean_name,
 )
 
@@ -34,6 +34,7 @@ _KIND_DEFAULTS = {
     kinds.DICT: dict, kinds.LIST: list, kinds.NUMBER: lambda: 0,
     kinds.BOOL: lambda: False,
 }
+
 
 
 class ExtractError(GraphEditError):
@@ -74,7 +75,7 @@ def _selection(target, action_ids):
         indices.append(_index_of(items, action))
     start = min(indices)
     for index in indices:
-        if _role(holding[index]) in ("else_if", "else", "catch", "finally"):
+        if role_of(holding[index]) in ("else_if", "else", "catch", "finally"):
             raise ExtractError(
                 "Choose the If or the Try as a whole, not just a part of it.")
     end = max(index + unit_length(holding, index) for index in indices)
@@ -109,7 +110,7 @@ def _check_flow(actions, in_loop=False):
     """Refuse what would change meaning once moved into a subflow."""
     for action in actions:
         name = action.get("name")
-        role = _role(action)
+        role = role_of(action)
         if name == "Return":
             raise ExtractError(
                 "A Return would end the subflow instead of the workflow.")

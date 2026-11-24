@@ -106,7 +106,7 @@ def _browser_context(window):
     if getattr(window, "is_running", False):
         return ["- Browser: unavailable while an automation is running"]
     try:
-        from isoxya.browser.ai.target import list_tabs
+        from isoxya.ai.browser.target import list_tabs
 
         listing = list_tabs(window)
     except Exception as exc:

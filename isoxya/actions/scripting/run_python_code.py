@@ -78,6 +78,8 @@ from isoxya.actions.runtime.process import communicate_interruptibly
 from isoxya.actions.runtime.python_safety import needs_trusted
 from isoxya.secrets import redact_text
 
+from isoxya.utils.text import truthy as _truthy
+
 
 _BOOTSTRAP = r'''
 import contextlib
@@ -86,7 +88,6 @@ import json
 import os
 import sys
 import traceback
-
 
 def _result(payload):
     try:
@@ -177,12 +178,6 @@ _result({
     "error": error,
 })
 '''
-
-
-def _truthy(value):
-    if isinstance(value, str):
-        return value.strip().lower() in ("1", "true", "yes", "on")
-    return bool(value)
 
 
 def _number(value, default):

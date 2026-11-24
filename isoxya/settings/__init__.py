@@ -9,5 +9,5 @@
 * :mod:`isoxya.settings.recorder_preferences` -- browser recorder filters
 * :mod:`isoxya.settings.encoding` -- turning typed text into setting values
 
-The Settings window and its pages live under ``isoxya.settings.ui``.
+The Settings window and its pages live under ``isoxya.ui.settings``.
 """

@@ -12,7 +12,7 @@ from isoxya.app.application_state import ApplicationState
 from isoxya.settings.defaults import (
     DEFAULT_PROJECT_CONFIG, DEFAULT_VARIABLES,
 )
-from isoxya.settings.ui.forms.browser_profile import WebDriverConfigDialog
+from isoxya.ui.settings.forms.browser_profile import WebDriverConfigDialog
 from isoxya.ui.graph.view import GraphView
 from isoxya.ui.key_handling import ShortcutController
 from isoxya.ui.shell import shortcut_actions

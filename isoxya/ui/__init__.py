@@ -7,12 +7,12 @@ side effect.
 """
 
 _EXPORTS = {
-    "ProjectsDialog": ("isoxya.projects.ui.manager", "ProjectsDialog"),
-    "UserPromptDialog": ("isoxya.actions.ui.user_prompt", "UserPromptDialog"),
+    "ProjectsDialog": ("isoxya.ui.projects.manager", "ProjectsDialog"),
+    "UserPromptDialog": ("isoxya.ui.editor.dialogs.user_prompt", "UserPromptDialog"),
     "KeyboardShortcutsDialog": (
-        "isoxya.settings.ui.pages.shortcuts", "KeyboardShortcutsDialog"),
+        "isoxya.ui.settings.pages.shortcuts", "KeyboardShortcutsDialog"),
     "WebDriverConfigDialog": (
-        "isoxya.settings.ui.forms.browser_profile", "WebDriverConfigDialog"),
+        "isoxya.ui.settings.forms.browser_profile", "WebDriverConfigDialog"),
     "populate_action_level": (
         "isoxya.ui.editor.actions", "populate_action_level"),
     "populate_var_level": (

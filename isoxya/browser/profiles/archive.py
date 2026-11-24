@@ -18,19 +18,7 @@ from isoxya.browser.profiles.paths import (
 )
 
 
-def _fsync_dir(directory):
-    """Best-effort fsync of a directory so a rename survives a power loss."""
-    try:
-        fd = os.open(directory, os.O_RDONLY)
-    except OSError:
-        return
-    try:
-        os.fsync(fd)
-    except OSError:
-        pass
-    finally:
-        os.close(fd)
-
+from isoxya.utils.files import fsync_dir
 def _should_skip_arcname(rel):
     """True for cache directories and lock files inside an archive path."""
     parts = [p for p in rel.split("/") if p]
@@ -177,7 +165,7 @@ def zip_working_dir(src_dir, dest_wsp, token, attempts=3):
                     os.fsync(raw.fileno())
                 os.replace(tmp, dest_wsp)
                 tmp = None
-                _fsync_dir(directory)
+                fsync_dir(directory)
             return True
         except (OSError, RuntimeError, zipfile.BadZipFile) as exc:
             last_exc = exc

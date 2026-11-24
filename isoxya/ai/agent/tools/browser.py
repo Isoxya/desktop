@@ -25,7 +25,7 @@ _SELECTOR_LABELS = {
 }
 
 def _browser_module():
-    from isoxya.browser.ai import interface
+    from isoxya.ai.browser import interface
     return interface
 
 def _element_line(match):

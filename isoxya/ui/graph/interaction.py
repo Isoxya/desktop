@@ -693,7 +693,7 @@ class GraphInput(GraphGestures):
         self._add(items, index, position, detach=False)
 
     def _add(self, items, index, position=None, detach=False):
-        from isoxya.actions.ui.action_dialogs import AddActionDialog
+        from isoxya.ui.editor.dialogs.action_dialogs import AddActionDialog
 
         host = self.host
         if getattr(host, "is_running", False):
@@ -722,8 +722,7 @@ class GraphInput(GraphGestures):
         action_id = action.get("id")
         if action_id:
             edit.set_position(self.target, action_id,
-                              position[0] - 125, position[1] - 15,
-                              undo=False)
+                              position[0] - 125, position[1] - 15)
             self.state.selected = str(action_id)
 
     # -- editing ---------------------------------------------------------------------- #

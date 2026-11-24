@@ -6,9 +6,9 @@ Usage::
     python3 -m isoxya.cli run path/to/project.isy [--input name=value] ...
 
 The CLI never opens the application window.  It creates a hidden
-:class:`isoxya.browser.headless.HeadlessWindow`, attaches the built-in
-WebKitGTK driver, and runs the project's actions.  No GTK widgets, no
-Selenium, no external browser.
+:class:`isoxya.browser.headless.HeadlessWindow` with the platform's embedded
+browser backend and runs the project's actions.  No Selenium and no external
+browser are involved.
 
 GTK-dependent imports are lazy so ``python3 -m isoxya.cli --help`` and
 ``--dry-run`` work even on a machine without a working GTK stack.
@@ -81,7 +81,7 @@ def _walk_action_paths(actions, prefix=()):
 
 def _load_project(path):
     """Read a project with its inputs and outputs, without importing GTK."""
-    from isoxya.project import load_app_state
+    from isoxya.projects.core import load_app_state
     from isoxya.settings.defaults import (
         DEFAULT_PROJECT_CONFIG, DEFAULT_VARIABLES,
     )
@@ -92,7 +92,7 @@ def _load_project(path):
 
 def _load_subflows(project_path=None):
     """The project's own subflows, which are what a run can call."""
-    from isoxya.project.local_subflows import read_local_subflows
+    from isoxya.projects.core.local_subflows import read_local_subflows
 
     return read_local_subflows(project_path) if project_path else []
 
@@ -105,7 +105,7 @@ def _prepare_variables(project_vars, project_inputs, input_values=None,
     then ``--set``.  A saved variable satisfies a required input, matching
     the editor's behavior.
     """
-    from isoxya.project.subflows import (
+    from isoxya.projects.core.subflows import (
         coerce_param_value, normalize_project_inputs, param_default_value,
     )
     variables = copy.deepcopy(project_vars or {})
@@ -275,7 +275,7 @@ def _import_runtime():
     )
     from isoxya.actions.runtime.execution.report import RunReport
     from isoxya.app.events import RunStarted
-    from isoxya.project import load_app_state
+    from isoxya.projects.core import load_app_state
     from isoxya.secrets import (
         SecretError, redact_text, redact_value, resolve_secret_refs,
     )

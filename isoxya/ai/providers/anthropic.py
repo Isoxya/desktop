@@ -16,6 +16,7 @@ import urllib.request
 from isoxya.ai.providers.base import (
     _http_error_message, _iter_sse_json, _request_headers, _response_error,
     _timeout, build_options, normalize_tool_calls, provider_endpoint_url,
+    positive_int, request_json,
 )
 from isoxya.ai.transport import cancellable_urlopen
 
@@ -262,16 +263,6 @@ def anthropic_generate_request(cfg, info, text, images, system_prompt,
     return _anthropic_request(cfg, info, payload, stream, "generate")
 
 
-def _anthropic_int(value):
-    if value is None or value == "":
-        return None
-    try:
-        number = int(float(value))
-    except (TypeError, ValueError):
-        return None
-    return number if number > 0 else None
-
-
 def _anthropic_model_entry(entry):
     """Normalize one Anthropic model object, keeping published limits."""
     if isinstance(entry, dict):
@@ -300,7 +291,7 @@ def _anthropic_model_entry(entry):
                 (("max_tokens_per_minute", "tokens_per_minute", "tpm"),
                  "max_tokens_per_minute")):
             for source in sources:
-                value = _anthropic_int(entry.get(source))
+                value = positive_int(entry.get(source))
                 if value:
                     item[target] = value
                     break
@@ -321,26 +312,7 @@ def _anthropic_models_payload(cfg, info):
         if after:
             separator = "&" if "?" in url else "?"
             url += separator + urllib.parse.urlencode({"after": after})
-        request = urllib.request.Request(
-            url, headers=_request_headers(cfg))
-        try:
-            with urllib.request.urlopen(
-                    request, timeout=_timeout(cfg)) as response:
-                body = response.read().decode("utf-8", "replace")
-        except urllib.error.HTTPError as exc:
-            raise RuntimeError(
-                f"{_http_error_message(exc)} (from {url})") from exc
-        except urllib.error.URLError as exc:
-            raise RuntimeError(f"Could not reach {url}: {exc.reason}") from exc
-
-        try:
-            payload = json.loads(body)
-        except json.JSONDecodeError as exc:
-            raise RuntimeError(
-                f"{url} did not return JSON: {body[:200]}") from exc
-        error = _response_error(payload)
-        if error:
-            raise RuntimeError("The provider reported an error: " + error)
+        payload = request_json(cfg, url)
         entries = payload
         if isinstance(payload, dict):
             entries = payload.get("data")
@@ -363,11 +335,6 @@ def _anthropic_models_payload(cfg, info):
     return models
 
 
-def list_anthropic_models(cfg, info):
-    """The model names an Anthropic-compatible provider reports."""
-    return [item["id"] for item in _anthropic_models_payload(cfg, info)]
-
-
 def list_anthropic_model_catalog(cfg, info):
     """The model names plus the limits the provider exposes."""
     return _anthropic_models_payload(cfg, info)
@@ -384,23 +351,7 @@ def anthropic_model_details(cfg, info, model):
     else:
         base = provider_endpoint_url(cfg, info, "models").rstrip("/")
         url = f"{base}/{urllib.parse.quote(model, safe='/')}"
-    request = urllib.request.Request(url, headers=_request_headers(cfg))
-    try:
-        with urllib.request.urlopen(
-                request, timeout=_timeout(cfg)) as response:
-            body = response.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as exc:
-        raise RuntimeError(
-            f"{_http_error_message(exc)} (from {url})") from exc
-    except urllib.error.URLError as exc:
-        raise RuntimeError(f"Could not reach {url}: {exc.reason}") from exc
-    try:
-        payload = json.loads(body)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(f"{url} did not return JSON: {body[:200]}") from exc
-    error = _response_error(payload)
-    if error:
-        raise RuntimeError("The provider reported an error: " + error)
+    payload = request_json(cfg, url)
     if isinstance(payload, dict) and isinstance(payload.get("data"), dict):
         payload = payload["data"]
     return _anthropic_model_entry(payload)

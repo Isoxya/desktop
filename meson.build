@@ -26,7 +26,7 @@ datadir = join_paths(get_option('prefix'), get_option('datadir'))
 bindir = join_paths(get_option('prefix'), get_option('bindir'))
 package_dir = join_paths(get_option('datadir'), 'isoxya', 'isoxya')
 
-package_dirs = ['actions', 'ai', 'app', 'browser', 'command_engine', 'command_palette', 'extensions', 'graph', 'icons', 'platform', 'project', 'projects', 'runs', 'secrets', 'settings', 'ui', 'utils', 'variables']
+package_dirs = ['actions', 'ai', 'app', 'browser', 'command_engine', 'extensions', 'graph', 'platform', 'projects', 'runs', 'secrets', 'settings', 'ui', 'utils', 'variables']
 foreach directory : package_dirs
   install_subdir(
     join_paths(app_source, directory),
@@ -35,6 +35,14 @@ foreach directory : package_dirs
     exclude_files: ['*.pyc'],
   )
 endforeach
+
+# Source and installed layouts share the same assets/ directory: icon_names.py
+# and the About page resolve their files relative to the installed package's
+# parent, so the whole tree is installed there rather than inside the package.
+install_subdir(
+  join_paths(app_source, 'assets'),
+  install_dir: join_paths(get_option('datadir'), 'isoxya'),
+)
 
 # Top-level modules are picked up automatically.  Meson has no glob operator,
 # so ask find for the current list at configure time.
@@ -57,6 +65,7 @@ install_data(top_level_python, install_dir: package_dir)
 install_data(
   join_paths(
     app_source,
+    'assets',
     'build-assets',
     'io.github.isoxya.Isoxya.desktop',
   ),
@@ -65,6 +74,7 @@ install_data(
 install_data(
   join_paths(
     app_source,
+    'assets',
     'build-assets',
     'io.github.isoxya.Isoxya.svg',
   ),
@@ -79,7 +89,7 @@ install_data(
 
 # The About page reads this copy from the installed package.
 install_data(
-  join_paths(app_source, 'build-assets', 'COPYING'),
+  join_paths(app_source, 'assets', 'build-assets', 'COPYING'),
   install_dir: join_paths(package_dir, 'build-assets'),
 )
 
@@ -94,7 +104,7 @@ conf = configuration_data()
 conf.set('BINDIR', bindir)
 conf.set('DATADIR', datadir)
 configure_file(
-  input: join_paths(app_source, 'build-assets', 'isoxya.in'),
+  input: join_paths(app_source, 'assets', 'build-assets', 'isoxya.in'),
   output: 'isoxya',
   configuration: conf,
   install_dir: get_option('bindir'),

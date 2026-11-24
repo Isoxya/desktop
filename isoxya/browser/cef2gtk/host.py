@@ -23,8 +23,8 @@ from gi.repository import Gdk, GLib, GObject, Gtk
 
 from isoxya.browser.cef2gtk import native
 from isoxya.browser.cef2gtk.cdp import CDPClient
-from isoxya.browser.chromium.bridge import WebView2ScriptBridge
-from isoxya.browser.chromium.events import LoadEvent
+from isoxya.browser.cdp.bridge import CdpScriptBridge
+from isoxya.browser.cdp.events import LoadEvent
 
 
 class Cef2GtkHostError(RuntimeError):
@@ -135,10 +135,9 @@ class Cef2GtkHost(Gtk.Box):
     """A normal GTK widget whose contents are painted by CEF OSR."""
 
     IS_CEF2GTK = True
-    # Several legacy UI/automation checks use this compatibility flag.  CEF
-    # speaks the same CDP dialect as the old WebView2 backend, but unlike the
-    # old backend it never creates a child native window.
-    IS_WEBVIEW2 = True
+    # Several UI/automation checks use this flag: CEF exposes CDP for browser
+    # control but never creates a child native window.
+    IS_CDP = True
 
     __gsignals__ = {
         "load-changed": (
@@ -188,7 +187,7 @@ class Cef2GtkHost(Gtk.Box):
         self._ws_driver_prepared = False
         self._ws_driver_error = None
         self._ws_cdp_subscriptions = []
-        self._script_bridge = WebView2ScriptBridge(self)
+        self._script_bridge = CdpScriptBridge(self)
         self._ws_hooks_installed = False
         self._attach_idle = None
         self._active = True

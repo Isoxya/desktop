@@ -39,6 +39,8 @@ SPEC = ActionSpec(
 )
 
 
+from isoxya.actions.logic.validation import validate
+
 def run(ctx):
     value = evaluate_expression(
         ctx.action.get("expression", ""), ctx.runtime_vars, ctx.pw,
@@ -46,18 +48,6 @@ def run(ctx):
     target = ctx.dest("save_to", "result")
     ctx.runtime_vars[target] = ctx.detach(value)
     ctx.notify()
-
-
-def validate(action, wanted, variables, subflows=None):
-    if wanted is not None and "expression" not in wanted:
-        return []
-    text = str(action.get("expression") or "").strip()
-    if not text:
-        return []
-    problem = validate_expression(text)
-    if problem:
-        return [f'"Expression" is not valid: {problem}']
-    return []
 
 
 ACTION = action(SPEC, run=run, validate=validate)

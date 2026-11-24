@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Running an action that an extension provides."""
 
-from isoxya.project.subflows import input_rows
+from isoxya.projects.core.subflows import input_rows
 
 
 def _text(value):

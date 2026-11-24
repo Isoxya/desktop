@@ -20,7 +20,7 @@ from isoxya.ui.dnd import attach_drag_handle, attach_row_drop_target
 from isoxya.ui.editor.actions import populate_action_level
 from isoxya.graph import subflow_ops
 from isoxya.graph.edit import GraphEditError
-from isoxya.project.subflows import input_names
+from isoxya.projects.core.subflows import input_names
 
 from isoxya.ui.icons import Icon
 
@@ -193,7 +193,7 @@ class WindowLibraryPanelMixin:
         refuse = getattr(self, "refuse_edit", None)
         if callable(refuse) and refuse():
             return
-        from isoxya.actions.ui.action_dialogs import AddActionDialog
+        from isoxya.ui.editor.dialogs.action_dialogs import AddActionDialog
 
         self.active_parent_list = self.actions
         self.active_insert_index = None

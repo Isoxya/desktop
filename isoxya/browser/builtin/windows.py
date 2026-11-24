@@ -14,53 +14,6 @@ from isoxya.browser.builtin.element import SwitchTo
 
 class BuiltinWindowMixin:
 
-    def _window_main(self):
-        return getattr(self.window, "detached_browser_window", None) or self.window
-
-    def maximize_window(self):
-        def job():
-            win = self._window_main()
-            if hasattr(win, "maximize"):
-                win.maximize()
-
-        self._submit(job, "maximize window")
-
-    def minimize_window(self):
-        def job():
-            win = self._window_main()
-            if hasattr(win, "iconify"):
-                win.iconify()
-            elif hasattr(win, "minimize"):
-                win.minimize()
-
-        self._submit(job, "minimize window")
-
-    def fullscreen_window(self):
-        def job():
-            win = self._window_main()
-            if hasattr(win, "fullscreen"):
-                win.fullscreen()
-
-        self._submit(job, "fullscreen window")
-
-    def set_window_size(self, width, height):
-        width, height = int(width), int(height)
-
-        def job():
-            win = self._window_main()
-            try:
-                if hasattr(win, "is_maximized") and win.is_maximized() and hasattr(win, "unmaximize"):
-                    win.unmaximize()
-            except Exception:
-                pass
-            win.set_default_size(width, height)
-            try:
-                win.resize(width, height)
-            except Exception:
-                pass
-
-        self._submit(job, "resize window")
-
     @property
     def window_handles(self):
         return [handle for handle, _view, _page in self._submit(

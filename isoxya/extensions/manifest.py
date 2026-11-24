@@ -14,11 +14,11 @@ from isoxya.actions.spec import (
     ActionSpec, Param, ParamType, RETRY_KEYS, save_to,
 )
 from isoxya.actions.tree import iter_actions
-from isoxya.project.archive import read_project_json
-from isoxya.project.errors import StateLoadError
-from isoxya.project.local_subflows import find_local, from_storage
-from isoxya.project.schema import validate_project_data
-from isoxya.project.subflows import input_rows, subflow_output_names
+from isoxya.projects.core.archive import read_project_json
+from isoxya.projects.core.errors import StateLoadError
+from isoxya.projects.core.local_subflows import find_local, from_storage
+from isoxya.projects.core.schema import validate_project_data
+from isoxya.projects.core.subflows import input_rows, subflow_output_names
 
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 ACTION_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,59}$")

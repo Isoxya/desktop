@@ -153,8 +153,7 @@ success or failure.
   Flatpak build tree.  It is self-contained, but larger than an AppImage built
   against host libraries.
 - The Windows portable ZIP bundles the UCRT64 GTK/Python runtime and the CEF
-  off-screen runtime.  No separate WebView2 or Microsoft Edge installation is
-  needed.
+  off-screen runtime.  No separate browser runtime installation is needed.
 - A portable build stores settings, profiles, cache and CEF data in the
   `portable/` folder beside the launcher.  The installer does not ship
   `portable.flag`, so installed copies use normal Windows AppData folders.
