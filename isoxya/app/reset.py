@@ -13,12 +13,15 @@ and clearing the keyring all live here so they can be tested without a display.
 
 import os
 import shutil
-import time
 import zipfile
 from dataclasses import dataclass, field
 from typing import List, Tuple
 
 from isoxya.app import paths
+from isoxya.utils.files import (
+    timestamp_tag as _timestamp,
+    unique_path as _unique_path,
+)
 
 BACKUP_PREFIX = "isoxya-backup-"
 BACKUP_EXTENSION = ".zip"
@@ -46,22 +49,6 @@ class ResetResult:
 
 def _absolute(path):
     return os.path.abspath(os.path.expanduser(str(path or "")))
-
-
-def _timestamp():
-    return time.strftime("%Y%m%d-%H%M%S")
-
-
-def _unique_path(path):
-    if not os.path.exists(path):
-        return path
-    base, extension = os.path.splitext(path)
-    counter = 1
-    candidate = f"{base}-{counter}{extension}"
-    while os.path.exists(candidate):
-        counter += 1
-        candidate = f"{base}-{counter}{extension}"
-    return candidate
 
 
 def _expand_user_dir(value, environ):

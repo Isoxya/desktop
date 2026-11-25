@@ -4,10 +4,8 @@
 import os
 import re
 import shutil
-import tempfile
-import time
 
-from isoxya.browser.compat import DownloadException, TimeoutException
+from isoxya.browser.compat import DownloadException
 
 
 _UNSAFE_NAME = re.compile(r"[^A-Za-z0-9._ ()-]+")

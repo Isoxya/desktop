@@ -16,7 +16,7 @@ from isoxya.projects.importing import (
     ProjectImporter as _HeadlessProjectImporter,
 )
 from isoxya.ui.projects.confirm_replace import confirm_replace
-from isoxya.ui.dialog_helpers import _run_bg
+from isoxya.ui.dialog_helpers import _run_bg, toast_to_parent
 
 
 class ProjectImporter(_HeadlessProjectImporter):
@@ -48,9 +48,7 @@ class ProjectImporter(_HeadlessProjectImporter):
         return _run_bg(worker, on_ok, on_err)
 
     def _toast(self, message):
-        overlay = getattr(self.parent_window, "toast_overlay", None)
-        if overlay is not None:
-            overlay.add_toast(Adw.Toast.new(message))
+        toast_to_parent(self, message)
 
     def _confirm(self, destination, proceed, message):
         confirm_replace(

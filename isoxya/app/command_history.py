@@ -3,6 +3,8 @@
 
 import sys
 
+from isoxya.utils.lists import trim_oldest as trim_command_history  # noqa: F401 - re-exported
+
 MAX_COMMAND_HISTORY = 1000
 MAX_UNDO_STATES = 50
 # A count cap alone still lets a large project keep dozens of full copies.
@@ -130,21 +132,6 @@ def estimate_state_size(value):
         else:
             total += _OBJECT_OVERHEAD
     return total
-
-
-def trim_command_history(entries, limit=MAX_COMMAND_HISTORY):
-    """Drop the oldest entries and return how many were removed.
-
-    The list is mutated in place so callers can keep their reference and
-    remove the matching UI rows without rebuilding the whole console.
-    """
-    if not isinstance(entries, list):
-        return 0
-    overflow = len(entries) - max(0, int(limit))
-    if overflow <= 0:
-        return 0
-    del entries[:overflow]
-    return overflow
 
 
 def trim_undo_stack(states, limit=MAX_UNDO_STATES,

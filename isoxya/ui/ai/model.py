@@ -13,6 +13,7 @@ from isoxya.ai.agent.prompts import build_system_prompt
 from isoxya.ai.agent.tools.specs import tool_specs
 from isoxya.ai.config import tool_calls_require_signatures
 from isoxya.app.helpers import start_daemon_thread
+from isoxya.ui.ai.common import prepare_calls_on_main
 from isoxya.secrets import redact_value
 
 
@@ -383,8 +384,7 @@ class AIModelMixin:
             GLib.idle_add(self._ai_queue_agent_text, message, text, run_id)
 
         def prepare_calls(calls):
-            self._ai_call_main(
-                lambda: self._ai_prepare_tool_calls(calls, run_id))
+            prepare_calls_on_main(self, calls, run_id)
 
         def work():
             error = None

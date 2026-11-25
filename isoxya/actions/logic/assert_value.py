@@ -3,7 +3,7 @@
 
 from isoxya.actions.registry import action
 from isoxya.actions.runtime.expressions import (
-    evaluate_expression, validate_expression,
+    evaluate_expression,
 )
 from isoxya.actions.spec import ActionSpec, Param, ParamType
 

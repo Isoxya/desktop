@@ -28,7 +28,7 @@ from isoxya.graph import commands as graph_commands
 from isoxya.graph.wiring import WiringError
 from isoxya.graph.binding import can_connect
 from isoxya.graph.layout import (
-    FLOW_IN, Box, anchor_card, pin_anchor_key,
+    FLOW_IN, pin_anchor_key,
 )
 from isoxya.graph.level import NEXT, START
 from isoxya.graph.model import IN, OUT, Port

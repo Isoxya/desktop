@@ -5,7 +5,6 @@ Persistence lives in :mod:`isoxya.projects.core.persistence`; the application
 session that opens and closes a project lives in :mod:`isoxya.app`.
 """
 
-from isoxya.projects.core.chat import _validate_ai_run, _validate_chat
 from isoxya.projects.core.errors import StateLoadError
 from isoxya.projects.core.naming import is_safe_project_name, strip_project_extension
 from isoxya.projects.core.persistence import (

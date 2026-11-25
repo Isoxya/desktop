@@ -126,3 +126,10 @@ def _toast(owner, message):
         overlay.add_toast(Adw.Toast.new(message))
     else:
         print(message)
+
+
+def toast_to_parent(owner, message):
+    """Show a toast on the main window reachable from a dialog."""
+    overlay = getattr(owner.parent_window, "toast_overlay", None)
+    if overlay is not None:
+        overlay.add_toast(Adw.Toast.new(message))

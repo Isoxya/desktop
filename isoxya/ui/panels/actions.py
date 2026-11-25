@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """The actions panel, its rows, drag and drop, and action dialogs."""
 
-from gi.repository import Gtk, Adw, GLib, Gdk, GObject
+from gi.repository import Gtk, GLib, Gdk, GObject
 
 from isoxya.actions.render_state import diff_render_state, render_state
 from isoxya.ui.editor.dialogs.action_dialogs import AddActionDialog, EditActionDialog

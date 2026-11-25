@@ -7,9 +7,9 @@ import os
 from isoxya.actions import registry as action_registry
 from isoxya.command_engine.language import SEPARATOR, escape_piece
 from isoxya.secrets import is_secret, redact_value
+from isoxya.utils.text import truthy as _as_bool  # noqa: F401 - re-exported for tool modules
 
 
-from isoxya.utils.text import truthy as _as_bool
 class ToolError(Exception):
     """A tool call that the agent can answer and try again."""
 

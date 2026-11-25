@@ -22,7 +22,6 @@ from isoxya.settings.execution import (
     EXECUTION_SETTING_KEYS, execution_config,
 )
 
-from isoxya.ui.icons import Icon
 
 
 from isoxya.ui.shell.run_button_state import show_run_in_progress

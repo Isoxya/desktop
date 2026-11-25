@@ -13,14 +13,9 @@ import os
 
 from isoxya.actions.registry import action
 from isoxya.actions.runtime.values import resolve_path, resolve_val
+from isoxya.actions.variables_data.data_ops import _text
 from isoxya.actions.spec import ActionSpec, Param, ParamType, save_to
 from isoxya.variables import FileValue, BlobMissingError
-
-
-def _text(ctx, key, default=""):
-    value = resolve_val(
-        ctx.action.get(key, default), ctx.runtime_vars, ctx.pw)
-    return "" if value is None else str(value)
 
 
 def _filename(ctx, default):

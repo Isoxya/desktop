@@ -91,6 +91,14 @@ class SwitchTo(object):
 
         return driver._submit(job, "open new %s" % wanted)
 
+def find_element_on(host, by, value):
+    """The first matching element, or a missing-element error."""
+    found = host.find_elements(by, value)
+    if not found:
+        raise NoSuchElementException(missing_element_message(by, value))
+    return found[0]
+
+
 class BuiltinElement(object):
     """A DOM node addressed through the page's element registry."""
 
@@ -291,10 +299,7 @@ class BuiltinElement(object):
         return self._run(body, "submit form")
 
     def find_element(self, by, value):
-        found = self.find_elements(by, value)
-        if not found:
-            raise NoSuchElementException(missing_element_message(by, value))
-        return found[0]
+        return find_element_on(self, by, value)
 
     def find_elements(self, by, value):
         if str(by) not in SUPPORTED_BY:

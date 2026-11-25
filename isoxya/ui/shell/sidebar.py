@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-from gi.repository import Gtk, Adw
+from gi.repository import Adw
 
 from isoxya.ui.icons import Icon
 
