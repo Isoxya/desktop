@@ -40,7 +40,7 @@ endforeach
 # and the About page resolve their files relative to the installed package's
 # parent, so the whole tree is installed there rather than inside the package.
 install_subdir(
-  join_paths(app_source, 'assets'),
+  'assets',
   install_dir: join_paths(get_option('datadir'), 'isoxya'),
 )
 
@@ -64,7 +64,6 @@ install_data(top_level_python, install_dir: package_dir)
 
 install_data(
   join_paths(
-    app_source,
     'assets',
     'build-assets',
     'io.github.isoxya.Isoxya.desktop',
@@ -73,7 +72,6 @@ install_data(
 )
 install_data(
   join_paths(
-    app_source,
     'assets',
     'build-assets',
     'io.github.isoxya.Isoxya.svg',
@@ -89,7 +87,7 @@ install_data(
 
 # The About page reads this copy from the installed package.
 install_data(
-  join_paths(app_source, 'assets', 'build-assets', 'COPYING'),
+  join_paths('assets', 'build-assets', 'COPYING'),
   install_dir: join_paths(package_dir, 'build-assets'),
 )
 
@@ -104,7 +102,7 @@ conf = configuration_data()
 conf.set('BINDIR', bindir)
 conf.set('DATADIR', datadir)
 configure_file(
-  input: join_paths(app_source, 'assets', 'build-assets', 'isoxya.in'),
+  input: join_paths('assets', 'build-assets', 'isoxya.in'),
   output: 'isoxya',
   configuration: conf,
   install_dir: get_option('bindir'),
