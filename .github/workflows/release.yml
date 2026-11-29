@@ -110,8 +110,18 @@ jobs:
           merge-multiple: true
       - name: Combine checksums
         shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           cd dist
+          for file in \
+            "Isoxya-$VERSION-x86_64.flatpak" \
+            "Isoxya-$VERSION-x86_64.AppImage" \
+            "Isoxya-$VERSION-windows-x64-setup.exe" \
+            "Isoxya-$VERSION-windows-x64-portable.zip"
+          do
+            test -f "$file"
+          done
           ls -lh
           sha256sum Isoxya-* | LC_ALL=C sort -k2 > SHA256SUMS
           cat SHA256SUMS
