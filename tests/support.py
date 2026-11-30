@@ -65,7 +65,7 @@ GTK_ALLOWED = (
     "isoxya/ui/settings/",
     "isoxya/ui/projects/",
     "isoxya/ui/palette/",
-    "isoxya/app/window.py",
+    "isoxya/ui/shell/window.py",
 )
 
 # Domain action modules must not depend on a browser or an AI provider at
