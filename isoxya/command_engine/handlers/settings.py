@@ -26,7 +26,15 @@ from isoxya.projects.core.subflows import (
 from isoxya.settings.encoding import canonical_selector
 from isoxya.settings.defaults import DEFAULT_SELECTORS
 from isoxya.settings.failure import (
-    MAX_FAILURE_WAIT, normalize_failure_behavior, normalize_failure_wait,
+    MAX_FAILURE_RETRIES, MAX_FAILURE_RETRY_WINDOW, MAX_FAILURE_WAIT,
+    normalize_failure_behavior, normalize_failure_max_retries,
+    normalize_failure_retry_window, normalize_failure_wait,
+)
+from isoxya.settings.success import (
+    MAX_SUCCESS_RESTARTS, MAX_SUCCESS_RESTART_WINDOW,
+    normalize_notify_on_failure, normalize_notify_on_success,
+    normalize_success_behavior, normalize_success_max_restarts,
+    normalize_success_restart_window,
 )
 
 
@@ -184,6 +192,24 @@ def set_project_settings(target, tail, context=None):
                 "on_run_end_fail must be ask, end, skip, or retry.")
         new_config["on_run_end_fail"] = behavior
 
+    if "failure_max_retries" in values:
+        retries = normalize_failure_max_retries(
+            values["failure_max_retries"], None)
+        if retries is None:
+            raise CommandError(
+                "failure_max_retries must be a whole number from 0 to "
+                f"{MAX_FAILURE_RETRIES}; 0 means unlimited.")
+        new_config["failure_max_retries"] = retries
+
+    if "failure_retry_window" in values:
+        seconds = normalize_failure_retry_window(
+            values["failure_retry_window"], None)
+        if seconds is None:
+            raise CommandError(
+                "failure_retry_window must be a whole number of seconds from "
+                f"0 to {MAX_FAILURE_RETRY_WINDOW}; 0 means no time limit.")
+        new_config["failure_retry_window"] = seconds
+
     if "failure_wait" in values:
         seconds = normalize_failure_wait(values["failure_wait"], None)
         if seconds is None:
@@ -191,6 +217,45 @@ def set_project_settings(target, tail, context=None):
                 "failure_wait must be a whole number of seconds from 0 to "
                 f"{MAX_FAILURE_WAIT}; 0 waits until you decide.")
         new_config["failure_wait"] = seconds
+
+    if "on_run_end_success" in values:
+        behavior = normalize_success_behavior(
+            values["on_run_end_success"], None)
+        if behavior is None:
+            raise CommandError(
+                "on_run_end_success must be end or restart.")
+        new_config["on_run_end_success"] = behavior
+
+    if "success_max_restarts" in values:
+        restarts = normalize_success_max_restarts(
+            values["success_max_restarts"], None)
+        if restarts is None:
+            raise CommandError(
+                "success_max_restarts must be a whole number from 0 to "
+                f"{MAX_SUCCESS_RESTARTS}; 0 means unlimited.")
+        new_config["success_max_restarts"] = restarts
+
+    if "success_restart_window" in values:
+        seconds = normalize_success_restart_window(
+            values["success_restart_window"], None)
+        if seconds is None:
+            raise CommandError(
+                "success_restart_window must be a whole number of seconds "
+                f"from 0 to {MAX_SUCCESS_RESTART_WINDOW}; 0 means no time "
+                "limit.")
+        new_config["success_restart_window"] = seconds
+
+    if "notify_on_success" in values:
+        notify = normalize_notify_on_success(values["notify_on_success"], None)
+        if notify is None:
+            raise CommandError("notify_on_success must be true or false.")
+        new_config["notify_on_success"] = notify
+
+    if "notify_on_failure" in values:
+        notify = normalize_notify_on_failure(values["notify_on_failure"], None)
+        if notify is None:
+            raise CommandError("notify_on_failure must be true or false.")
+        new_config["notify_on_failure"] = notify
 
     subflow_changes = {}
     subflow_previous = {}

@@ -20,10 +20,12 @@ from isoxya.ui.editor.dialogs.user_prompt import UserPromptDialog
 from isoxya.projects.core.subflows import apply_input_defaults
 from isoxya.secrets import redact_text, resolve_secret_refs
 from isoxya.settings.execution import execution_config
+from isoxya.runs.restart import restart_budget
+from isoxya.runs.retry import retry_budget
 from isoxya.settings.failure import (
-    FAILURE_ASK, FAILURE_END, FAILURE_RETRY, FAILURE_SKIP,
-    failure_behavior,
+    FAILURE_ASK, FAILURE_END, FAILURE_RETRY, FAILURE_SKIP, failure_behavior,
 )
+from isoxya.ui.shell.run_success import RunSuccessMixin
 from isoxya.ui.animation import flash
 from gi.repository import Adw, GLib
 
@@ -32,7 +34,7 @@ from isoxya.app.events import (
     StatusUpdate, UserPrompt, VariablesUpdated,
 )
 from isoxya.app.run_outcome import (
-    FAILED, RUNNING, outcome_for_failed_event, outcome_for_finished,
+    FAILED, RUNNING, SUCCESS, outcome_for_failed_event, outcome_for_finished,
 )
 from isoxya.app.helpers import start_daemon_thread
 from isoxya.runs.notices import (
@@ -52,7 +54,7 @@ from isoxya.ui.icons import Icon
 
 from isoxya.ui.shell.run_button_state import show_run_in_progress
 
-class WindowRunnerMixin(WindowRunStopMixin):
+class WindowRunnerMixin(RunSuccessMixin, WindowRunStopMixin):
     def _append_journal_status(self, status, text=None):
         """Add a timeline status when the window provides a journal view."""
         add_status = getattr(self, "add_journal_status", None)
@@ -219,18 +221,35 @@ class WindowRunnerMixin(WindowRunStopMixin):
                     if event.stopped:
                         self._exit_run_mode(event.message)
                         self._append_journal_status("stopped")
-                        announce_editor_run(self, NOTICE_STOPPED, "Stopped.")
-                    else:
-                        self._finish_run_success(event.message)
-                        self._append_journal_status(
-                            "failed" if outcome == FAILED else "success")
-                        if outcome == FAILED:
+                        failure_message = getattr(
+                            self, "_failure_end_message", "")
+                        self._failure_end_message = ""
+                        if (failure_message
+                                and self._failure_alert_enabled()):
                             announce_editor_run(
                                 self, NOTICE_FAILED,
-                                safe_line(event.message) or "It failed.")
+                                safe_line(failure_message) or "It failed.")
                         else:
                             announce_editor_run(
-                                self, NOTICE_SUCCESS, finished_detail(event))
+                                self, NOTICE_STOPPED, "Stopped.")
+                    else:
+                        if outcome == SUCCESS:
+                            restarted = self._apply_success_behavior(
+                                event.message)
+                        else:
+                            self._finish_run_success(event.message)
+                            restarted = False
+                        if not restarted:
+                            self._append_journal_status(
+                                "failed" if outcome == FAILED else "success")
+                            if outcome == FAILED:
+                                announce_editor_run(
+                                    self, NOTICE_FAILED,
+                                    safe_line(event.message) or "It failed.")
+                            else:
+                                announce_editor_run(
+                                    self, NOTICE_SUCCESS,
+                                    finished_detail(event))
                     self._notify_test_run_finished(event)
                     # Keep a pending variable rebuild.  A fast final action can
                     # put VariablesUpdated and RunFinished in the same batch;
@@ -561,8 +580,9 @@ class WindowRunnerMixin(WindowRunStopMixin):
     def _apply_failure_behavior(self, event, timed_out=False):
         """Do what the project chose for a failed action.
 
-        The run bar has already entered its failed state when this runs, so
-        each branch is exactly the choice the user would have made by hand.
+        The run bar has already entered its failed state when this runs.
+        Automatic Retry is the one exception to the manual buttons: it starts
+        the whole run again, while manual Retry keeps its action-level recovery.
         AI test runs are left to report the failure instead of recovering it.
         """
         if getattr(self, "_test_run_on_finish", None) is not None:
@@ -577,21 +597,18 @@ class WindowRunnerMixin(WindowRunStopMixin):
                          == "run_timeout")
         # A run that exhausted its time budget cannot usefully retry or skip.
         if behavior == FAILURE_END or timed_out:
-            self._stop_failed_run()
+            self._end_failed_run(getattr(event, "message", ""))
             return True
         if index is None or snapshot is None:
-            self._stop_failed_run()
+            self._end_failed_run(getattr(event, "message", ""))
             return True
         if behavior == FAILURE_SKIP:
             self.on_skip_failed_clicked(None)
             return True
         if behavior == FAILURE_RETRY:
-            if getattr(self, "_auto_retry_used", False):
-                # A second automatic retry would risk looping forever on a
-                # permanent failure; leave the user in charge.
-                return False
-            self._auto_retry_used = True
-            self.on_retry_failed_clicked(None)
+            # Automatic Retry restarts the whole run, unlike the manual Retry
+            # button, which keeps its action-level recovery.
+            self._restart_failed_run(getattr(event, "message", ""))
             return True
         return False
 
@@ -654,43 +671,6 @@ class WindowRunnerMixin(WindowRunStopMixin):
             reuse_driver=True, journal=journal, report=report,
             continuation=continuation,
             actions_override=getattr(self, "_test_run_actions", None))
-
-    def _finish_run_success(self, message):
-        """Stay in run mode after a successful run until the user leaves."""
-        self.is_running = True
-        self.run_complete = True
-        self.run_failed_pending = False
-        self._set_recovery_buttons(False)
-        self._hide_debug_controls()
-        self.failed_run_index = None
-        self.failed_run_snapshot = None
-        self.failed_run_error = None
-        self.current_running_action = None
-        self.active_process = None
-        self.stop_requested = False
-        self.is_paused = False
-        with self.pause_cond:
-            self.pause_cond.notify_all()
-        self.pause_btn.set_visible(False)
-        self.pause_btn.set_sensitive(False)
-        self.play_again_btn.set_visible(True)
-        self.play_again_btn.set_sensitive(True)
-        self.play_btn.set_label("Success")
-        # The success text already says what happened; a check icon would
-        # duplicate the run outcome shown by the status bar tint.
-        self.play_btn.set_icon_name("")
-        self.play_btn.set_tooltip_text(
-            "The run finished. Press to return to edit mode.")
-        self.play_btn.remove_css_class("destructive-action")
-        self.play_btn.add_css_class("suggested-action")
-        self.rebuild_list_box()
-        first_line = message.splitlines()[0] if message else ""
-        self.status_label.set_text(first_line)
-        self.refresh_journal_view()
-        notify = getattr(self, "_notify_run_ui_observer", None)
-        if callable(notify):
-            notify()
-        self._continue_after_stop()
 
     def _exit_run_mode(self, message):
         """Leave run mode, close the run browser and restore saved variables."""
@@ -867,7 +847,8 @@ class WindowRunnerMixin(WindowRunStopMixin):
         self._begin_new_run()
 
     def _begin_new_run(self, discard_existing=True, test_scope=None,
-                       test_label="", on_finish=None):
+                       test_label="", on_finish=None,
+                       keep_restart_budget=False, keep_retry_budget=False):
         if test_scope is not None:
             # A probe is not the user's real run: never replace the project's
             # resumable journal or its run report with test data.
@@ -879,7 +860,12 @@ class WindowRunnerMixin(WindowRunStopMixin):
         self._test_run_label = str(test_label or "")
         self._test_run_callback = on_finish
         self._test_run_on_finish = on_finish
-        self._auto_retry_used = False
+        if not keep_retry_budget:
+            self._retry_budget = retry_budget(
+                getattr(self, "webdriver_config", None))
+        if not keep_restart_budget:
+            self._restart_budget = restart_budget(
+                getattr(self, "webdriver_config", None))
         if self.is_running:
             # A finished run may have left its browser open.
             self._force_stop_active_work()

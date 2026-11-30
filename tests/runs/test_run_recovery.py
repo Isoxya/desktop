@@ -52,8 +52,9 @@ class QueueOnlyRunner(FakeRunner):
         super().__init__([], {})
         self.rebuilt_vars = 0
 
-    def _finish_run_success(self, message):
+    def _apply_success_behavior(self, message):
         self.is_running = False
+        return False
 
     def rebuild_var_list(self):
         self.rebuilt_vars += 1

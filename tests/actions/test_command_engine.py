@@ -288,6 +288,59 @@ class CommandEngineTest(unittest.TestCase):
             with self.assertRaises(CommandError, msg=bad):
                 self.run_line(rf"settings\set\failure_wait={bad}")
 
+    def test_the_automatic_retry_budget_is_a_project_setting(self):
+        self.run_line(r"settings\set\failure_max_retries=3")
+        self.assertEqual(
+            self.target.webdriver_config["failure_max_retries"], 3)
+        self.run_line(r"settings\set\failure_retry_window=90")
+        self.assertEqual(
+            self.target.webdriver_config["failure_retry_window"], 90)
+        self.run_line(r"settings\set\failure_max_retries=0")
+        self.assertEqual(
+            self.target.webdriver_config["failure_max_retries"], 0)
+
+        self.run_line(r"settings\set\failure_max_retries=100")
+        self.run_line(r"settings\set\failure_retry_window=86400")
+        for bad in ("soon", "-1", "1.5", "101", ""):
+            with self.assertRaises(CommandError, msg=bad):
+                self.run_line(
+                    rf"settings\set\failure_max_retries={bad}")
+        for bad in ("soon", "-1", "1.5", "86401", ""):
+            with self.assertRaises(CommandError, msg=bad):
+                self.run_line(
+                    rf"settings\set\failure_retry_window={bad}")
+
+    def test_the_success_budget_and_alerts_are_project_settings(self):
+        self.run_line(r"settings\set\on_run_end_success=restart")
+        self.assertEqual(
+            self.target.webdriver_config["on_run_end_success"], "restart")
+        self.run_line(r"settings\set\success_max_restarts=3")
+        self.assertEqual(
+            self.target.webdriver_config["success_max_restarts"], 3)
+        self.run_line(r"settings\set\success_restart_window=90")
+        self.assertEqual(
+            self.target.webdriver_config["success_restart_window"], 90)
+        self.run_line(r"settings\set\notify_on_success=true")
+        self.assertTrue(self.target.webdriver_config["notify_on_success"])
+        self.run_line(r"settings\set\notify_on_failure=false")
+        self.assertFalse(self.target.webdriver_config["notify_on_failure"])
+
+        for bad in ("keep", "soon", ""):
+            with self.assertRaises(CommandError, msg=bad):
+                self.run_line(
+                    rf"settings\set\on_run_end_success={bad}")
+        for bad in ("soon", "-1", "1.5", "101", ""):
+            with self.assertRaises(CommandError, msg=bad):
+                self.run_line(
+                    rf"settings\set\success_max_restarts={bad}")
+        for bad in ("soon", "-1", "1.5", "86401", ""):
+            with self.assertRaises(CommandError, msg=bad):
+                self.run_line(
+                    rf"settings\set\success_restart_window={bad}")
+        for bad in ("soon", "maybe", ""):
+            with self.assertRaises(CommandError, msg=bad):
+                self.run_line(rf"settings\set\notify_on_success={bad}")
+
     def test_settings_do_not_accept_subflow_metadata_on_a_normal_project(self):
         for line in (
                 r"settings\set\subflow_description=Adds numbers",

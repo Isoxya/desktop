@@ -324,8 +324,17 @@ to a window.  This is the first step towards them.
   The project setting `failure_wait` ("Wait for a decision", seconds) bounds
   that wait for runs started from the project manager; when it passes the run
   ends as failed and its browser is released, and the card counts the time
-  down.  `0`, the default, waits until the user decides.  The editor always
-  waits.
+  down.  `0`, the default, waits until the user decides.  This setting applies
+  only to the Ask behavior; the editor always waits.
+- **Retry has a budget.**  When the project chooses `retry`, the whole run
+  restarts from its first action automatically until either
+  `failure_max_retries` (default `1`, `0` means unlimited) or the optional
+  `failure_retry_window` (seconds from the first failure, `0` means no limit)
+  is exhausted.  With both at `0` the run restarts until the user stops it.
+  Exhaustion ends the run rather than leaving it paused.  The editor and
+  headless runs share the same `RetryBudget`; the manual Retry button offered
+  by `ask` keeps its action-level recovery, and action-level retry settings
+  remain separate.
 - **Closing.**
   - The editor refuses to close while a run is happening in it, and says to
     stop the run first.  Quitting instead offers "Stop and Quit", which stops
@@ -710,3 +719,44 @@ The generator requires zero core Isoxya changes.
 - The generator is a separate project and is not part of this repository.
 - Its output is validated by installing the generated extension and running
   the generated actions in Isoxya.
+
+---
+
+## ADR 0019: Runs choose end or restart after success
+
+- Date: 2026-12-10
+- Status: implemented
+
+### Context
+
+The editor used to keep a successful run open with a Play Again button.  Some
+projects are meant to run repeatedly, while others should return to editing as
+soon as they finish.  Projects that run unattended also need an opt-in way to
+attract attention at the end, without changing the default notice rules.
+
+### Decision
+
+- `on_run_end_success` is a project setting.  `end` leaves run mode, closes the
+  run browser, and returns to editing.  `restart` starts the same run again.
+- `restart` uses a budget separate from the failure retry budget.
+  `success_max_restarts` (default `1`, `0` unlimited) and
+  `success_restart_window` (seconds from the first restart, `0` no limit)
+  bound the loop.  A new user-started run resets the budget; automatic restarts
+  keep it.
+- The success setting applies to the editor's visible run.  Manager and
+  headless runs continue to end and archive after success through
+  `RunRegistry`.  AI test/probe runs keep their forced return to editing.
+- `notify_on_success` and `notify_on_failure` are per-project switches, both
+  off by default.  When enabled they force a desktop notice even while an
+  application window is in front and play the system beep.  Existing notices
+  based on window visibility remain unchanged when they are off.
+- A failure that automatically ends the run still counts as a failure for the
+  notice, even though the internal stop event is what leaves run mode.
+
+### Consequences
+
+- Projects that prefer the previous stay-open behaviour can opt into restart.
+- A restart repeats the whole workflow; the Configure view warns that actions
+  must be safe to run more than once.
+- Alerts are explicit per project, so an unrelated project cannot start making
+  noise.

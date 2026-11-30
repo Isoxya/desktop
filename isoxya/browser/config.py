@@ -34,7 +34,13 @@ def normalize_project_config(config):
         DEFAULT_PROJECT_CONFIG, DEFAULT_SELECTORS,
     )
     from isoxya.settings.failure import (
-        normalize_failure_behavior, normalize_failure_wait,
+        normalize_failure_behavior, normalize_failure_max_retries,
+        normalize_failure_retry_window, normalize_failure_wait,
+    )
+    from isoxya.settings.success import (
+        normalize_notify_on_failure, normalize_notify_on_success,
+        normalize_success_behavior, normalize_success_max_restarts,
+        normalize_success_restart_window,
     )
 
     cleaned = dict(config) if isinstance(config, dict) else {}
@@ -57,6 +63,27 @@ def normalize_project_config(config):
     cleaned["on_run_end_fail"] = normalize_failure_behavior(
         cleaned.get("on_run_end_fail"),
         DEFAULT_PROJECT_CONFIG["on_run_end_fail"])
+    cleaned["failure_max_retries"] = normalize_failure_max_retries(
+        cleaned.get("failure_max_retries"),
+        DEFAULT_PROJECT_CONFIG["failure_max_retries"])
+    cleaned["failure_retry_window"] = normalize_failure_retry_window(
+        cleaned.get("failure_retry_window"),
+        DEFAULT_PROJECT_CONFIG["failure_retry_window"])
     cleaned["failure_wait"] = normalize_failure_wait(
         cleaned.get("failure_wait"), DEFAULT_PROJECT_CONFIG["failure_wait"])
+    cleaned["on_run_end_success"] = normalize_success_behavior(
+        cleaned.get("on_run_end_success"),
+        DEFAULT_PROJECT_CONFIG["on_run_end_success"])
+    cleaned["success_max_restarts"] = normalize_success_max_restarts(
+        cleaned.get("success_max_restarts"),
+        DEFAULT_PROJECT_CONFIG["success_max_restarts"])
+    cleaned["success_restart_window"] = normalize_success_restart_window(
+        cleaned.get("success_restart_window"),
+        DEFAULT_PROJECT_CONFIG["success_restart_window"])
+    cleaned["notify_on_success"] = normalize_notify_on_success(
+        cleaned.get("notify_on_success"),
+        DEFAULT_PROJECT_CONFIG["notify_on_success"])
+    cleaned["notify_on_failure"] = normalize_notify_on_failure(
+        cleaned.get("notify_on_failure"),
+        DEFAULT_PROJECT_CONFIG["notify_on_failure"])
     return cleaned

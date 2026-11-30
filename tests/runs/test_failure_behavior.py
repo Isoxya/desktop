@@ -6,9 +6,13 @@ from types import SimpleNamespace
 
 from tests.support import REPO_ROOT, require_gtk
 from isoxya.browser.config import normalize_project_config
+from isoxya.runs.retry import RetryBudget, retry_budget
 from isoxya.settings.failure import (
-    FAILURE_ASK, FAILURE_END, FAILURE_RETRY, FAILURE_SKIP,
-    failure_behavior, normalize_failure_behavior,
+    DEFAULT_FAILURE_MAX_RETRIES, DEFAULT_FAILURE_RETRY_WINDOW,
+    FAILURE_ASK, FAILURE_DESCRIPTIONS, FAILURE_END, FAILURE_RETRY,
+    FAILURE_SKIP, failure_behavior, failure_max_retries,
+    failure_retry_window, normalize_failure_behavior,
+    normalize_failure_max_retries, normalize_failure_retry_window,
 )
 
 
@@ -20,7 +24,9 @@ class FailureSettingTest(unittest.TestCase):
     def test_human_spellings_are_accepted(self):
         self.assertEqual(normalize_failure_behavior("End the run"), FAILURE_END)
         self.assertEqual(normalize_failure_behavior("skip action"), FAILURE_SKIP)
-        self.assertEqual(normalize_failure_behavior("retry action"), FAILURE_RETRY)
+        self.assertEqual(normalize_failure_behavior("retry run"), FAILURE_RETRY)
+        self.assertEqual(
+            normalize_failure_behavior("restart the run"), FAILURE_RETRY)
         self.assertEqual(
             normalize_failure_behavior("Current behavior"), FAILURE_ASK)
 
@@ -31,6 +37,30 @@ class FailureSettingTest(unittest.TestCase):
     def test_an_old_project_gets_the_current_behavior(self):
         config = normalize_project_config({"default_selector": "CSS Selector"})
         self.assertEqual(config["on_run_end_fail"], FAILURE_ASK)
+        self.assertEqual(
+            config["failure_max_retries"], DEFAULT_FAILURE_MAX_RETRIES)
+        self.assertEqual(
+            config["failure_retry_window"], DEFAULT_FAILURE_RETRY_WINDOW)
+
+    def test_retry_limits_are_normalized_in_the_project(self):
+        config = normalize_project_config({
+            "failure_max_retries": "3",
+            "failure_retry_window": "90",
+        })
+        self.assertEqual(config["failure_max_retries"], 3)
+        self.assertEqual(config["failure_retry_window"], 90)
+        self.assertEqual(normalize_failure_max_retries(0), 0)
+        self.assertEqual(
+            failure_max_retries({"failure_max_retries": 0}), 0)
+        for bad in (-1, 1.5, "101", True):
+            self.assertEqual(
+                normalize_failure_max_retries(bad), DEFAULT_FAILURE_MAX_RETRIES)
+        for bad in (-1, 1.5, "86401", True):
+            self.assertEqual(
+                normalize_failure_retry_window(bad),
+                DEFAULT_FAILURE_RETRY_WINDOW)
+        self.assertEqual(failure_max_retries({}), 1)
+        self.assertEqual(failure_retry_window({}), 0)
 
     def test_the_project_normalizer_canonicalizes_the_value(self):
         config = normalize_project_config({"on_run_end_fail": "Skip action"})
@@ -40,7 +70,7 @@ class FailureSettingTest(unittest.TestCase):
 
     def test_reading_a_config_is_forgiving(self):
         self.assertEqual(
-            failure_behavior({"on_run_end_fail": "Retry the failed action"}),
+            failure_behavior({"on_run_end_fail": "Retry the run"}),
             FAILURE_RETRY)
         self.assertEqual(failure_behavior(None), FAILURE_ASK)
 
@@ -103,18 +133,26 @@ class FailureWaitTest(unittest.TestCase):
 
 
 class EditorFailureBehaviorTest(unittest.TestCase):
-    def _host(self, behavior, used=False, test_run=False):
+    def _host(self, behavior, retries=1, window=0, test_run=False):
         from isoxya.ui.shell.runner import WindowRunnerMixin
 
         calls = []
 
         class Host(WindowRunnerMixin):
-            webdriver_config = {"on_run_end_fail": behavior}
-            _auto_retry_used = used
+            webdriver_config = {
+                "on_run_end_fail": behavior,
+                "failure_max_retries": retries,
+                "failure_retry_window": window,
+            }
+            _retry_budget = None
             _test_run_on_finish = object() if test_run else None
 
             def _stop_failed_run(self):
                 calls.append("end")
+
+            def _begin_new_run(self, keep_restart_budget=False,
+                               keep_retry_budget=False):
+                calls.append(("restart", keep_retry_budget))
 
             def on_skip_failed_clicked(self, _button=None):
                 calls.append("skip")
@@ -145,14 +183,70 @@ class EditorFailureBehaviorTest(unittest.TestCase):
         self.assertTrue(host._apply_failure_behavior(self._event()))
         self.assertEqual(calls, ["skip"])
 
-    def test_retry_runs_once(self):
+    def test_retry_restarts_the_run_once_by_default_then_ends(self):
         host, calls = self._host(FAILURE_RETRY)
         self.assertTrue(host._apply_failure_behavior(self._event()))
-        self.assertEqual(calls, ["retry"])
-        self.assertTrue(host._auto_retry_used)
-        # A second failure in the same run leaves the user in charge.
-        self.assertFalse(host._apply_failure_behavior(self._event()))
-        self.assertEqual(calls, ["retry"])
+        self.assertEqual(calls, [("restart", True)])
+        # A second failure in the same run exhausts the default budget and
+        # ends rather than leaving the run paused.
+        self.assertTrue(host._apply_failure_behavior(self._event()))
+        self.assertEqual(calls, [("restart", True), "end"])
+
+    def test_a_configured_retry_count_is_honoured(self):
+        host, calls = self._host(FAILURE_RETRY, retries=3)
+        for _ in range(3):
+            self.assertTrue(host._apply_failure_behavior(self._event()))
+        self.assertTrue(host._apply_failure_behavior(self._event()))
+        self.assertEqual(calls, [
+            ("restart", True), ("restart", True), ("restart", True), "end"])
+
+    def test_zero_retries_means_unlimited(self):
+        host, calls = self._host(FAILURE_RETRY, retries=0)
+        for _ in range(50):
+            self.assertTrue(host._apply_failure_behavior(self._event()))
+        self.assertEqual(calls, [("restart", True)] * 50)
+
+    def test_zero_retries_still_obeys_the_window(self):
+        now = [100.0]
+        host, calls = self._host(FAILURE_RETRY, retries=0, window=10)
+        host._retry_budget = RetryBudget(
+            0, 10, clock=lambda: now[0])
+        self.assertTrue(host._apply_failure_behavior(self._event()))
+        now[0] = 110.0
+        self.assertTrue(host._apply_failure_behavior(self._event()))
+        self.assertEqual(calls, [("restart", True), "end"])
+
+    def test_the_retry_window_ends_after_the_deadline(self):
+        now = [100.0]
+        host, calls = self._host(FAILURE_RETRY, retries=5, window=10)
+        host._retry_budget = RetryBudget(
+            5, 10, clock=lambda: now[0])
+        self.assertTrue(host._apply_failure_behavior(self._event()))
+        now[0] = 110.0
+        self.assertTrue(host._apply_failure_behavior(self._event()))
+        self.assertEqual(calls, [("restart", True), "end"])
+
+    def test_a_new_run_gets_a_fresh_budget(self):
+        host, _calls = self._host(FAILURE_RETRY, retries=3)
+        first = retry_budget(host.webdriver_config)
+        first.consume()
+        second = retry_budget(host.webdriver_config)
+        self.assertEqual(second.used, 0)
+        self.assertIsNot(first, second)
+        runner = (REPO_ROOT / "isoxya" / "ui" / "shell" /
+                  "runner.py").read_text(encoding="utf-8")
+        begin = runner.index("def _begin_new_run(")
+        begin_end = runner.index("\n    def ", begin + 1)
+        begin_block = runner[begin:begin_end]
+        self.assertIn(
+            "self._retry_budget = retry_budget(", begin_block)
+        self.assertIn("if not keep_retry_budget:", begin_block)
+        recovery = runner.index("def _start_recovery(")
+        recovery_end = runner.index("\n    def ", recovery + 1)
+        self.assertNotIn("_retry_budget", runner[recovery:recovery_end])
+        success = (REPO_ROOT / "isoxya" / "ui" / "shell" /
+                   "run_success.py").read_text(encoding="utf-8")
+        self.assertIn("keep_retry_budget=True", success)
 
     def test_a_timeout_ends_instead_of_retrying(self):
         host, calls = self._host(FAILURE_RETRY)
@@ -166,6 +260,41 @@ class EditorFailureBehaviorTest(unittest.TestCase):
         self.assertEqual(calls, [])
 
 
+class RunSuccessMixinFailureTest(unittest.TestCase):
+    def _host(self, retries=1, window=0):
+        from isoxya.ui.shell.run_success import RunSuccessMixin
+
+        calls = []
+
+        class Host(RunSuccessMixin):
+            webdriver_config = {
+                "on_run_end_fail": FAILURE_RETRY,
+                "failure_max_retries": retries,
+                "failure_retry_window": window,
+            }
+            _retry_budget = None
+            _failure_end_message = ""
+
+            def _begin_new_run(self, keep_restart_budget=False,
+                               keep_retry_budget=False):
+                calls.append((
+                    "restart", keep_restart_budget, keep_retry_budget))
+
+            def _stop_failed_run(self):
+                calls.append(("end", self._failure_end_message))
+
+        return Host(), calls
+
+    def test_retry_restarts_the_run_and_keeps_its_budget(self):
+        host, calls = self._host(retries=2)
+        self.assertTrue(host._restart_failed_run("boom"))
+        self.assertTrue(host._restart_failed_run("boom"))
+        self.assertFalse(host._restart_failed_run("boom"))
+        self.assertEqual(calls, [
+            ("restart", False, True), ("restart", False, True),
+            ("end", "boom")])
+
+
 class FailureSettingSurfaceTest(unittest.TestCase):
     def test_configure_exposes_the_combo(self):
         layout = (REPO_ROOT / "isoxya" / "ui" / "settings" / "forms" /
@@ -174,18 +303,29 @@ class FailureSettingSurfaceTest(unittest.TestCase):
                   "browser_profile" / "config.py").read_text(encoding="utf-8")
         self.assertIn('set_title("On Run End Fail")', layout)
         self.assertIn("FAILURE_LABELS", layout)
+        self.assertIn('set_title("Maximum Automatic Retries")', layout)
+        self.assertIn('set_title("Retry Time Limit (seconds)")', layout)
         self.assertIn('settings.append(("on_run_end_fail", failure))', config)
+        self.assertIn(
+            'settings.append(("failure_max_retries", str(retries)))', config)
+        self.assertIn(
+            'settings.append(("failure_retry_window", str(window)))', config)
         self.assertIn("self.failure_row.set_selected", config)
 
     def test_the_setting_is_in_the_project_defaults(self):
         from isoxya.settings.defaults import DEFAULT_PROJECT_CONFIG
 
         self.assertEqual(DEFAULT_PROJECT_CONFIG["on_run_end_fail"], FAILURE_ASK)
+        self.assertIn(
+            "retry count or retry time limit",
+            FAILURE_DESCRIPTIONS[FAILURE_RETRY])
+        self.assertIn(
+            "0 means unlimited", FAILURE_DESCRIPTIONS[FAILURE_RETRY])
 
 
 @require_gtk
 class ConfigureFailureRowTest(unittest.TestCase):
-    def _dialog(self, behavior=FAILURE_ASK, wait=0):
+    def _dialog(self, behavior=FAILURE_ASK, wait=0, retries=1, window=0):
         from isoxya.ui.settings.forms.browser_profile import (
             WebDriverConfigDialog,
         )
@@ -198,6 +338,8 @@ class ConfigureFailureRowTest(unittest.TestCase):
                 "builtin_profile": "Default",
                 "default_selector": "XPath",
                 "on_run_end_fail": behavior,
+                "failure_max_retries": retries,
+                "failure_retry_window": window,
                 "failure_wait": wait,
             },
             on_saved=lambda *_args: True,
@@ -256,6 +398,43 @@ class ConfigureFailureRowTest(unittest.TestCase):
             dialog.failure_values.index(FAILURE_END))
         dialog._apply_project_config()
         self.assertFalse(any(k == "failure_wait" for k, _v in captured[0]))
+
+    def test_the_retry_limits_have_their_own_rows(self):
+        dialog = self._dialog(retries=3, window=45)
+        count = dialog.failure_retry_count_row
+        window = dialog.failure_retry_window_row
+        self.assertEqual(count.get_title(), "Maximum Automatic Retries")
+        self.assertEqual(int(count.get_value()), 3)
+        self.assertEqual(count.get_adjustment().get_upper(), 100)
+        self.assertEqual(window.get_title(), "Retry Time Limit (seconds)")
+        self.assertEqual(int(window.get_value()), 45)
+        self.assertEqual(window.get_adjustment().get_upper(), 86400)
+
+    def test_the_retry_limits_follow_the_failure_behavior(self):
+        dialog = self._dialog(behavior=FAILURE_ASK)
+        dialog._loading = True
+        self.assertFalse(dialog.failure_retry_count_row.get_sensitive())
+        self.assertFalse(dialog.failure_retry_window_row.get_sensitive())
+        dialog.failure_row.set_selected(
+            dialog.failure_values.index(FAILURE_RETRY))
+        self.assertTrue(dialog.failure_retry_count_row.get_sensitive())
+        self.assertTrue(dialog.failure_retry_window_row.get_sensitive())
+        dialog.failure_row.set_selected(
+            dialog.failure_values.index(FAILURE_END))
+        self.assertFalse(dialog.failure_retry_count_row.get_sensitive())
+
+    def test_changed_retry_limits_are_collected_as_settings(self):
+        dialog = self._dialog(behavior=FAILURE_RETRY)
+        dialog._loading = False
+        captured = []
+        dialog._run_project_settings = (
+            lambda settings: captured.append(settings) or True)
+        dialog.failure_retry_count_row.set_value(4)
+        dialog.failure_retry_window_row.set_value(120)
+        self.assertTrue(dialog._apply_project_config())
+        settings = dict(captured[0])
+        self.assertEqual(settings["failure_max_retries"], "4")
+        self.assertEqual(settings["failure_retry_window"], "120")
 
 
 if __name__ == "__main__":

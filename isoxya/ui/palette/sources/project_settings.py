@@ -12,7 +12,12 @@ from isoxya.projects.core.subflows import (
 )
 from isoxya.settings.defaults import DEFAULT_SELECTORS
 from isoxya.settings.failure import (
-    FAILURE_BEHAVIORS, FAILURE_LABELS, failure_behavior, failure_wait,
+    FAILURE_BEHAVIORS, FAILURE_LABELS, failure_behavior, failure_max_retries,
+    failure_retry_window, failure_wait,
+)
+from isoxya.settings.success import (
+    SUCCESS_BEHAVIORS, SUCCESS_LABELS, notify_on_failure, notify_on_success,
+    success_behavior, success_max_restarts, success_restart_window,
 )
 
 
@@ -45,8 +50,22 @@ def current_project_setting(palette, key, choices=None):
                    or DEFAULT_SELECTORS[0])
     if key == "on_run_end_fail":
         return failure_behavior(config)
+    if key == "failure_max_retries":
+        return str(failure_max_retries(config))
+    if key == "failure_retry_window":
+        return str(failure_retry_window(config))
     if key == "failure_wait":
         return str(failure_wait(config))
+    if key == "on_run_end_success":
+        return success_behavior(config)
+    if key == "success_max_restarts":
+        return str(success_max_restarts(config))
+    if key == "success_restart_window":
+        return str(success_restart_window(config))
+    if key == "notify_on_success":
+        return "true" if notify_on_success(config) else "false"
+    if key == "notify_on_failure":
+        return "true" if notify_on_failure(config) else "false"
     if key == "subflow_description":
         return str(getattr(palette, "subflow_description", "") or "")
     if key == "subflow_protected":
@@ -141,6 +160,31 @@ def project_setting_value_entries(palette, provided, key, value, more):
             entries.append((behavior, detail,
                             f"{key}={escape_piece(behavior)}{SEPARATOR}"))
         return entries
+
+    if key == "on_run_end_success":
+        current = current_project_setting(palette, key)
+        entries = []
+        for behavior in SUCCESS_BEHAVIORS:
+            label = SUCCESS_LABELS[behavior]
+            if needle and (needle not in behavior.lower()
+                           and needle not in label.lower()):
+                continue
+            detail = f"On run end success: {label}"
+            if behavior == current:
+                detail += " · now"
+            entries.append((behavior, detail,
+                            f"{key}={escape_piece(behavior)}{SEPARATOR}"))
+        return entries
+
+    if key in ("notify_on_success", "notify_on_failure"):
+        current = current_project_setting(palette, key)
+        label = ("Notify on success" if key == "notify_on_success"
+                 else "Notify on failure")
+        return [entry(option,
+                      f"{label}: {option}"
+                      + (" · now" if option == current else ""))
+                for option in ("true", "false")
+                if needle in option]
 
     if key == "subflow_protected":
         current = current_project_setting(palette, key)

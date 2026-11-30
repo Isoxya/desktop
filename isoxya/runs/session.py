@@ -32,6 +32,7 @@ from isoxya.app.helpers import start_daemon_thread
 from isoxya.browser.profiles.names import (
     DEFAULT_PROFILE, is_incognito, sanitize_profile_name,
 )
+from isoxya.runs.retry import retry_budget
 from isoxya.settings.failure import (
     FAILURE_ASK, FAILURE_END, FAILURE_RETRY, FAILURE_SKIP, failure_behavior,
     failure_wait,
@@ -98,7 +99,10 @@ class RunSession:
         self.failed_snapshot = None
         self.failed_error = None
         self.failed_timed_out = False
-        self.auto_retry_used = False
+        self.retry_budget = retry_budget(config)
+        # True between a failure and the automatic whole-run restart.  It
+        # keeps the failed attempt from looking like a failed run to notices.
+        self.auto_retry_pending = False
         # When the run began waiting for a decision (``time.monotonic``).
         self.waiting_since = None
         # Other runs that were using this run's browser profile when it began.
@@ -127,6 +131,8 @@ class RunSession:
         if self.outcome is not None:
             return self.outcome
         if self.failed_pending and not self.in_progress:
+            if self.auto_retry_pending:
+                return PHASE_RUNNING
             return PHASE_NEEDS_ATTENTION
         headless = self.headless
         # Only the user's Stop counts: the worker's own cleanup sets the
@@ -349,6 +355,7 @@ class RunSession:
                 getattr(event.error, "code", "") == "run_timeout")
             self.waiting_since = (
                 time.monotonic() if self.failed_pending else None)
+            self.auto_retry_pending = self._automatic_retry_planned()
             self.status_text = message
             self.note(message, "failed")
             self.journal_status = ("failed", "Failed")
@@ -384,30 +391,45 @@ class RunSession:
         return event
 
     # -- failure ---------------------------------------------------------- #
+    def _automatic_retry_planned(self):
+        """Whether this failure will restart the run automatically."""
+        return (self.failed_pending
+                and not self.failed_timed_out
+                and self.failed_index is not None
+                and self.failed_snapshot is not None
+                and failure_behavior(self.config) == FAILURE_RETRY
+                and self.retry_budget.allow())
+
     def failure_action(self):
         """What to do about a failed run that is waiting for a decision.
 
         The project chose it (``on_run_end_fail``).  A run that used up its
-        time budget cannot usefully recover, and a retry is automatic only
-        once; a second failure ends instead of asking, unless the project
-        itself chose to ask each time.
+        time budget cannot usefully recover.  Automatic retries restart the
+        whole run and stop when the project's retry count or retry window is
+        exhausted; after that the run ends instead of asking, unless the
+        project itself chose to ask.
         """
         behavior = failure_behavior(self.config)
         if behavior == FAILURE_ASK:
+            self.auto_retry_pending = False
             return AFTER_FAILURE_ASK
         if behavior == FAILURE_END or self.failed_timed_out:
+            self.auto_retry_pending = False
             return AFTER_FAILURE_END
         if self.failed_index is None or self.failed_snapshot is None:
+            self.auto_retry_pending = False
             return AFTER_FAILURE_END
         if behavior == FAILURE_SKIP:
+            self.auto_retry_pending = False
             return AFTER_FAILURE_SKIP
         if behavior == FAILURE_RETRY:
-            if self.auto_retry_used:
-                # A second failure is not another question: only the
-                # project's "ask each time" choice keeps a run waiting.
+            if not self.retry_budget.allow():
+                self.auto_retry_pending = False
                 return AFTER_FAILURE_END
-            self.auto_retry_used = True
+            self.auto_retry_pending = True
+            self.retry_budget.consume()
             return AFTER_FAILURE_RETRY
+        self.auto_retry_pending = False
         return AFTER_FAILURE_ASK
 
     def begin_recovery(self, retry):
@@ -419,6 +441,7 @@ class RunSession:
             return False
         error = self.failed_error
         self.failed_pending = False
+        self.auto_retry_pending = False
         self.waiting_since = None
         self.failed_index = None
         self.failed_snapshot = None
@@ -440,6 +463,44 @@ class RunSession:
             index if retry else index + 1, True,
             None if retry else index, None if retry else error,
             name="project-run-recovery")
+        return True
+
+    def begin_restart(self):
+        """Restart a failed run from its first action.
+
+        The retry budget lives on the session and is deliberately not reset;
+        only a new run created by the registry gets a fresh one.
+        """
+        if not self.failed_pending:
+            return False
+        self.teardown()
+        self.torn_down = False
+        self.outcome = None
+        self.display_outcome = RUNNING
+        self.in_progress = False
+        self.failed_pending = False
+        self.failed_index = None
+        self.failed_snapshot = None
+        self.failed_error = None
+        self.failed_timed_out = False
+        self.auto_retry_pending = False
+        self.waiting_since = None
+        self.stop_asked = False
+        self.started_at = None
+        self.finished_at = None
+        self.finished_at_wall = None
+        self.current_action = ""
+        self.status_text = "Restarting automation…"
+        self.journal_status = ("running", "Running")
+        execution = self.execution_settings or {}
+        try:
+            timeout = int(execution.get("run_timeout", 0) or 0)
+        except (TypeError, ValueError):
+            timeout = 0
+        self.deadline = time.monotonic() + timeout if timeout > 0 else None
+        self.note("Restarting the run from the beginning.")
+        self.prepare()
+        self.launch()
         return True
 
     def answer_prompt(self, value=""):

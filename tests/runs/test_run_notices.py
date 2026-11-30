@@ -50,6 +50,17 @@ def waiting():
     return run
 
 
+def retrying():
+    run = RunSession(
+        "/p/a.isy", "a", [{"name": "Go"}], {},
+        {"on_run_end_fail": "retry"}, headless_factory=FakeHeadless)
+    run.prepare()
+    run.started_at = 100.0
+    run.apply(RunFailed(message="boom", failed_index=0, snapshot={}))
+    run.in_progress = False
+    return run
+
+
 def asking():
     run = working()
     run.apply(UserPrompt(title="t", message="m", callback=print))
@@ -68,6 +79,11 @@ class MilestoneTest(unittest.TestCase):
         self.assertIsNone(milestone(working()))
         self.assertEqual(describe(make()).kind, KIND_STARTING)
         self.assertEqual(describe(working()).kind, KIND_RUNNING)
+
+    def test_an_automatic_retry_does_not_look_like_a_failure_notice(self):
+        run = retrying()
+        self.assertTrue(run.auto_retry_pending)
+        self.assertIsNone(milestone(run))
 
     def test_each_notable_state_has_its_milestone(self):
         self.assertEqual(milestone(waiting()), ATTENTION)
@@ -338,12 +354,13 @@ class NotifierCase(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def notifier(self, windows=()):
+    def notifier(self, windows=(), sound=None):
         from isoxya.ui.run.notifier import RunNotifier
 
         app = FakeApp(windows)
         registry = FakeRegistry()
-        notifier = RunNotifier(app, registry, notification=FakeNote)
+        notifier = RunNotifier(
+            app, registry, notification=FakeNote, sound=sound)
         return notifier, app, registry
 
     def show(self, notifier, app, run, kind=None):
@@ -418,6 +435,27 @@ class ManagerRunTest(NotifierCase):
         run = finished()
         self.show(notifier, app, run)
         self.assertEqual(app.sent, [])
+
+    def test_a_project_success_alert_ignores_the_window_and_beeps(self):
+        sounds = []
+        notifier, app, _registry = self.notifier(
+            [FakeWindow()], sound=lambda: sounds.append(1))
+        run = finished()
+        run.config = {"notify_on_success": True}
+        self.show(notifier, app, run)
+        self.assertEqual(len(app.sent), 1)
+        self.assertEqual(sounds, [1])
+
+    def test_a_project_failure_alert_ignores_the_window_and_beeps(self):
+        sounds = []
+        notifier, app, _registry = self.notifier(
+            [FakeWindow()], sound=lambda: sounds.append(1))
+        run = working()
+        run.config = {"notify_on_failure": True}
+        run.finish(FAILED, "It broke.")
+        self.show(notifier, app, run)
+        self.assertEqual(app.sent[0][1].title, "a failed")
+        self.assertEqual(sounds, [1])
 
     def test_a_finished_run_is_announced(self):
         notifier, app, _registry = self.notifier()
@@ -595,12 +633,13 @@ class RealRegistryTest(unittest.TestCase):
 
 
 class EditorNoticeTest(unittest.TestCase):
-    def editor(self, notifier, run_id="r1", test_run=False):
+    def editor(self, notifier, run_id="r1", test_run=False, config=None):
         from isoxya.ui.shell import run_notice
 
         window = SimpleNamespace(
             run_id=run_id,
             project_name=lambda: "Demo",
+            webdriver_config=config or {},
             get_application=lambda: SimpleNamespace(run_notifier=notifier),
         )
         if test_run:
@@ -676,6 +715,46 @@ class EditorNoticeTest(unittest.TestCase):
         self.assertEqual(
             module.finished_detail(SimpleNamespace(duration=0)), "Finished.")
         self.assertEqual(module.finished_detail(SimpleNamespace()), "Finished.")
+
+    def test_the_project_can_force_a_success_alert(self):
+        calls = []
+
+        def announce(*args, **kwargs):
+            calls.append((args, kwargs))
+            return True
+
+        notifier = SimpleNamespace(announce_editor_run=announce)
+        window, module = self.editor(
+            notifier, config={"notify_on_success": True})
+        self.assertTrue(module.announce_editor_run(
+            window, NOTICE_SUCCESS, "Finished."))
+        self.assertEqual(calls[0][1], {"force": True})
+
+    def test_the_project_can_force_a_failure_alert(self):
+        calls = []
+
+        def announce(*args, **kwargs):
+            calls.append((args, kwargs))
+            return True
+
+        notifier = SimpleNamespace(announce_editor_run=announce)
+        window, module = self.editor(
+            notifier, config={"notify_on_failure": True})
+        module.announce_editor_run(window, NOTICE_FAILED, "It broke.")
+        self.assertEqual(calls[0][1], {"force": True})
+
+    def test_an_alert_switch_for_the_other_outcome_stays_normal(self):
+        calls = []
+
+        def announce(*args, **kwargs):
+            calls.append((args, kwargs))
+            return True
+
+        notifier = SimpleNamespace(announce_editor_run=announce)
+        window, module = self.editor(
+            notifier, config={"notify_on_failure": True})
+        module.announce_editor_run(window, NOTICE_SUCCESS, "Finished.")
+        self.assertEqual(calls[0][1], {})
 
 
 class WiringTest(unittest.TestCase):

@@ -19,10 +19,16 @@ from isoxya.projects.core.subflows import (
 )
 from isoxya.settings.defaults import DEFAULT_SELECTORS, DEFAULT_UI_PREFERENCES
 from isoxya.settings.failure import (
-    FAILURE_BEHAVIORS, FAILURE_LABELS, MAX_FAILURE_WAIT, failure_wait,
-    normalize_failure_behavior,
+    FAILURE_BEHAVIORS, FAILURE_LABELS, FAILURE_RETRY, MAX_FAILURE_RETRIES,
+    MAX_FAILURE_RETRY_WINDOW, MAX_FAILURE_WAIT, failure_max_retries,
+    failure_retry_window, failure_wait, normalize_failure_behavior,
 )
 from isoxya.settings.onboarding import onboarding_done
+from isoxya.settings.success import (
+    MAX_SUCCESS_RESTARTS, MAX_SUCCESS_RESTART_WINDOW, SUCCESS_BEHAVIORS,
+    SUCCESS_LABELS, SUCCESS_RESTART, notify_on_failure, notify_on_success,
+    normalize_success_behavior, success_max_restarts, success_restart_window,
+)
 
 
 class BrowserProfileLayoutMixin:
@@ -250,8 +256,8 @@ class BrowserProfileLayoutMixin:
         failure_row = Adw.ComboRow()
         failure_row.set_title("On Run End Fail")
         failure_row.set_subtitle(
-            "Ask, end the run, skip the action, or retry it when an action "
-            "fails")
+            "Ask, end the run, skip the action, or restart the run when an "
+            "action fails")
         failure_row.set_use_subtitle(True)
         self.failure_values = list(FAILURE_BEHAVIORS)
         self.failure_model = Gtk.StringList.new(
@@ -265,12 +271,119 @@ class BrowserProfileLayoutMixin:
                 self.failure_values.index(current_failure))
         except ValueError:
             failure_row.set_selected(0)
-        failure_row.connect("notify::selected", self._on_setting_changed)
+        failure_row.connect(
+            "notify::selected", self._on_failure_behavior_changed)
+        retry_parent = None
         if self.is_subflow:
             self.selector_group.add(failure_row)
+            retry_parent = self.selector_group
         elif self.mode == self.MODE_PROJECT:
-            (self.project_group or self.browser_group).add(failure_row)
+            retry_parent = self.project_group or self.browser_group
+            retry_parent.add(failure_row)
 
+        if retry_parent is not None:
+            retry_row = Adw.SpinRow.new_with_range(0, MAX_FAILURE_RETRIES, 1)
+            retry_row.set_digits(0)
+            retry_row.set_title("Maximum Automatic Retries")
+            retry_row.set_subtitle(
+                "How many times to restart the run before ending; 0 means "
+                "unlimited")
+            retry_row.set_tooltip_text(
+                "A restart repeats the whole workflow, so actions must be "
+                "safe to run more than once. Action-level Retry Unsafe "
+                "Actions still applies.")
+            retry_row.set_value(failure_max_retries(self.config_dict))
+            retry_row.connect("notify::value", self._on_setting_changed)
+            self.failure_retry_count_row = retry_row
+            retry_parent.add(retry_row)
+
+            window_row = Adw.SpinRow.new_with_range(
+                0, MAX_FAILURE_RETRY_WINDOW, 5)
+            window_row.set_digits(0)
+            window_row.set_title("Retry Time Limit (seconds)")
+            window_row.set_subtitle(
+                "How long after the first failure an automatic restart is "
+                "allowed; 0 means no time limit")
+            window_row.set_value(failure_retry_window(self.config_dict))
+            window_row.connect("notify::value", self._on_setting_changed)
+            self.failure_retry_window_row = window_row
+            retry_parent.add(window_row)
+            self._sync_failure_retry_sensitivity()
+
+            success_row = Adw.ComboRow()
+            success_row.set_title("On Run End Success")
+            success_row.set_subtitle(
+                "End the run or restart it automatically when it succeeds")
+            success_row.set_use_subtitle(True)
+            self.success_values = list(SUCCESS_BEHAVIORS)
+            self.success_model = Gtk.StringList.new(
+                [SUCCESS_LABELS[value] for value in self.success_values])
+            self.success_row = success_row
+            success_row.set_model(self.success_model)
+            current_success = normalize_success_behavior(
+                self.config_dict.get("on_run_end_success"))
+            try:
+                success_row.set_selected(
+                    self.success_values.index(current_success))
+            except ValueError:
+                success_row.set_selected(0)
+            success_row.connect(
+                "notify::selected", self._on_success_behavior_changed)
+            retry_parent.add(success_row)
+
+            restart_row = Adw.SpinRow.new_with_range(
+                0, MAX_SUCCESS_RESTARTS, 1)
+            restart_row.set_digits(0)
+            restart_row.set_title("Maximum Automatic Restarts")
+            restart_row.set_subtitle(
+                "How many times to restart after success before ending; "
+                "0 means unlimited")
+            restart_row.set_tooltip_text(
+                "Unlimited restarts can repeat actions that are not safe to "
+                "run more than once.")
+            restart_row.set_value(success_max_restarts(self.config_dict))
+            restart_row.connect("notify::value", self._on_setting_changed)
+            self.success_restart_count_row = restart_row
+            retry_parent.add(restart_row)
+
+            restart_window_row = Adw.SpinRow.new_with_range(
+                0, MAX_SUCCESS_RESTART_WINDOW, 5)
+            restart_window_row.set_digits(0)
+            restart_window_row.set_title("Restart Time Limit (seconds)")
+            restart_window_row.set_subtitle(
+                "How long after the first restart an automatic restart is "
+                "allowed; 0 means no time limit")
+            restart_window_row.set_value(
+                success_restart_window(self.config_dict))
+            restart_window_row.connect(
+                "notify::value", self._on_setting_changed)
+            self.success_restart_window_row = restart_window_row
+            retry_parent.add(restart_window_row)
+            self._sync_success_restart_sensitivity()
+
+            notify_success_row = Adw.SwitchRow()
+            notify_success_row.set_title("Notify on Success")
+            notify_success_row.set_subtitle(
+                "Play a notification and sound when a run succeeds")
+            notify_success_row.set_active(
+                notify_on_success(self.config_dict))
+            notify_success_row.connect(
+                "notify::active", self._on_setting_changed)
+            self.notify_on_success_row = notify_success_row
+            retry_parent.add(notify_success_row)
+
+            notify_failure_row = Adw.SwitchRow()
+            notify_failure_row.set_title("Notify on Failure")
+            notify_failure_row.set_subtitle(
+                "Play a notification and sound when a run fails")
+            notify_failure_row.set_active(
+                notify_on_failure(self.config_dict))
+            notify_failure_row.connect(
+                "notify::active", self._on_setting_changed)
+            self.notify_on_failure_row = notify_failure_row
+            retry_parent.add(notify_failure_row)
+
+        if self.mode == self.MODE_PROJECT and not self.is_subflow:
             # How long a failed run started from the project manager waits
             # for Retry or Skip before it ends.  The editor always waits.
             wait_row = Adw.SpinRow.new_with_range(0, MAX_FAILURE_WAIT, 5)
@@ -517,6 +630,43 @@ class BrowserProfileLayoutMixin:
         if getattr(self, "_loading", False):
             return
         self._apply_config()
+
+    def _on_failure_behavior_changed(self, *_args):
+        self._sync_failure_retry_sensitivity()
+        self._on_setting_changed()
+
+    def _sync_failure_retry_sensitivity(self):
+        """Retry limits only matter when Retry is the chosen behavior."""
+        row = getattr(self, "failure_row", None)
+        if row is None:
+            return
+        index = row.get_selected()
+        values = getattr(self, "failure_values", [])
+        behavior = values[index] if 0 <= index < len(values) else None
+        sensitive = behavior == FAILURE_RETRY
+        for name in ("failure_retry_count_row", "failure_retry_window_row"):
+            control = getattr(self, name, None)
+            if control is not None:
+                control.set_sensitive(sensitive)
+
+    def _on_success_behavior_changed(self, *_args):
+        self._sync_success_restart_sensitivity()
+        self._on_setting_changed()
+
+    def _sync_success_restart_sensitivity(self):
+        """Restart limits only matter when Restart is the chosen behavior."""
+        row = getattr(self, "success_row", None)
+        if row is None:
+            return
+        index = row.get_selected()
+        values = getattr(self, "success_values", [])
+        behavior = values[index] if 0 <= index < len(values) else None
+        sensitive = behavior == SUCCESS_RESTART
+        for name in ("success_restart_count_row",
+                     "success_restart_window_row"):
+            control = getattr(self, name, None)
+            if control is not None:
+                control.set_sensitive(sensitive)
 
     @staticmethod
     def _subflow_value_type(value):

@@ -1,17 +1,21 @@
 # -*- coding: utf-8 -*-
-"""Desktop notifications for flows, sent only when nobody is looking.
+"""Desktop notifications for flows, sent when nobody is looking.
 
 The project manager's cards already show every run, so a notice would be noise
 while an application window is in front.  When every window is hidden or in the
 background, a flow that starts on its own, ends, fails, is stopped, or needs the
 user is announced once, and the notice is withdrawn when it stops being true.
+A project may opt into forcing its success or failure alert even in front.
 """
 
 from gi.repository import Gio, GLib
 
+from isoxya.ui.run.sound import play_notification_sound
 from isoxya.runs.notices import (
-    HIGH, LOW, MilestoneTracker, make_notice, notice_for, notice_key,
+    ATTENTION, FAILED, HIGH, LOW, MilestoneTracker, SUCCESS, make_notice,
+    notice_for, notice_key,
 )
+from isoxya.settings.success import notify_on_failure, notify_on_success
 
 PRIORITIES = {
     LOW: Gio.NotificationPriority.LOW,
@@ -22,10 +26,11 @@ BUTTON_LABELS = {"stop": "Stop", "retry": "Retry", "skip": "Skip"}
 
 
 class RunNotifier:
-    def __init__(self, app, registry, notification=None):
+    def __init__(self, app, registry, notification=None, sound=None):
         self.app = app
         self.registry = registry
         self._new_notification = notification or Gio.Notification.new
+        self._play_sound = sound or play_notification_sound
         self.tracker = MilestoneTracker()
         self._sent = set()
         # The run each project showed last, so a new one can forget the old
@@ -59,18 +64,39 @@ class RunNotifier:
             if self.tracker.current(session) is None:
                 self._withdraw(key)
             return
-        if self.in_front():
+        force = self._forced_alert(
+            getattr(session, "config", None), kind)
+        if self.in_front() and not force:
             self._withdraw(key)
             return
+        if force:
+            self._sound()
         self._send(notice_for(session, kind))
 
+    @staticmethod
+    def _forced_alert(config, kind):
+        """Whether the project asked for this alert even in front."""
+        if kind == SUCCESS:
+            return notify_on_success(config)
+        if kind in (FAILED, ATTENTION):
+            return notify_on_failure(config)
+        return False
+
+    def _sound(self):
+        try:
+            self._play_sound()
+        except Exception as exc:
+            print(f"Could not play the run notice sound: {exc}")
+
     # -- the editor's own run --------------------------------------------- #
-    def announce_editor_run(self, run_id, name, kind, detail=""):
+    def announce_editor_run(self, run_id, name, kind, detail="", force=False):
         """Announce a moment of the run the editor is hosting."""
         key = f"editor-run-{run_id or 'current'}"
-        if self.in_front():
+        if self.in_front() and not force:
             self._withdraw(key)
             return False
+        if force:
+            self._sound()
         return self._send(make_notice(key, name, kind, detail))
 
     def withdraw_editor_run(self, run_id):

@@ -199,7 +199,12 @@ class RunRegistry:
                 session.finish(FAILED, session.status_text)
                 self._archive(session)
                 return
-            session.begin_recovery(retry=action == AFTER_FAILURE_RETRY)
+            if action == AFTER_FAILURE_RETRY:
+                # Automatic Retry restarts the whole run.  The session keeps
+                # its retry budget, so a new run is not created here.
+                session.begin_restart()
+                return
+            session.begin_recovery(retry=False)
             return
         if session.outcome is None:
             session.finish(FAILED, "The run ended unexpectedly.")

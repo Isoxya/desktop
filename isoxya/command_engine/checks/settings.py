@@ -21,7 +21,13 @@ from isoxya.projects.core.subflows import (
 )
 from isoxya.settings.encoding import canonical_selector
 from isoxya.settings.failure import (
-    normalize_failure_behavior, normalize_failure_wait,
+    normalize_failure_behavior, normalize_failure_max_retries,
+    normalize_failure_retry_window, normalize_failure_wait,
+)
+from isoxya.settings.success import (
+    normalize_notify_on_failure, normalize_notify_on_success,
+    normalize_success_behavior, normalize_success_max_restarts,
+    normalize_success_restart_window,
 )
 
 
@@ -64,8 +70,32 @@ def _check_project_settings(provided, project, command):
                     return False
             except Exception:
                 return False
+        elif key == "failure_max_retries":
+            if normalize_failure_max_retries(value, None) is None:
+                return False
+        elif key == "failure_retry_window":
+            if normalize_failure_retry_window(value, None) is None:
+                return False
         elif key == "failure_wait":
             if normalize_failure_wait(value, None) is None:
+                return False
+        elif key == "on_run_end_success":
+            try:
+                if normalize_success_behavior(value, None) is None:
+                    return False
+            except Exception:
+                return False
+        elif key == "success_max_restarts":
+            if normalize_success_max_restarts(value, None) is None:
+                return False
+        elif key == "success_restart_window":
+            if normalize_success_restart_window(value, None) is None:
+                return False
+        elif key == "notify_on_success":
+            if normalize_notify_on_success(value, None) is None:
+                return False
+        elif key == "notify_on_failure":
+            if normalize_notify_on_failure(value, None) is None:
                 return False
         elif not str(value or "").strip():
             return False

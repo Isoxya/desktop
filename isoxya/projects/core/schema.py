@@ -33,5 +33,5 @@ def validate_project_data(data):
         raise StateLoadError(
             f"This project uses schema version {version}, but this app "
             f"only supports schema version {SCHEMA_VERSION}. Open or create "
-            "a project with Isoxya 1.0.0 or later.")
+            "a project with the current Isoxya release.")
     return data

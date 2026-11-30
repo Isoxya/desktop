@@ -21,8 +21,9 @@ on Linux.  The Linux script can then collect both sets into one directory.
 
 ### CI releases
 
-Pushing a tag such as `v1.0.0` runs `.github/workflows/release.yml`.  The tag
-must match `__version__` in `isoxya/__init__.py`; the workflow builds the
+Versions use the release date in `YY.MM.DD` form, for example `26.12.10`.
+Pushing a tag such as `v26.12.10` runs `.github/workflows/release.yml`.  The
+tag must match `__version__` in `isoxya/__init__.py`; the workflow builds the
 Flatpak, AppImage, Windows installer and portable ZIP, writes one
 `SHA256SUMS`, and publishes them as a GitHub release.  A manual workflow run
 builds the same artifacts but does not publish unless it is run on a tag.

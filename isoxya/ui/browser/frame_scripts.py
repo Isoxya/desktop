@@ -10,6 +10,7 @@ frames that load later.
 import json
 
 DEFAULT_SELECTOR = "XPath"
+HIGHLIGHT_CLASS = "isoxya-highlight"
 
 FRAME_SCRIPT = r"""
 (function() {
@@ -17,6 +18,8 @@ FRAME_SCRIPT = r"""
     window.__isoxyaFrameBridge = true;
 
     var DEFAULT_METHOD = 'XPath';
+    // One token drives the CSS rule and every class mutation below.
+    var highlightClass = '__ISOXYA_HIGHLIGHT_CLASS__';
     var currentMode = {recorder: false, eyedropper: false, method: DEFAULT_METHOD};
     window.__isoxyaMode = currentMode;
     window.__recorderActive = false;
@@ -109,14 +112,14 @@ FRAME_SCRIPT = r"""
     function clearHighlight() {
         if (window.__isoxyaLastHovered) {
             try {
-                window.__isoxyaLastHovered.classList.remove('isoxya-highlight');
+                window.__isoxyaLastHovered.classList.remove(highlightClass);
             } catch (e) {}
             window.__isoxyaLastHovered = null;
         }
         try {
-            var marked = document.querySelectorAll('.isy-highlight');
+            var marked = document.querySelectorAll('.' + highlightClass);
             for (var i = 0; i < marked.length; i++) {
-                try { marked[i].classList.remove('isoxya-highlight'); } catch (e) {}
+                try { marked[i].classList.remove(highlightClass); } catch (e) {}
             }
         } catch (e) {}
     }
@@ -131,7 +134,7 @@ FRAME_SCRIPT = r"""
             }
             clearHighlight();
             window.__isoxyaLastHovered = hovered;
-            hovered.classList.add('isoxya-highlight');
+            hovered.classList.add(highlightClass);
         } catch (e) {}
     }
 
@@ -428,7 +431,7 @@ FRAME_SCRIPT = r"""
             }
             var style = document.createElement('style');
             style.id = '__isoxya_style';
-            style.textContent = '.isy-highlight {' +
+            style.textContent = '.' + highlightClass + ' {' +
                 'outline: 3px solid #3584e4 !important;' +
                 'background-color: rgba(53, 132, 228, 0.2) !important;' +
                 'cursor: crosshair !important;' +
@@ -443,14 +446,14 @@ FRAME_SCRIPT = r"""
             e.stopPropagation();
             clearHighlight();
             window.__isoxyaLastHovered = e.target;
-            try { e.target.classList.add('isoxya-highlight'); } catch (err) {}
+            try { e.target.classList.add(highlightClass); } catch (err) {}
         }, true);
 
         document.addEventListener('mouseout', function(e) {
             if (!window.__eyedropperEnabled) return;
             e.stopPropagation();
             if (e.target) {
-                try { e.target.classList.remove('isoxya-highlight'); } catch (err) {}
+                try { e.target.classList.remove(highlightClass); } catch (err) {}
             }
         }, true);
 
@@ -459,7 +462,7 @@ FRAME_SCRIPT = r"""
             e.preventDefault();
             e.stopPropagation();
             var element = e.target;
-            try { element.classList.remove('isoxya-highlight'); } catch (err) {}
+            try { element.classList.remove(highlightClass); } catch (err) {}
             var method = window.__recorderBy || DEFAULT_METHOD;
             var locator = getLocator(element, method);
             window.__eyedropperEnabled = false;
@@ -493,7 +496,7 @@ FRAME_SCRIPT = r"""
         try { window.parent.postMessage({__isoxyaReady: true}, '*'); } catch (e) {}
     }
 })();
-"""
+""".replace("__ISOXYA_HIGHLIGHT_CLASS__", HIGHLIGHT_CLASS)
 
 
 NETWORK_IDLE_SCRIPT = r"""

@@ -39,7 +39,9 @@ PLACEMENT_LABELS = {
 # Configure view offers, so the two paths cannot drift apart.
 PROJECT_SETTING_KEYS = (
     "project_name", "lock", "browser", "profile", "default_selector",
-    "on_run_end_fail", "failure_wait",
+    "on_run_end_fail", "failure_max_retries", "failure_retry_window",
+    "failure_wait", "on_run_end_success", "success_max_restarts",
+    "success_restart_window", "notify_on_success", "notify_on_failure",
 )
 PROJECT_SETTING_LABELS = {
     "project_name": "Project name",
@@ -48,7 +50,14 @@ PROJECT_SETTING_LABELS = {
     "profile": "Profile",
     "default_selector": "Default selector",
     "on_run_end_fail": "On run end fail",
+    "failure_max_retries": "Maximum automatic retries",
+    "failure_retry_window": "Retry time limit",
     "failure_wait": "Wait for a decision",
+    "on_run_end_success": "On run end success",
+    "success_max_restarts": "Maximum automatic restarts",
+    "success_restart_window": "Restart time limit",
+    "notify_on_success": "Notify on success",
+    "notify_on_failure": "Notify on failure",
 }
 
 # Subflows live inside their project, but they also carry metadata only

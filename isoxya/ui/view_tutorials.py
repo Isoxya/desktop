@@ -48,7 +48,7 @@ def _configure_steps(window):
             (Icon.SEARCH, "Selectors",
              "The default way actions find page elements."),
             (Icon.FAILURE, "On failure",
-             "Ask, end the run, skip, or retry."),
+             "Ask, end, skip, or restart the run."),
         ),
         targets=_targets(window, "configure_view"),
     )]

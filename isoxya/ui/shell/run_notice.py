@@ -1,13 +1,16 @@
 # -*- coding: utf-8 -*-
 """Telling the desktop about the run the editor is hosting.
 
-The editor's runs are announced like the project manager's: only when no
-application window is in front.  A run an assistant starts to test an edit is a
-probe, not something the user is waiting on, so it stays quiet.
+The editor's runs are announced like the project manager's: normally only
+when no application window is in front, unless the project enabled an alert
+for that outcome.  A run an assistant starts to test an edit is a probe, not
+something the user is waiting on, so it stays quiet.
 """
 
+from isoxya.runs.notices import ATTENTION, FAILED, SUCCESS
 from isoxya.runs.status import first_line, format_elapsed
 from isoxya.secrets import redact_text
+from isoxya.settings.success import notify_on_failure, notify_on_success
 
 
 def _notifier(window):
@@ -24,13 +27,25 @@ def _name(window):
         return "Project"
 
 
+def _force_alert(window, kind):
+    """Whether the project asked for this run-end alert even in front."""
+    config = getattr(window, "webdriver_config", None)
+    if kind == SUCCESS:
+        return notify_on_success(config)
+    if kind in (FAILED, ATTENTION):
+        return notify_on_failure(config)
+    return False
+
+
 def announce_editor_run(window, kind, detail=""):
     """Say that the editor's run reached ``kind`` (see ``runs.notices``)."""
     notifier = _notifier(window)
     if notifier is None:
         return False
+    force = _force_alert(window, kind)
+    extra = {"force": True} if force else {}
     return notifier.announce_editor_run(
-        getattr(window, "run_id", ""), _name(window), kind, detail)
+        getattr(window, "run_id", ""), _name(window), kind, detail, **extra)
 
 
 def withdraw_editor_run(window, run_id=None):

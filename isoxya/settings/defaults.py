@@ -4,7 +4,13 @@
 import os
 
 from isoxya.app.paths import app_config_dir
-from isoxya.settings.failure import FAILURE_ASK
+from isoxya.settings.failure import (
+    DEFAULT_FAILURE_MAX_RETRIES, DEFAULT_FAILURE_RETRY_WINDOW, FAILURE_ASK,
+)
+from isoxya.settings.success import (
+    DEFAULT_SUCCESS_MAX_RESTARTS, DEFAULT_SUCCESS_RESTART_WINDOW,
+    SUCCESS_END,
+)
 
 DEFAULT_VARIABLES = {
     "status": "active",
@@ -23,11 +29,25 @@ DEFAULT_PROJECT_CONFIG = {
     "browser_type": "builtin",
     "builtin_profile": "Default",
     "default_selector": "XPath",
+    # What the visible run does after success, and the budget for automatic
+    # restarts.  0 restarts or 0 seconds means no limit for that part.
+    "on_run_end_success": SUCCESS_END,
+    "success_max_restarts": DEFAULT_SUCCESS_MAX_RESTARTS,
+    "success_restart_window": DEFAULT_SUCCESS_RESTART_WINDOW,
+    # Run-end alerts are opt-in per project for both outcomes.
+    "notify_on_success": False,
+    "notify_on_failure": False,
     # What a failed action does.  ``ask`` is the historical behavior: keep
     # the run paused with Retry/Skip.  See ``isoxya.settings.failure``.
     "on_run_end_fail": FAILURE_ASK,
+    # How many automatic retries the Retry behavior may make, and the window
+    # from the first failure in which they are allowed.  0 retries or 0
+    # seconds means no limit for that part of the budget.
+    "failure_max_retries": DEFAULT_FAILURE_MAX_RETRIES,
+    "failure_retry_window": DEFAULT_FAILURE_RETRY_WINDOW,
     # Seconds a run started from the project manager waits for Retry or Skip
-    # before it ends as failed.  0 waits until the user decides.
+    # before it ends as failed.  0 waits until the user decides.  This applies
+    # only to the Ask behavior.
     "failure_wait": 0,
 }
 

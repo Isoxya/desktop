@@ -6,6 +6,8 @@ like the default selector.  The labels live here so the Configure form, the
 command palette and the AI settings command all agree.
 """
 
+from isoxya.settings.numbers import normalize_whole_number
+
 FAILURE_ASK = "ask"
 FAILURE_END = "end"
 FAILURE_SKIP = "skip"
@@ -19,7 +21,7 @@ FAILURE_LABELS = {
     FAILURE_ASK: "Ask each time",
     FAILURE_END: "End the run",
     FAILURE_SKIP: "Skip the failed action",
-    FAILURE_RETRY: "Retry the failed action",
+    FAILURE_RETRY: "Retry the run",
 }
 
 FAILURE_DESCRIPTIONS = {
@@ -30,8 +32,8 @@ FAILURE_DESCRIPTIONS = {
     FAILURE_SKIP: (
         "Skip the failed top-level action and continue with the next one."),
     FAILURE_RETRY: (
-        "Retry the failed action once from the state saved just before it, "
-        "then end if it fails again."),
+        "Restart the whole run from the beginning, until the retry count or "
+        "retry time limit is reached; 0 means unlimited."),
 }
 
 # Human spellings accepted from a command line or an older saved file.
@@ -53,8 +55,11 @@ FAILURE_ALIASES = {
     "skip the failed action": FAILURE_SKIP,
     "continue": FAILURE_SKIP,
     "retry": FAILURE_RETRY,
-    "retry action": FAILURE_RETRY,
-    "retry the failed action": FAILURE_RETRY,
+    "retry run": FAILURE_RETRY,
+    "retry the run": FAILURE_RETRY,
+    "restart": FAILURE_RETRY,
+    "restart run": FAILURE_RETRY,
+    "restart the run": FAILURE_RETRY,
 }
 
 
@@ -70,21 +75,15 @@ def normalize_failure_behavior(value, default=FAILURE_ASK):
 # before it ends as failed.  0 waits until the user decides.
 MAX_FAILURE_WAIT = 86400
 
+DEFAULT_FAILURE_MAX_RETRIES = 1
+MAX_FAILURE_RETRIES = 100
+DEFAULT_FAILURE_RETRY_WINDOW = 0
+MAX_FAILURE_RETRY_WINDOW = 86400
+
 
 def normalize_failure_wait(value, default=0):
     """Whole seconds, 0 to a day; ``default`` for anything else."""
-    if isinstance(value, bool):
-        return default
-    try:
-        text = str(value).strip()
-        if not text:
-            return default
-        seconds = int(float(text))
-    except (TypeError, ValueError, OverflowError):
-        return default
-    if float(text) != seconds or seconds < 0 or seconds > MAX_FAILURE_WAIT:
-        return default
-    return seconds
+    return normalize_whole_number(value, default, MAX_FAILURE_WAIT)
 
 
 def failure_wait(config=None):
@@ -92,6 +91,35 @@ def failure_wait(config=None):
     if not isinstance(config, dict):
         return 0
     return normalize_failure_wait(config.get("failure_wait"), 0)
+
+
+def normalize_failure_max_retries(
+        value, default=DEFAULT_FAILURE_MAX_RETRIES):
+    """How many automatic restarts a failed run may make; 0 is unlimited."""
+    return normalize_whole_number(value, default, MAX_FAILURE_RETRIES)
+
+
+def failure_max_retries(config=None):
+    """The project's automatic restart count; 0 means unlimited."""
+    if not isinstance(config, dict):
+        return DEFAULT_FAILURE_MAX_RETRIES
+    return normalize_failure_max_retries(
+        config.get("failure_max_retries"), DEFAULT_FAILURE_MAX_RETRIES)
+
+
+def normalize_failure_retry_window(
+        value, default=DEFAULT_FAILURE_RETRY_WINDOW):
+    """Seconds from the first failure during which a restart is allowed."""
+    return normalize_whole_number(
+        value, default, MAX_FAILURE_RETRY_WINDOW)
+
+
+def failure_retry_window(config=None):
+    """The project's restart time limit; 0 means no time limit."""
+    if not isinstance(config, dict):
+        return DEFAULT_FAILURE_RETRY_WINDOW
+    return normalize_failure_retry_window(
+        config.get("failure_retry_window"), DEFAULT_FAILURE_RETRY_WINDOW)
 
 
 def failure_behavior(config=None):
@@ -103,8 +131,12 @@ def failure_behavior(config=None):
 
 
 __all__ = [
-    "MAX_FAILURE_WAIT", "failure_wait", "normalize_failure_wait",
-    "FAILURE_ALIASES", "FAILURE_ASK", "FAILURE_BEHAVIORS",
-    "FAILURE_DESCRIPTIONS", "FAILURE_END", "FAILURE_LABELS", "FAILURE_RETRY",
-    "FAILURE_SKIP", "failure_behavior", "normalize_failure_behavior",
+    "DEFAULT_FAILURE_MAX_RETRIES", "DEFAULT_FAILURE_RETRY_WINDOW",
+    "MAX_FAILURE_RETRIES", "MAX_FAILURE_RETRY_WINDOW", "MAX_FAILURE_WAIT",
+    "failure_max_retries", "failure_retry_window", "failure_wait",
+    "normalize_failure_max_retries", "normalize_failure_retry_window",
+    "normalize_failure_wait", "FAILURE_ALIASES", "FAILURE_ASK",
+    "FAILURE_BEHAVIORS", "FAILURE_DESCRIPTIONS", "FAILURE_END",
+    "FAILURE_LABELS", "FAILURE_RETRY", "FAILURE_SKIP", "failure_behavior",
+    "normalize_failure_behavior",
 ]

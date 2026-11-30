@@ -56,8 +56,14 @@ Never invent an action ID, variable path, action name, setting key, selector, or
 - Move an action: `actions\move_above\<id>\<target id>` or `actions\move_under\<id>\<target id>`
 - Add a variable: `variables\add\path=<path>\type=<type>\value=<value>`
 - Change project settings: `settings\set\<setting>=<value>`
-- Change failure behavior: `settings\set\on_run_end_fail=ask|end|skip|retry` (`ask` pauses for Retry/Skip, `end` stops the run, `skip` skips the failed action, `retry` retries it once)
+- Change failure behavior: `settings\set\on_run_end_fail=ask|end|skip|retry` (`ask` pauses for action-level Retry/Skip, `end` stops the run, `skip` skips the failed action, `retry` restarts the whole run until the retry budget is exhausted)
+- Set automatic run restarts: `settings\set\failure_max_retries=<0-100>` (`0` means unlimited)
+- Set a restart time limit: `settings\set\failure_retry_window=<0-86400>` (seconds from the first failure; `0` means no time limit)
 - Limit how long a failed run started from the project manager waits for a decision: `settings\set\failure_wait=<seconds>` (`0` waits until the user decides)
+- Change success behavior: `settings\set\on_run_end_success=end|restart` (`end` leaves run mode, `restart` runs again after success)
+- Set automatic restarts: `settings\set\success_max_restarts=<0-100>` (`0` means unlimited)
+- Set a restart time limit: `settings\set\success_restart_window=<0-86400>` (seconds from the first restart; `0` means no time limit)
+- Turn run-end alerts on or off: `settings\set\notify_on_success=true|false` and `settings\set\notify_on_failure=true|false`
 - Open a subflow: `subflows\switch_to\<name>`; return with `subflows\switch_back`
 - Make an empty subflow: `subflows\new\<name>`
 - Move actions into a new subflow and call it: `subflows\extract\<name>\<first id>` or `subflows\extract\<name>\<first id>\<last id>`

@@ -14,6 +14,7 @@ from isoxya.app.events import (
 )
 from isoxya.app.run_outcome import FAILED, STOPPED, SUCCESS
 from isoxya.runs import launch, session as session_module
+from isoxya.runs.retry import RetryBudget
 from isoxya.runs.session import (
     AFTER_FAILURE_ASK, AFTER_FAILURE_END, AFTER_FAILURE_RETRY,
     AFTER_FAILURE_SKIP, PHASE_NEEDS_ATTENTION, PHASE_PAUSED, PHASE_RUNNING,
@@ -346,6 +347,38 @@ class WorkerTest(SessionCase):
         run = self.started()
         self.assertFalse(run.begin_recovery(retry=True))
 
+    def test_an_automatic_retry_starts_the_whole_run_again(self):
+        calls = []
+
+        def execute(headless, actions, variables, **kwargs):
+            calls.append(kwargs["start_index"])
+            if len(calls) == 1:
+                raise Failure("first", index=1)
+            return "driver", None
+
+        self.patch_worker(execute=execute)
+        run = self.started(config={"on_run_end_fail": "retry"})
+        run._worker(run.actions, run.variables)
+        run.tick()
+        budget = run.retry_budget
+        self.assertTrue(run.auto_retry_pending)
+        self.assertTrue(run.begin_restart())
+        self.assertEqual(calls, [0, 0])
+        self.assertIs(run.retry_budget, budget)
+        self.finish(run)
+        self.assertEqual(run.outcome, SUCCESS)
+
+    def test_an_automatic_retry_is_not_a_failure_notice_yet(self):
+        from isoxya.runs.notices import milestone
+
+        run = make(config={"on_run_end_fail": "retry"})
+        run.failed_index = 1
+        run.failed_snapshot = {"x": 1}
+        run.failed_pending = True
+        run.auto_retry_pending = run._automatic_retry_planned()
+        self.assertTrue(run.auto_retry_pending)
+        self.assertIsNone(milestone(run))
+
     def test_a_resumed_run_does_not_restart_the_clock_or_journal(self):
         def execute(headless, actions, variables, **kwargs):
             if kwargs["start_index"] == 0:
@@ -365,8 +398,13 @@ class WorkerTest(SessionCase):
 
 
 class FailureActionTest(unittest.TestCase):
-    def failed(self, behavior, **state):
-        run = make(config={"on_run_end_fail": behavior})
+    def failed(self, behavior, retries=None, window=None, **state):
+        config = {"on_run_end_fail": behavior}
+        if retries is not None:
+            config["failure_max_retries"] = retries
+        if window is not None:
+            config["failure_retry_window"] = window
+        run = make(config=config)
         run.failed_index = 2
         run.failed_snapshot = {"x": 1}
         for key, value in state.items():
@@ -383,9 +421,36 @@ class FailureActionTest(unittest.TestCase):
         self.assertEqual(self.failed("retry").failure_action(),
                          AFTER_FAILURE_RETRY)
 
-    def test_a_retry_is_automatic_only_once(self):
+    def test_a_retry_is_automatic_only_once_by_default(self):
         run = self.failed("retry")
         self.assertEqual(run.failure_action(), AFTER_FAILURE_RETRY)
+        self.assertEqual(run.failure_action(), AFTER_FAILURE_END)
+
+    def test_the_retry_count_is_configurable(self):
+        run = self.failed("retry", retries=3)
+        for _ in range(3):
+            self.assertEqual(run.failure_action(), AFTER_FAILURE_RETRY)
+        self.assertEqual(run.failure_action(), AFTER_FAILURE_END)
+
+    def test_zero_retries_means_unlimited(self):
+        run = self.failed("retry", retries=0)
+        for _ in range(100):
+            self.assertEqual(run.failure_action(), AFTER_FAILURE_RETRY)
+
+    def test_zero_retries_still_obeys_the_window(self):
+        now = [100.0]
+        run = self.failed("retry", retries=0, window=10)
+        run.retry_budget = RetryBudget(0, 10, clock=lambda: now[0])
+        self.assertEqual(run.failure_action(), AFTER_FAILURE_RETRY)
+        now[0] = 110.0
+        self.assertEqual(run.failure_action(), AFTER_FAILURE_END)
+
+    def test_the_retry_window_can_end_the_budget(self):
+        now = [100.0]
+        run = self.failed("retry", retries=5, window=10)
+        run.retry_budget = RetryBudget(5, 10, clock=lambda: now[0])
+        self.assertEqual(run.failure_action(), AFTER_FAILURE_RETRY)
+        now[0] = 110.0
         self.assertEqual(run.failure_action(), AFTER_FAILURE_END)
 
     def test_a_timed_out_run_ends(self):

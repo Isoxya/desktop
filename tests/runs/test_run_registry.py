@@ -222,12 +222,12 @@ class TickTest(RegistryCase):
 
 
 class FailureTest(RegistryCase):
-    def failing(self, config, then=None):
+    def failing(self, config, then=None, fail_times=1):
         calls = []
 
         def execute(headless, actions, variables, **kwargs):
             calls.append(kwargs["start_index"])
-            if len(calls) == 1:
+            if len(calls) <= fail_times:
                 raise Failure("it broke", index=1, snapshot={"a": 2})
             return "driver", None
 
@@ -256,12 +256,21 @@ class FailureTest(RegistryCase):
         self.assertIsNone(registry.get("/p/a.isy"))
         self.assertIs(registry.last_result("/p/a.isy"), session)
 
-    def test_retry_resumes_automatically_once(self):
+    def test_retry_restarts_the_whole_run_once(self):
         registry, session, calls = self.failing({"on_run_end_fail": "retry"})
         registry.tick()
-        self.assertEqual(calls, [0, 1])
+        self.assertEqual(calls, [0, 0])
         registry.tick()
         self.assertEqual(session.outcome, SUCCESS)
+
+    def test_retry_ends_after_the_configured_count(self):
+        registry, session, calls = self.failing(
+            {"on_run_end_fail": "retry", "failure_max_retries": 3},
+            fail_times=4)
+        self.drive(registry, ticks=4)
+        self.assertEqual(calls, [0, 0, 0, 0])
+        self.assertEqual(session.outcome, FAILED)
+        self.assertEqual(registry.active(), [])
 
     def test_skip_carries_on(self):
         registry, session, _calls = self.failing({"on_run_end_fail": "skip"})

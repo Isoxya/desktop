@@ -18,7 +18,12 @@ from isoxya.projects.core.subflows import (
 from isoxya.settings.defaults import DEFAULT_UI_PREFERENCES
 from isoxya.settings.encoding import canonical_selector
 from isoxya.settings.failure import (
-    failure_wait, normalize_failure_behavior,
+    failure_max_retries, failure_retry_window, failure_wait,
+    normalize_failure_behavior,
+)
+from isoxya.settings.success import (
+    notify_on_failure, notify_on_success, normalize_success_behavior,
+    success_max_restarts, success_restart_window,
 )
 from isoxya.settings.onboarding import (
     DONE, WELCOME, add_stage_listener, onboarding_done, set_onboarding_stage,
@@ -164,11 +169,57 @@ class BrowserProfileConfigMixin:
         if failure != live_failure:
             settings.append(("on_run_end_fail", failure))
 
+        retry_row = getattr(self, "failure_retry_count_row", None)
+        if retry_row is not None:
+            retries = int(retry_row.get_value())
+            if retries != failure_max_retries(live):
+                settings.append(("failure_max_retries", str(retries)))
+
+        window_row = getattr(self, "failure_retry_window_row", None)
+        if window_row is not None:
+            window = int(window_row.get_value())
+            if window != failure_retry_window(live):
+                settings.append(("failure_retry_window", str(window)))
+
         wait_row = getattr(self, "failure_wait_row", None)
         if wait_row is not None:
             wait = int(wait_row.get_value())
             if wait != failure_wait(live):
                 settings.append(("failure_wait", str(wait)))
+
+        success_row = getattr(self, "success_row", None)
+        if success_row is not None:
+            success_index = success_row.get_selected()
+            success = (self.success_values[success_index]
+                       if 0 <= success_index < len(self.success_values)
+                       else self.success_values[0])
+            live_success = normalize_success_behavior(
+                live.get("on_run_end_success"))
+            if success != live_success:
+                settings.append(("on_run_end_success", success))
+
+        restart_row = getattr(self, "success_restart_count_row", None)
+        if restart_row is not None:
+            restarts = int(restart_row.get_value())
+            if restarts != success_max_restarts(live):
+                settings.append(("success_max_restarts", str(restarts)))
+
+        restart_window_row = getattr(
+            self, "success_restart_window_row", None)
+        if restart_window_row is not None:
+            restart_window = int(restart_window_row.get_value())
+            if restart_window != success_restart_window(live):
+                settings.append((
+                    "success_restart_window", str(restart_window)))
+
+        for key, row, getter in (
+                ("notify_on_success", self.notify_on_success_row,
+                 notify_on_success),
+                ("notify_on_failure", self.notify_on_failure_row,
+                 notify_on_failure)):
+            active = bool(row.get_active())
+            if active != getter(live):
+                settings.append((key, "true" if active else "false"))
 
         # Execution limits and recovery options are application-wide
         # Preferences, not project settings, so they are absent here.
@@ -256,9 +307,41 @@ class BrowserProfileConfigMixin:
                     self.failure_values.index(failure))
             except ValueError:
                 self.failure_row.set_selected(0)
+            self._sync_failure_retry_sensitivity()
+            retry_row = getattr(self, "failure_retry_count_row", None)
+            if retry_row is not None:
+                retry_row.set_value(failure_max_retries(live))
+            window_row = getattr(self, "failure_retry_window_row", None)
+            if window_row is not None:
+                window_row.set_value(failure_retry_window(live))
             wait_row = getattr(self, "failure_wait_row", None)
             if wait_row is not None:
                 wait_row.set_value(failure_wait(live))
+            success_row = getattr(self, "success_row", None)
+            if success_row is not None:
+                success = normalize_success_behavior(
+                    (live or {}).get("on_run_end_success"))
+                try:
+                    success_row.set_selected(
+                        self.success_values.index(success))
+                except ValueError:
+                    success_row.set_selected(0)
+                self._sync_success_restart_sensitivity()
+            restart_row = getattr(self, "success_restart_count_row", None)
+            if restart_row is not None:
+                restart_row.set_value(success_max_restarts(live))
+            restart_window_row = getattr(
+                self, "success_restart_window_row", None)
+            if restart_window_row is not None:
+                restart_window_row.set_value(success_restart_window(live))
+            notify_success_row = getattr(
+                self, "notify_on_success_row", None)
+            if notify_success_row is not None:
+                notify_success_row.set_active(notify_on_success(live))
+            notify_failure_row = getattr(
+                self, "notify_on_failure_row", None)
+            if notify_failure_row is not None:
+                notify_failure_row.set_active(notify_on_failure(live))
             if self.mode == self.MODE_APP:
                 try:
                     self.max_loop_row.set_value(int(

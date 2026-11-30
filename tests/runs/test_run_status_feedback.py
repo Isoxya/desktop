@@ -100,7 +100,7 @@ class StatusBarStyleTest(unittest.TestCase):
 
     def test_success_clears_the_run_button_icon(self):
         source = (REPO_ROOT / "isoxya" / "ui" / "shell" /
-                  "runner.py").read_text(encoding="utf-8")
+                  "run_success.py").read_text(encoding="utf-8")
         self.assertIn('self.play_btn.set_icon_name("")', source)
         self.assertNotIn(
             'self.play_btn.set_icon_name(Icon.SUCCESS)', source)

@@ -63,6 +63,50 @@ class CompletionTest(unittest.TestCase):
             self.palette, {}, "default_selector", "", False)]
         self.assertEqual(values[0], DEFAULT_WEBDRIVER_CONFIG["default_selector"])
 
+    def test_retry_limits_show_their_current_values(self):
+        self.palette.webdriver_config["failure_max_retries"] = 4
+        self.palette.webdriver_config["failure_retry_window"] = 120
+        self.assertEqual(
+            project_settings.current_project_setting(
+                self.palette, "failure_max_retries"), "4")
+        self.assertEqual(
+            project_settings.current_project_setting(
+                self.palette, "failure_retry_window"), "120")
+
+    def test_success_settings_show_their_current_values(self):
+        self.palette.webdriver_config.update({
+            "on_run_end_success": "restart",
+            "success_max_restarts": 3,
+            "success_restart_window": 60,
+            "notify_on_success": True,
+            "notify_on_failure": False,
+        })
+        self.assertEqual(
+            project_settings.current_project_setting(
+                self.palette, "on_run_end_success"), "restart")
+        self.assertEqual(
+            project_settings.current_project_setting(
+                self.palette, "success_max_restarts"), "3")
+        self.assertEqual(
+            project_settings.current_project_setting(
+                self.palette, "success_restart_window"), "60")
+        self.assertEqual(
+            project_settings.current_project_setting(
+                self.palette, "notify_on_success"), "true")
+        self.assertEqual(
+            project_settings.current_project_setting(
+                self.palette, "notify_on_failure"), "false")
+
+    def test_success_choices_are_offered(self):
+        values = [entry[0] for entry in
+                  project_settings.project_setting_value_entries(
+                      self.palette, {}, "on_run_end_success", "", False)]
+        self.assertEqual(values, ["end", "restart"])
+        values = [entry[0] for entry in
+                  project_settings.project_setting_value_entries(
+                      self.palette, {}, "notify_on_success", "", False)]
+        self.assertEqual(values, ["true", "false"])
+
     def test_a_setting_value_completion_is_narrowed_by_its_key(self):
         entries = self.palette._command_entries(
             ["settings", "set"], "settings\\set\\default_selector=",
