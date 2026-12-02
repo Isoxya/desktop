@@ -393,6 +393,9 @@ def populate_action_level(window_self, action_list, container, level,
             elif name in ("Get_Element_Text", "Extract_Table_Data"):
                 ext = action_obj.get("save_to", "scraped_text")
                 chips_box.append(create_chip(f"Save: @{ext}", "variable"))
+            elif name == "Get_Elements":
+                ext = action_obj.get("save_to", "elements")
+                chips_box.append(create_chip(f"Save: @{ext}", "variable"))
             elif name == "Get_Element_Attribute":
                 attr = action_obj.get("attribute", "href")
                 ext = action_obj.get("save_to", "scraped_attr")

@@ -156,6 +156,29 @@ def wait_for(ctx, condition, timeout=None):
     return WebDriverWait(driver, timeout or ctx.timeout).until(condition(locator))
 
 
+def wait_for_all(ctx, timeout=None):
+    """Return every match, polling until one exists or ``timeout`` expires.
+
+    The caller decides whether an empty result is acceptable.  Stop is honored
+    between polls so a long extraction can still be cancelled.
+    """
+    driver, _strategy, _selector, locator = element_target(ctx)
+    seconds = ctx.timeout if timeout is None else max(0.0, float(timeout))
+    end = time.monotonic() + seconds
+    while True:
+        if ctx.check_stop():
+            raise TimeoutException("Stopped by user while waiting for elements.")
+        matches = driver.find_elements(*locator)
+        if matches:
+            return matches
+        if ctx.check_stop():
+            raise TimeoutException("Stopped by user while waiting for elements.")
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            return []
+        _pause_driver(driver, min(0.2, remaining))
+
+
 def _stop_requested(driver):
     owner = getattr(driver, "window", None)
     return bool(getattr(owner, "stop_requested", False))

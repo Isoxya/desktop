@@ -112,7 +112,7 @@ class ValidationTest(unittest.TestCase):
                             for problem in problems))
 
     def test_one_spec_per_catalog_action(self):
-        self.assertEqual(len(ACTION_SCHEMA), 95)
+        self.assertEqual(len(ACTION_SCHEMA), 96)
         self.assertIsNotNone(get_definition("Save_as_JSON"))
         self.assertIsNotNone(get_definition("Open_New_Tab"))
         self.assertIsNone(get_definition("Not_An_Action"))
