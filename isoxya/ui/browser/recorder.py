@@ -3,16 +3,19 @@
 
 import time
 
-from gi.repository import Adw, GLib, Gdk
+from gi.repository import Adw, GLib, Gdk, Gtk
 
 from isoxya.browser.locator_probe import (
     LocatorProbeError, describe_probe, probe_locator,
 )
 from isoxya.ui.browser import frame_scripts
 from isoxya.app.session import command_target
+from isoxya.settings.defaults import DEFAULT_SELECTORS
 from isoxya.settings.recorder_preferences import (
     load_recorder_ignore_actions,
 )
+from isoxya.settings.ui_preferences import eyedropper_selector
+from isoxya.ui.icons import Icon
 from isoxya.ui.browser.recorder_actions import (
     drop_empty_frame_switches, flatten_actions,
     format_frame_path, parse_eyedropper_payload, parse_recorded_event,
@@ -126,11 +129,111 @@ class BrowserRecorderMixin:
         config = getattr(self, "webdriver_config", None) or {}
         method = config.get("default_selector", "XPath")
         js_code = frame_scripts.apply_mode_js(
-            recorder, eyedropper, method, flush=flush)
+            recorder, eyedropper, method, flush=flush,
+            eyedropper_method=self._current_eyedropper_selector())
         try:
             web_view.evaluate_javascript(js_code, -1, None, None, None, None, None)
         except Exception as exc:
             print(f"Could not update browser recording mode: {exc}")
+
+    def _current_eyedropper_selector(self):
+        """The selector type the eyedropper should use for the next pick."""
+        config = getattr(self, "webdriver_config", None) or {}
+        preferences = getattr(self, "ui_preferences", None)
+        if not isinstance(preferences, dict):
+            preferences = {
+                "eyedropper_selector": getattr(
+                    self, "eyedropper_selector", "")}
+        return eyedropper_selector(
+            preferences, config.get("default_selector"))
+
+    def _refresh_eyedropper_selector_button(self):
+        """Show the active eyedropper selector in the status bar."""
+        current = self._current_eyedropper_selector()
+        button = getattr(self, "eyedropper_btn", None)
+        if button is not None:
+            button.set_tooltip_text(
+                f"Eyedropper ({current}): Click an element to copy its locator")
+        menu_button = getattr(self, "eyedropper_selector_btn", None)
+        if menu_button is not None:
+            menu_button.set_tooltip_text(
+                f"Eyedropper selector type: {current}")
+        if hasattr(self, "_eyedropper_selector_menu_stale"):
+            self._eyedropper_selector_menu_stale = True
+
+    def _toggle_eyedropper_selector_menu(self, _button=None):
+        """Show the selector choices below the linked arrow button."""
+        popover = getattr(self, "eyedropper_selector_popover", None)
+        if popover is None:
+            return
+        if popover.get_visible():
+            popover.popdown()
+            return
+        self._eyedropper_selector_menu_stale = True
+        self._rebuild_eyedropper_selector_menu()
+        popover.popup()
+
+    def _rebuild_eyedropper_selector_menu(self):
+        """Fill the eyedropper's popover with the selector choices."""
+        box = getattr(self, "eyedropper_selector_menu_box", None)
+        if box is None:
+            return
+        if not getattr(self, "_eyedropper_selector_menu_stale", True):
+            return
+        self._eyedropper_selector_menu_stale = False
+        popover = getattr(self, "eyedropper_selector_popover", None)
+
+        child = box.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            box.remove(child)
+            child = nxt
+
+        current = self._current_eyedropper_selector()
+        header = Gtk.Label(label="Eyedropper Selector")
+        header.add_css_class("dim-label")
+        header.set_halign(Gtk.Align.START)
+        header.set_margin_bottom(2)
+        box.append(header)
+
+        for option in DEFAULT_SELECTORS:
+            row = Gtk.Button()
+            row.add_css_class("flat")
+            row.set_halign(Gtk.Align.FILL)
+            inner = Gtk.Box(
+                orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            label = Gtk.Label(label=option)
+            label.set_halign(Gtk.Align.START)
+            label.set_hexpand(True)
+            inner.append(label)
+            if option == current:
+                inner.append(Gtk.Image.new_from_icon_name(Icon.SUCCESS))
+            row.set_child(inner)
+            row.connect(
+                "clicked",
+                lambda _button, value=option, pop=popover:
+                    self._pick_eyedropper_selector(value, pop))
+            box.append(row)
+
+    def _pick_eyedropper_selector(self, selector, popover=None):
+        """Remember a selector type for the eyedropper only."""
+        if selector not in DEFAULT_SELECTORS:
+            return
+        if popover is not None:
+            popover.popdown()
+        preferences = getattr(self, "ui_preferences", None)
+        if isinstance(preferences, dict):
+            preferences["eyedropper_selector"] = selector
+            save = getattr(self, "on_ui_preferences_saved", None)
+            if callable(save):
+                save(preferences, None)
+        else:
+            self.eyedropper_selector = selector
+        self._refresh_eyedropper_selector_button()
+        if getattr(self, "eyedropper_active", False):
+            self._apply_browser_capture_mode()
+        self.log_browser_message(
+            f"Eyedropper selector type: {selector}")
 
     def _append_recorded_actions(self, action_objs, message):
         """Record actions through the command engine, respecting ignore filters.
@@ -399,11 +502,15 @@ class BrowserRecorderMixin:
 
     def on_eyedropper_clicked(self, button):
         self.eyedropper_active = not self.eyedropper_active
+        self._refresh_eyedropper_selector_button()
+        selector = self._current_eyedropper_selector()
         if self.eyedropper_active:
             button.add_css_class("suggested-action")
-            toast = Adw.Toast.new("Eyedropper active: Click any element in the browser")
+            message = (f"Eyedropper active ({selector}): "
+                       "Click any element in the browser")
+            toast = Adw.Toast.new(message)
             self.toast_overlay.add_toast(toast)
-            self.log_browser_message("Eyedropper active: Click any element in the browser")
+            self.log_browser_message(message)
         else:
             button.remove_css_class("suggested-action")
             self.log_browser_message("Eyedropper deactivated")
@@ -415,8 +522,7 @@ class BrowserRecorderMixin:
                 return
             if not getattr(self, "eyedropper_active", False):
                 return
-            config = getattr(self, "webdriver_config", None) or {}
-            default_method = config.get("default_selector", "XPath")
+            default_method = self._current_eyedropper_selector()
             xpath_str, method, frame_path = parse_eyedropper_payload(
                 _script_result_text(result), default_method)
             if not xpath_str:

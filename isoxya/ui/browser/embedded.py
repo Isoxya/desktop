@@ -94,11 +94,44 @@ def create_browser_sidebar_widget(parent_window):
     parent_window.record_btn.connect("clicked", parent_window.on_record_clicked)
     browser_status_bar.append(parent_window.record_btn)
 
-    # The eyedropper sits in the status bar, next to the record button.
+    # The eyedropper sits in the status bar, next to the record button.  Its
+    # selector type is a capture-only choice: the linked arrow menu changes
+    # what the eyedropper generates without touching the project's recorder or
+    # action defaults.
+    eyedropper_group = Gtk.Box(
+        orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+    eyedropper_group.add_css_class("linked")
     parent_window.eyedropper_btn = Gtk.Button(icon_name=Icon.EYEDROPPER)
-    parent_window.eyedropper_btn.set_tooltip_text("Eyedropper: Click an element to copy its locator")
-    parent_window.eyedropper_btn.connect("clicked", parent_window.on_eyedropper_clicked)
-    browser_status_bar.append(parent_window.eyedropper_btn)
+    parent_window.eyedropper_btn.set_tooltip_text(
+        "Eyedropper: Click an element to copy its locator")
+    parent_window.eyedropper_btn.connect(
+        "clicked", parent_window.on_eyedropper_clicked)
+    eyedropper_group.append(parent_window.eyedropper_btn)
+
+    parent_window.eyedropper_selector_btn = Gtk.Button(icon_name=Icon.DOWN)
+    parent_window.eyedropper_selector_btn.set_tooltip_text(
+        "Eyedropper selector type")
+    selector_popover = Gtk.Popover()
+    selector_popover.set_parent(parent_window.eyedropper_selector_btn)
+    selector_popover.set_position(Gtk.PositionType.BOTTOM)
+    selector_popover.set_has_arrow(True)
+    parent_window.eyedropper_selector_popover = selector_popover
+    selector_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    selector_box.set_margin_top(6)
+    selector_box.set_margin_bottom(6)
+    selector_box.set_margin_start(6)
+    selector_box.set_margin_end(6)
+    parent_window.eyedropper_selector_menu_box = selector_box
+    selector_popover.set_child(selector_box)
+    parent_window.eyedropper_selector_btn.connect(
+        "clicked", parent_window._toggle_eyedropper_selector_menu)
+    parent_window._eyedropper_selector_menu_stale = True
+    eyedropper_group.append(parent_window.eyedropper_selector_btn)
+    browser_status_bar.append(eyedropper_group)
+    refresh_selector = getattr(
+        parent_window, "_refresh_eyedropper_selector_button", None)
+    if callable(refresh_selector):
+        refresh_selector()
 
     parent_window.browser_status_lbl = Gtk.Label(label="Recorder idle")
     parent_window.browser_status_lbl.set_halign(Gtk.Align.START)

@@ -70,6 +70,10 @@ DEFAULT_EXECUTION_CONFIG = {
 # if it were a browser setting.
 DEFAULT_UI_PREFERENCES = {
     "show_variable_thumbnails": True,
+    # Empty means "follow the open project's Default Selector" until the user
+    # picks a type from the eyedropper's own menu.  The menu choice is a
+    # capture preference, not a project setting, so it never changes actions.
+    "eyedropper_selector": "",
     # Debug options add breakpoint toggles, the paused-run step toolbar, and
     # the run-report button.  They are application-wide because they are
     # presentation choices, not part of a project's automation.  A fresh

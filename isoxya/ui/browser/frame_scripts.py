@@ -20,10 +20,12 @@ FRAME_SCRIPT = r"""
     var DEFAULT_METHOD = 'XPath';
     // One token drives the CSS rule and every class mutation below.
     var highlightClass = '__ISOXYA_HIGHLIGHT_CLASS__';
-    var currentMode = {recorder: false, eyedropper: false, method: DEFAULT_METHOD};
+    var currentMode = {recorder: false, eyedropper: false, method: DEFAULT_METHOD,
+                       eyedropper_method: DEFAULT_METHOD};
     window.__isoxyaMode = currentMode;
     window.__recorderActive = false;
     window.__recorderBy = DEFAULT_METHOD;
+    window.__eyedropperBy = DEFAULT_METHOD;
     window.__eyedropperEnabled = false;
 
     // Remember the pointer so re-applying the eyedropper mode (after a tab
@@ -156,11 +158,14 @@ FRAME_SCRIPT = r"""
         currentMode = {
             recorder: !!mode.recorder,
             eyedropper: !!mode.eyedropper,
-            method: mode.method || currentMode.method || DEFAULT_METHOD
+            method: mode.method || currentMode.method || DEFAULT_METHOD,
+            eyedropper_method: mode.eyedropper_method ||
+                mode.method || currentMode.eyedropper_method || DEFAULT_METHOD
         };
         window.__isoxyaMode = currentMode;
         window.__recorderActive = currentMode.recorder;
         window.__recorderBy = currentMode.method;
+        window.__eyedropperBy = currentMode.eyedropper_method;
         window.__eyedropperEnabled = currentMode.eyedropper;
         if (!currentMode.eyedropper) {
             clearHighlight();
@@ -463,7 +468,7 @@ FRAME_SCRIPT = r"""
             e.stopPropagation();
             var element = e.target;
             try { element.classList.remove(highlightClass); } catch (err) {}
-            var method = window.__recorderBy || DEFAULT_METHOD;
+            var method = window.__eyedropperBy || DEFAULT_METHOD;
             var locator = getLocator(element, method);
             window.__eyedropperEnabled = false;
             if (locator) {
@@ -569,8 +574,10 @@ NETWORK_IDLE_SCRIPT = r"""
 """
 
 
-def apply_mode_js(recorder, eyedropper, method=DEFAULT_SELECTOR, flush=True):
+def apply_mode_js(recorder, eyedropper, method=DEFAULT_SELECTOR, flush=True,
+                  eyedropper_method=None):
     """JavaScript that updates the mode in the top frame and its children."""
+    picker_method = eyedropper_method or method or DEFAULT_SELECTOR
     return "".join([
         # The user script normally installs this bridge before the page loads.
         # If that hook was unavailable, at least keep the top frame working.
@@ -582,6 +589,7 @@ def apply_mode_js(recorder, eyedropper, method=DEFAULT_SELECTOR, flush=True):
         f"recorder: {'true' if recorder else 'false'}, ",
         f"eyedropper: {'true' if eyedropper else 'false'}, ",
         f"method: {json.dumps(str(method or DEFAULT_SELECTOR))}, ",
+        f"eyedropper_method: {json.dumps(str(picker_method))}, ",
         f"flush: {'true' if flush else 'false'}",
         "}); }",
     ])

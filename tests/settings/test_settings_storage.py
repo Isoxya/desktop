@@ -43,6 +43,7 @@ class DefaultsTest(unittest.TestCase):
         self.assertTrue(APP_SETTINGS_PATH.endswith("app_settings.json"))
         self.assertTrue(
             DEFAULT_UI_PREFERENCES["show_variable_thumbnails"])
+        self.assertEqual(DEFAULT_UI_PREFERENCES["eyedropper_selector"], "")
         self.assertFalse(DEFAULT_UI_PREFERENCES["debug_options"])
         self.assertEqual(DEFAULT_AI_CONFIG["provider"], "ollama")
         self.assertEqual(DEFAULT_AI_CONFIG["temperature"], 0.3)
@@ -157,7 +158,7 @@ class AppSettingsStorageTest(unittest.TestCase):
         self.assertEqual(
             data["ui_preferences"],
             {"show_variable_thumbnails": False, "debug_options": False,
-             "run_in_background": False})
+             "run_in_background": False, "eyedropper_selector": ""})
         self.assertEqual(data["ai_config"], {"provider": "google"})
         self.assertFalse(
             ui_preferences.load_ui_preferences()["show_variable_thumbnails"])
@@ -176,6 +177,40 @@ class AppSettingsStorageTest(unittest.TestCase):
         loaded = ui_preferences.load_ui_preferences()
         self.assertTrue(loaded["show_variable_thumbnails"])
         self.assertFalse(loaded["debug_options"])
+
+    def test_the_eyedropper_selector_follows_the_project_until_chosen(self):
+        self.assertEqual(ui_preferences.eyedropper_selector(None, "CSS Selector"),
+                         "CSS Selector")
+        self.assertEqual(ui_preferences.eyedropper_selector({}, "ID"), "ID")
+        self.assertEqual(
+            ui_preferences.eyedropper_selector(
+                {"eyedropper_selector": "Name"}, "CSS Selector"),
+            "Name")
+
+    def test_the_eyedropper_selector_is_saved_without_touching_actions(self):
+        self.assertTrue(ui_preferences.save_ui_preferences(
+            {"eyedropper_selector": "css selector",
+             "show_variable_thumbnails": False}))
+        data = json.loads(Path(self.path).read_text(encoding="utf-8"))
+        self.assertEqual(data["ui_preferences"]["eyedropper_selector"],
+                         "CSS Selector")
+        self.assertEqual(data["ui_preferences"]["show_variable_thumbnails"],
+                         False)
+        loaded = ui_preferences.load_ui_preferences()
+        self.assertEqual(
+            ui_preferences.eyedropper_selector(loaded, "XPath"),
+            "CSS Selector")
+
+    def test_a_damaged_eyedropper_selector_falls_back_to_the_project(self):
+        Path(self.path).write_text(
+            json.dumps({"ui_preferences": {
+                "eyedropper_selector": "made-up method"}}),
+            encoding="utf-8")
+        loaded = ui_preferences.load_ui_preferences()
+        self.assertEqual(loaded["eyedropper_selector"], "")
+        self.assertEqual(
+            ui_preferences.eyedropper_selector(loaded, "CSS Selector"),
+            "CSS Selector")
 
     def test_running_in_the_background_is_off_until_chosen(self):
         self.assertFalse(ui_preferences.background_mode_enabled(None))

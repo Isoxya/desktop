@@ -244,6 +244,21 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("_recreating_browser_tabs", tabs)
         self.assertIn("_shutting_down", tabs)
 
+    def test_eyedropper_selector_menu_only_changes_the_picker(self):
+        embedded = (REPO_ROOT / "isoxya" / "ui" / "browser" /
+                    "embedded.py").read_text(encoding="utf-8")
+        recorder = (REPO_ROOT / "isoxya" / "ui" / "browser" /
+                    "recorder.py").read_text(encoding="utf-8")
+        frame = (REPO_ROOT / "isoxya" / "ui" / "browser" /
+                 "frame_scripts.py").read_text(encoding="utf-8")
+        self.assertIn("eyedropper_selector_btn", embedded)
+        self.assertIn("_toggle_eyedropper_selector_menu", embedded)
+        self.assertIn("_pick_eyedropper_selector", recorder)
+        self.assertIn("eyedropper_method=self._current_eyedropper_selector()",
+                      recorder)
+        self.assertIn('config.get("default_selector"', recorder)
+        self.assertIn("window.__eyedropperBy", frame)
+
     def test_browser_first_tab_is_seeded_before_panel_opens(self):
         tabs = (REPO_ROOT / "isoxya" / "ui" / "browser" /
                 "tabs.py").read_text(encoding="utf-8")

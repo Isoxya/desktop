@@ -9,8 +9,24 @@ overloading the browser configuration.
 
 import copy
 
-from isoxya.settings.defaults import DEFAULT_UI_PREFERENCES
+from isoxya.settings.defaults import DEFAULT_SELECTORS, DEFAULT_UI_PREFERENCES
 from isoxya.settings.storage import read_app_settings, write_app_settings
+
+
+def _canonical_selector(value):
+    """A selector spelling from the shared list, or ``None``."""
+    text = str(value or "").strip()
+    for option in DEFAULT_SELECTORS:
+        if text.lower() == option.lower():
+            return option
+    return None
+
+
+def _stored_selector(value):
+    """Normalize the eyedropper preference, keeping empty as a sentinel."""
+    if not str(value or "").strip():
+        return ""
+    return _canonical_selector(value) or ""
 
 
 def load_ui_preferences(default_config=None):
@@ -39,6 +55,8 @@ def load_ui_preferences(default_config=None):
     if not isinstance(merged.get("run_in_background"), bool):
         merged["run_in_background"] = base.get(
             "run_in_background", DEFAULT_UI_PREFERENCES["run_in_background"])
+    merged["eyedropper_selector"] = _stored_selector(
+        merged.get("eyedropper_selector"))
     return merged
 
 
@@ -65,9 +83,25 @@ def save_ui_preferences(ui_preferences):
     clean["run_in_background"] = (
         background if isinstance(background, bool)
         else DEFAULT_UI_PREFERENCES["run_in_background"])
+    clean["eyedropper_selector"] = _stored_selector(
+        clean.get("eyedropper_selector"))
     data = read_app_settings()
     data["ui_preferences"] = clean
     return write_app_settings(data)
+
+
+def eyedropper_selector(preferences=None, fallback=None):
+    """The selector type the eyedropper should generate.
+
+    An explicit menu choice wins.  Otherwise the open project's Default
+    Selector is used, preserving the old behavior until the user overrides it
+    from the eyedropper itself.
+    """
+    stored = ""
+    if isinstance(preferences, dict):
+        stored = _stored_selector(preferences.get("eyedropper_selector"))
+    return (stored or _canonical_selector(fallback)
+            or DEFAULT_SELECTORS[0])
 
 
 def variable_thumbnails_enabled(preferences=None):

@@ -211,6 +211,14 @@ class RecorderActionsTest(unittest.TestCase):
         quiet = frame_scripts.apply_mode_js(False, False, "XPath", flush=False)
         self.assertIn("flush: false", quiet)
 
+    def test_apply_mode_javascript_keeps_the_eyedropper_selector_separate(self):
+        js = frame_scripts.apply_mode_js(
+            True, True, "XPath", eyedropper_method="CSS Selector")
+        self.assertIn(json.dumps("XPath"), js)
+        self.assertIn(f"eyedropper_method: {json.dumps('CSS Selector')}", js)
+        self.assertIn("__eyedropperBy", frame_scripts.FRAME_SCRIPT)
+        self.assertIn("var method = window.__eyedropperBy", frame_scripts.FRAME_SCRIPT)
+
     def test_frame_script_carries_the_iframe_bridge(self):
         for marker in (
             "__isoxyaFrameBridge",

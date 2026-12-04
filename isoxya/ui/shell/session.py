@@ -480,6 +480,10 @@ class WindowSessionMixin:
         else:
             self.webdriver_config = copy.deepcopy(new_config)
         self._sync_applied_builtin_profile()
+        refresh_eyedropper = getattr(
+            self, "_refresh_eyedropper_selector_button", None)
+        if callable(refresh_eyedropper):
+            refresh_eyedropper()
         return self.save_app_state()
 
     def switch_to_subflow(self, reference):
