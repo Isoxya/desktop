@@ -109,10 +109,10 @@ class Icon:
     SEND = "send-to-symbolic"
 
     # Settings, help and app identity
-    # App-wide settings use the cogged wheel; project settings keep the
+    # Project settings use the cogged wheel; app-wide settings keep the
     # standard preferences glyph so the two header buttons stay distinct.
-    APP_SETTINGS = "cogged-wheel-big-symbolic"
-    SETTINGS = "preferences-system-symbolic"
+    APP_SETTINGS = "preferences-system-symbolic"
+    SETTINGS = "cogged-wheel-big-symbolic"
     ABOUT = "help-about-symbolic"
     SHORTCUTS = "input-keyboard-symbolic"
     EXTENSIONS = "application-x-addon-symbolic"
@@ -124,9 +124,12 @@ class Icon:
 
     # Browser
     BROWSER = "web-browser-symbolic"
+    GLOBE = "globe-symbolic"
+    DISPLAY = "display-symbolic"
     CODE = "code-symbolic"
     TERMINAL = "utilities-terminal-symbolic"
     EYEDROPPER = "color-select-symbolic"
+    CROSSHAIR = "crosshair-symbolic"
 
     # File values
     FILE_IMAGE = "image-x-generic-symbolic"

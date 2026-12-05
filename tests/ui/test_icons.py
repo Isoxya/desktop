@@ -30,6 +30,12 @@ class BundledIconTest(unittest.TestCase):
         self.assertNotEqual(
             icons.Icon.APP_SETTINGS, icons.Icon.SETTINGS)
 
+    def test_project_settings_use_the_cog_glyph(self):
+        self.assertEqual(
+            icons.Icon.APP_SETTINGS, "preferences-system-symbolic")
+        self.assertEqual(
+            icons.Icon.SETTINGS, "cogged-wheel-big-symbolic")
+
     def test_feature_glyphs(self):
         expected = {
             "AI": "ai-slop-symbolic",
@@ -48,6 +54,8 @@ class BundledIconTest(unittest.TestCase):
             "JOURNAL": "list-symbolic",
             "HISTORY": "org.gnome.Settings-secure-shell-symbolic",
             "CODE": "code-symbolic",
+            "GLOBE": "globe-symbolic",
+            "CROSSHAIR": "crosshair-symbolic",
         }
         for name, value in expected.items():
             self.assertEqual(getattr(icons.Icon, name), value, name)

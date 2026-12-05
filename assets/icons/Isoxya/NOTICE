@@ -12,7 +12,7 @@ dedicated to the public domain under CC0-1.0:
   person-symbolic.svg, branch-arrow-symbolic.svg, rocket-symbolic.svg,
   caps-lock-symbolic.svg, camera-flash-symbolic.svg,
   magic-wand-symbolic.svg, list-symbolic.svg, windows-symbolic.svg,
-  code-symbolic.svg
+  code-symbolic.svg, display-symbolic.svg, crosshair-symbolic.svg
 
 The lang-variable-symbolic.svg icon comes from GtkSourceView 5.22.0 and is
 used under LGPL-2.1-or-later.  See COPYING_LGPL2.1.
