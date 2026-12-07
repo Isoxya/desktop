@@ -68,13 +68,13 @@ class WindowLocalSubflowsMixin:
             if self.subflow_inputs is not None else None)
         record["subflow_description"] = str(
             getattr(self, "subflow_description", "") or "")
-        record["subflow_protected"] = bool(
-            getattr(self, "subflow_protected", False))
         record["subflow_input_descriptions"] = dict(
             getattr(self, "subflow_input_descriptions", {}) or {})
         record["subflow_tab_mode"] = getattr(self, "subflow_tab_mode", None)
         record["subflow_tab_profile"] = getattr(
             self, "subflow_tab_profile", None)
+        record["subflow_resolution"] = getattr(
+            self, "subflow_resolution", None)
 
     def main_document(self):
         """The workflow of the project itself, even while a subflow is open."""
@@ -86,11 +86,11 @@ class WindowLocalSubflowsMixin:
             "variables": self.variables,
             "subflow_inputs": getattr(self, "subflow_inputs", None),
             "subflow_description": getattr(self, "subflow_description", ""),
-            "subflow_protected": getattr(self, "subflow_protected", None),
             "subflow_input_descriptions": getattr(
                 self, "subflow_input_descriptions", {}),
             "subflow_tab_mode": getattr(self, "subflow_tab_mode", None),
             "subflow_tab_profile": getattr(self, "subflow_tab_profile", None),
+            "subflow_resolution": getattr(self, "subflow_resolution", None),
         }
 
     def local_subflow_snapshot(self):
@@ -140,13 +140,13 @@ class WindowLocalSubflowsMixin:
                 "subflow_inputs": getattr(self, "subflow_inputs", None),
                 "subflow_description": getattr(
                     self, "subflow_description", ""),
-                "subflow_protected": getattr(
-                    self, "subflow_protected", None),
                 "subflow_input_descriptions": getattr(
                     self, "subflow_input_descriptions", {}),
                 "subflow_tab_mode": getattr(self, "subflow_tab_mode", None),
                 "subflow_tab_profile": getattr(
                     self, "subflow_tab_profile", None),
+                "subflow_resolution": getattr(
+                    self, "subflow_resolution", None),
                 "undo": self.undo_stack,
                 "redo": self.redo_stack,
                 "context": self.editor_context,
@@ -161,9 +161,9 @@ class WindowLocalSubflowsMixin:
         self.subflow_description = record.get("subflow_description") or ""
         self.subflow_input_descriptions = dict(
             record.get("subflow_input_descriptions") or {})
-        self.subflow_protected = bool(record.get("subflow_protected"))
         self.subflow_tab_mode = record.get("subflow_tab_mode")
         self.subflow_tab_profile = record.get("subflow_tab_profile")
+        self.subflow_resolution = record.get("subflow_resolution")
         self.undo_stack = []
         self.redo_stack = []
         self._after_document_swap()
@@ -182,9 +182,9 @@ class WindowLocalSubflowsMixin:
         self.subflow_inputs = stash["subflow_inputs"]
         self.subflow_description = stash["subflow_description"]
         self.subflow_input_descriptions = stash["subflow_input_descriptions"]
-        self.subflow_protected = stash["subflow_protected"]
         self.subflow_tab_mode = stash["subflow_tab_mode"]
         self.subflow_tab_profile = stash["subflow_tab_profile"]
+        self.subflow_resolution = stash["subflow_resolution"]
         self.undo_stack = stash["undo"]
         self.redo_stack = stash["redo"]
         self.editor_context = stash["context"]
@@ -215,6 +215,10 @@ class WindowLocalSubflowsMixin:
         self.refresh_project_settings()
         self.refresh_subflow_banner()
         self.invalidate_subflow_panel()
+        apply_viewport_resolution = getattr(
+            self, "_apply_browser_viewport_resolution", None)
+        if callable(apply_viewport_resolution):
+            apply_viewport_resolution()
 
     # -- from a call to its subflow --------------------------------------------- #
     def open_subflow(self, reference):

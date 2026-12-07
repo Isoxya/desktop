@@ -113,18 +113,6 @@ def normalize_subflow_inputs(value, variables):
     return [str(name) for name in (variables or {}) if str(name) in selected]
 
 
-def normalize_subflow_protected(value):
-    """Validate the reserved ``subflow_protected`` project flag.
-
-    ``None`` means the file predates the flag; callers treat that as false.
-    """
-    if value is None:
-        return None
-    if not isinstance(value, bool):
-        raise StateLoadError("'subflow_protected' must be true or false.")
-    return value
-
-
 def normalize_subflow_description(value):
     """Validate the human-readable description of a subflow."""
     if value is None:
@@ -164,6 +152,31 @@ def normalize_subflow_tab_profile(value):
     if not isinstance(value, str):
         raise StateLoadError("'subflow_tab_profile' must be text.")
     return value.strip() or None
+
+
+def normalize_subflow_resolution(value):
+    """Validate the resolution used by a separate subflow tab.
+
+    ``None`` and an empty string both mean the subflow inherits the calling
+    project's resolution.  A saved value is canonicalized as ``WIDTHxHEIGHT``
+    so the command engine, project file and browser viewport agree.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise StateLoadError("'subflow_resolution' must be text.")
+    text = value.strip()
+    if not text:
+        return None
+    from isoxya.settings.project_resolution import (
+        format_project_resolution, parse_project_resolution,
+    )
+
+    parsed = parse_project_resolution(text)
+    if parsed is None:
+        raise StateLoadError(
+            "'subflow_resolution' must be WIDTHxHEIGHT in pixels.")
+    return format_project_resolution(*parsed)
 
 
 def normalize_subflow_input_descriptions(value, variables):
@@ -251,12 +264,12 @@ def subflow_output_names(subflow):
 
 
 def subflow_call_settings(subflow):
-    """The saved tab mode and profile a Call_Subflow block should use.
+    """The saved tab mode, profile and resolution a call should use.
 
-    A profile only applies to a separate tab; same-tab calls stay in the
-    caller's page and therefore keep the caller's profile.  Invalid saved
-    values are treated as the default so an older or damaged file cannot stop
-    the caller from opening the subflow.
+    A profile and resolution only apply to a separate tab; same-tab calls
+    stay in the caller's page and therefore keep the caller's profile and
+    viewport.  Invalid saved values are treated as the default so an older or
+    damaged file cannot stop the caller from opening the subflow.
     """
     try:
         mode = (normalize_subflow_tab_mode(
@@ -264,10 +277,17 @@ def subflow_call_settings(subflow):
     except Exception:
         mode = SUBFLOW_TAB_SAME
     profile = str((subflow or {}).get("subflow_tab_profile") or "").strip()
+    try:
+        resolution = normalize_subflow_resolution(
+            (subflow or {}).get("subflow_resolution"))
+    except Exception:
+        resolution = None
     return {
         "tab_mode": mode,
         "tab_profile": ((profile or None)
                         if mode == SUBFLOW_TAB_SEPARATE else None),
+        "resolution": (resolution
+                       if mode == SUBFLOW_TAB_SEPARATE else None),
     }
 
 
@@ -281,8 +301,6 @@ def subflow_documentation(subflow):
         "name": str(subflow.get("name") or ""),
         "path": str(subflow.get("path") or ""),
         "description": str(subflow.get("subflow_description") or ""),
-        "protected": bool(subflow.get("subflow_protected")),
-        "editable": not bool(subflow.get("subflow_protected")),
         "call": subflow_call_settings(subflow),
         "inputs": [
             {

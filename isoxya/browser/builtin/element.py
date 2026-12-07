@@ -23,6 +23,18 @@ class SwitchTo(object):
             raise NoAlertPresentException("No alert is open.")
         return alert
 
+    @property
+    def active_element(self):
+        """The element that currently has focus, without using a locator."""
+        element = self._driver.execute_script(
+            "var el = document.activeElement;\n"
+            "if (!el || el === document.documentElement) el = document.body;\n"
+            "return el ? wsTok(el) : null;")
+        if not isinstance(element, BuiltinElement):
+            raise NoSuchElementException(
+                "The page has no active element to send keys to.")
+        return element
+
     def window(self, handle):
         driver = self._driver
 
@@ -70,7 +82,7 @@ class SwitchTo(object):
     def default_content(self):
         self._driver._frame_path = []
 
-    def new_window(self, type_hint="tab", profile_name=None):
+    def new_window(self, type_hint="tab", profile_name=None, viewport=None):
         driver = self._driver
         wanted = "window" if str(type_hint).lower() == "window" else "tab"
 
@@ -79,13 +91,22 @@ class SwitchTo(object):
                 "about:blank", select=True, profile_name=profile_name)
             driver._sync_views_main()
             handle = None
+            view = None
             if page is not None:
-                for candidate, _view, pg in driver._order:
+                for candidate, candidate_view, pg in driver._order:
                     if pg is page:
                         handle = candidate
+                        view = candidate_view
                         driver._current_handle = handle
                         driver._created.add(handle)
                         break
+            if viewport and view is not None:
+                set_fixed = getattr(view, "set_fixed_viewport", None)
+                if callable(set_fixed):
+                    try:
+                        set_fixed(*viewport)
+                    except Exception:
+                        pass
             driver._frame_path = []
             return handle
 

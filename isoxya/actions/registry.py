@@ -30,6 +30,7 @@ SINGLE_ELEMENT_ACTIONS = [
 
 # Category order in the action chooser.  Actions are listed in ORDER below,
 # grouped by these categories so the catalog stays easy to scan.
+BROWSER_HARD_ACTIONS_GROUP = "Browser - hard actions"
 GROUP_ORDER = (
     "Variables & Data",
     "Files & Folders",
@@ -43,6 +44,7 @@ GROUP_ORDER = (
     "Browser - Navigation & Tabs",
     "Browser - Cookies",
     "Browser - Page Interactions",
+    BROWSER_HARD_ACTIONS_GROUP,
     "Browser - Extraction & Waits",
 )
 
@@ -86,7 +88,10 @@ ORDER = (
     "Type_Text", "Press_Key", "Press_Element", "Double_Click_Element",
     "Right_Click_Element", "Hover_Over_Element", "Drag_and_Drop_Element",
     "Select_Dropdown_Option", "Check_Box", "Upload_File",
-    "Scroll_to_Element", "Scroll_by_Pixels",
+    "Scroll_to_Element",
+    # Browser - hard actions
+    "Click_Coordinates", "Hover_Coordinates", "Press_Keys",
+    "Drag_and_Drop_Coordinates", "Scroll_by_Pixels",
     # Browser - Extraction & Waits
     "Get_Element_Text", "Get_Element_Attribute", "Get_Elements",
     "Save_Element", "Wait_for_Download", "Save_Download",
@@ -146,6 +151,10 @@ _MODULES = (
     "isoxya.actions.web.interactions.check_box",
     "isoxya.actions.web.interactions.upload_file",
     "isoxya.actions.web.interactions.scroll_to_element",
+    "isoxya.actions.web.interactions.click_coordinates",
+    "isoxya.actions.web.interactions.hover_coordinates",
+    "isoxya.actions.web.interactions.press_keys",
+    "isoxya.actions.web.interactions.drag_and_drop_coordinates",
     "isoxya.actions.web.interactions.scroll_by_pixels",
     "isoxya.actions.web.extraction.get_element_text",
     "isoxya.actions.web.extraction.get_element_attribute",
@@ -351,6 +360,49 @@ def action_parameters(name):
 def get_spec(name) -> ActionSpec | None:
     """Everything known about one action, or None."""
     return ACTION_SCHEMA.get(str(name or ""))
+
+
+# Command-line shorthand for element actions.  The written form stays short
+# while the project and the editor keep the schema's canonical keys.
+LOCATOR_KEY_ALIASES = {
+    "by": "locator_strategy",
+    "selector": "locator_value",
+}
+LOCATOR_NAME_ALIASES = {
+    "css": "CSS Selector",
+    "css selector": "CSS Selector",
+    "xpath": "XPath",
+    "id": "ID",
+    "class": "Class Name",
+    "class name": "Class Name",
+    "name": "Name",
+    "tag": "Tag Name",
+    "tag name": "Tag Name",
+    "link text": "Link Text",
+    "partial link text": "Partial Link Text",
+    "shadow css": "Shadow CSS",
+    "shadow text": "Shadow Text",
+}
+
+
+def normalize_action_settings(spec, settings):
+    """Map command-line aliases to the action schema's setting keys.
+
+    ``by`` and ``selector`` are accepted for the locator pair, and common
+    selector strategy spellings such as ``css`` become ``CSS Selector``.
+    Unknown keys are left alone so the caller can report them.
+    """
+    allowed = {param.key for param in spec.params_with_retry}
+    items = settings.items() if hasattr(settings, "items") else (settings or ())
+    normalized = {}
+    for key, value in items:
+        target = LOCATOR_KEY_ALIASES.get(key, key)
+        if target not in allowed:
+            target = key
+        if target == "locator_strategy" and isinstance(value, str):
+            value = LOCATOR_NAME_ALIASES.get(value.strip().lower(), value)
+        normalized[target] = value
+    return normalized
 
 
 def new_action(name, parent_window=None):

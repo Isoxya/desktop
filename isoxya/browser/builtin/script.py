@@ -291,10 +291,34 @@ function wsPoint(node) {
     return {x: Math.min(Math.max(x, 0), maxX), y: Math.min(Math.max(y, 0), maxY)};
 }
 function wsButtonMask(button) { return button === 1 ? 4 : (button === 2 ? 2 : 1); }
+function wsNodeAt(doc, x, y) {
+    doc = doc || globalThis.document;
+    x = Number(x); y = Number(y);
+    if (!isFinite(x) || !isFinite(y))
+        wsErr("invalidArgument", "Coordinates must be finite numbers.");
+    var node = null;
+    try { node = doc.elementFromPoint(x, y); } catch (e) { node = null; }
+    if (!node) {
+        var view = doc.defaultView || globalThis;
+        x = Math.min(Math.max(x, 0), Math.max(0, (view.innerWidth || 1) - 1));
+        y = Math.min(Math.max(y, 0), Math.max(0, (view.innerHeight || 1) - 1));
+        try { node = doc.elementFromPoint(x, y); } catch (e) { node = null; }
+    }
+    return node || doc.body || doc.documentElement;
+}
+function wsMouseAt(doc, x, y, seq, opts) {
+    var node = wsNodeAt(doc, x, y);
+    opts = opts || {};
+    if (opts.focus) wsFocus(node);
+    opts.at = {x: Number(x), y: Number(y)};
+    opts.scroll = false;
+    wsMouse(node, seq, opts);
+    return node;
+}
 function wsMouse(node, seq, opts) {
     opts = opts || {};
     var d = node.ownerDocument, view = d.defaultView;
-    wsScroll(node);
+    if (opts.scroll !== false) wsScroll(node);
     var p = opts.at || wsPoint(node);
     var button = opts.button || 0;
     var mask = opts.buttons !== undefined ? opts.buttons : wsButtonMask(button);

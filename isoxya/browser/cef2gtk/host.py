@@ -193,6 +193,8 @@ class Cef2GtkHost(Gtk.Box):
         self._active = True
         self._obscured = False
         self._last_size = (0, 0)
+        self._widget_size = (0, 0)
+        self._fixed_viewport = None
         self._last_mouse = (0, 0)
         self._pressed_button = 0
 
@@ -499,17 +501,58 @@ class Cef2GtkHost(Gtk.Box):
         return False
 
     # -- sizing, visibility and focus ------------------------------------- #
+    def set_fixed_viewport(self, width=None, height=None):
+        """Render a fixed logical viewport while scaling it into the widget.
+
+        The browser panel can then letterbox a 1024x720 page on any panel
+        shape.  Passing ``None`` restores the widget-sized viewport.
+        """
+        if width is None or height is None or width <= 0 or height <= 0:
+            fixed_viewport = None
+        else:
+            fixed_viewport = (int(width), int(height))
+        if fixed_viewport == self._fixed_viewport:
+            return
+        self._fixed_viewport = fixed_viewport
+        self._last_size = (0, 0)
+        width, height = self._widget_size
+        if width > 0 and height > 0:
+            self._resize(width, height)
+
+    def _view_size(self, width, height):
+        if self._fixed_viewport is not None:
+            return self._fixed_viewport
+        return int(width), int(height)
+
     def _resize(self, width, height):
         width = int(width)
         height = int(height)
         if width <= 0 or height <= 0:
             return
+        self._widget_size = (width, height)
+        width, height = self._view_size(width, height)
         if (width, height) == self._last_size:
             return
         self._last_size = (width, height)
         if self._native is not None and self._native_host is not None:
             self._native.library.cef2gtk_host_set_view(
                 self._native_host, width, height)
+
+    def _map_event_point(self, x, y):
+        """Map widget coordinates into the fixed logical viewport."""
+        width, height = self._widget_size
+        if self._fixed_viewport is None or width <= 0 or height <= 0:
+            return int(x), int(y)
+        view_width, view_height = self._fixed_viewport
+        return (int(round(float(x) * view_width / width)),
+                int(round(float(y) * view_height / height)))
+
+    def _event_scale(self):
+        width, height = self._widget_size
+        if self._fixed_viewport is None or width <= 0 or height <= 0:
+            return 1.0, 1.0
+        view_width, view_height = self._fixed_viewport
+        return (view_width / float(width), view_height / float(height))
 
     def _apply_visibility(self):
         if self._native is None or self._native_host is None:
@@ -590,11 +633,11 @@ class Cef2GtkHost(Gtk.Box):
         return _modifier_flags(state or 0)
 
     def _on_motion(self, controller, x, y):
-        self._last_mouse = (int(x), int(y))
+        self._last_mouse = self._map_event_point(x, y)
         if self._native is None or self._native_host is None:
             return
         self._native.library.cef2gtk_host_mouse_move(
-            self._native_host, int(x), int(y),
+            self._native_host, self._last_mouse[0], self._last_mouse[1],
             self._event_modifiers(controller), 0)
 
     def _on_leave(self, _controller):
@@ -610,6 +653,7 @@ class Cef2GtkHost(Gtk.Box):
             return
         button = gesture.get_current_button() or 1
         self._pressed_button = int(button)
+        x, y = self._map_event_point(x, y)
         self._native.library.cef2gtk_host_mouse_click(
             self._native_host, int(x), int(y),
             self._event_modifiers(gesture), int(button), 0, int(n_press))
@@ -618,6 +662,7 @@ class Cef2GtkHost(Gtk.Box):
         if self._native is None or self._native_host is None:
             return
         button = self._pressed_button or gesture.get_current_button() or 1
+        x, y = self._map_event_point(x, y)
         self._native.library.cef2gtk_host_mouse_click(
             self._native_host, int(x), int(y),
             self._event_modifiers(gesture), int(button), 1, int(n_press))
@@ -626,10 +671,14 @@ class Cef2GtkHost(Gtk.Box):
     def _on_scroll(self, controller, dx, dy):
         if self._native is None or self._native_host is None:
             return False
-        delta_x = int(round(float(dx) * 120.0))
+        try:
+            scale_x, scale_y = self._event_scale()
+        except (TypeError, ValueError, AttributeError):
+            scale_x = scale_y = 1.0
+        delta_x = int(round(float(dx) * 120.0 * scale_x))
         # GTK reports positive Y as downward; CEF's wheel delta follows the
         # Windows convention where positive Y is upward.
-        delta_y = -int(round(float(dy) * 120.0))
+        delta_y = -int(round(float(dy) * 120.0 * scale_y))
         if delta_x or delta_y:
             self._native.library.cef2gtk_host_mouse_wheel(
                 self._native_host, self._last_mouse[0],

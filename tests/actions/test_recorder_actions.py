@@ -16,6 +16,9 @@ from isoxya.ui.browser.recorder_actions import (
     format_frame_path,
     frame_switch_actions,
     normalize_frame_path,
+    parse_coordinate_axis_payload,
+    parse_coordinate_move_payload,
+    parse_coordinate_pick_payload,
     parse_eyedropper_payload,
     parse_recorded_event,
     wrap_action_with_frame,
@@ -75,16 +78,29 @@ class RecorderPreferencesPageTest(unittest.TestCase):
 
         page = RecorderPage(Parent())
         page.build_page()
-        self.assertTrue(
-            page.recorder_ignored["Hover_Over_Element"].get_active())
-        self.assertTrue(
-            page.recorder_ignored["Scroll_by_Pixels"].get_active())
+        for name in ("Hover_Coordinates", "Hover_Over_Element",
+                     "Scroll_by_Pixels"):
+            self.assertTrue(page.recorder_ignored[name].get_active(), name)
 
         page.recorder_ignored["Hover_Over_Element"].set_active(False)
         data = json.loads(Path(self.path).read_text(encoding="utf-8"))
         self.assertEqual(
             data["recorder_preferences"]["ignore_actions"],
-            ["Scroll_by_Pixels"])
+            ["Hover_Coordinates", "Scroll_by_Pixels"])
+
+    def test_page_lists_every_coordinate_action(self):
+        from isoxya.ui.settings.pages.recorder import RecorderPage
+
+        class Parent:
+            pass
+
+        page = RecorderPage(Parent())
+        page.build_page()
+        for name in ("Click_Coordinates", "Hover_Coordinates", "Press_Keys",
+                     "Drag_and_Drop_Coordinates"):
+            self.assertIn(name, page.recorder_ignored)
+        self.assertTrue(
+            page.recorder_ignored["Hover_Coordinates"].get_active())
 
 
 class RecorderActionsTest(unittest.TestCase):
@@ -126,7 +142,7 @@ class RecorderActionsTest(unittest.TestCase):
         self.assertEqual(wrapped[2], action)
 
     def test_no_frame_path_leaves_the_action_alone(self):
-        action = {"name": "Scroll_by_Pixels", "offset": "10, 20"}
+        action = {"name": "Scroll_by_Pixels", "x": 10, "y": 20}
         self.assertEqual(wrap_action_with_frame(action, []), [action])
         self.assertEqual(frame_switch_actions([], enter=True), [])
 
@@ -201,6 +217,119 @@ class RecorderActionsTest(unittest.TestCase):
         self.assertEqual(method, "CSS Selector")
         self.assertEqual(path, [])
 
+    def test_parse_coordinate_pick_payload(self):
+        raw = json.dumps({
+            "axis": "y",
+            "value": 45,
+            "x": 123.6,
+            "y": 45.2,
+            "frame_path": [{"index": 0, "name": "canvas"}],
+        })
+        x, y, axis, path = parse_coordinate_pick_payload(raw)
+        self.assertEqual((x, y, axis), (124, 45, "Y"))
+        self.assertEqual(path, [{"index": 0, "name": "canvas"}])
+
+    def test_parse_coordinate_pick_payload_defaults_and_rejects_bad_values(self):
+        x, y, axis, path = parse_coordinate_pick_payload(
+            json.dumps({"x": 12, "y": 34}), "y")
+        self.assertEqual((x, y, axis, path), (12, 34, "Y", []))
+        self.assertEqual(
+            parse_coordinate_pick_payload(json.dumps({
+                "x": 1, "y": 2, "axis": "diagonal"})), (1, 2, "X", []))
+        self.assertIsNone(parse_coordinate_pick_payload("not json"))
+        self.assertIsNone(parse_coordinate_pick_payload(
+            json.dumps({"x": "bad", "y": 2})))
+
+    def test_parse_coordinate_move_payload(self):
+        raw = json.dumps({
+            "type": "move",
+            "axis": "y",
+            "x": 123.6,
+            "y": 45.2,
+            "viewport_width": 1024,
+            "viewport_height": 720,
+        })
+        self.assertEqual(
+            parse_coordinate_move_payload(raw), (124, 45, "Y", 1024.0, 720.0))
+        self.assertEqual(
+            parse_coordinate_move_payload(json.dumps({
+                "type": "move", "x": 1, "y": 2})),
+            (1, 2, "X", 0.0, 0.0))
+        self.assertIsNone(parse_coordinate_move_payload(
+            json.dumps({"x": 1, "y": 2})))
+        self.assertIsNone(parse_coordinate_move_payload("not json"))
+
+    def test_parse_coordinate_axis_payload(self):
+        self.assertEqual(
+            parse_coordinate_axis_payload(
+                json.dumps({"type": "axis", "axis": "y"})), "Y")
+        self.assertEqual(
+            parse_coordinate_axis_payload(
+                json.dumps({"type": "axis", "axis": "X"})), "X")
+        self.assertIsNone(parse_coordinate_axis_payload(
+            json.dumps({"type": "axis", "axis": "diagonal"})))
+        self.assertIsNone(parse_coordinate_axis_payload(
+            json.dumps({"x": 1, "y": 2})))
+        self.assertIsNone(parse_coordinate_axis_payload("not json"))
+
+    def test_coordinate_overlay_only_shows_x_and_y(self):
+        from isoxya.ui.browser.coordinate_overlay import (
+            BrowserCoordinateOverlayMixin,
+            coordinate_overlay_field_texts,
+            map_coordinate_to_overlay,
+        )
+        texts = coordinate_overlay_field_texts(270, 410)
+        self.assertEqual(texts, {"x": "X:270.0", "y": "Y:410.0"})
+        for removed in ("P:", "Xv", "Yv", "Prs", "Size"):
+            self.assertNotIn(removed, " ".join(texts.values()))
+        self.assertEqual(
+            map_coordinate_to_overlay(
+                512, 360, 1024, 720, 10, 20, 512, 360),
+            (266.0, 200.0))
+        self.assertEqual(
+            map_coordinate_to_overlay(10, 20, 0, 0, 4, 5, 100, 200),
+            (14.0, 25.0))
+
+        class Canvas:
+            queued = 0
+
+            def queue_draw(self):
+                self.queued += 1
+
+        class Label:
+            def __init__(self):
+                self.classes = set()
+
+            def add_css_class(self, name):
+                self.classes.add(name)
+
+            def remove_css_class(self, name):
+                self.classes.discard(name)
+
+        class Overlay(BrowserCoordinateOverlayMixin):
+            pass
+
+        overlay = Overlay()
+        overlay.coordinate_picker_overlay_active = True
+        overlay.coordinate_picker_overlay_canvas = Canvas()
+        overlay.coordinate_picker_overlay_labels = {
+            "x": Label(), "y": Label()}
+        overlay._sync_coordinate_picker_overlay_axis("Y")
+        self.assertNotIn(
+            "coordinate-picker-overlay-cell-active",
+            overlay.coordinate_picker_overlay_labels["x"].classes)
+        self.assertIn(
+            "coordinate-picker-overlay-cell-active",
+            overlay.coordinate_picker_overlay_labels["y"].classes)
+        overlay.on_coordinate_picker_overlay_motion(None, 256.5, 144.25)
+        self.assertEqual(
+            overlay.coordinate_picker_overlay_widget_point,
+            (256.5, 144.25))
+        self.assertEqual(
+            overlay._coordinate_picker_overlay_draw_point(800, 600),
+            (256.5, 144.25))
+        self.assertEqual(overlay.coordinate_picker_overlay_canvas.queued, 1)
+
     def test_apply_mode_javascript_quotes_the_selector(self):
         js = frame_scripts.apply_mode_js(True, False, 'CSS "Selector"')
         self.assertIn("recorder: true", js)
@@ -219,6 +348,23 @@ class RecorderActionsTest(unittest.TestCase):
         self.assertIn("__eyedropperBy", frame_scripts.FRAME_SCRIPT)
         self.assertIn("var method = window.__eyedropperBy", frame_scripts.FRAME_SCRIPT)
 
+    def test_apply_mode_javascript_carries_coordinate_recording(self):
+        js = frame_scripts.apply_mode_js(True, False, coordinates=True)
+        self.assertIn("coordinates: true", js)
+        self.assertIn("__isoxyaCoordinates", frame_scripts.FRAME_SCRIPT)
+        self.assertIn("__isoxyaCoordinates", js)
+
+    def test_apply_mode_javascript_carries_coordinate_picker_state(self):
+        js = frame_scripts.apply_mode_js(
+            False, False, coordinate_picker=True, coordinate_picker_axis="y")
+        self.assertIn("coordinate_picker: true", js)
+        self.assertIn(f"coordinate_picker_axis: {json.dumps('Y')}", js)
+        self.assertIn("__coordinatePickerEnabled", frame_scripts.FRAME_SCRIPT)
+        self.assertIn("__coordinatePickerAxis", frame_scripts.FRAME_SCRIPT)
+        invalid = frame_scripts.apply_mode_js(
+            False, False, coordinate_picker_axis="sideways")
+        self.assertIn(f"coordinate_picker_axis: {json.dumps('X')}", invalid)
+
     def test_frame_script_carries_the_iframe_bridge(self):
         for marker in (
             "__isoxyaFrameBridge",
@@ -228,6 +374,7 @@ class RecorderActionsTest(unittest.TestCase):
             "frame_path",
             "recorderHandler",
             "xpathHandler",
+            "coordinateHandler",
             "flush: true",
             "__isoxyaRecorderDiscardPending",
             "__isoxyaEnsureEyedropperStyle",
@@ -241,6 +388,34 @@ class RecorderActionsTest(unittest.TestCase):
         self.assertIn("document.addEventListener('mousemove'", script)
         self.assertIn("document.elementFromPoint(pointerX, pointerY)", script)
         self.assertIn("highlightAtPointer()", script)
+
+    def test_frame_script_captures_viewport_coordinates(self):
+        script = frame_scripts.FRAME_SCRIPT
+        for marker in (
+            "__isoxyaCoordinatePickerInjected",
+            "postNative('coordinateHandler'",
+            "Math.round(Number(e.clientX) || 0)",
+            "Math.round(Number(e.clientY) || 0)",
+            "axis: axis",
+            "value: axis === 'Y' ? y : x",
+            "&& !window.__coordinatePickerEnabled",
+            "__isoxyaCoordinatePickerSetActive",
+            "__isoxya_coordinate_picker_style",
+            "isoxya-coordinate-picking",
+            "cursor: crosshair !important",
+            "type: 'move'",
+            "viewport_width: window.innerWidth || 0",
+            "viewport_height: window.innerHeight || 0",
+            "reportCoordinatePickerMove",
+            "setCoordinatePickerAxis",
+            "e.code === 'KeyX'",
+            "e.code === 'KeyY'",
+            "type: 'axis'",
+        ):
+            self.assertIn(marker, script)
+        self.assertNotIn("data:image/svg+xml", script)
+        self.assertNotIn("__isoxya_coordinate_picker_ui", script)
+        self.assertNotIn("__isoxyaCoordinatePointer", script)
 
     def test_frame_script_supports_new_event_types(self):
         for marker in (
@@ -281,6 +456,31 @@ class RecorderActionsTest(unittest.TestCase):
         self.assertIn("dragSource", frame_scripts.FRAME_SCRIPT)
         self.assertIn("drag_source", frame_scripts.FRAME_SCRIPT)
 
+    def test_frame_script_records_coordinate_mode_keys(self):
+        script = frame_scripts.FRAME_SCRIPT
+        for marker in (
+            "keyBuffer",
+            "flushKeyBuffer",
+            "appendKeyText",
+            "printableKey",
+            "type: 'keytext'",
+            "coordinates: true",
+            "document.addEventListener('compositionend'",
+            "document.addEventListener('paste'",
+        ):
+            self.assertIn(marker, script)
+
+        recorder_path = REPO_ROOT / "isoxya" / "ui" / "browser" / "recorder.py"
+        source = recorder_path.read_text(encoding="utf-8")
+        self.assertIn('data.get("type") in ("type", "keytext")', source)
+        self.assertIn('data.get("coordinates") is True', source)
+        event_path = (REPO_ROOT / "isoxya" / "ui" / "browser" /
+                      "recorder_event.py")
+        event_source = event_path.read_text(encoding="utf-8")
+        self.assertIn('ev_type == "keytext"', event_source)
+        self.assertIn('"name": "Press_Keys"', event_source)
+        self.assertIn('"send_as": "Text"', event_source)
+
     def test_tabs_install_a_user_script_in_every_frame(self):
         tabs_path = REPO_ROOT / "isoxya" / "ui" / "browser" / "tabs.py"
         source = tabs_path.read_text(encoding="utf-8")
@@ -307,7 +507,8 @@ class RecorderActionsTest(unittest.TestCase):
         self.assertIn("drop_empty_frame_switches", source)
         self.assertIn("parse_recorded_event", source)
         self.assertIn("_apply_browser_capture_mode", source)
-        self.assertIn('getattr(self, "is_recording", False)', source)
+        self.assertIn("active_browser_tool", source)
+        self.assertIn("BROWSER_TOOL_RECORDER", source)
         self.assertIn("is_flush", source)
         self.assertIn("frame_path", source)
         self.assertIn("_queue_recorded_action", source)
@@ -318,7 +519,8 @@ class RecorderActionsTest(unittest.TestCase):
         self.assertIn("RECORDER_PROBE_TIMEOUT", source)
 
     def test_recorder_handles_new_event_types(self):
-        recorder_path = REPO_ROOT / "isoxya" / "ui" / "browser" / "recorder.py"
+        recorder_path = (REPO_ROOT / "isoxya" / "ui" / "browser" /
+                         "recorder_event.py")
         source = recorder_path.read_text(encoding="utf-8")
         self.assertIn('"Double_Click_Element"', source)
         self.assertIn('"Right_Click_Element"', source)
@@ -330,7 +532,7 @@ class RecorderActionsTest(unittest.TestCase):
         self.assertIn("ev_type == \"hover\"", source)
         self.assertIn("ev_type == \"dragstart\"", source)
         self.assertIn("ev_type == \"drop\"", source)
-        self.assertIn("ev_type == \"fileinput\"", source)
+        self.assertIn('"select", "check", "fileinput"', source)
 
 
 if __name__ == "__main__":

@@ -513,6 +513,7 @@ class CdpDriverTest(unittest.TestCase):
         self.assertEqual(received, ['{"type":"click"}'])
         self.assertIn("recorderHandler", BRIDGE_SCRIPT)
         self.assertIn("xpathHandler", BRIDGE_SCRIPT)
+        self.assertIn("coordinateHandler", BRIDGE_SCRIPT)
 
     def test_bridge_installs_the_binding_before_page_scripts(self):
         from isoxya.browser.cdp.bridge import CdpScriptBridge

@@ -61,7 +61,8 @@ class _FakeSwitchToWithNewWindow(_FakeSwitchTo):
         super().__init__(driver)
         self.tab_window = window
 
-    def new_window(self, type_hint="tab", profile_name=None):
+    def new_window(self, type_hint="tab", profile_name=None, viewport=None):
+        self.last_viewport = viewport
         self.tab_window.create_browser_tab(
             "about:blank", select=True, profile_name=profile_name)
         return self.driver.current
@@ -121,9 +122,9 @@ class FakeTabWindow(FakeWindow):
 
 
 def _record(name="Add", variables=None, body=None, subflow_inputs=None,
-            subflow_protected=False, subflow_description="",
+            subflow_description="",
             subflow_input_descriptions=None, subflow_tab_mode=None,
-            subflow_tab_profile=None):
+            subflow_tab_profile=None, subflow_resolution=None):
     body = body or []
     ensure_action_ids(body)
     return {
@@ -132,11 +133,11 @@ def _record(name="Add", variables=None, body=None, subflow_inputs=None,
         "actions": body,
         "webdriver_config": {}, "project_locked": False, "chat": [],
         "subflow_inputs": subflow_inputs,
-        "subflow_protected": subflow_protected,
         "subflow_description": subflow_description,
         "subflow_input_descriptions": dict(subflow_input_descriptions or {}),
         "subflow_tab_mode": subflow_tab_mode,
         "subflow_tab_profile": subflow_tab_profile,
+        "subflow_resolution": subflow_resolution,
         "missing": False,
     }
 
@@ -374,13 +375,15 @@ class SubflowRuntimeTest(unittest.TestCase):
         body[0]["url"] = "https://example.com"
         window = FakeTabWindow(driver, [_record(
             variables={}, body=body, subflow_tab_mode="separate",
-            subflow_tab_profile="Work")])
+            subflow_tab_profile="Work",
+            subflow_resolution="1440x900")])
         driver.switch_to = _FakeSwitchToWithNewWindow(driver, window)
         with mock.patch(
                 "isoxya.browser.selection.resolve_profile",
                 return_value="Work"):
             execute_actions(window, [_call(arguments="")], {}, driver)
         self.assertEqual(window.created_profiles, ["Work"])
+        self.assertEqual(driver.switch_to.last_viewport, (1440, 900))
         self.assertEqual(driver.visited,
                          [("tab-2", "https://example.com")])
         self.assertEqual(driver.current, "original")
@@ -480,7 +483,8 @@ class AISubflowToolTest(unittest.TestCase):
         self.assertEqual(summary["action_count"], 3)
 
     def test_get_subflow_reads_variables_and_tree(self):
-        prepared = prepare_tool(self.window, "get_subflow", {"id": "Add"})
+        prepared = prepare_tool(self.window, "inspect", {
+            "kind": "subflow", "op": "tree", "id": "Add"})
         self.assertEqual(prepared["kind"], "read")
         result = execute_tool(self.window, prepared)
         self.assertTrue(result["ok"])
@@ -498,44 +502,49 @@ class AISubflowToolTest(unittest.TestCase):
         self.assertEqual(
             [item["name"] for item in overview["subflows"][0]["inputs"]],
             ["shown"])
-        prepared = prepare_tool(self.window, "get_subflow", {"id": "Add"})
+        prepared = prepare_tool(self.window, "inspect", {
+            "kind": "subflow", "op": "tree", "id": "Add"})
         payload = json.loads(execute_tool(self.window, prepared)["content"])
         self.assertEqual(
             [item["path"] for item in payload["inputs"]], ["shown"])
 
     def test_missing_reference_is_reported(self):
         prepared = prepare_tool(
-            self.window, "get_subflow", {"id": "missing"})
+            self.window, "inspect",
+            {"kind": "subflow", "op": "tree", "id": "missing"})
         result = execute_tool(self.window, prepared)
         self.assertFalse(result["ok"])
         self.assertIn("no subflow", result["content"])
 
-    def test_list_subflows_returns_descriptions_and_protection(self):
+    def test_list_subflows_returns_descriptions_and_call_settings(self):
         self.window.subflows = [
             _record(
                 name="Add", body=_add_body(),
                 subflow_description="Adds two numbers.",
                 subflow_input_descriptions={"a": "First number."},
             ),
-            _record(name="Secret", subflow_protected=True),
+            _record(name="Other"),
         ]
-        prepared = prepare_tool(self.window, "list_subflows", {})
+        prepared = prepare_tool(
+            self.window, "inspect", {"kind": "subflow", "op": "list"})
         payload = json.loads(execute_tool(self.window, prepared)["content"])
         self.assertEqual([item["name"] for item in payload["subflows"]],
-                         ["Add", "Secret"])
+                         ["Add", "Other"])
         self.assertEqual(payload["subflows"][0]["description"],
                          "Adds two numbers.")
         self.assertEqual(payload["subflows"][0]["inputs"][0]["description"],
                          "First number.")
-        self.assertTrue(payload["subflows"][1]["protected"])
+        self.assertNotIn("protected", payload["subflows"][1])
 
     def test_documentation_carries_inputs_outputs_and_switch_command(self):
         self.window.subflows = [_record(
             body=_add_body(), subflow_description="Adds two numbers.",
             subflow_input_descriptions={"a": "First number."},
-            subflow_tab_mode="separate", subflow_tab_profile="Work")]
+            subflow_tab_mode="separate", subflow_tab_profile="Work",
+            subflow_resolution="1440x900")]
         prepared = prepare_tool(
-            self.window, "get_subflow_documentation", {"id": "Add"})
+            self.window, "inspect",
+            {"kind": "subflow", "op": "documentation", "id": "Add"})
         payload = json.loads(execute_tool(self.window, prepared)["content"])
         self.assertEqual(payload["description"], "Adds two numbers.")
         self.assertEqual([item["name"] for item in payload["inputs"]],
@@ -544,32 +553,25 @@ class AISubflowToolTest(unittest.TestCase):
                          "First number.")
         self.assertEqual(payload["outputs"], ["sum"])
         self.assertEqual(payload["call"], {
-            "tab_mode": "separate", "tab_profile": "Work"})
+            "tab_mode": "separate", "tab_profile": "Work",
+            "resolution": "1440x900"})
         self.assertEqual(payload["switch_command"], "subflows\\switch_to\\Add")
-        self.assertTrue(payload["editable"])
         self.assertIn("subflows\\switch_back", payload["notes"])
 
-    def test_list_subflows_reports_the_call_tab_and_profile(self):
+    def test_list_subflows_reports_the_call_tab_profile_and_resolution(self):
         self.window.subflows = [
             _record(name="Tabbed", subflow_tab_mode="separate",
-                    subflow_tab_profile="Work"),
+                    subflow_tab_profile="Work",
+                    subflow_resolution="1440x900"),
             _record(name="Inline", subflow_tab_mode="same",
-                    subflow_tab_profile="Work"),
+                    subflow_tab_profile="Work",
+                    subflow_resolution="1440x900"),
         ]
-        prepared = prepare_tool(self.window, "list_subflows", {})
+        prepared = prepare_tool(
+            self.window, "inspect", {"kind": "subflow", "op": "list"})
         payload = json.loads(execute_tool(self.window, prepared)["content"])
         self.assertEqual(payload["subflows"][0]["call"], {
-            "tab_mode": "separate", "tab_profile": "Work"})
+            "tab_mode": "separate", "tab_profile": "Work",
+            "resolution": "1440x900"})
         self.assertEqual(payload["subflows"][1]["call"], {
-            "tab_mode": "same", "tab_profile": None})
-
-    def test_protected_subflow_documentation_is_not_editable(self):
-        self.window.subflows = [_record(
-            body=_add_body(), subflow_protected=True)]
-        prepared = prepare_tool(
-            self.window, "get_subflow_documentation", {"id": "Add"})
-        payload = json.loads(execute_tool(self.window, prepared)["content"])
-        self.assertFalse(payload["editable"])
-        self.assertIsNone(payload["switch_command"])
-        self.assertIn("protected", payload["notes"].lower())
-        self.assertIn("user can still open", payload["notes"].lower())
+            "tab_mode": "same", "tab_profile": None, "resolution": None})

@@ -728,15 +728,14 @@ class SubflowArgumentsView(_View):
             f"{name} — {docs.get('action_count', 0)} action(s)")
         description = docs.get("description") or "No description provided."
         self._add_docs_row("Description", description)
-        status = ("Protected (read-only)" if docs.get("protected")
-                  else "Editable")
-        self._add_docs_row("Status", status)
         call = docs.get("call") or {}
         tab_mode = str(call.get("tab_mode") or "")
         tab_label = SUBFLOW_TAB_MODE_LABELS.get(tab_mode, tab_mode)
         details = [tab_label] if tab_label else []
         if tab_mode == SUBFLOW_TAB_SEPARATE and call.get("tab_profile"):
             details.append(f"profile: {call['tab_profile']}")
+        if tab_mode == SUBFLOW_TAB_SEPARATE and call.get("resolution"):
+            details.append(f"resolution: {call['resolution']}")
         if details:
             self._add_docs_row("Call tab", " · ".join(details))
         self._add_docs_row(

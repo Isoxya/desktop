@@ -86,7 +86,8 @@ class SubflowCommandWindowTest(unittest.TestCase):
                          ["Set_Variable", "Math_Operation"])
 
         # The agent reads them and may change them with the same commands.
-        prepared = prepare_tool(window, "list_subflows", {})
+        prepared = prepare_tool(
+            window, "inspect", {"kind": "subflow", "op": "list"})
         listing = json.loads(execute_tool(window, prepared)["content"])
         self.assertEqual(
             [(s["name"], s["storage"]) for s in listing["subflows"]],
@@ -111,7 +112,8 @@ class SubflowCommandWindowTest(unittest.TestCase):
         agent_record = window.local_subflows[1]
         self.assertEqual(len(agent_record["actions"]), 1)
         prepared = prepare_tool(
-            window, "get_subflow_documentation", {"id": "FromAgent"})
+            window, "inspect",
+            {"kind": "subflow", "op": "documentation", "id": "FromAgent"})
         info = json.loads(execute_tool(window, prepared)["content"])
         self.assertEqual(info["storage"], "project")
 

@@ -62,7 +62,6 @@ class _Host(WINDOW_SESSION_MIXIN):
         self.project_inputs = []
         self.project_outputs = []
         self.subflow_inputs = None
-        self.subflow_protected = None
         self.subflow_description = ""
         self.subflow_input_descriptions = {}
         self.ui_preferences = {}

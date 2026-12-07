@@ -20,8 +20,8 @@ from isoxya.actions.tree import ensure_action_ids
 from isoxya.projects.core.errors import StateLoadError
 from isoxya.projects.core.subflows import (
     normalize_subflow_description, normalize_subflow_input_descriptions,
-    normalize_subflow_inputs, normalize_subflow_tab_mode,
-    normalize_subflow_tab_profile,
+    normalize_subflow_inputs, normalize_subflow_resolution,
+    normalize_subflow_tab_mode, normalize_subflow_tab_profile,
 )
 from isoxya.secrets import decode_secret_values, encode_secret_values
 
@@ -47,7 +47,7 @@ def name_problem(name):
 
 def local_record(name, actions=None, variables=None, inputs=None,
                  description="", input_descriptions=None, tab_mode=None,
-                 tab_profile=None, protected=False):
+                 tab_profile=None, resolution=None):
     """The in-memory record of one local subflow."""
     name = clean_name(name)
     return {
@@ -60,11 +60,11 @@ def local_record(name, actions=None, variables=None, inputs=None,
         "project_locked": False,
         "chat": [],
         "subflow_inputs": inputs,
-        "subflow_protected": bool(protected),
         "subflow_description": str(description or ""),
         "subflow_input_descriptions": dict(input_descriptions or {}),
         "subflow_tab_mode": tab_mode,
         "subflow_tab_profile": tab_profile,
+        "subflow_resolution": resolution,
         "missing": False,
         "loaded": True,
         "local": True,
@@ -123,8 +123,6 @@ def to_storage(records):
             record.get("subflow_input_descriptions") or None, variables)
         if described:
             entry["input_descriptions"] = described
-        if record.get("subflow_protected"):
-            entry["protected"] = True
         tab_mode = normalize_subflow_tab_mode(record.get("subflow_tab_mode"))
         if tab_mode is not None:
             entry["tab_mode"] = tab_mode
@@ -132,6 +130,10 @@ def to_storage(records):
             record.get("subflow_tab_profile"))
         if tab_profile:
             entry["tab_profile"] = tab_profile
+        resolution = normalize_subflow_resolution(
+            record.get("subflow_resolution"))
+        if resolution:
+            entry["resolution"] = resolution
         stored.append(entry)
     return stored
 
@@ -172,7 +174,7 @@ def from_storage(value, validate_actions=None):
                 entry.get("input_descriptions"), variables) or {},
             normalize_subflow_tab_mode(entry.get("tab_mode")),
             normalize_subflow_tab_profile(entry.get("tab_profile")),
-            bool(entry.get("protected"))))
+            normalize_subflow_resolution(entry.get("resolution"))))
     return records
 
 

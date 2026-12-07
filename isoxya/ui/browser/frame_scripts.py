@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Page-side recorder and eyedropper code for every frame.
+"""Page-side recorder, eyedropper and coordinate picker code for every frame.
 
 The embedded browser injects this script through a WebKit user script with
 ``ALL_FRAMES`` so elements inside iframes are reachable too.  A small message
-bridge lets the top frame hand the current recorder/eyedropper state down to
-frames that load later.
+bridge lets the top frame hand the current capture state down to frames that
+load later.
 """
 
 import json
@@ -21,12 +21,16 @@ FRAME_SCRIPT = r"""
     // One token drives the CSS rule and every class mutation below.
     var highlightClass = '__ISOXYA_HIGHLIGHT_CLASS__';
     var currentMode = {recorder: false, eyedropper: false, method: DEFAULT_METHOD,
-                       eyedropper_method: DEFAULT_METHOD};
+                       eyedropper_method: DEFAULT_METHOD, coordinates: false,
+                       coordinate_picker: false, coordinate_picker_axis: 'X'};
     window.__isoxyaMode = currentMode;
     window.__recorderActive = false;
     window.__recorderBy = DEFAULT_METHOD;
     window.__eyedropperBy = DEFAULT_METHOD;
     window.__eyedropperEnabled = false;
+    window.__isoxyaCoordinates = false;
+    window.__coordinatePickerEnabled = false;
+    window.__coordinatePickerAxis = 'X';
 
     // Remember the pointer so re-applying the eyedropper mode (after a tab
     // switch, reload, or iframe ready message) can restore its highlight
@@ -144,8 +148,11 @@ FRAME_SCRIPT = r"""
         mode = mode || {};
         var wasRecorder = !!window.__recorderActive;
         var wasEyedropper = !!window.__eyedropperEnabled;
+        var wasCoordinatePicker = !!window.__coordinatePickerEnabled;
+        var opensPicker = (!!mode.eyedropper && !wasEyedropper) ||
+            (!!mode.coordinate_picker && !wasCoordinatePicker);
         var flushBeforeSwitch = wasRecorder &&
-            (!mode.recorder || (mode.eyedropper && !wasEyedropper));
+            (!mode.recorder || opensPicker);
         if (flushBeforeSwitch) {
             if (mode.flush === false) {
                 if (window.__isoxyaRecorderDiscardPending) {
@@ -155,18 +162,34 @@ FRAME_SCRIPT = r"""
                 try { window.__recorderFlush(); } catch (e) {}
             }
         }
+        var pickerAxis = String(mode.coordinate_picker_axis ||
+            currentMode.coordinate_picker_axis || 'X').trim().toUpperCase();
+        if (pickerAxis !== 'X' && pickerAxis !== 'Y') pickerAxis = 'X';
         currentMode = {
             recorder: !!mode.recorder,
             eyedropper: !!mode.eyedropper,
             method: mode.method || currentMode.method || DEFAULT_METHOD,
             eyedropper_method: mode.eyedropper_method ||
-                mode.method || currentMode.eyedropper_method || DEFAULT_METHOD
+                mode.method || currentMode.eyedropper_method || DEFAULT_METHOD,
+            coordinates: !!mode.coordinates,
+            coordinate_picker: !!mode.coordinate_picker,
+            coordinate_picker_axis: pickerAxis
         };
         window.__isoxyaMode = currentMode;
         window.__recorderActive = currentMode.recorder;
         window.__recorderBy = currentMode.method;
         window.__eyedropperBy = currentMode.eyedropper_method;
         window.__eyedropperEnabled = currentMode.eyedropper;
+        window.__isoxyaCoordinates = currentMode.coordinates;
+        window.__coordinatePickerEnabled = currentMode.coordinate_picker;
+        window.__coordinatePickerAxis = currentMode.coordinate_picker_axis;
+        if (window.__isoxyaCoordinatePickerSetActive) {
+            try {
+                window.__isoxyaCoordinatePickerSetActive(
+                    currentMode.coordinate_picker,
+                    currentMode.coordinate_picker_axis);
+            } catch (e) {}
+        }
         if (!currentMode.eyedropper) {
             clearHighlight();
         } else if (window.__isoxyaEnsureEyedropperStyle) {
@@ -223,21 +246,73 @@ FRAME_SCRIPT = r"""
 
         var pending = null;
         var lastX = window.scrollX, lastY = window.scrollY, scrollTimer = null;
+        // Coordinate recording captures keys directly so shortcuts work on
+        // pages without a focused text field.  Consecutive printable keys are
+        // coalesced into one literal-text Press_Keys action.
+        var keyBuffer = '', keyTimer = null;
+
+        function eventPoint(e) {
+            return {
+                x: Math.round(Number(e.clientX) || 0),
+                y: Math.round(Number(e.clientY) || 0)
+            };
+        }
 
         function recorderActive() {
-            return !!window.__recorderActive && !window.__eyedropperEnabled;
+            return !!window.__recorderActive && !window.__eyedropperEnabled
+                && !window.__coordinatePickerEnabled;
+        }
+
+        function canRecord(locator) {
+            return !!locator || !!window.__isoxyaCoordinates;
+        }
+
+        function flushKeyBuffer() {
+            if (keyTimer) {
+                clearTimeout(keyTimer);
+                keyTimer = null;
+            }
+            if (!keyBuffer) return;
+            var text = keyBuffer;
+            keyBuffer = '';
+            postNative('recorderHandler', {
+                type: 'keytext', by: window.__recorderBy,
+                selector: '', value: text, flush: true,
+                coordinates: true, frame_path: getFramePath()
+            });
+        }
+
+        function scheduleKeyFlush() {
+            if (keyTimer) clearTimeout(keyTimer);
+            keyTimer = setTimeout(function() {
+                keyTimer = null;
+                if (!recorderActive()) {
+                    keyBuffer = '';
+                    return;
+                }
+                flushKeyBuffer();
+            }, 350);
+        }
+
+        function appendKeyText(text) {
+            if (!text) return;
+            keyBuffer += text;
+            scheduleKeyFlush();
         }
 
         function flushPending() {
+            flushKeyBuffer();
             if (!pending) return;
             var target = pending;
             pending = null;
             if (!recorderActive()) return;
             var locator = getLocator(target, window.__recorderBy);
-            if (locator) {
+            if (canRecord(locator)) {
                 postNative('recorderHandler', {
-                    type: 'type', by: window.__recorderBy, selector: locator,
+                    type: 'type', by: window.__recorderBy,
+                    selector: locator || '',
                     value: target.value || '', flush: true,
+                    coordinates: !!window.__isoxyaCoordinates,
                     frame_path: getFramePath()
                 });
             }
@@ -245,6 +320,11 @@ FRAME_SCRIPT = r"""
         window.__recorderFlush = flushPending;
         window.__isoxyaRecorderDiscardPending = function() {
             pending = null;
+            keyBuffer = '';
+            if (keyTimer) {
+                clearTimeout(keyTimer);
+                keyTimer = null;
+            }
         };
         window.__isoxyaRecorderResetScroll = function() {
             lastX = window.scrollX;
@@ -263,8 +343,35 @@ FRAME_SCRIPT = r"""
             // File inputs are recorded via mousedown → fileinput, not type.
             if (target.tagName.toLowerCase() === 'input'
                 && target.type === 'file') return;
+            if (window.__isoxyaCoordinates) {
+                // Keydown records ordinary typing.  Keep this fallback for
+                // text inserted without a key event, such as a virtual
+                // keyboard; composition is reported on compositionend.
+                if (keyBuffer || e.isComposing) return;
+                if (e.inputType === 'insertText' && e.data) {
+                    appendKeyText(e.data);
+                }
+                return;
+            }
             if (pending && pending !== target) flushPending();
             pending = target;
+        }, true);
+
+        document.addEventListener('compositionend', function(e) {
+            if (!recorderActive() || !window.__isoxyaCoordinates) return;
+            if (e.data) appendKeyText(e.data);
+        }, true);
+
+        document.addEventListener('paste', function(e) {
+            if (!recorderActive() || !window.__isoxyaCoordinates) return;
+            var text = '';
+            try {
+                var clipboard = e.clipboardData || window.clipboardData;
+                text = clipboard ? clipboard.getData('text') || '' : '';
+            } catch (err) {
+                text = '';
+            }
+            if (text) appendKeyText(text);
         }, true);
 
         document.addEventListener('change', function(e) {
@@ -308,9 +415,12 @@ FRAME_SCRIPT = r"""
                 return;
             }
             var locator = getLocator(target, window.__recorderBy);
-            if (!locator) return;
+            if (!canRecord(locator)) return;
+            var point = eventPoint(e);
             postNative('recorderHandler', {
-                type: 'click', by: window.__recorderBy, selector: locator,
+                type: 'click', by: window.__recorderBy,
+                selector: locator || '',
+                x: point.x, y: point.y, button: e.button,
                 frame_path: getFramePath()
             });
         }, true);
@@ -319,9 +429,12 @@ FRAME_SCRIPT = r"""
             if (!recorderActive()) return;
             flushPending();
             var locator = getLocator(e.target, window.__recorderBy);
-            if (!locator) return;
+            if (!canRecord(locator)) return;
+            var point = eventPoint(e);
             postNative('recorderHandler', {
-                type: 'dblclick', by: window.__recorderBy, selector: locator,
+                type: 'dblclick', by: window.__recorderBy,
+                selector: locator || '',
+                x: point.x, y: point.y,
                 frame_path: getFramePath()
             });
         }, true);
@@ -331,9 +444,12 @@ FRAME_SCRIPT = r"""
             e.preventDefault();
             flushPending();
             var locator = getLocator(e.target, window.__recorderBy);
-            if (!locator) return;
+            if (!canRecord(locator)) return;
+            var point = eventPoint(e);
             postNative('recorderHandler', {
-                type: 'contextmenu', by: window.__recorderBy, selector: locator,
+                type: 'contextmenu', by: window.__recorderBy,
+                selector: locator || '',
+                x: point.x, y: point.y,
                 frame_path: getFramePath()
             });
         }, true);
@@ -343,9 +459,12 @@ FRAME_SCRIPT = r"""
             var target = e.target;
             if (!target || !target.tagName) return;
             var locator = getLocator(target, window.__recorderBy);
-            if (!locator) return;
+            if (!canRecord(locator)) return;
+            var point = eventPoint(e);
             postNative('recorderHandler', {
-                type: 'hover', by: window.__recorderBy, selector: locator,
+                type: 'hover', by: window.__recorderBy,
+                selector: locator || '',
+                x: point.x, y: point.y,
                 frame_path: getFramePath()
             });
         }, true);
@@ -356,14 +475,19 @@ FRAME_SCRIPT = r"""
             var target = e.target;
             if (!target || !target.tagName) return;
             var locator = getLocator(target, window.__recorderBy);
-            if (!locator) return;
+            if (!canRecord(locator)) return;
+            var point = eventPoint(e);
             dragSource = {
-                locator: locator,
+                locator: locator || '',
                 by: window.__recorderBy,
+                x: point.x,
+                y: point.y,
                 frame_path: getFramePath()
             };
             postNative('recorderHandler', {
-                type: 'dragstart', by: window.__recorderBy, selector: locator,
+                type: 'dragstart', by: window.__recorderBy,
+                selector: locator || '',
+                x: point.x, y: point.y,
                 frame_path: getFramePath()
             });
         }, true);
@@ -374,15 +498,20 @@ FRAME_SCRIPT = r"""
             var target = e.target;
             if (!target || !target.tagName) return;
             var locator = getLocator(target, window.__recorderBy);
-            if (!locator) return;
+            if (!canRecord(locator)) return;
+            var point = eventPoint(e);
             var dragPayload = {
-                type: 'drop', by: window.__recorderBy, selector: locator,
+                type: 'drop', by: window.__recorderBy,
+                selector: locator || '',
+                x: point.x, y: point.y,
                 frame_path: getFramePath()
             };
             if (dragSource) {
                 dragPayload.drag_source = {
                     selector: dragSource.locator,
                     by: dragSource.by,
+                    x: dragSource.x,
+                    y: dragSource.y,
                     frame_path: dragSource.frame_path
                 };
             }
@@ -390,15 +519,56 @@ FRAME_SCRIPT = r"""
             dragSource = null;
         }, true);
 
+        var modifierKeys = ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock',
+                            'AltGraph', 'OS', 'Super'];
+        var specialKeyNames = {
+            'Enter': 'ENTER', 'Tab': 'TAB', 'Escape': 'ESCAPE',
+            'ArrowUp': 'ARROW_UP', 'ArrowDown': 'ARROW_DOWN',
+            'ArrowLeft': 'ARROW_LEFT', 'ArrowRight': 'ARROW_RIGHT',
+            'Backspace': 'BACKSPACE', 'Delete': 'DELETE', 'Insert': 'INSERT',
+            'Home': 'HOME', 'End': 'END', 'PageUp': 'PAGE_UP',
+            'PageDown': 'PAGE_DOWN'
+        };
+        function recorderKeyName(e) {
+            if (!e.key || modifierKeys.indexOf(e.key) !== -1) return null;
+            var named = specialKeyNames[e.key];
+            if (named) return named;
+            if (/^F([1-9]|1[0-2])$/.test(e.key)) return e.key;
+            return null;
+        }
+
+        function printableKey(e) {
+            if (!e.key || e.ctrlKey || e.metaKey || e.altKey) return '';
+            if (e.key === 'Spacebar') return ' ';
+            return e.key.length === 1 ? e.key : '';
+        }
+
         document.addEventListener('keydown', function(e) {
             if (!recorderActive()) return;
-            if (['Enter', 'Tab', 'Escape'].indexOf(e.key) === -1) return;
+            if (window.__isoxyaCoordinates) {
+                // Composition keys belong to the IME, not the page; the
+                // committed text arrives on compositionend.
+                if (e.isComposing) return;
+                var typed = printableKey(e);
+                if (typed) {
+                    appendKeyText(typed);
+                    return;
+                }
+            }
+            var keyName = recorderKeyName(e);
+            if (!keyName) return;
+            if (!window.__isoxyaCoordinates &&
+                ['ENTER', 'TAB', 'ESCAPE'].indexOf(keyName) === -1) {
+                return;
+            }
             flushPending();
             var locator = getLocator(e.target, window.__recorderBy);
-            if (!locator) return;
+            if (!canRecord(locator)) return;
             postNative('recorderHandler', {
-                type: 'keypress', by: window.__recorderBy, selector: locator,
-                key: e.key.toUpperCase(), frame_path: getFramePath()
+                type: 'keypress', by: window.__recorderBy,
+                selector: locator || '',
+                key: keyName, coordinates: !!window.__isoxyaCoordinates,
+                frame_path: getFramePath()
             });
         }, true);
 
@@ -418,6 +588,134 @@ FRAME_SCRIPT = r"""
                     });
                 }
             }, 250);
+        }, true);
+    }
+
+    if (!window.__isoxyaCoordinatePickerInjected) {
+        window.__isoxyaCoordinatePickerInjected = true;
+
+        function ensureCoordinatePickerStyle() {
+            if (document.getElementById('__isoxya_coordinate_picker_style')) {
+                return;
+            }
+            var parent = document.head || document.documentElement;
+            if (!parent) {
+                document.addEventListener(
+                    'DOMContentLoaded', ensureCoordinatePickerStyle,
+                    { once: true });
+                return;
+            }
+            var style = document.createElement('style');
+            style.id = '__isoxya_coordinate_picker_style';
+            // Use the operating system's standard crosshair pointer.  The
+            // axes and coordinate strip are native GTK widgets over the page.
+            style.textContent =
+                'html.isoxya-coordinate-picking, ' +
+                'html.isoxya-coordinate-picking * {' +
+                    'cursor: crosshair !important;' +
+                '}';
+            parent.appendChild(style);
+        }
+
+        function setCoordinatePickerAxis(axis) {
+            var chosen = String(axis || window.__coordinatePickerAxis || 'X')
+                .toUpperCase();
+            if (chosen !== 'Y') chosen = 'X';
+            window.__coordinatePickerAxis = chosen;
+            try {
+                window.__isoxyaMode.coordinate_picker_axis = chosen;
+            } catch (e) {}
+            return chosen;
+        }
+
+        function setCoordinatePickerActive(active, axis) {
+            ensureCoordinatePickerStyle();
+            setCoordinatePickerAxis(axis);
+            try {
+                document.documentElement.classList.toggle(
+                    'isoxya-coordinate-picking', !!active);
+            } catch (e) {}
+        }
+        window.__isoxyaCoordinatePickerSetActive = setCoordinatePickerActive;
+
+        var coordinatePickerMoveQueued = false;
+        var coordinatePickerLastPoint = null;
+
+        function reportCoordinatePickerMove() {
+            coordinatePickerMoveQueued = false;
+            if (!window.__coordinatePickerEnabled ||
+                !coordinatePickerLastPoint) return;
+            var point = coordinatePickerLastPoint;
+            coordinatePickerLastPoint = null;
+            var axis = String(window.__coordinatePickerAxis || 'X')
+                .toUpperCase();
+            if (axis !== 'Y') axis = 'X';
+            postNative('coordinateHandler', {
+                type: 'move',
+                axis: axis,
+                x: point.x,
+                y: point.y,
+                viewport_width: window.innerWidth || 0,
+                viewport_height: window.innerHeight || 0,
+                frame_path: getFramePath()
+            });
+        }
+
+        document.addEventListener('mousemove', function(e) {
+            if (!window.__coordinatePickerEnabled) return;
+            coordinatePickerLastPoint = {
+                x: Math.round(Number(e.clientX) || 0),
+                y: Math.round(Number(e.clientY) || 0)
+            };
+            if (coordinatePickerMoveQueued) return;
+            coordinatePickerMoveQueued = true;
+            if (window.requestAnimationFrame) {
+                window.requestAnimationFrame(reportCoordinatePickerMove);
+            } else {
+                setTimeout(reportCoordinatePickerMove, 16);
+            }
+        }, true);
+
+        document.addEventListener('keydown', function(e) {
+            if (!window.__coordinatePickerEnabled) return;
+            if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+            var key = String(e.key || '').toLowerCase();
+            var axis = key === 'x' ? 'X' : key === 'y' ? 'Y' : '';
+            if (!axis) {
+                if (e.code === 'KeyX') axis = 'X';
+                else if (e.code === 'KeyY') axis = 'Y';
+            }
+            if (!axis) return;
+            e.preventDefault();
+            e.stopPropagation();
+            setCoordinatePickerAxis(axis);
+            postNative('coordinateHandler', {type: 'axis', axis: axis});
+        }, true);
+
+        document.addEventListener('mousedown', function(e) {
+            if (!window.__coordinatePickerEnabled) return;
+            e.preventDefault();
+            e.stopPropagation();
+        }, true);
+
+        document.addEventListener('click', function(e) {
+            if (!window.__coordinatePickerEnabled) return;
+            e.preventDefault();
+            e.stopPropagation();
+            var axis = String(window.__coordinatePickerAxis || 'X')
+                .toUpperCase();
+            if (axis !== 'Y') axis = 'X';
+            var x = Math.round(Number(e.clientX) || 0);
+            var y = Math.round(Number(e.clientY) || 0);
+            window.__coordinatePickerEnabled = false;
+            try { setCoordinatePickerActive(false, axis); } catch (err) {}
+            postNative('coordinateHandler', {
+                axis: axis,
+                value: axis === 'Y' ? y : x,
+                x: x,
+                y: y,
+                frame_path: getFramePath()
+            });
         }, true);
     }
 
@@ -575,9 +873,13 @@ NETWORK_IDLE_SCRIPT = r"""
 
 
 def apply_mode_js(recorder, eyedropper, method=DEFAULT_SELECTOR, flush=True,
-                  eyedropper_method=None):
+                  eyedropper_method=None, coordinates=False,
+                  coordinate_picker=False, coordinate_picker_axis="X"):
     """JavaScript that updates the mode in the top frame and its children."""
     picker_method = eyedropper_method or method or DEFAULT_SELECTOR
+    picker_axis = str(coordinate_picker_axis or "X").strip().upper()
+    if picker_axis not in ("X", "Y"):
+        picker_axis = "X"
     return "".join([
         # The user script normally installs this bridge before the page loads.
         # If that hook was unavailable, at least keep the top frame working.
@@ -588,6 +890,9 @@ def apply_mode_js(recorder, eyedropper, method=DEFAULT_SELECTOR, flush=True,
         " window.__isoxyaApplyMode({",
         f"recorder: {'true' if recorder else 'false'}, ",
         f"eyedropper: {'true' if eyedropper else 'false'}, ",
+        f"coordinates: {'true' if coordinates else 'false'}, ",
+        f"coordinate_picker: {'true' if coordinate_picker else 'false'}, ",
+        f"coordinate_picker_axis: {json.dumps(picker_axis)}, ",
         f"method: {json.dumps(str(method or DEFAULT_SELECTOR))}, ",
         f"eyedropper_method: {json.dumps(str(picker_method))}, ",
         f"flush: {'true' if flush else 'false'}",

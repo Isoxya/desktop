@@ -4,7 +4,8 @@
 import copy
 
 from isoxya.projects.core.subflows import (
-    SUBFLOW_TAB_SEPARATE, normalize_subflow_tab_mode,
+    SUBFLOW_TAB_SEPARATE, normalize_subflow_resolution,
+    normalize_subflow_tab_mode,
 )
 
 
@@ -53,6 +54,29 @@ class WindowSubflowSettingsMixin:
         self._refresh_subflow_state()
         return True
 
+    def on_subflow_resolution_saved(self, resolution):
+        """Save the viewport a separate subflow tab should use."""
+        if not self.editing_subflow():
+            return False
+        try:
+            mode = normalize_subflow_tab_mode(getattr(
+                self, "subflow_tab_mode", None))
+        except Exception:
+            return False
+        if mode != SUBFLOW_TAB_SEPARATE:
+            return False
+        try:
+            resolution = normalize_subflow_resolution(resolution)
+        except Exception:
+            return False
+        previous = getattr(self, "subflow_resolution", None)
+        self.subflow_resolution = resolution
+        if not self.save_app_state():
+            self.subflow_resolution = previous
+            return False
+        self._refresh_subflow_state()
+        return True
+
     def on_subflow_inputs_saved(self, selected):
         """Save which variables a subflow exposes to callers."""
         if not self.editing_subflow():
@@ -61,18 +85,6 @@ class WindowSubflowSettingsMixin:
         self.subflow_inputs = [str(name) for name in selected or []]
         if not self.save_app_state():
             self.subflow_inputs = previous
-            return False
-        self._refresh_subflow_state()
-        return True
-
-    def on_subflow_protected_saved(self, protected):
-        """Save the protection flag on a subflow."""
-        if not self.editing_subflow():
-            return False
-        previous = copy.deepcopy(getattr(self, "subflow_protected", None))
-        self.subflow_protected = bool(protected)
-        if not self.save_app_state():
-            self.subflow_protected = previous
             return False
         self._refresh_subflow_state()
         return True

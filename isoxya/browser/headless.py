@@ -39,6 +39,9 @@ except Exception:
 
 from gi.repository import Gtk, Adw
 
+from isoxya.settings.project_resolution import (
+    DEFAULT_PROJECT_HEIGHT, DEFAULT_PROJECT_WIDTH, project_resolution,
+)
 from isoxya.ui.browser.session import network_session
 
 
@@ -66,8 +69,10 @@ class HeadlessWindow:
         else:
             Gtk.init_check()
 
+        self._project_resolution = (
+            DEFAULT_PROJECT_WIDTH, DEFAULT_PROJECT_HEIGHT)
         self.window = Gtk.Window()
-        self.window.set_default_size(800, 600)
+        self.window.set_default_size(*self._project_resolution)
         self.window.set_opacity(0.0)
         self.window.set_visible(False)
 
@@ -113,6 +118,44 @@ class HeadlessWindow:
         # A run that must not share its Incognito session with another gives
         # it a scope (its run id); empty uses the one shared session.
         self.incognito_scope = ""
+
+    # -- project viewport -------------------------------------------------- #
+    def _browser_viewport_resolution(self):
+        """The configured project resolution ``(width, height)``."""
+        return project_resolution(getattr(self, "webdriver_config", None))
+
+    def apply_project_resolution(self, config=None):
+        """Size the headless browser to the project's logical viewport.
+
+        ``config`` may be supplied by the run session before ``start``; when
+        omitted the current ``webdriver_config`` is used.  CEF hosts also
+        receive the fixed viewport so their off-screen frame matches even
+        before the hidden window is allocated.
+        """
+        source = config if isinstance(config, dict) else getattr(
+            self, "webdriver_config", None)
+        width, height = project_resolution(source)
+        self._project_resolution = (width, height)
+        try:
+            self.window.set_default_size(width, height)
+        except Exception:
+            pass
+        tab_view = getattr(self, "browser_tab_view", None)
+        if tab_view is not None:
+            try:
+                count = tab_view.get_n_pages()
+            except Exception:
+                count = 0
+            for index in range(count):
+                try:
+                    page = tab_view.get_nth_page(index)
+                    child = page.get_child() if page is not None else None
+                    set_fixed = getattr(child, "set_fixed_viewport", None)
+                    if callable(set_fixed):
+                        set_fixed(width, height)
+                except Exception:
+                    pass
+        return width, height
 
     # -- GTK surface ------------------------------------------------------- #
     def scoped_profile_name(self, name):
@@ -181,6 +224,11 @@ class HeadlessWindow:
             from isoxya.browser.cef2gtk.host import Cef2GtkHost
             host = Cef2GtkHost(profile_name=name)
             host._ws_profile_name = name
+            width, height = self._browser_viewport_resolution()
+            try:
+                host.set_fixed_viewport(width, height)
+            except Exception:
+                pass
             return host
         if not HAS_WEBKIT:
             raise RuntimeError(unavailable_message(backend))

@@ -24,8 +24,8 @@ class _Selector:
             callback()
 
 
-def _record(name, description, body, protected=False, tab_mode="same",
-            tab_profile=None):
+def _record(name, description, body, tab_mode="same",
+            tab_profile=None, resolution=None):
     return {
         "id": name.lower(),
         "name": name,
@@ -35,10 +35,10 @@ def _record(name, description, body, protected=False, tab_mode="same",
         "subflow_inputs": ["a", "b"],
         "subflow_input_descriptions": {
             "a": "First number", "b": "Second number"},
-        "subflow_protected": protected,
         "subflow_description": description,
         "subflow_tab_mode": tab_mode,
         "subflow_tab_profile": tab_profile,
+        "subflow_resolution": resolution,
         "actions": body,
         "missing": False,
     }
@@ -56,9 +56,10 @@ class CallSubflowDocumentationTest(unittest.TestCase):
 
         self.add_records = [
             _record("Add", "Adds two numbers.", [_return("sum")],
-                    tab_mode="separate", tab_profile="Work"),
+                    tab_mode="separate", tab_profile="Work",
+                    resolution="1440x900"),
             _record("Multiply", "Multiplies two numbers.",
-                    [_return("product")], protected=True),
+                    [_return("product")]),
         ]
         parent = types.SimpleNamespace(subflows=self.add_records)
         dialog = types.SimpleNamespace(parent_window=parent)
@@ -86,11 +87,12 @@ class CallSubflowDocumentationTest(unittest.TestCase):
     def test_dialog_shows_subflow_description(self):
         self.assertIn("Adds two numbers.", self._text())
 
-    def test_dialog_shows_the_call_tab_and_profile(self):
+    def test_dialog_shows_the_call_tab_profile_and_resolution(self):
         text = self._text()
         self.assertIn("Call tab", text)
         self.assertIn("Separate tab", text)
         self.assertIn("Work", text)
+        self.assertIn("1440x900", text)
 
     def test_dialog_shows_inputs_and_outputs(self):
         text = self._text()
@@ -105,7 +107,7 @@ class CallSubflowDocumentationTest(unittest.TestCase):
         text = self._text()
         self.assertIn("Multiplies two numbers.", text)
         self.assertNotIn("Adds two numbers.", text)
-        self.assertIn("Protected", text)
+        self.assertNotIn("Protected", text)
         self.assertIn("product", text)
 
     def test_missing_subflow_documentation_state(self):

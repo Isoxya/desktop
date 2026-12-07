@@ -8,13 +8,14 @@ from isoxya.command_engine.language import SEPARATOR, escape_piece
 from isoxya.ui.palette.sources import browser
 from isoxya.projects.core.subflows import (
     SUBFLOW_TAB_MODE_LABELS, SUBFLOW_TAB_MODES, SUBFLOW_TAB_SAME,
-    input_names, normalize_subflow_tab_mode,
+    input_names, normalize_subflow_resolution, normalize_subflow_tab_mode,
 )
 from isoxya.settings.defaults import DEFAULT_SELECTORS
 from isoxya.settings.failure import (
     FAILURE_BEHAVIORS, FAILURE_LABELS, failure_behavior, failure_max_retries,
     failure_retry_window, failure_wait,
 )
+from isoxya.settings.project_resolution import project_resolution_text
 from isoxya.settings.success import (
     SUCCESS_BEHAVIORS, SUCCESS_LABELS, notify_on_failure, notify_on_success,
     success_behavior, success_max_restarts, success_restart_window,
@@ -48,6 +49,8 @@ def current_project_setting(palette, key, choices=None):
     if key == "default_selector":
         return str(config.get("default_selector")
                    or DEFAULT_SELECTORS[0])
+    if key == "project_resolution":
+        return project_resolution_text(config)
     if key == "on_run_end_fail":
         return failure_behavior(config)
     if key == "failure_max_retries":
@@ -68,9 +71,6 @@ def current_project_setting(palette, key, choices=None):
         return "true" if notify_on_failure(config) else "false"
     if key == "subflow_description":
         return str(getattr(palette, "subflow_description", "") or "")
-    if key == "subflow_protected":
-        return ("true" if getattr(palette, "subflow_protected", False)
-                else "false")
     if key == "subflow_inputs":
         return ", ".join(input_names({
             "variables": getattr(palette, "variables", None) or {},
@@ -87,6 +87,13 @@ def current_project_setting(palette, key, choices=None):
         from isoxya.browser import profiles as browser_profiles
         return str(getattr(palette, "subflow_tab_profile", None)
                    or browser_profiles.DEFAULT_PROFILE)
+    if key == "subflow_resolution":
+        try:
+            resolution = normalize_subflow_resolution(getattr(
+                palette, "subflow_resolution", None))
+        except Exception:
+            resolution = None
+        return resolution or project_resolution_text(config)
     return ""
 
 
@@ -182,14 +189,6 @@ def project_setting_value_entries(palette, provided, key, value, more):
                  else "Notify on failure")
         return [entry(option,
                       f"{label}: {option}"
-                      + (" · now" if option == current else ""))
-                for option in ("true", "false")
-                if needle in option]
-
-    if key == "subflow_protected":
-        current = current_project_setting(palette, key)
-        return [entry(option,
-                      f"Protect subflow: {option}"
                       + (" · now" if option == current else ""))
                 for option in ("true", "false")
                 if needle in option]

@@ -73,19 +73,32 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(record["actions"][0]["id"], "a1")
         self.assertTrue(record["local"])
 
-    def test_call_tab_and_protection_survive_the_json_form(self):
+    def test_call_tab_profile_and_resolution_survive_the_json_form(self):
         record = local_record(
             "Tabbed", [setv("a = 1")], {}, tab_mode="separate",
-            tab_profile="Work", protected=True)
+            tab_profile="Work", resolution="1440x900")
         restored = from_storage(to_storage([record]))[0]
         self.assertEqual(restored["subflow_tab_mode"], "separate")
         self.assertEqual(restored["subflow_tab_profile"], "Work")
-        self.assertTrue(restored["subflow_protected"])
+        self.assertEqual(restored["subflow_resolution"], "1440x900")
 
     def test_empty_options_are_left_out_of_the_file(self):
         stored = to_storage([local_record("Plain", [setv("a = 1")])])
         self.assertEqual(set(stored[0]),
                          {"name", "actions", "variables"})
+
+    def test_a_bad_resolution_is_refused_and_legacy_protection_is_ignored(self):
+        with self.assertRaises(StateLoadError):
+            from_storage([{
+                "name": "Wrong", "actions": [], "variables": {},
+                "resolution": "wide",
+            }])
+        restored = from_storage([{
+            "name": "Old", "actions": [], "variables": {},
+            "protected": True,
+        }])[0]
+        self.assertNotIn("subflow_protected", restored)
+        self.assertIsNone(restored["subflow_resolution"])
 
     def test_a_bad_file_is_refused_rather_than_dropped(self):
         for bad in ("x", {"a": 1}, ["x"], [{"name": ""}],
@@ -136,10 +149,12 @@ class ProjectFileTest(unittest.TestCase):
         self.save(local_subflows=[helper()])
         result = self.load(
             include_run=True, include_mode=True, include_project=True,
-            include_subflow_inputs=True, include_subflow_protected=True,
+            include_subflow_inputs=True,
             include_subflow_description=True,
             include_subflow_input_descriptions=True,
-            include_subflow_tab=True, include_local_subflows=True)
+            include_subflow_tab=True,
+            include_subflow_resolution=True,
+            include_local_subflows=True)
         self.assertEqual(len(result), 16)
         self.assertEqual(result[-1][0]["name"], "Greet")
 

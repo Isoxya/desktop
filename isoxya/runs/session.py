@@ -190,6 +190,10 @@ class RunSession:
         :meth:`launch`, so the first tab exists when the worker attaches."""
         headless = self._headless_factory()
         headless.webdriver_config = self.config
+        apply_resolution = getattr(
+            headless, "apply_project_resolution", None)
+        if callable(apply_resolution):
+            apply_resolution(self.config)
         if self.execution_settings is not None:
             headless.default_webdriver_config = self.execution_settings
         headless.run_id = self.run_id
@@ -274,7 +278,7 @@ class RunSession:
                     headless.enqueue_event(RunFailed(
                         message=message, failed_index=failed_index,
                         failed_action=failed_action, snapshot=failed_snapshot,
-                        error=error))
+                        error=error, run_id=run_id))
                 else:
                     try:
                         headless.stop()

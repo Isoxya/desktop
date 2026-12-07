@@ -164,3 +164,62 @@ def parse_eyedropper_payload(raw, default_method=DEFAULT_SELECTOR):
         str(data.get("by") or default_method),
         normalize_frame_path(data.get("frame_path")),
     )
+
+
+def _coordinate_axis(value, default_axis="X"):
+    axis = str(value or default_axis or "X").strip().upper()
+    return axis if axis in ("X", "Y") else "X"
+
+
+def parse_coordinate_pick_payload(raw, default_axis="X"):
+    """Return ``(x, y, axis, frame_path)`` from a coordinate picker message.
+
+    ``None`` means the payload was not a usable coordinate report.  Coordinates
+    are rounded to whole viewport pixels, matching the recorded point format.
+    """
+    data = decode_json_object(raw)
+    if data is None:
+        return None
+    try:
+        x = int(round(float(data.get("x"))))
+        y = int(round(float(data.get("y"))))
+    except (TypeError, ValueError):
+        return None
+    axis = _coordinate_axis(data.get("axis"), default_axis)
+    return x, y, axis, normalize_frame_path(data.get("frame_path"))
+
+
+def parse_coordinate_axis_payload(raw):
+    """Return ``"X"`` or ``"Y"`` for a coordinate picker shortcut message."""
+    data = decode_json_object(raw)
+    if data is None or str(data.get("type") or "") != "axis":
+        return None
+    axis = str(data.get("axis") or "").strip().upper()
+    return axis if axis in ("X", "Y") else None
+
+
+def parse_coordinate_move_payload(raw, default_axis="X"):
+    """Return ``(x, y, axis, width, height)`` from a pointer move message.
+
+    Move reports let the native browser overlay draw its crosshair before the
+    click that copies a coordinate.  They use the same ``coordinateHandler``
+    bridge as click reports, distinguished by ``"type": "move"``.
+    """
+    data = decode_json_object(raw)
+    if data is None or str(data.get("type") or "") != "move":
+        return None
+    try:
+        x = int(round(float(data.get("x"))))
+        y = int(round(float(data.get("y"))))
+    except (TypeError, ValueError):
+        return None
+    dimensions = []
+    for key in ("viewport_width", "viewport_height"):
+        try:
+            dimensions.append(float(data.get(key) or 0.0))
+        except (TypeError, ValueError):
+            dimensions.append(0.0)
+    return (
+        x, y, _coordinate_axis(data.get("axis"), default_axis),
+        dimensions[0], dimensions[1],
+    )

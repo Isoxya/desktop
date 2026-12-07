@@ -61,7 +61,7 @@ def run_subflow_record(ctx, subflow, raw_arguments, reference=""):
     local = resolve_secret_refs(
         _call_arguments(ctx, subflow, raw_arguments))
     scope = RuntimeScope(local, ctx.runtime_vars, name=name)
-    mode, profile = _subflow_tab_settings(subflow)
+    mode, profile, resolution = _subflow_tab_settings(subflow)
 
     def body(driver):
         from isoxya.actions.runtime.interpreter import execute_actions
@@ -75,13 +75,13 @@ def run_subflow_record(ctx, subflow, raw_arguments, reference=""):
     _CALL_STACK.append(name)
     try:
         driver, result = _run_subflow_body(
-            ctx, mode, profile, body, ctx.driver)
+            ctx, mode, profile, resolution, body, ctx.driver)
     except ActionError as exc:
         # Finish the call (including its Return value and output variable)
         # once the retried subflow body completes.  A retry must reopen the
         # temporary tab when this subflow uses one.
         _attach_subflow_retry(
-            ctx, name, mode, profile, exc)
+            ctx, name, mode, profile, resolution, exc)
         raise
     finally:
         _CALL_STACK.pop()
@@ -89,10 +89,11 @@ def run_subflow_record(ctx, subflow, raw_arguments, reference=""):
 
 
 def _subflow_tab_settings(subflow):
-    """The call-tab mode and profile saved on a subflow record."""
+    """The call-tab mode, profile and resolution saved on a subflow."""
     settings = subflow_call_settings(subflow)
     mode = settings["tab_mode"]
     profile = settings["tab_profile"] or ""
+    resolution = settings.get("resolution")
     if mode == SUBFLOW_TAB_SEPARATE:
         from isoxya.browser import profiles as browser_profiles
         from isoxya.browser.selection import (
@@ -106,24 +107,30 @@ def _subflow_tab_settings(subflow):
             # The selected profile may have been deleted since the subflow
             # was configured.  A temporary tab must still be usable.
             profile = browser_profiles.DEFAULT_PROFILE
-    return mode, profile
+    viewport = None
+    if mode == SUBFLOW_TAB_SEPARATE and resolution:
+        from isoxya.settings.project_resolution import (
+            parse_project_resolution,
+        )
+        viewport = parse_project_resolution(resolution)
+    return mode, profile, viewport
 
 
-def _run_subflow_body(ctx, mode, profile, body, driver=None):
+def _run_subflow_body(ctx, mode, profile, resolution, body, driver=None):
     """Run a subflow body, using a temporary tab when it asks for one."""
     if mode != SUBFLOW_TAB_SEPARATE:
         return body(driver)
-    return _run_in_separate_tab(ctx, profile, body, driver)
+    return _run_in_separate_tab(ctx, profile, resolution, body, driver)
 
 
-def _run_in_separate_tab(ctx, profile, body, driver=None):
+def _run_in_separate_tab(ctx, profile, resolution, body, driver=None):
     """Run ``body`` in a new tab, then close it and restore the caller tab."""
     from isoxya.actions.runtime.browser import start_driver
 
     driver = start_driver(
         ctx.pw, driver if driver is not None else ctx.driver)
     original_handle = driver.current_window_handle
-    tab_handle = _open_separate_tab(ctx, driver, profile)
+    tab_handle = _open_separate_tab(ctx, driver, profile, resolution)
     try:
         driver.switch_to.window(tab_handle)
     except Exception:
@@ -135,16 +142,20 @@ def _run_in_separate_tab(ctx, profile, body, driver=None):
         _close_separate_tab(driver, original_handle, tab_handle)
 
 
-def _open_separate_tab(ctx, driver, profile):
+def _open_separate_tab(ctx, driver, profile, resolution=None):
     """Open the temporary tab through the driver's main-loop bridge."""
     # ``new_window`` runs the GTK work on the UI thread, unlike a direct call
     # to the window's tab helper from this worker thread.
     new_window = getattr(driver.switch_to, "new_window", None)
     if callable(new_window):
         try:
-            handle = new_window("tab", profile_name=profile)
+            handle = new_window(
+                "tab", profile_name=profile, viewport=resolution)
         except TypeError:
-            handle = None
+            try:
+                handle = new_window("tab", profile_name=profile)
+            except TypeError:
+                handle = None
         if handle:
             return handle
 
@@ -191,7 +202,7 @@ def _close_separate_tab(driver, original_handle, tab_handle):
         print(f"Could not return to the caller's browser tab: {exc}")
 
 
-def _attach_subflow_retry(ctx, name, mode, profile, error):
+def _attach_subflow_retry(ctx, name, mode, profile, resolution, error):
     inner = getattr(error, "retry_continuation", None)
     if inner is None:
         return
@@ -202,11 +213,11 @@ def _attach_subflow_retry(ctx, name, mode, profile, error):
                 return inner(active_driver, runtime_vars)
             except ActionError as exc:
                 _attach_subflow_retry(
-                    ctx, name, mode, profile, exc)
+                    ctx, name, mode, profile, resolution, exc)
                 raise
 
         driver, result = _run_subflow_body(
-            ctx, mode, profile, retry_body, driver)
+            ctx, mode, profile, resolution, retry_body, driver)
         return driver, _finish_subflow_call(ctx, name, driver, result)
 
     chained.runtime_root = getattr(inner, "runtime_root", None)

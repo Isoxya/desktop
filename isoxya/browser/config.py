@@ -37,11 +37,15 @@ def normalize_project_config(config):
         normalize_failure_behavior, normalize_failure_max_retries,
         normalize_failure_retry_window, normalize_failure_wait,
     )
+    from isoxya.settings.project_resolution import (
+        normalize_project_resolution,
+    )
     from isoxya.settings.success import (
         normalize_notify_on_failure, normalize_notify_on_success,
         normalize_success_behavior, normalize_success_max_restarts,
         normalize_success_restart_window,
     )
+    from isoxya.settings.triggers import normalize_triggers
 
     cleaned = dict(config) if isinstance(config, dict) else {}
     cleaned["browser"] = BROWSER_NAME
@@ -59,6 +63,10 @@ def normalize_project_config(config):
             break
     else:
         cleaned["default_selector"] = fallback_selector
+
+    cleaned["project_resolution"] = normalize_project_resolution(
+        cleaned.get("project_resolution"),
+        DEFAULT_PROJECT_CONFIG["project_resolution"])
 
     cleaned["on_run_end_fail"] = normalize_failure_behavior(
         cleaned.get("on_run_end_fail"),
@@ -86,4 +94,6 @@ def normalize_project_config(config):
     cleaned["notify_on_failure"] = normalize_notify_on_failure(
         cleaned.get("notify_on_failure"),
         DEFAULT_PROJECT_CONFIG["notify_on_failure"])
+    cleaned["triggers"] = normalize_triggers(
+        cleaned.get("triggers"), strict=False)
     return cleaned

@@ -2,6 +2,7 @@
 # ruff: noqa: F401
 """Browser helpers shared by the browser action modules."""
 
+import math
 import re
 import time
 
@@ -12,7 +13,19 @@ from isoxya.browser.compat import (
 from isoxya.browser.locators import locator_for
 
 DEFAULT_TIMEOUT = 10
+DEFAULT_HARD_ACTION_DELAY = 2.0
 KEY_ALIASES = {"ESC": "ESCAPE", "RETURN": "ENTER", "DEL": "DELETE"}
+
+# Pointer event sequences for actions that address a viewport point directly.
+CLICK_SEQUENCE = (
+    "pointerover", "mouseover", "pointermove", "mousemove",
+    "pointerdown", "mousedown", "pointerup", "mouseup", "click",
+)
+HOVER_SEQUENCE = ("pointerover", "mouseover", "pointermove", "mousemove")
+CONTEXT_SEQUENCE = (
+    "pointerover", "mouseover", "pointermove", "mousemove",
+    "pointerdown", "mousedown", "pointerup", "mouseup", "contextmenu",
+)
 
 
 def get_timeout(parent_window):
@@ -139,6 +152,68 @@ def parse_pair(value):
     if len(parts) != 2:
         raise ValueError(f"Expected two numbers like '800, 600', got '{value}'")
     return float(parts[0]), float(parts[1])
+
+
+def parse_point(value):
+    """A non-negative viewport point from an x, y pair."""
+    x, y = parse_pair(value)
+    if x < 0 or y < 0:
+        raise ValueError(
+            f"Viewport coordinates cannot be negative, got '{value}'")
+    return x, y
+
+
+def parse_coordinate(value, label="Coordinate", allow_negative=False):
+    """A numeric coordinate field, optionally rejecting negative values."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"{label} must be a number, got '{value}'") from exc
+    if not math.isfinite(number):
+        raise ValueError(
+            f"{label} must be a finite number, got '{value}'")
+    if not allow_negative and number < 0:
+        raise ValueError(
+            f"{label} cannot be negative, got '{value}'")
+    return number
+
+
+def parse_point_xy(ctx, x_key="x", y_key="y"):
+    """Resolve separate x and y settings into a non-negative viewport point."""
+    x = parse_coordinate(
+        ctx.res(ctx.action.get(x_key, 0)), "X Coordinate")
+    y = parse_coordinate(
+        ctx.res(ctx.action.get(y_key, 0)), "Y Coordinate")
+    return x, y
+
+
+def hard_action_delay(ctx):
+    """Seconds to wait before running a browser hard action."""
+    raw = ctx.res(ctx.action.get("delay", DEFAULT_HARD_ACTION_DELAY))
+    if raw is None or str(raw).strip() == "":
+        raw = DEFAULT_HARD_ACTION_DELAY
+    delay = parse_coordinate(raw, "Delay", allow_negative=True)
+    if delay < 0:
+        raise ValueError(
+            f"Delay must be zero or more seconds, got '{raw}'")
+    return delay
+
+
+def wait_for_hard_action(ctx, driver):
+    """Wait for a hard action's delay without freezing the app or ignoring Stop."""
+    seconds = hard_action_delay(ctx)
+    if seconds <= 0:
+        return
+    end = time.monotonic() + seconds
+    check_stop = getattr(ctx, "check_stop", None)
+    while True:
+        if callable(check_stop) and check_stop():
+            raise RuntimeError("Stopped by user.")
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            return
+        _pause_driver(driver, min(0.1, remaining))
 
 def element_target(ctx, name=None, strategy_key="locator_strategy",
                    value_key="locator_value"):

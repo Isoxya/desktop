@@ -6,6 +6,8 @@ import unittest
 from isoxya.actions.registry import (
     ACTION_SCHEMA, get_definition, new_action, validate_action,
 )
+from isoxya.command_engine.builders import action_with_settings
+from isoxya.command_engine.checks.actions import check_action_settings
 
 
 class FakeWindow:
@@ -40,6 +42,17 @@ class NewActionTest(unittest.TestCase):
         self.assertEqual(action["source"], "page")
         self.assertEqual(action["save_to"], "ai_fields")
         self.assertEqual(action["fields"], [])
+
+    def test_command_locator_aliases_use_the_schema_keys(self):
+        check_action_settings(
+            "Press_Element", {"by": "css", "selector": "#submit"})
+        action = action_with_settings(
+            FakeWindow(), {"name": "Press_Element"},
+            {"by": "css", "selector": "#submit"})
+        self.assertEqual(action["locator_strategy"], "CSS Selector")
+        self.assertEqual(action["locator_value"], "#submit")
+        self.assertNotIn("by", action)
+        self.assertNotIn("selector", action)
 
 
 class ActionTreeTest(unittest.TestCase):
@@ -112,7 +125,7 @@ class ValidationTest(unittest.TestCase):
                             for problem in problems))
 
     def test_one_spec_per_catalog_action(self):
-        self.assertEqual(len(ACTION_SCHEMA), 96)
+        self.assertEqual(len(ACTION_SCHEMA), 100)
         self.assertIsNotNone(get_definition("Save_as_JSON"))
         self.assertIsNotNone(get_definition("Open_New_Tab"))
         self.assertIsNone(get_definition("Not_An_Action"))

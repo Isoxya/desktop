@@ -383,6 +383,11 @@ def populate_action_level(window_self, action_list, container, level,
             tgt = action_obj.get("target_value", "")
             chips_box.append(create_chip(f"From: {src}", get_val_type(src)))
             chips_box.append(create_chip(f"To: {tgt}", get_val_type(tgt)))
+        elif name == "Drag_and_Drop_Coordinates":
+            src = f"{action_obj.get('source_x', 0)}, {action_obj.get('source_y', 0)}"
+            tgt = f"{action_obj.get('target_x', 0)}, {action_obj.get('target_y', 0)}"
+            chips_box.append(create_chip(f"From: {src}", get_val_type(src)))
+            chips_box.append(create_chip(f"To: {tgt}", get_val_type(tgt)))
         elif name in single_element_actions:
             sel = action_obj.get("locator_value", "")
             chips_box.append(create_chip(f"{action_obj.get('locator_strategy', 'XPath')}: {sel}", get_val_type(sel)))
