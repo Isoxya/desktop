@@ -98,6 +98,14 @@ class ProjectExportDialog(Adw.Window):
         self.chat_switch.set_active(True)
         group.add(self.chat_switch)
 
+        self.tabs_switch = Adw.SwitchRow(
+            title="Browser tabs",
+            subtitle="Include the URLs of the project's open browser tabs")
+        self.tabs_switch.add_prefix(Gtk.Image.new_from_icon_name(
+            Icon.BROWSER))
+        self.tabs_switch.set_active(True)
+        group.add(self.tabs_switch)
+
         profile_name = self._profile_name()
         ephemeral_profile = bool(profile_name and is_incognito(profile_name))
         if ephemeral_profile:
@@ -206,11 +214,13 @@ class ProjectExportDialog(Adw.Window):
         profile = (self._profile_pair()
                    if self.profile_switch.get_active() else None)
         include_chat = self.chat_switch.get_active()
+        include_browser_session = self.tabs_switch.get_active()
         self._start_export_progress()
         _run_bg(
             lambda: export_bundle(
                 self.filepath, path, profile,
-                include_chat=include_chat),
+                include_chat=include_chat,
+                include_browser_session=include_browser_session),
             lambda _result: self._export_finished(path),
             self._export_failed)
 

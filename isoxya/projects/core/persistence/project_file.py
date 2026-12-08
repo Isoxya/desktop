@@ -18,6 +18,9 @@ from isoxya.graph.geometry import finite_point
 from isoxya.variables import registry as variable_registry
 from isoxya.variables import storage as variable_storage
 from isoxya.browser.config import normalize_project_config
+from isoxya.browser.session_state import (
+    empty_browser_session, normalize_browser_session,
+)
 from isoxya.projects.core.archive import (
     read_archive, read_project_json, write_archive,
 )
@@ -36,7 +39,7 @@ from isoxya.projects.core.local_subflows import from_storage, to_storage
 from isoxya.projects.core.subflows import (
     normalize_project_inputs, normalize_project_outputs,
     normalize_subflow_description, normalize_subflow_input_descriptions,
-    normalize_subflow_inputs, normalize_subflow_protected,
+    normalize_subflow_inputs, normalize_subflow_resolution,
     normalize_subflow_tab_mode, normalize_subflow_tab_profile,
     validate_project_inputs, validate_project_outputs,
 )
@@ -74,12 +77,13 @@ def backup_state_file(state_file_path, reason="backup"):
 def save_app_state(state_file_path, actions, variables, webdriver_config, locked=False,
                    chat=None, ai_run=None, ai_mode=None,
                    project_inputs=None, project_outputs=None,
-                   subflow_inputs=None, subflow_protected=None,
-                   subflow_description=None,
+                   subflow_inputs=None, subflow_description=None,
                    subflow_input_descriptions=None,
                    subflow_tab_mode=None, subflow_tab_profile=None,
+                   subflow_resolution=None,
                    local_subflows=None, extension=None,
-                   view_state=None, variable_meta=None):
+                   view_state=None, variable_meta=None,
+                   browser_session=None):
     """Write the project archive atomically.  Returns ``True`` on success.
 
     Serialization happens *before* the destination is touched, so a variable
@@ -99,16 +103,19 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
     supplies values and what it reports back.  ``subflow_inputs`` is the
     optional list of variables a subflow exposes to ``Call_Subflow``; ``None``
     leaves it unset, which keeps the pre-selection behaviour of exposing every
-    top-level variable.  ``subflow_protected`` is a reserved subflow flag;
-    ``None`` leaves it unset and therefore false.  ``subflow_description`` and
+    top-level variable.  ``subflow_description`` and
     ``subflow_input_descriptions`` document a subflow for people and AI tools.
     ``subflow_tab_mode`` and ``subflow_tab_profile`` choose whether a called
     subflow runs in the caller's tab or a temporary separate tab, and which
-    profile that separate tab uses.  ``local_subflows`` are the in-memory
+    profile that separate tab uses.  ``subflow_resolution`` optionally sets
+    the viewport of that separate tab; ``None`` inherits the caller's project
+    resolution.  ``local_subflows`` are the in-memory
     records of the subflows stored inside this project (see
     :mod:`isoxya.projects.core.local_subflows`).  ``extension`` is the section
     that makes the file an extension (see :mod:`isoxya.extensions`); a
-    project that is being edited as one keeps it.
+    project that is being edited as one keeps it.  ``browser_session`` holds
+    the URLs of the project's open browser tabs and the selected index, so
+    opening the project restores that workspace.
     """
     if not state_file_path:
         print("Error saving app state: no project file path is set")
@@ -156,6 +163,9 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
         "inputs": normalize_project_inputs(project_inputs or []),
         "outputs": normalize_project_outputs(project_outputs or []),
     }
+    browser_session = normalize_browser_session(browser_session)
+    if browser_session["tabs"]:
+        state_data["browser_session"] = browser_session
     # Transient values are implementation details: they must not leak into
     # run inputs/outputs or subflow boundaries.  Names with no registry entry
     # keep the old behaviour so a hand-written project input survives.
@@ -179,13 +189,6 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
                 name for name in selected
                 if not isinstance(name, str) or _boundary_visible(
                     {"name": name})]
-        except StateLoadError as exc:
-            print(f"Error saving app state: {exc}")
-            return False
-    if subflow_protected is not None:
-        try:
-            state_data["subflow_protected"] = normalize_subflow_protected(
-                subflow_protected)
         except StateLoadError as exc:
             print(f"Error saving app state: {exc}")
             return False
@@ -215,6 +218,14 @@ def save_app_state(state_file_path, actions, variables, webdriver_config, locked
         try:
             state_data["subflow_tab_profile"] = (
                 normalize_subflow_tab_profile(subflow_tab_profile))
+        except StateLoadError as exc:
+            print(f"Error saving app state: {exc}")
+            return False
+    if subflow_resolution is not None:
+        try:
+            resolution = normalize_subflow_resolution(subflow_resolution)
+            if resolution:
+                state_data["subflow_resolution"] = resolution
         except StateLoadError as exc:
             print(f"Error saving app state: {exc}")
             return False
@@ -303,11 +314,13 @@ def load_project_actions(state_file_path):
 def load_app_state(state_file_path, default_variables, default_webdriver_config,
                    include_run=False, include_mode=False,
                    include_project=False, include_subflow_inputs=False,
-                   include_subflow_protected=False,
                    include_subflow_description=False,
                    include_subflow_input_descriptions=False,
-                   include_subflow_tab=False, include_local_subflows=False,
-                   include_extension=False, include_view_state=False):
+                   include_subflow_tab=False,
+                   include_subflow_resolution=False,
+                   include_local_subflows=False,
+                   include_extension=False, include_view_state=False,
+                   include_browser_session=False):
     """Read a project file.
 
     Raises :class:`StateLoadError` when the file exists but cannot be decoded.
@@ -318,15 +331,17 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
     conversation.  With ``include_mode`` the saved AI mode follows it.  With
     ``include_project`` the project inputs and outputs are returned last.
     ``include_subflow_inputs`` appends the saved input selection, or ``None``
-    when the project predates it.  ``include_subflow_protected`` appends the
-    reserved protection flag, also ``None`` when it predates the flag.
-    ``include_subflow_description`` and
+    when the project predates it.  ``include_subflow_description`` and
     ``include_subflow_input_descriptions`` append the optional descriptions.
     ``include_subflow_tab`` appends the saved tab mode and separate-tab
     profile, each ``None`` when the project predates them.
+    ``include_subflow_resolution`` appends the optional separate-tab
+    resolution, or ``None`` when it inherits the project's resolution.
     ``include_local_subflows`` appends the list of subflow records stored
     inside the project, empty when it has none.  ``include_extension``
     appends the file's ``extension`` section, or ``None``.
+    ``include_browser_session`` appends the project's saved browser tabs and
+    selected tab, or an empty session when it has none.
     """
     if not state_file_path or not os.path.exists(state_file_path):
         variables = variable_module.as_variable_lists(
@@ -342,20 +357,22 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
             result += ([], [])
         if include_subflow_inputs:
             result += (None,)
-        if include_subflow_protected:
-            result += (None,)
         if include_subflow_description:
             result += (None,)
         if include_subflow_input_descriptions:
             result += (None,)
         if include_subflow_tab:
             result += (None, None)
+        if include_subflow_resolution:
+            result += (None,)
         if include_local_subflows:
             result += ([],)
         if include_extension:
             result += (None,)
         if include_view_state:
             result += (view_state_module.empty_document(), [])
+        if include_browser_session:
+            result += (empty_browser_session(),)
         return result
 
     try:
@@ -437,8 +454,6 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
             name for name in subflow_inputs
             if not isinstance(name, str) or not name.startswith("__")
             or name in declared_names]
-    subflow_protected = normalize_subflow_protected(
-        data.get("subflow_protected"))
     subflow_description = normalize_subflow_description(
         data.get("subflow_description"))
     subflow_input_descriptions = normalize_subflow_input_descriptions(
@@ -447,6 +462,8 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
         data.get("subflow_tab_mode"))
     subflow_tab_profile = normalize_subflow_tab_profile(
         data.get("subflow_tab_profile"))
+    subflow_resolution = normalize_subflow_resolution(
+        data.get("subflow_resolution"))
 
     local_subflows = (
         from_storage(data.get("local_subflows"), _validate_actions)
@@ -473,14 +490,14 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
         result += (project_inputs, project_outputs)
     if include_subflow_inputs:
         result += (subflow_inputs,)
-    if include_subflow_protected:
-        result += (subflow_protected,)
     if include_subflow_description:
         result += (subflow_description,)
     if include_subflow_input_descriptions:
         result += (subflow_input_descriptions,)
     if include_subflow_tab:
         result += (subflow_tab_mode, subflow_tab_profile)
+    if include_subflow_resolution:
+        result += (subflow_resolution,)
     if include_local_subflows:
         result += (local_subflows,)
     if include_extension:
@@ -488,4 +505,6 @@ def load_app_state(state_file_path, default_variables, default_webdriver_config,
         result += (extension if isinstance(extension, dict) else None,)
     if include_view_state:
         result += (view_state, registry)
+    if include_browser_session:
+        result += (normalize_browser_session(data.get("browser_session")),)
     return result
