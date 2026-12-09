@@ -16,6 +16,47 @@ copy, back up, and share.
 It runs on Linux (GTK4, libadwaita, WebKitGTK) and Windows 10/11 x64 (GTK4,
 libadwaita, CEF).
 
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/graph-dark.png">
+        <img src="docs/screenshots/graph-light.png" alt="Isoxya flow graph with connected browser and data actions" width="100%">
+      </picture>
+      <br>
+      <sub>Build the flow on a graph and follow the data between actions.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/actions-dark.png">
+        <img src="docs/screenshots/actions-light.png" alt="Isoxya action list showing the same flow as compact rows" width="100%">
+      </picture>
+      <br>
+      <sub>Use the compact action list when you do not need the canvas.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/browser-dark.png">
+        <img src="docs/screenshots/browser-light.png" alt="Isoxya running an automation with the built-in browser open" width="100%">
+      </picture>
+      <br>
+      <sub>Run the flow in the built-in browser and watch each step.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ai-dark.png">
+        <img src="docs/screenshots/ai-light.png" alt="Isoxya AI assistant editing an automation" width="100%">
+      </picture>
+      <br>
+      <sub>Ask the AI assistant to change a flow in plain language.</sub>
+    </td>
+  </tr>
+</table>
+
 ## What you can do
 
 - **Build flows visually.** Drag actions onto a canvas, connect outputs to
