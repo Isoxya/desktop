@@ -5,6 +5,7 @@ __pycache__/
 # Editor/tool caches
 .ruff_cache/
 .pytest_cache/
+.ci/
 
 # Flatpak build trees and the local build cache
 .build/
