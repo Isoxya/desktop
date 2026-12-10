@@ -93,9 +93,40 @@ class WindowClosingMixin:
         self._close_after_profiles = False
         self._set_profile_saving_status(False)
         if not self.has_unsaved_changes:
+            self._flush_pending_configure_edits()
+            flush_browser = getattr(self, "_flush_browser_session_save", None)
+            if callable(flush_browser):
+                try:
+                    flush_browser()
+                except Exception as exc:
+                    print(f"Could not save the open browser tabs: {exc}")
             self._return_to_project_manager()
             return
         self._ask_to_save_on_close()
+
+    def _flush_pending_configure_edits(self):
+        """Keep a debounced trigger edit when the project is about to close."""
+        dialog = getattr(self, "_configure_dialog", None)
+        flush = getattr(dialog, "flush_pending_trigger_edits", None)
+        if not callable(flush):
+            return True
+        try:
+            return flush() is not False
+        except Exception as exc:
+            print(f"Could not save automatic-run changes: {exc}")
+            return False
+
+    def _discard_pending_configure_edits(self):
+        """Drop a debounced trigger edit when the project is discarded."""
+        dialog = getattr(self, "_configure_dialog", None)
+        discard = getattr(dialog, "discard_pending_trigger_edits", None)
+        if not callable(discard):
+            return True
+        try:
+            return discard() is not False
+        except Exception as exc:
+            print(f"Could not discard automatic-run changes: {exc}")
+            return False
 
     def _return_to_project_manager(self):
         """Close the editor and let the application take over: it ends when

@@ -14,16 +14,18 @@ from isoxya.browser.config import (
     BROWSER_LABEL, BROWSER_NAME, BROWSER_TYPE as BUILTIN_BROWSER_TYPE,
 )
 from isoxya.projects.core.subflows import (
-    SUBFLOW_TAB_MODE_LABELS, SUBFLOW_TAB_MODES, SUBFLOW_TAB_SAME,
-    SUBFLOW_TAB_SEPARATE, normalize_subflow_tab_mode,
+    SUBFLOW_TAB_MODES, SUBFLOW_TAB_SAME, normalize_subflow_resolution,
+    normalize_subflow_tab_mode,
 )
 from isoxya.settings.defaults import DEFAULT_SELECTORS, DEFAULT_UI_PREFERENCES
 from isoxya.settings.failure import (
-    FAILURE_BEHAVIORS, FAILURE_LABELS, FAILURE_RETRY, MAX_FAILURE_RETRIES,
-    MAX_FAILURE_RETRY_WINDOW, MAX_FAILURE_WAIT, failure_max_retries,
-    failure_retry_window, failure_wait, normalize_failure_behavior,
+    FAILURE_ASK, FAILURE_BEHAVIORS, FAILURE_LABELS, FAILURE_RETRY,
+    MAX_FAILURE_RETRIES, MAX_FAILURE_RETRY_WINDOW, MAX_FAILURE_WAIT,
+    failure_max_retries, failure_retry_window, failure_wait,
+    normalize_failure_behavior,
 )
 from isoxya.settings.onboarding import onboarding_done
+from isoxya.settings.project_resolution import project_resolution_label
 from isoxya.settings.success import (
     MAX_SUCCESS_RESTARTS, MAX_SUCCESS_RESTART_WINDOW, SUCCESS_BEHAVIORS,
     SUCCESS_LABELS, SUCCESS_RESTART, notify_on_failure, notify_on_success,
@@ -37,16 +39,16 @@ class BrowserProfileLayoutMixin:
                  on_rename=None, on_lock_toggle=None, ui_config=None,
                  on_ui_saved=None, on_reset_settings=None, is_subflow=False,
                  subflow_variables=None, subflow_inputs=None,
-                 subflow_protected=False,
                  subflow_description="",
                  subflow_input_descriptions=None,
                  subflow_tab_mode=None, subflow_tab_profile=None,
+                 subflow_resolution=None,
                  on_subflow_inputs_saved=None,
-                 on_subflow_protected_saved=None,
                  on_subflow_description_saved=None,
                  on_subflow_input_descriptions_saved=None,
                  on_subflow_tab_mode_saved=None,
-                 on_subflow_tab_profile_saved=None):
+                 on_subflow_tab_profile_saved=None,
+                 on_subflow_resolution_saved=None):
         super().__init__(transient_for=parent, modal=True)
         self.parent_window = parent
         self.config_dict = config_dict
@@ -67,7 +69,6 @@ class BrowserProfileLayoutMixin:
         self.subflow_inputs = (
             list(subflow_inputs)
             if isinstance(subflow_inputs, (list, tuple)) else None)
-        self.subflow_protected = bool(subflow_protected)
         self.subflow_description = str(subflow_description or "")
         self.subflow_input_descriptions = dict(
             subflow_input_descriptions or {})
@@ -78,23 +79,30 @@ class BrowserProfileLayoutMixin:
         except Exception:
             self.subflow_tab_mode = SUBFLOW_TAB_SAME
         self.subflow_tab_profile = str(subflow_tab_profile or "")
+        try:
+            self.subflow_resolution = normalize_subflow_resolution(
+                subflow_resolution)
+        except Exception:
+            self.subflow_resolution = None
         self.on_subflow_inputs_saved = on_subflow_inputs_saved
-        self.on_subflow_protected_saved = on_subflow_protected_saved
         self.on_subflow_description_saved = on_subflow_description_saved
         self.on_subflow_input_descriptions_saved = (
             on_subflow_input_descriptions_saved)
         self.on_subflow_tab_mode_saved = on_subflow_tab_mode_saved
         self.on_subflow_tab_profile_saved = on_subflow_tab_profile_saved
+        self.on_subflow_resolution_saved = on_subflow_resolution_saved
         self.subflow_input_switches = {}
         self.subflow_input_description_rows = {}
         self.subflow_tab_mode_row = None
         self.subflow_tab_profile_row = None
+        self.subflow_resolution_row = None
         self._subflow_tab_mode_values = list(SUBFLOW_TAB_MODES)
         self._subflow_profile_names = []
         self.subflow_description_buffer = None
         self._subflow_description_debounce_id = None
         self._subflow_inputs_description_debounce_id = None
         self.thumbnail_switch = None
+        self.resolution_row = None
         # Building the page selects widgets, which emits "changed" signals.
         # Keep those from looking like user edits; construction turns this
         # off once every control and its model exists.
@@ -119,19 +127,22 @@ class BrowserProfileLayoutMixin:
         toolbar_view.set_content(page)
 
         # ---- Project identity + lock (project mode only) -------------------- #
-        # Both live in one group at the top, so the two things that are about
-        # *this project* as a whole read as a single, coherent block.
         self.name_entry = None
         self.lock_switch = None
         self.project_group = None
+        self.behavior_group = None
+        self.failure_expander = None
+        self.success_expander = None
+        self.notifications_group = None
+        self.subflow_call_group = None
+        self.subflow_inputs_group = None
         if self.mode == self.MODE_PROJECT:
             project_group = Adw.PreferencesGroup()
-            project_group.set_title(
-                "This Subflow" if self.is_subflow else "This Project")
+            project_group.set_title("Subflow" if self.is_subflow else "Project")
             project_group.set_description(
-                "Saved with the project that owns this subflow."
+                "Name and description for this subflow."
                 if self.is_subflow
-                else "Applies only to the project that is currently open.")
+                else "Name and protection for the open project.")
             self.project_group = project_group
 
             name_row = Adw.EntryRow()
@@ -159,22 +170,9 @@ class BrowserProfileLayoutMixin:
             self.lock_switch = lock_row
             project_group.add(lock_row)
 
-            if self.is_subflow:
-                protected_row = Adw.SwitchRow()
-                protected_row.set_title("Protected Subflow")
-                protected_row.set_subtitle(
-                    "Prevents the editor and AI from opening this subflow for "
-                    "editing. It can still be called by Call_Subflow.")
-                protected_row.set_active(self.subflow_protected)
-                protected_row.connect(
-                    "notify::active", self._on_subflow_protected_toggled)
-                project_group.add(protected_row)
-
-            page.add(project_group)
-
         if self.is_subflow:
-            self._build_subflow_call_group(page)
-            self._build_subflow_inputs_group(page)
+            self.subflow_call_group = self._build_subflow_call_group()
+            self.subflow_inputs_group = self._build_subflow_inputs_group()
 
         # Browser, profile and selector choices belong to the open project.
         # Preferences only edits application-wide execution and UI behavior,
@@ -182,12 +180,10 @@ class BrowserProfileLayoutMixin:
         # use the built-in browser now; only its profile and the default
         # locator method remain user choices.
         browser_group = Adw.PreferencesGroup()
-        browser_group.set_title("Built-in Browser")
+        browser_group.set_title("Browser")
         browser_group.set_description(
-            "This project uses the embedded browser. Each profile keeps its "
-            "own cookies and site data.")
-        if self.mode == self.MODE_PROJECT and not self.is_subflow:
-            page.add(browser_group)
+            "Uses Isoxya's built-in browser. Each profile keeps its own "
+            "cookies and site data.")
         self.browser_group = browser_group
 
         # The browser selector is not user-facing: the built-in browser is the
@@ -210,7 +206,7 @@ class BrowserProfileLayoutMixin:
 
         self.profile_model = Gtk.StringList.new(["Default"])
         self.profile_dropdown = Adw.ComboRow()
-        self.profile_dropdown.set_title("Built-in Profile")
+        self.profile_dropdown.set_title("Profile")
         self.profile_dropdown.set_subtitle(
             "Cookies and site data are kept separately for each profile. "
             "Incognito is never saved.")
@@ -220,6 +216,16 @@ class BrowserProfileLayoutMixin:
             "notify::selected", self._on_profile_row_changed)
         if self.mode == self.MODE_PROJECT and not self.is_subflow:
             self.browser_group.add(self.profile_dropdown)
+            resolution_row = Adw.EntryRow()
+            resolution_row.set_title("Project Resolution")
+            resolution_row.set_text(project_resolution_label(self.config_dict))
+            resolution_row.set_show_apply_button(True)
+            resolution_row.set_tooltip_text(
+                "Width × Height in pixels for the fixed browser viewport and "
+                "coordinate actions. Press Enter or Apply to change it.")
+            resolution_row.connect("apply", self.on_resolution_applied)
+            self.resolution_row = resolution_row
+            self.browser_group.add(resolution_row)
 
         selector_row = Adw.ComboRow()
         selector_row.set_title("Default Selector")
@@ -235,6 +241,7 @@ class BrowserProfileLayoutMixin:
         except ValueError:
             selector_row.set_selected(0)
         selector_row.connect("notify::selected", self._on_setting_changed)
+        selector_group = None
         self.selector_group = None
         if self.is_subflow:
             # A subflow still has actions of its own, but its browser and
@@ -242,22 +249,45 @@ class BrowserProfileLayoutMixin:
             # tab can choose a profile in the "When Called" group instead.
             # Keep only the selector that those actions use.
             selector_group = Adw.PreferencesGroup()
-            selector_group.set_title("Actions")
+            selector_group.set_title("Action Defaults")
             selector_group.set_description(
                 "How elements are located by default inside this subflow.")
             selector_group.add(selector_row)
             self.selector_group = selector_group
-            page.add(selector_group)
         elif self.mode == self.MODE_PROJECT:
             self.browser_group.add(selector_row)
 
-        # What the visible run does when an action fails.  This is a project
-        # choice, so it is absent from Preferences and travels with the file.
+        # ---- Run behavior (project and subflow) ------------------------------ #
+        # These choices travel with the project file.  Two collapsed expanders
+        # keep the common controls short while leaving every retry or restart
+        # limit one click away.
+        behavior_group = Adw.PreferencesGroup()
+        behavior_group.set_title("Run Behavior")
+        behavior_group.set_description(
+            "Expand a row to choose what happens after a run fails or "
+            "succeeds.")
+        self.behavior_group = behavior_group
+
+        failure_expander = Adw.ExpanderRow()
+        failure_expander.set_title("When a Run Fails")
+        self.failure_expander = failure_expander
+        behavior_group.add(failure_expander)
+
+        success_expander = Adw.ExpanderRow()
+        success_expander.set_title("When a Run Succeeds")
+        self.success_expander = success_expander
+        behavior_group.add(success_expander)
+
+        notifications_group = Adw.PreferencesGroup()
+        notifications_group.set_title("Notifications")
+        notifications_group.set_description(
+            "Desktop notices and sounds for this project's runs.")
+        self.notifications_group = notifications_group
+
         failure_row = Adw.ComboRow()
-        failure_row.set_title("On Run End Fail")
+        failure_row.set_title("Behavior")
         failure_row.set_subtitle(
-            "Ask, end the run, skip the action, or restart the run when an "
-            "action fails")
+            "Ask, end the run, skip the action, or restart the run")
         failure_row.set_use_subtitle(True)
         self.failure_values = list(FAILURE_BEHAVIORS)
         self.failure_model = Gtk.StringList.new(
@@ -273,115 +303,35 @@ class BrowserProfileLayoutMixin:
             failure_row.set_selected(0)
         failure_row.connect(
             "notify::selected", self._on_failure_behavior_changed)
-        retry_parent = None
-        if self.is_subflow:
-            self.selector_group.add(failure_row)
-            retry_parent = self.selector_group
-        elif self.mode == self.MODE_PROJECT:
-            retry_parent = self.project_group or self.browser_group
-            retry_parent.add(failure_row)
+        failure_expander.set_subtitle(FAILURE_LABELS[current_failure])
+        failure_expander.add_row(failure_row)
 
-        if retry_parent is not None:
-            retry_row = Adw.SpinRow.new_with_range(0, MAX_FAILURE_RETRIES, 1)
-            retry_row.set_digits(0)
-            retry_row.set_title("Maximum Automatic Retries")
-            retry_row.set_subtitle(
-                "How many times to restart the run before ending; 0 means "
-                "unlimited")
-            retry_row.set_tooltip_text(
-                "A restart repeats the whole workflow, so actions must be "
-                "safe to run more than once. Action-level Retry Unsafe "
-                "Actions still applies.")
-            retry_row.set_value(failure_max_retries(self.config_dict))
-            retry_row.connect("notify::value", self._on_setting_changed)
-            self.failure_retry_count_row = retry_row
-            retry_parent.add(retry_row)
+        retry_row = Adw.SpinRow.new_with_range(0, MAX_FAILURE_RETRIES, 1)
+        retry_row.set_digits(0)
+        retry_row.set_title("Maximum Retries")
+        retry_row.set_subtitle(
+            "How many times to restart the run before ending; 0 means "
+            "unlimited")
+        retry_row.set_tooltip_text(
+            "A restart repeats the whole workflow, so actions must be "
+            "safe to run more than once. Action-level Retry Unsafe "
+            "Actions still applies.")
+        retry_row.set_value(failure_max_retries(self.config_dict))
+        retry_row.connect("notify::value", self._on_setting_changed)
+        self.failure_retry_count_row = retry_row
+        failure_expander.add_row(retry_row)
 
-            window_row = Adw.SpinRow.new_with_range(
-                0, MAX_FAILURE_RETRY_WINDOW, 5)
-            window_row.set_digits(0)
-            window_row.set_title("Retry Time Limit (seconds)")
-            window_row.set_subtitle(
-                "How long after the first failure an automatic restart is "
-                "allowed; 0 means no time limit")
-            window_row.set_value(failure_retry_window(self.config_dict))
-            window_row.connect("notify::value", self._on_setting_changed)
-            self.failure_retry_window_row = window_row
-            retry_parent.add(window_row)
-            self._sync_failure_retry_sensitivity()
-
-            success_row = Adw.ComboRow()
-            success_row.set_title("On Run End Success")
-            success_row.set_subtitle(
-                "End the run or restart it automatically when it succeeds")
-            success_row.set_use_subtitle(True)
-            self.success_values = list(SUCCESS_BEHAVIORS)
-            self.success_model = Gtk.StringList.new(
-                [SUCCESS_LABELS[value] for value in self.success_values])
-            self.success_row = success_row
-            success_row.set_model(self.success_model)
-            current_success = normalize_success_behavior(
-                self.config_dict.get("on_run_end_success"))
-            try:
-                success_row.set_selected(
-                    self.success_values.index(current_success))
-            except ValueError:
-                success_row.set_selected(0)
-            success_row.connect(
-                "notify::selected", self._on_success_behavior_changed)
-            retry_parent.add(success_row)
-
-            restart_row = Adw.SpinRow.new_with_range(
-                0, MAX_SUCCESS_RESTARTS, 1)
-            restart_row.set_digits(0)
-            restart_row.set_title("Maximum Automatic Restarts")
-            restart_row.set_subtitle(
-                "How many times to restart after success before ending; "
-                "0 means unlimited")
-            restart_row.set_tooltip_text(
-                "Unlimited restarts can repeat actions that are not safe to "
-                "run more than once.")
-            restart_row.set_value(success_max_restarts(self.config_dict))
-            restart_row.connect("notify::value", self._on_setting_changed)
-            self.success_restart_count_row = restart_row
-            retry_parent.add(restart_row)
-
-            restart_window_row = Adw.SpinRow.new_with_range(
-                0, MAX_SUCCESS_RESTART_WINDOW, 5)
-            restart_window_row.set_digits(0)
-            restart_window_row.set_title("Restart Time Limit (seconds)")
-            restart_window_row.set_subtitle(
-                "How long after the first restart an automatic restart is "
-                "allowed; 0 means no time limit")
-            restart_window_row.set_value(
-                success_restart_window(self.config_dict))
-            restart_window_row.connect(
-                "notify::value", self._on_setting_changed)
-            self.success_restart_window_row = restart_window_row
-            retry_parent.add(restart_window_row)
-            self._sync_success_restart_sensitivity()
-
-            notify_success_row = Adw.SwitchRow()
-            notify_success_row.set_title("Notify on Success")
-            notify_success_row.set_subtitle(
-                "Play a notification and sound when a run succeeds")
-            notify_success_row.set_active(
-                notify_on_success(self.config_dict))
-            notify_success_row.connect(
-                "notify::active", self._on_setting_changed)
-            self.notify_on_success_row = notify_success_row
-            retry_parent.add(notify_success_row)
-
-            notify_failure_row = Adw.SwitchRow()
-            notify_failure_row.set_title("Notify on Failure")
-            notify_failure_row.set_subtitle(
-                "Play a notification and sound when a run fails")
-            notify_failure_row.set_active(
-                notify_on_failure(self.config_dict))
-            notify_failure_row.connect(
-                "notify::active", self._on_setting_changed)
-            self.notify_on_failure_row = notify_failure_row
-            retry_parent.add(notify_failure_row)
+        window_row = Adw.SpinRow.new_with_range(
+            0, MAX_FAILURE_RETRY_WINDOW, 5)
+        window_row.set_digits(0)
+        window_row.set_title("Retry Window (seconds)")
+        window_row.set_subtitle(
+            "How long after the first failure an automatic restart is "
+            "allowed; 0 means no time limit")
+        window_row.set_value(failure_retry_window(self.config_dict))
+        window_row.connect("notify::value", self._on_setting_changed)
+        self.failure_retry_window_row = window_row
+        failure_expander.add_row(window_row)
 
         if self.mode == self.MODE_PROJECT and not self.is_subflow:
             # How long a failed run started from the project manager waits
@@ -396,7 +346,97 @@ class BrowserProfileLayoutMixin:
             wait_row.set_value(failure_wait(self.config_dict))
             wait_row.connect("notify::value", self._on_setting_changed)
             self.failure_wait_row = wait_row
-            (self.project_group or self.browser_group).add(wait_row)
+            failure_expander.add_row(wait_row)
+
+        self._sync_failure_retry_sensitivity()
+
+        success_row = Adw.ComboRow()
+        success_row.set_title("Behavior")
+        success_row.set_subtitle(
+            "End the run or restart it automatically")
+        success_row.set_use_subtitle(True)
+        self.success_values = list(SUCCESS_BEHAVIORS)
+        self.success_model = Gtk.StringList.new(
+            [SUCCESS_LABELS[value] for value in self.success_values])
+        self.success_row = success_row
+        success_row.set_model(self.success_model)
+        current_success = normalize_success_behavior(
+            self.config_dict.get("on_run_end_success"))
+        try:
+            success_row.set_selected(
+                self.success_values.index(current_success))
+        except ValueError:
+            success_row.set_selected(0)
+        success_row.connect(
+            "notify::selected", self._on_success_behavior_changed)
+        success_expander.set_subtitle(SUCCESS_LABELS[current_success])
+        success_expander.add_row(success_row)
+
+        restart_row = Adw.SpinRow.new_with_range(
+            0, MAX_SUCCESS_RESTARTS, 1)
+        restart_row.set_digits(0)
+        restart_row.set_title("Maximum Restarts")
+        restart_row.set_subtitle(
+            "How many times to restart after success before ending; "
+            "0 means unlimited")
+        restart_row.set_tooltip_text(
+            "Unlimited restarts can repeat actions that are not safe to "
+            "run more than once.")
+        restart_row.set_value(success_max_restarts(self.config_dict))
+        restart_row.connect("notify::value", self._on_setting_changed)
+        self.success_restart_count_row = restart_row
+        success_expander.add_row(restart_row)
+
+        restart_window_row = Adw.SpinRow.new_with_range(
+            0, MAX_SUCCESS_RESTART_WINDOW, 5)
+        restart_window_row.set_digits(0)
+        restart_window_row.set_title("Restart Window (seconds)")
+        restart_window_row.set_subtitle(
+            "How long after the first restart an automatic restart is "
+            "allowed; 0 means no time limit")
+        restart_window_row.set_value(
+            success_restart_window(self.config_dict))
+        restart_window_row.connect(
+            "notify::value", self._on_setting_changed)
+        self.success_restart_window_row = restart_window_row
+        success_expander.add_row(restart_window_row)
+        self._sync_success_restart_sensitivity()
+
+        notify_success_row = Adw.SwitchRow()
+        notify_success_row.set_title("Notify on Success")
+        notify_success_row.set_subtitle(
+            "Play a notification and sound when a run succeeds")
+        notify_success_row.set_active(
+            notify_on_success(self.config_dict))
+        notify_success_row.connect(
+            "notify::active", self._on_setting_changed)
+        self.notify_on_success_row = notify_success_row
+        notifications_group.add(notify_success_row)
+
+        notify_failure_row = Adw.SwitchRow()
+        notify_failure_row.set_title("Notify on Failure")
+        notify_failure_row.set_subtitle(
+            "Play a notification and sound when a run fails")
+        notify_failure_row.set_active(
+            notify_on_failure(self.config_dict))
+        notify_failure_row.connect(
+            "notify::active", self._on_setting_changed)
+        self.notify_on_failure_row = notify_failure_row
+        notifications_group.add(notify_failure_row)
+
+        if self.mode == self.MODE_PROJECT:
+            # One page, ordered by what the reader is trying to change:
+            # identity, browser, automatic runs, run behavior, then alerts.
+            page.add(project_group)
+            if self.is_subflow:
+                page.add(self.subflow_call_group)
+                page.add(self.subflow_inputs_group)
+                page.add(selector_group)
+            else:
+                page.add(browser_group)
+                self._build_trigger_group(page)
+                page.add(behavior_group)
+                page.add(notifications_group)
 
         self.execution_group = None
         if self.mode == self.MODE_APP:
@@ -519,33 +559,7 @@ class BrowserProfileLayoutMixin:
             debug_group.add(debug_row)
             page.add(debug_group)
 
-            background_group = Adw.PreferencesGroup()
-            background_group.set_title("Background")
-            self.background_group = background_group
-            background_row = Adw.SwitchRow()
-            background_row.set_title("Keep Running in the Background")
-            from isoxya.platform.notifications import (
-                background_mode,
-            )
-            if background_mode() == "tray":
-                background_row.set_subtitle(
-                    "Closing the last window leaves Isoxya running, so "
-                    "it opens at once when you start it again. Quit it for "
-                    "good from its notification-area icon or with Ctrl+Q.")
-            else:
-                background_row.set_subtitle(
-                    "Closing the last window leaves Isoxya running, so it "
-                    "opens at once when you start it again. Quit it for good "
-                    "from its notification, with Ctrl+Q, or from the desktop's "
-                    "list of background apps.")
-            background_row.set_active(bool(self.ui_config.get(
-                "run_in_background",
-                DEFAULT_UI_PREFERENCES["run_in_background"])))
-            background_row.connect(
-                "notify::active", self._on_background_toggled)
-            self.background_row = background_row
-            background_group.add(background_row)
-            page.add(background_group)
+            self._build_background_group(page)
 
         if self.mode == self.MODE_APP:
             # Only the application-wide defaults can be reset; a single project
@@ -648,6 +662,12 @@ class BrowserProfileLayoutMixin:
             control = getattr(self, name, None)
             if control is not None:
                 control.set_sensitive(sensitive)
+        wait_row = getattr(self, "failure_wait_row", None)
+        if wait_row is not None:
+            wait_row.set_sensitive(behavior == FAILURE_ASK)
+        expander = getattr(self, "failure_expander", None)
+        if expander is not None:
+            expander.set_subtitle(FAILURE_LABELS.get(behavior, ""))
 
     def _on_success_behavior_changed(self, *_args):
         self._sync_success_restart_sensitivity()
@@ -667,6 +687,9 @@ class BrowserProfileLayoutMixin:
             control = getattr(self, name, None)
             if control is not None:
                 control.set_sensitive(sensitive)
+        expander = getattr(self, "success_expander", None)
+        if expander is not None:
+            expander.set_subtitle(SUCCESS_LABELS.get(behavior, ""))
 
     @staticmethod
     def _subflow_value_type(value):
@@ -682,120 +705,7 @@ class BrowserProfileLayoutMixin:
             return "List"
         return "Text"
 
-    def _build_subflow_call_group(self, page):
-        """Choose where a Call_Subflow block runs this subflow."""
-        group = Adw.PreferencesGroup()
-        group.set_title("When Called")
-        group.set_description(
-            "Choose where Call_Subflow runs this subflow and which browser "
-            "profile a separate tab uses.")
-
-        labels = [SUBFLOW_TAB_MODE_LABELS[mode]
-                  for mode in self._subflow_tab_mode_values]
-        mode_row = Adw.ComboRow()
-        mode_row.set_title("Tab")
-        mode_row.set_subtitle(
-            "Same tab keeps the caller's page. Separate tab starts a "
-            "temporary tab, then closes it and returns to the caller's tab "
-            "when the subflow finishes.")
-        mode_row.set_use_subtitle(True)
-        mode_row.set_model(Gtk.StringList.new(labels))
-        try:
-            selected = self._subflow_tab_mode_values.index(
-                self.subflow_tab_mode)
-        except ValueError:
-            selected = 0
-        mode_row.set_selected(selected)
-        mode_row.connect("notify::selected", self._on_subflow_tab_mode_changed)
-        self.subflow_tab_mode_row = mode_row
-        group.add(mode_row)
-
-        profile_row = Adw.ComboRow()
-        profile_row.set_title("Separate Tab Profile")
-        profile_row.set_subtitle(
-            "Profile used by the temporary tab. Available only when Tab is "
-            "set to Separate tab.")
-        profile_row.set_use_subtitle(True)
-        profile_row.set_model(Gtk.StringList.new(["Default"]))
-        profile_row.connect(
-            "notify::selected", self._on_subflow_tab_profile_changed)
-        self.subflow_tab_profile_row = profile_row
-        group.add(profile_row)
-
-        page.add(group)
-        self._sync_subflow_tab_profile_sensitivity()
-
-    def _selected_subflow_tab_mode(self):
-        row = getattr(self, "subflow_tab_mode_row", None)
-        if row is None:
-            return self.subflow_tab_mode
-        index = row.get_selected()
-        if 0 <= index < len(self._subflow_tab_mode_values):
-            return self._subflow_tab_mode_values[index]
-        return SUBFLOW_TAB_SAME
-
-    def _selected_subflow_tab_profile(self):
-        names = getattr(self, "_subflow_profile_names", [])
-        row = getattr(self, "subflow_tab_profile_row", None)
-        if row is None:
-            return self.subflow_tab_profile
-        index = row.get_selected()
-        if 0 <= index < len(names):
-            return names[index]
-        return ""
-
-    def _sync_subflow_tab_profile_sensitivity(self):
-        row = getattr(self, "subflow_tab_profile_row", None)
-        if row is None:
-            return
-        row.set_sensitive(
-            self._selected_subflow_tab_mode() == SUBFLOW_TAB_SEPARATE)
-
-    def _on_subflow_tab_mode_changed(self, row, _pspec):
-        if getattr(self, "_loading", False) or not self.is_subflow:
-            return
-        mode = self._selected_subflow_tab_mode()
-        handler = self.on_subflow_tab_mode_saved
-        if callable(handler) and handler(mode) is False:
-            self._loading = True
-            try:
-                try:
-                    saved = normalize_subflow_tab_mode(getattr(
-                        self.parent_window, "subflow_tab_mode", None))
-                except Exception:
-                    saved = SUBFLOW_TAB_SAME
-                saved = saved or SUBFLOW_TAB_SAME
-                try:
-                    index = self._subflow_tab_mode_values.index(saved)
-                except ValueError:
-                    index = 0
-                row.set_selected(index)
-            finally:
-                self._loading = False
-        else:
-            self.subflow_tab_mode = mode
-        self._sync_subflow_tab_profile_sensitivity()
-
-    def _on_subflow_tab_profile_changed(self, row, _pspec):
-        if getattr(self, "_loading", False) or not self.is_subflow:
-            return
-        if self._selected_subflow_tab_mode() != SUBFLOW_TAB_SEPARATE:
-            return
-        profile = self._selected_subflow_tab_profile()
-        if not profile:
-            return
-        handler = self.on_subflow_tab_profile_saved
-        if callable(handler) and handler(profile) is False:
-            self._loading = True
-            try:
-                self.select_subflow_profile_by_name(getattr(
-                    self.parent_window, "subflow_tab_profile", None))
-            finally:
-                self._loading = False
-        else:
-            self.subflow_tab_profile = profile
-
-    def _build_subflow_inputs_group(self, page):
+    def _build_subflow_inputs_group(self):
         """Choose the variables a Call_Subflow block may set."""
         group = Adw.PreferencesGroup()
         group.set_title("Subflow Inputs")
@@ -838,22 +748,7 @@ class BrowserProfileLayoutMixin:
                 "Add a variable in the Edit view to make it available here.")
             empty.set_activatable(False)
             group.add(empty)
-        page.add(group)
-
-    def _on_subflow_protected_toggled(self, row, _pspec):
-        if getattr(self, "_loading", False) or not self.is_subflow:
-            return
-        protected = bool(row.get_active())
-        handler = self.on_subflow_protected_saved
-        if callable(handler) and handler(protected) is False:
-            self._loading = True
-            try:
-                row.set_active(bool(getattr(
-                    self.parent_window, "subflow_protected", False)))
-            finally:
-                self._loading = False
-            return
-        self.subflow_protected = protected
+        return group
 
     def _on_subflow_input_toggled(self, _row, _pspec):
         if getattr(self, "_loading", False) or not self.is_subflow:
@@ -964,14 +859,6 @@ class BrowserProfileLayoutMixin:
         if getattr(self, "_loading", False) or self.ui_config is None:
             return
         self.ui_config["show_variable_thumbnails"] = bool(row.get_active())
-        if callable(self.on_ui_saved):
-            self.on_ui_saved(copy.deepcopy(self.ui_config), None)
-
-    def _on_background_toggled(self, row, _pspec):
-        """Save whether closing the last window keeps the app running."""
-        if getattr(self, "_loading", False) or self.ui_config is None:
-            return
-        self.ui_config["run_in_background"] = bool(row.get_active())
         if callable(self.on_ui_saved):
             self.on_ui_saved(copy.deepcopy(self.ui_config), None)
 

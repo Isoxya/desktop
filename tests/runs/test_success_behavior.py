@@ -185,10 +185,11 @@ class SuccessSurfaceTest(unittest.TestCase):
                   "browser_profile" / "layout.py").read_text(encoding="utf-8")
         config = (REPO_ROOT / "isoxya" / "ui" / "settings" / "forms" /
                   "browser_profile" / "config.py").read_text(encoding="utf-8")
-        self.assertIn('set_title("On Run End Success")', layout)
+        self.assertIn('"When a Run Succeeds"', layout)
         self.assertIn("SUCCESS_LABELS", layout)
-        self.assertIn('set_title("Maximum Automatic Restarts")', layout)
-        self.assertIn('set_title("Restart Time Limit (seconds)")', layout)
+        self.assertIn("self.success_expander", layout)
+        self.assertIn('set_title("Maximum Restarts")', layout)
+        self.assertIn('set_title("Restart Window (seconds)")', layout)
         self.assertIn('set_title("Notify on Success")', layout)
         self.assertIn('set_title("Notify on Failure")', layout)
         self.assertIn(

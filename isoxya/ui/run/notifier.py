@@ -102,6 +102,11 @@ class RunNotifier:
     def withdraw_editor_run(self, run_id):
         self._withdraw(f"editor-run-{run_id or 'current'}")
 
+    def announce_automatic_run_error(self, message):
+        """Tell the user a trigger could not start a project."""
+        return self._send(make_notice(
+            "automatic-run-error", "Automatic runs", FAILED, str(message)))
+
     # -- sending ---------------------------------------------------------- #
     def _send(self, notice):
         from isoxya.platform.notifications import (
@@ -139,7 +144,7 @@ class RunNotifier:
             PRIORITIES.get(notice.urgency, Gio.NotificationPriority.NORMAL))
         note.set_default_action("app.show")
         for name in notice.buttons:
-            note.add_button_with_target_value(
+            note.add_button_with_target(
                 BUTTON_LABELS[name], f"app.run-{name}",
                 GLib.Variant("s", notice.path))
         try:

@@ -105,6 +105,15 @@ class StartTest(RegistryCase):
         self.assertEqual(str(raised.exception), "'a' is already running.")
         self.assertEqual(len(registry.active()), 1)
 
+    def test_a_trigger_is_recorded_and_explained_in_the_run(self):
+        registry = self.make()
+        session = registry.start(
+            "/p/a.isy", trigger="the hourly schedule")
+        self.assertEqual(session.trigger, "the hourly schedule")
+        self.assertIn(
+            ("Started by the hourly schedule.", "running"),
+            session.entries)
+
     def test_a_project_can_run_again_once_it_has_finished(self):
         registry = self.make()
         first = registry.start("/p/a.isy")

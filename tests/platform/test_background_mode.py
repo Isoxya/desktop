@@ -165,7 +165,9 @@ class PreferencesPageTest(unittest.TestCase):
         self.assertFalse(row.get_active())
         row.set_active(True)
         self.assertTrue(saved[-1]["run_in_background"])
-        row.set_active(False)
+        with mock.patch.object(
+                dialog, "_configured_trigger_count", return_value=0):
+            row.set_active(False)
         self.assertFalse(saved[-1]["run_in_background"])
         self.assertEqual(dialog.background_group.get_title(), "Background")
 

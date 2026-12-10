@@ -55,6 +55,47 @@ class ManagerRefreshGtkTest(unittest.TestCase):
                 window.destroy()
 
     @require_gtk
+    def test_automation_switch_saves_without_opening_the_project(self):
+        from unittest import mock
+
+        from isoxya.settings import project_automation, storage
+        from isoxya.ui.projects import manager as manager_module
+
+        project = _make_project(
+            Path(self._temporary.name) / "paused.isy")
+        settings_path = Path(self._temporary.name) / "app_settings.json"
+        with mock.patch.object(
+                storage, "APP_SETTINGS_PATH", str(settings_path)), \
+                mock.patch.object(
+                    manager_module.recent_projects, "visible_projects",
+                    return_value=[project]):
+            window = manager_module.ProjectsDialog(
+                None, standalone=True, application=None)
+            try:
+                row = window.list_box.get_first_child()
+                switch = row._ws_automation_switch
+                self.assertTrue(switch.get_active())
+                self.assertFalse(hasattr(row, "_ws_automation_badge"))
+
+                opened = []
+                window.on_edit_project = opened.append
+                with mock.patch.object(
+                        window, "_refresh_automatic_runs") as refresh:
+                    switch.set_active(False)
+
+                self.assertEqual(opened, [])
+                self.assertFalse(switch.get_active())
+                self.assertFalse(
+                    project_automation.is_project_enabled(project))
+                refresh.assert_called_once_with()
+                self.assertTrue(row._ws_play_button.get_sensitive())
+
+                row.emit("activated")
+                self.assertEqual(opened, [project])
+            finally:
+                window.destroy()
+
+    @require_gtk
     def test_activating_a_project_card_opens_its_project(self):
         from unittest import mock
 

@@ -301,10 +301,11 @@ class FailureSettingSurfaceTest(unittest.TestCase):
                   "browser_profile" / "layout.py").read_text(encoding="utf-8")
         config = (REPO_ROOT / "isoxya" / "ui" / "settings" / "forms" /
                   "browser_profile" / "config.py").read_text(encoding="utf-8")
-        self.assertIn('set_title("On Run End Fail")', layout)
+        self.assertIn('"When a Run Fails"', layout)
         self.assertIn("FAILURE_LABELS", layout)
-        self.assertIn('set_title("Maximum Automatic Retries")', layout)
-        self.assertIn('set_title("Retry Time Limit (seconds)")', layout)
+        self.assertIn("self.failure_expander", layout)
+        self.assertIn('set_title("Maximum Retries")', layout)
+        self.assertIn('set_title("Retry Window (seconds)")', layout)
         self.assertIn('settings.append(("on_run_end_fail", failure))', config)
         self.assertIn(
             'settings.append(("failure_max_retries", str(retries)))', config)
@@ -352,7 +353,7 @@ class ConfigureFailureRowTest(unittest.TestCase):
 
     def test_the_configure_form_offers_all_four_choices(self):
         dialog = self._dialog(FAILURE_SKIP)
-        self.assertEqual(dialog.failure_row.get_title(), "On Run End Fail")
+        self.assertEqual(dialog.failure_row.get_title(), "Behavior")
         self.assertEqual(dialog.failure_model.get_n_items(), 4)
         selected = dialog.failure_values[dialog.failure_row.get_selected()]
         self.assertEqual(selected, FAILURE_SKIP)
@@ -403,10 +404,10 @@ class ConfigureFailureRowTest(unittest.TestCase):
         dialog = self._dialog(retries=3, window=45)
         count = dialog.failure_retry_count_row
         window = dialog.failure_retry_window_row
-        self.assertEqual(count.get_title(), "Maximum Automatic Retries")
+        self.assertEqual(count.get_title(), "Maximum Retries")
         self.assertEqual(int(count.get_value()), 3)
         self.assertEqual(count.get_adjustment().get_upper(), 100)
-        self.assertEqual(window.get_title(), "Retry Time Limit (seconds)")
+        self.assertEqual(window.get_title(), "Retry Window (seconds)")
         self.assertEqual(int(window.get_value()), 45)
         self.assertEqual(window.get_adjustment().get_upper(), 86400)
 
@@ -415,13 +416,16 @@ class ConfigureFailureRowTest(unittest.TestCase):
         dialog._loading = True
         self.assertFalse(dialog.failure_retry_count_row.get_sensitive())
         self.assertFalse(dialog.failure_retry_window_row.get_sensitive())
+        self.assertTrue(dialog.failure_wait_row.get_sensitive())
         dialog.failure_row.set_selected(
             dialog.failure_values.index(FAILURE_RETRY))
         self.assertTrue(dialog.failure_retry_count_row.get_sensitive())
         self.assertTrue(dialog.failure_retry_window_row.get_sensitive())
+        self.assertFalse(dialog.failure_wait_row.get_sensitive())
         dialog.failure_row.set_selected(
             dialog.failure_values.index(FAILURE_END))
         self.assertFalse(dialog.failure_retry_count_row.get_sensitive())
+        self.assertFalse(dialog.failure_wait_row.get_sensitive())
 
     def test_changed_retry_limits_are_collected_as_settings(self):
         dialog = self._dialog(behavior=FAILURE_RETRY)
@@ -432,7 +436,9 @@ class ConfigureFailureRowTest(unittest.TestCase):
         dialog.failure_retry_count_row.set_value(4)
         dialog.failure_retry_window_row.set_value(120)
         self.assertTrue(dialog._apply_project_config())
-        settings = dict(captured[0])
+        # Editing a spin row saves immediately, so the manual apply is the
+        # final, complete snapshot.
+        settings = dict(captured[-1])
         self.assertEqual(settings["failure_max_retries"], "4")
         self.assertEqual(settings["failure_retry_window"], "120")
 

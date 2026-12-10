@@ -16,6 +16,7 @@ from isoxya.projects.core import backup_state_file
 from isoxya.projects.core.naming import is_safe_project_name, strip_project_extension
 from isoxya.projects import library as project_library
 from isoxya.projects import recent as recent_projects
+from isoxya.settings import project_automation
 from isoxya.ui.projects.confirm_replace import confirm_replace
 from isoxya.ui.projects.export_dialog import ProjectExportDialog
 from isoxya.ui.projects.import_project import open_or_import_project
@@ -32,17 +33,14 @@ from isoxya.ui.icons import Icon
 class ProjectsDialog(ProjectRunCardsMixin, Adw.Window):
     def __init__(self, parent, on_project_opened=None, *, standalone=False,
                  application=None):
-        # The startup manager opens before the main window exists, so it
-        # cannot be a transient child of that window.  In that mode it becomes
-        # the first application window instead.
-        if standalone:
-            super().__init__()
-            application = application or (
-                parent.get_application() if parent is not None else None)
-            if application is not None:
-                self.set_application(application)
-        else:
-            super().__init__(transient_for=parent, modal=True)
+        # The manager is always an independent application window.  It can
+        # stay behind the editor, where the user put it, or move to another
+        # workspace or monitor.  At startup it opens before the editor exists.
+        super().__init__()
+        application = application or (
+            parent.get_application() if parent is not None else None)
+        if application is not None:
+            self.set_application(application)
         self.parent_window = parent
         self.on_project_opened = on_project_opened
         self._standalone = bool(standalone)
@@ -133,7 +131,7 @@ class ProjectsDialog(ProjectRunCardsMixin, Adw.Window):
         editor = self._host()
         opener = getattr(editor, "open_settings_window", None)
         if callable(opener):
-            return opener(transient_for=self)
+            return opener()
         show_error_toast(
             self, "Settings are not available yet. Try again in a moment.")
         return None
@@ -295,7 +293,11 @@ class ProjectsDialog(ProjectRunCardsMixin, Adw.Window):
                 lambda _b, path=filepath: self.on_play_project(path))
             row._ws_play_button = play_btn
 
+            # ActionRow.add_prefix() prepends, so the automation toggle is
+            # added last to become the card's leftmost widget.  The run's
+            # spinner or result icon follows it; run controls stay on the right.
             self._decorate_run_card(row, filepath)
+            self._decorate_automation_toggle(row, filepath)
 
             popover = Gtk.Popover()
             popover_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -339,6 +341,57 @@ class ProjectsDialog(ProjectRunCardsMixin, Adw.Window):
             self.list_box.append(row)
             # A run that was going before this list was built shows again.
             self._render_card(row, self._registry.get(filepath))
+
+    def _decorate_automation_toggle(self, row, filepath):
+        """Add the per-machine automatic-run switch to a card's start."""
+        enabled = project_automation.is_project_enabled(filepath)
+
+        switch = Gtk.Switch()
+        switch.set_active(enabled)
+        switch.set_valign(Gtk.Align.CENTER)
+        switch.set_tooltip_text("Allow automatic runs for this project")
+        switch.update_property(
+            [Gtk.AccessibleProperty.LABEL],
+            ["Allow automatic runs for this project"])
+        switch.connect(
+            "notify::active",
+            lambda control, _param, path=filepath:
+                self._on_automation_toggled(control, path))
+
+        controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        controls.set_valign(Gtk.Align.CENTER)
+        controls.append(switch)
+
+        row._ws_automation_switch = switch
+        row.add_prefix(controls)
+
+    def _on_automation_toggled(self, switch, filepath):
+        """Save a switch change without opening the row it belongs to."""
+        if getattr(switch, "_ws_automation_updating", False):
+            return
+        enabled = switch.get_active()
+        if not project_automation.set_project_enabled(filepath, enabled):
+            switch._ws_automation_updating = True
+            try:
+                switch.set_active(not enabled)
+            finally:
+                switch._ws_automation_updating = False
+            show_error_toast(
+                self,
+                "Could not save the automatic-run setting for this project.")
+            return
+        self._refresh_automatic_runs()
+
+    def _refresh_automatic_runs(self):
+        """Ask the application-owned trigger service to re-arm its timers."""
+        application = self.get_application()
+        if application is None and self.parent_window is not None:
+            getter = getattr(self.parent_window, "get_application", None)
+            if callable(getter):
+                application = getter()
+        refresh = getattr(application, "refresh_project_triggers", None)
+        if callable(refresh):
+            refresh()
 
     @staticmethod
     def _icon_button(icon, tooltip, callback):
@@ -460,6 +513,8 @@ class ProjectsDialog(ProjectRunCardsMixin, Adw.Window):
         def on_response(dlg, response_id):
             if response_id == "keep":
                 recent_projects.forget_project(filepath)
+                project_automation.forget_project(filepath)
+                self._refresh_automatic_runs()
                 self.refresh_projects_list()
                 return
             if response_id != "delete":
@@ -484,6 +539,8 @@ class ProjectsDialog(ProjectRunCardsMixin, Adw.Window):
                 return
 
             recent_projects.forget_project(filepath)
+            project_automation.forget_project(filepath)
+            self._refresh_automatic_runs()
             self.refresh_projects_list()
             message = f"Deleted project '{proj_name}' from disk."
             if backup:
@@ -562,10 +619,17 @@ class ProjectsDialog(ProjectRunCardsMixin, Adw.Window):
                             parent.state_file_path or "") == os.path.abspath(
                                 old_filepath)):
                     parent.state_file_path = new_filepath
+                migrated = project_automation.migrate_project(
+                    old_filepath, new_filepath)
                 recent_projects.forget_project(old_filepath)
                 recent_projects.remember_project(new_filepath)
+                self._refresh_automatic_runs()
                 self.refresh_projects_list()
                 dialog.close()
+                if not migrated:
+                    self._toast(
+                        "Renamed the project, but could not update its "
+                        "automatic-run setting.")
 
             parent = self._host()
             if parent is None:

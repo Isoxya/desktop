@@ -290,7 +290,7 @@ class FakeNote:
     def set_default_action(self, action):
         self.default_action = action
 
-    def add_button_with_target_value(self, label, action, target):
+    def add_button_with_target(self, label, action, target):
         self.buttons.append((label, action, target.get_string()))
 
 

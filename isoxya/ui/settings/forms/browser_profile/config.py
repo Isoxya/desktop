@@ -13,7 +13,8 @@ from gi.repository import Adw, GLib
 
 from isoxya.command_engine.builders import settings_command
 from isoxya.projects.core.subflows import (
-    SUBFLOW_TAB_SAME, normalize_subflow_tab_mode,
+    SUBFLOW_TAB_SAME, normalize_subflow_resolution,
+    normalize_subflow_tab_mode,
 )
 from isoxya.settings.defaults import DEFAULT_UI_PREFERENCES
 from isoxya.settings.encoding import canonical_selector
@@ -28,9 +29,15 @@ from isoxya.settings.success import (
 from isoxya.settings.onboarding import (
     DONE, WELCOME, add_stage_listener, onboarding_done, set_onboarding_stage,
 )
+from isoxya.settings.project_resolution import (
+    PROJECT_RESOLUTION_ERROR, format_project_resolution,
+    normalize_project_resolution, parse_project_resolution,
+    project_resolution, project_resolution_label,
+)
 from isoxya.ui.dialog_helpers import (
     _call_on_saved,
 )
+from isoxya.ui.shell.errors import report_status_error
 
 
 class BrowserProfileConfigMixin:
@@ -58,7 +65,7 @@ class BrowserProfileConfigMixin:
             return getattr(parent, "webdriver_config", None)
         return getattr(parent, "default_webdriver_config", None)
 
-    def _run_project_settings(self, settings):
+    def _run_project_settings(self, settings, resolution_confirmed=False):
         """Apply project settings through ``settings\\set`` and re-sync.
 
         The re-sync is deferred to the idle loop.  A profile change can be
@@ -72,9 +79,74 @@ class BrowserProfileConfigMixin:
         if not callable(runner):
             return False
         line = settings_command(settings)
-        ok = runner(line, context={"from_settings_dialog": True})
+        context = {"from_settings_dialog": True}
+        if resolution_confirmed:
+            context["project_resolution_confirmed"] = True
+        ok = runner(line, context=context)
         self._schedule_sync_from_window()
         return bool(ok)
+
+    def on_resolution_applied(self, row):
+        """Validate and apply a new project resolution from the entry row."""
+        if getattr(self, "_loading", False):
+            return
+        from isoxya.browser.config import normalize_project_config
+
+        live = normalize_project_config(self._live_config())
+        old = project_resolution(live)
+        old_label = project_resolution_label(live)
+        parsed = parse_project_resolution(row.get_text())
+        if parsed is None:
+            row.set_text(old_label)
+            report_status_error(
+                self, PROJECT_RESOLUTION_ERROR,
+                heading="Invalid Project Resolution")
+            dialog = Adw.MessageDialog(
+                transient_for=getattr(self, "parent_window", None) or self,
+                heading="Invalid Project Resolution",
+                body=PROJECT_RESOLUTION_ERROR,
+            )
+            dialog.add_response("ok", "OK")
+            dialog.set_default_response("ok")
+            dialog.set_close_response("ok")
+            dialog.present()
+            self._resolution_error_dialog = dialog
+            return
+        if parsed == old:
+            row.set_text(project_resolution_label(live))
+            return
+
+        new_text = format_project_resolution(*parsed)
+        parent = getattr(self, "parent_window", None) or self
+        from isoxya.ui.shell.project_resolution_warning import (
+            present_project_resolution_warning, project_hard_action_names,
+        )
+
+        names = project_hard_action_names(
+            getattr(self, "parent_window", None))
+        if names:
+            if getattr(self, "_resolution_warning_open", False):
+                row.set_text(old_label)
+                return
+            self._resolution_warning_open = True
+
+            def finish(confirmed):
+                self._resolution_warning_open = False
+                if confirmed:
+                    if not self._run_project_settings(
+                            [("project_resolution", new_text)],
+                            resolution_confirmed=True):
+                        self._sync_from_window()
+                else:
+                    self._sync_from_window()
+
+            present_project_resolution_warning(
+                parent, old, parsed, names,
+                lambda: finish(True), lambda: finish(False))
+            return
+        if not self._run_project_settings(
+                [("project_resolution", new_text)]):
+            self._sync_from_window()
 
     def _schedule_sync_from_window(self):
         """Coalesce a re-sync until the current GTK signal has finished."""
@@ -248,6 +320,8 @@ class BrowserProfileConfigMixin:
                     f"Configure — Subflow: {self.project_name}"
                     if getattr(self, "is_subflow", False)
                     else f"Configure — {self.project_name}")
+                self.project_path = str(
+                    getattr(parent, "state_file_path", "") or "")
             locked_getter = getattr(parent, "edits_locked", None)
             locked = (bool(locked_getter()) if callable(locked_getter)
                       else bool(getattr(parent, "project_locked", False)))
@@ -283,6 +357,12 @@ class BrowserProfileConfigMixin:
                     self.subflow_tab_mode = SUBFLOW_TAB_SAME
                 self.subflow_tab_profile = str(
                     getattr(parent, "subflow_tab_profile", None) or "")
+                try:
+                    self.subflow_resolution = normalize_subflow_resolution(
+                        getattr(parent, "subflow_resolution", None))
+                except Exception:
+                    self.subflow_resolution = None
+                self._sync_subflow_resolution_row()
                 mode_row = getattr(self, "subflow_tab_mode_row", None)
                 if mode_row is not None:
                     try:
@@ -300,6 +380,9 @@ class BrowserProfileConfigMixin:
                     self.selectors_list.index(selector))
             except ValueError:
                 self.selector_dropdown.set_selected(0)
+            resolution_row = getattr(self, "resolution_row", None)
+            if resolution_row is not None:
+                resolution_row.set_text(project_resolution_label(live))
             failure = normalize_failure_behavior(
                 (live or {}).get("on_run_end_fail"))
             try:
@@ -368,6 +451,7 @@ class BrowserProfileConfigMixin:
                 debug_switch.set_active(bool(ui_live.get(
                     "debug_options",
                     DEFAULT_UI_PREFERENCES["debug_options"])))
+            self._refresh_triggers_summary()
         finally:
             self._loading = False
 

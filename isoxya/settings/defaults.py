@@ -7,10 +7,14 @@ from isoxya.app.paths import app_config_dir
 from isoxya.settings.failure import (
     DEFAULT_FAILURE_MAX_RETRIES, DEFAULT_FAILURE_RETRY_WINDOW, FAILURE_ASK,
 )
+from isoxya.settings.project_resolution import (
+    DEFAULT_PROJECT_RESOLUTION,
+)
 from isoxya.settings.success import (
     DEFAULT_SUCCESS_MAX_RESTARTS, DEFAULT_SUCCESS_RESTART_WINDOW,
     SUCCESS_END,
 )
+from isoxya.settings.triggers import DEFAULT_WEBHOOK_PORT
 
 DEFAULT_VARIABLES = {
     "status": "active",
@@ -29,6 +33,11 @@ DEFAULT_PROJECT_CONFIG = {
     "browser_type": "builtin",
     "builtin_profile": "Default",
     "default_selector": "XPath",
+    # Fixed browser viewport used by coordinates and coordinate recording.
+    "project_resolution": DEFAULT_PROJECT_RESOLUTION,
+    # Automatic runs configured with this project.  A missing list means no
+    # triggers; saved entries are normalized in ``isoxya.settings.triggers``.
+    "triggers": [],
     # What the visible run does after success, and the budget for automatic
     # restarts.  0 restarts or 0 seconds means no limit for that part.
     "on_run_end_success": SUCCESS_END,
@@ -83,12 +92,17 @@ DEFAULT_UI_PREFERENCES = {
     # Closing the last window leaves Isoxya running without one, so it can
     # be brought back at once.  Off by default: closing the window quits.
     "run_in_background": False,
+    # The local address for inbound webhook triggers.  The listener binds to
+    # loopback only; remote services should arrive through a tunnel or proxy.
+    "webhook_port": DEFAULT_WEBHOOK_PORT,
 }
 
-# Browser recording starts with the two action types that are most often
-# produced by ordinary navigation rather than an intentional step.  An
-# explicitly saved empty list still means "record every supported action".
+# Browser recording starts with the action types that are most often
+# produced by ordinary navigation rather than an intentional step.  Both
+# element and coordinate hovers are ignored by default.  An explicitly saved
+# empty list still means "record every supported action".
 DEFAULT_RECORDER_IGNORE_ACTIONS = (
+    "Hover_Coordinates",
     "Hover_Over_Element",
     "Scroll_by_Pixels",
 )

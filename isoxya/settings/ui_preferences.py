@@ -11,6 +11,13 @@ import copy
 
 from isoxya.settings.defaults import DEFAULT_SELECTORS, DEFAULT_UI_PREFERENCES
 from isoxya.settings.storage import read_app_settings, write_app_settings
+from isoxya.settings.triggers import (
+    DEFAULT_WEBHOOK_PORT, MAX_WEBHOOK_PORT, MIN_WEBHOOK_PORT,
+)
+
+RECORDER_MODE_NORMAL = "normal"
+RECORDER_MODE_COORDINATES = "coordinates"
+RECORDER_MODES = (RECORDER_MODE_NORMAL, RECORDER_MODE_COORDINATES)
 
 
 def _canonical_selector(value):
@@ -27,6 +34,23 @@ def _stored_selector(value):
     if not str(value or "").strip():
         return ""
     return _canonical_selector(value) or ""
+
+
+def _stored_recorder_mode(value):
+    """Normalize the recorder mode, falling back to ordinary recording."""
+    text = str(value or "").strip().lower()
+    return text if text in RECORDER_MODES else RECORDER_MODE_NORMAL
+
+
+def _stored_webhook_port(value):
+    """Normalize the local webhook listener port."""
+    try:
+        port = int(value)
+    except (TypeError, ValueError):
+        return DEFAULT_WEBHOOK_PORT
+    if not MIN_WEBHOOK_PORT <= port <= MAX_WEBHOOK_PORT:
+        return DEFAULT_WEBHOOK_PORT
+    return port
 
 
 def load_ui_preferences(default_config=None):
@@ -55,8 +79,13 @@ def load_ui_preferences(default_config=None):
     if not isinstance(merged.get("run_in_background"), bool):
         merged["run_in_background"] = base.get(
             "run_in_background", DEFAULT_UI_PREFERENCES["run_in_background"])
+    merged["webhook_port"] = _stored_webhook_port(
+        merged.get("webhook_port"))
     merged["eyedropper_selector"] = _stored_selector(
         merged.get("eyedropper_selector"))
+    if "recorder_mode" in merged:
+        merged["recorder_mode"] = _stored_recorder_mode(
+            merged.get("recorder_mode"))
     return merged
 
 
@@ -83,8 +112,12 @@ def save_ui_preferences(ui_preferences):
     clean["run_in_background"] = (
         background if isinstance(background, bool)
         else DEFAULT_UI_PREFERENCES["run_in_background"])
+    clean["webhook_port"] = _stored_webhook_port(clean.get("webhook_port"))
     clean["eyedropper_selector"] = _stored_selector(
         clean.get("eyedropper_selector"))
+    if "recorder_mode" in clean:
+        clean["recorder_mode"] = _stored_recorder_mode(
+            clean.get("recorder_mode"))
     data = read_app_settings()
     data["ui_preferences"] = clean
     return write_app_settings(data)
@@ -102,6 +135,13 @@ def eyedropper_selector(preferences=None, fallback=None):
         stored = _stored_selector(preferences.get("eyedropper_selector"))
     return (stored or _canonical_selector(fallback)
             or DEFAULT_SELECTORS[0])
+
+
+def recorder_mode(preferences=None):
+    """Which kind of recording the status-bar record button performs."""
+    if not isinstance(preferences, dict):
+        return RECORDER_MODE_NORMAL
+    return _stored_recorder_mode(preferences.get("recorder_mode"))
 
 
 def variable_thumbnails_enabled(preferences=None):
@@ -130,3 +170,10 @@ def background_mode_enabled(preferences=None):
         return bool(DEFAULT_UI_PREFERENCES["run_in_background"])
     return bool(preferences.get(
         "run_in_background", DEFAULT_UI_PREFERENCES["run_in_background"]))
+
+
+def webhook_port(preferences=None):
+    """The loopback port for inbound webhook triggers."""
+    if not isinstance(preferences, dict):
+        return DEFAULT_WEBHOOK_PORT
+    return _stored_webhook_port(preferences.get("webhook_port"))

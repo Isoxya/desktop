@@ -176,8 +176,8 @@ class BrowserUiStructureTest(unittest.TestCase):
         source = (Path(__file__).resolve().parents[2] / "isoxya" /
                   "ui" / "settings" / "forms" / "browser_profile" /
                   "layout.py").read_text(encoding="utf-8")
-        self.assertIn('set_title("Built-in Browser")', source)
-        self.assertIn('set_title("Built-in Profile")', source)
+        self.assertIn('set_title("Browser")', source)
+        self.assertIn('set_title("Profile")', source)
         self.assertIn("page.add(browser_group)", source)
         self.assertNotIn("self.browser_group.add(self.browser_dropdown)",
                          source)

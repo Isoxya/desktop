@@ -45,11 +45,12 @@ class DefaultsTest(unittest.TestCase):
             DEFAULT_UI_PREFERENCES["show_variable_thumbnails"])
         self.assertEqual(DEFAULT_UI_PREFERENCES["eyedropper_selector"], "")
         self.assertFalse(DEFAULT_UI_PREFERENCES["debug_options"])
+        self.assertEqual(DEFAULT_UI_PREFERENCES["webhook_port"], 8765)
         self.assertEqual(DEFAULT_AI_CONFIG["provider"], "ollama")
         self.assertEqual(DEFAULT_AI_CONFIG["temperature"], 0.3)
         self.assertEqual(
             set(DEFAULT_RECORDER_IGNORE_ACTIONS),
-            {"Hover_Over_Element", "Scroll_by_Pixels"})
+            {"Hover_Coordinates", "Hover_Over_Element", "Scroll_by_Pixels"})
 
 
 class AppSettingsStorageTest(unittest.TestCase):
@@ -158,7 +159,8 @@ class AppSettingsStorageTest(unittest.TestCase):
         self.assertEqual(
             data["ui_preferences"],
             {"show_variable_thumbnails": False, "debug_options": False,
-             "run_in_background": False, "eyedropper_selector": ""})
+             "run_in_background": False, "eyedropper_selector": "",
+             "webhook_port": 8765})
         self.assertEqual(data["ai_config"], {"provider": "google"})
         self.assertFalse(
             ui_preferences.load_ui_preferences()["show_variable_thumbnails"])
@@ -212,6 +214,25 @@ class AppSettingsStorageTest(unittest.TestCase):
             ui_preferences.eyedropper_selector(loaded, "CSS Selector"),
             "CSS Selector")
 
+    def test_the_recorder_mode_defaults_to_normal_and_ignores_damage(self):
+        self.assertEqual(ui_preferences.recorder_mode(None), "normal")
+        self.assertEqual(ui_preferences.recorder_mode({}), "normal")
+        self.assertEqual(
+            ui_preferences.recorder_mode({"recorder_mode": "coordinates"}),
+            "coordinates")
+        self.assertEqual(
+            ui_preferences.recorder_mode({"recorder_mode": "made up"}),
+            "normal")
+
+    def test_the_recorder_mode_is_saved_and_read_back(self):
+        self.assertTrue(ui_preferences.save_ui_preferences(
+            {"recorder_mode": "coordinates",
+             "show_variable_thumbnails": False}))
+        loaded = ui_preferences.load_ui_preferences()
+        self.assertEqual(loaded["recorder_mode"], "coordinates")
+        self.assertEqual(ui_preferences.recorder_mode(loaded), "coordinates")
+        self.assertFalse(loaded["show_variable_thumbnails"])
+
     def test_running_in_the_background_is_off_until_chosen(self):
         self.assertFalse(ui_preferences.background_mode_enabled(None))
         self.assertFalse(ui_preferences.background_mode_enabled({}))
@@ -237,6 +258,21 @@ class AppSettingsStorageTest(unittest.TestCase):
             {"run_in_background": "yes"}))
         data = json.loads(Path(self.path).read_text(encoding="utf-8"))
         self.assertIs(data["ui_preferences"]["run_in_background"], False)
+
+    def test_the_webhook_port_is_saved_and_bounded(self):
+        self.assertEqual(ui_preferences.webhook_port(None), 8765)
+        self.assertEqual(ui_preferences.webhook_port({}), 8765)
+        self.assertEqual(
+            ui_preferences.webhook_port({"webhook_port": "9000"}), 9000)
+        self.assertEqual(
+            ui_preferences.webhook_port({"webhook_port": 80}), 8765)
+        self.assertEqual(
+            ui_preferences.webhook_port({"webhook_port": 70000}), 8765)
+        self.assertTrue(ui_preferences.save_ui_preferences(
+            {"webhook_port": 9010}))
+        loaded = ui_preferences.load_ui_preferences()
+        self.assertEqual(loaded["webhook_port"], 9010)
+        self.assertEqual(ui_preferences.webhook_port(loaded), 9010)
 
     def test_debug_options_default_to_hidden(self):
         self.assertFalse(ui_preferences.debug_options_enabled(None))

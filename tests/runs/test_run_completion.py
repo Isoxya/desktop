@@ -85,6 +85,21 @@ class CardSourceTest(unittest.TestCase):
         self.assertIn('"activated"', self.manager)
         self.assertIn("self.on_edit_project(path)", self.manager)
 
+    def test_automatic_runs_can_be_paused_per_machine(self):
+        main = (REPO_ROOT / "isoxya" / "main.py").read_text(encoding="utf-8")
+        self.assertIn("_decorate_automation_toggle", self.manager)
+        self.assertIn("row.add_prefix(controls)", self.manager)
+        # ActionRow.add_prefix() prepends, so adding the toggle after the run
+        # status is what keeps it leftmost.
+        self.assertLess(
+            self.manager.index("self._decorate_run_card(row, filepath)"),
+            self.manager.index(
+                "self._decorate_automation_toggle(row, filepath)"))
+        self.assertIn("project_automation.migrate_project(", self.manager)
+        self.assertIn("project_automation.forget_project(filepath)",
+                      self.manager)
+        self.assertIn("is_enabled=is_project_enabled", main)
+
     def test_finished_runs_become_a_timestamped_journal_button(self):
         self.assertIn("last_run_time", self.cards)
         self.assertIn("last-run-badge", self.cards)
