@@ -14,26 +14,57 @@ from isoxya.extensions.store import get_store
 from isoxya.ui import file_dialogs
 from isoxya.ui.dialog_helpers import toast_to_parent
 from isoxya.ui.key_handling import close_on_escape
+from isoxya.ui.settings.pages.extension_store import ExtensionStorePage
 
 from isoxya.ui.icons import Icon
 
 
 class ExtensionsPage:
-    """List the installed extensions and manage them."""
+    """List installed extensions and browse the catalog from one page."""
+
+    PAGE_INSTALLED = "installed"
+    PAGE_BROWSE = "browse"
 
     def __init__(self, parent_window, settings_window=None):
         self.parent_window = parent_window
         self.settings_window = settings_window
         self.page = None
+        self.stack = None
+        self.header_widget = None
+        self.installed_view = None
+        self.browse_page = None
         self.group = None
         self.problems_group = None
         self._rows = []
         self._problem_rows = []
+        self._view_buttons = {}
+        self._count_badge = None
+        self._browse_loaded = False
         self.store = get_store()
 
     # -- the page ------------------------------------------------------------- #
     def build_page(self):
-        self.page = Adw.PreferencesPage()
+        if self.page is not None:
+            return self.page
+        self.stack = Gtk.Stack()
+        self.stack.set_vexpand(True)
+        self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.stack.set_transition_duration(180)
+        self.installed_view = self._build_installed_view()
+        self.stack.add_named(self.installed_view, self.PAGE_INSTALLED)
+        self.browse_page = ExtensionStorePage(
+            self.parent_window, self.settings_window, auto_refresh=False)
+        self.stack.add_named(self.browse_page.build_page(), self.PAGE_BROWSE)
+        self.stack.set_visible_child_name(self.PAGE_INSTALLED)
+        self.stack.connect(
+            "notify::visible-child-name", lambda *_: self._sync_view())
+        self.header_widget = self._build_view_switcher()
+        self.page = self.stack
+        self._sync_view()
+        return self.page
+
+    def _build_installed_view(self):
+        page = Adw.PreferencesPage()
         self.group = Adw.PreferencesGroup()
         self.group.set_title("Installed Extensions")
         self.group.set_description(
@@ -41,14 +72,95 @@ class ExtensionsPage:
             "a .isy file whose actions are built from ordinary "
             "actions, so it can only do what you can see in them. Actions "
             "that run code are marked.")
-        self.page.add(self.group)
+        page.add(self.group)
         self.problems_group = Adw.PreferencesGroup()
         self.problems_group.set_title("Could Not Load")
         self.problems_group.set_description(
             "These files are in the extensions folder but were not loaded.")
-        self.page.add(self.problems_group)
+        page.add(self.problems_group)
         self.refresh()
-        return self.page
+        return page
+
+    def _build_view_switcher(self):
+        switcher = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        switcher.add_css_class("view-switcher")
+        switcher.set_halign(Gtk.Align.CENTER)
+        switcher.set_valign(Gtk.Align.CENTER)
+
+        installed = Gtk.ToggleButton()
+        installed.add_css_class("flat")
+        installed.set_tooltip_text("Installed extensions")
+        installed.set_child(self._installed_button_content())
+        installed.connect(
+            "toggled",
+            lambda button: self._on_view_toggled(
+                button, self.PAGE_INSTALLED))
+
+        browse = Gtk.ToggleButton()
+        browse.add_css_class("flat")
+        browse.set_tooltip_text("Browse the extension catalog")
+        browse.set_child(self._button_content(Icon.BROWSER, "Browse"))
+        browse.connect(
+            "toggled",
+            lambda button: self._on_view_toggled(button, self.PAGE_BROWSE))
+
+        browse.set_group(installed)
+        installed.set_active(True)
+        switcher.append(installed)
+        switcher.append(browse)
+        self._view_buttons = {
+            self.PAGE_INSTALLED: installed,
+            self.PAGE_BROWSE: browse,
+        }
+        return switcher
+
+    def _button_content(self, icon_name, label):
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        box.append(Gtk.Image.new_from_icon_name(icon_name))
+        box.append(Gtk.Label(label=label))
+        return box
+
+    def _installed_button_content(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        overlay = Gtk.Overlay()
+        icon = Gtk.Image.new_from_icon_name(Icon.EXTENSIONS)
+        overlay.set_child(icon)
+        badge = Gtk.Label()
+        badge.add_css_class("count-badge")
+        badge.set_halign(Gtk.Align.START)
+        badge.set_valign(Gtk.Align.START)
+        overlay.add_overlay(badge)
+        self._count_badge = badge
+        box.append(overlay)
+        box.append(Gtk.Label(label="Installed"))
+        self._sync_count_badge()
+        return box
+
+    def _sync_count_badge(self):
+        if self._count_badge is None:
+            return
+        count = len(self.store.listed())
+        self._count_badge.set_label(str(count))
+        self._count_badge.set_visible(count > 0)
+
+    def _on_view_toggled(self, button, name):
+        if not button.get_active():
+            return
+        if self.stack is not None:
+            self.stack.set_visible_child_name(name)
+        self._sync_view()
+
+    def _sync_view(self):
+        name = (self.stack.get_visible_child_name()
+                if self.stack is not None else self.PAGE_INSTALLED)
+        installed = name == self.PAGE_INSTALLED
+        bar = getattr(self, "_bottom_bar", None)
+        if bar is not None:
+            bar.set_visible(installed)
+        if not installed and not self._browse_loaded:
+            self._browse_loaded = True
+            if self.browse_page is not None:
+                self.browse_page.refresh()
 
     def build_bottom_bar(self):
         existing = getattr(self, "_bottom_bar", None)
@@ -82,6 +194,7 @@ class ExtensionsPage:
         self.add_button, self.publish_button = add, create
         self._bottom_bar = bar
         self._sync_sensitive()
+        self._sync_view()
         return bar
 
     def _sync_sensitive(self):
@@ -104,6 +217,7 @@ class ExtensionsPage:
     def refresh(self):
         if self.group is None:
             return
+        self._sync_count_badge()
         self._sync_sensitive()
         self._clear(self.group, self._rows)
         self._clear(self.problems_group, self._problem_rows)
@@ -155,7 +269,11 @@ class ExtensionsPage:
         enabled = Gtk.Switch()
         enabled.set_active(extension.enabled)
         enabled.set_valign(Gtk.Align.CENTER)
-        enabled.set_tooltip_text("Turn the actions of this extension on or off")
+        running = bool(getattr(self.parent_window, "is_running", False))
+        enabled.set_sensitive(not running)
+        enabled.set_tooltip_text(
+            "Stop the run to change extensions" if running
+            else "Turn the actions of this extension on or off")
         enabled.connect(
             "notify::active",
             lambda switch, _p, ext=extension: self._on_toggle(
@@ -222,6 +340,9 @@ class ExtensionsPage:
         return extension
 
     def _on_toggle(self, extension, enabled):
+        if getattr(self.parent_window, "is_running", False):
+            self.refresh()
+            return
         try:
             self.store.set_enabled(extension.id, enabled)
         except ExtensionError as exc:

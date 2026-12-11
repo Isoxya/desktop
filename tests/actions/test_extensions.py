@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from isoxya.actions import registry
 from isoxya.actions.registry import (
@@ -333,6 +334,9 @@ class StoreTest(Temp):
         store.install(self.file())
         store.set_enabled("acme", False)
         self.assertIsNone(get_spec("acme__Greet"))
+        self.assertNotIn("acme__Greet",
+                         [key for key, _label in ACTION_CATALOG.get(
+                             "Extensions", [])])
         self.assertFalse(store.extensions["acme"].enabled)
         fresh = self.restart()
         fresh.load_all()
@@ -340,8 +344,27 @@ class StoreTest(Temp):
         self.assertIsNone(get_spec("acme__Greet"))
         fresh.set_enabled("acme", True)
         self.assertIsNotNone(get_spec("acme__Greet"))
+        self.assertIn("acme__Greet",
+                      [key for key, _label in ACTION_CATALOG.get(
+                          "Extensions", [])])
         with self.assertRaises(ExtensionError):
             fresh.set_enabled("nope", True)
+
+    def test_a_failed_registration_keeps_the_extension_disabled(self):
+        store = self.store()
+        store.install(self.file())
+        store.set_enabled("acme", False)
+        with mock.patch.object(
+                store, "_register",
+                side_effect=ExtensionError("the action name is already used")):
+            with self.assertRaises(ExtensionError):
+                store.set_enabled("acme", True)
+        self.assertFalse(store.extensions["acme"].enabled)
+        self.assertIsNone(get_spec("acme__Greet"))
+        self.assertEqual(store._disabled(), {"acme"})
+        store.set_enabled("acme", True)
+        self.assertTrue(store.extensions["acme"].enabled)
+        self.assertIsNotNone(get_spec("acme__Greet"))
 
     def test_installing_turns_a_disabled_one_back_on(self):
         store = self.store()

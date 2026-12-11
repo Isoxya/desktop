@@ -4,6 +4,7 @@
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from tests.support import require_gtk
 from tests.actions.test_extensions import greet_record, section, write
@@ -17,6 +18,69 @@ class ExtensionWindowTest(unittest.TestCase):
     def test_install_use_disable_and_missing(self):
         with tempfile.TemporaryDirectory() as directory:
             _run_in_window(lambda window: self._checks(window, directory))
+
+    @require_gtk
+    def test_the_toggle_is_disabled_during_a_run_and_recovers_from_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _run_in_window(
+                lambda window: self._toggle_checks(window, directory))
+
+    def _toggle_checks(self, window, directory):
+        from gi.repository import Gtk
+
+        from isoxya.actions import registry
+        from isoxya.extensions.manifest import ExtensionError
+        from isoxya.extensions.store import ExtensionStore
+        from isoxya.ui.settings.pages.extensions import ExtensionsPage
+
+        store = ExtensionStore(os.path.join(directory, "installed"),
+                               os.path.join(directory, "state.json"))
+        self.addCleanup(lambda: [registry.unregister_extension(i)
+                                 for i in list(store.extensions)])
+        page = ExtensionsPage(window, None)
+        page.store = store
+        page.build_page()
+        page.build_bottom_bar()
+        extension = page.install_path(write(os.path.join(
+            directory, "acme.isy")))
+        _spin(300)
+        self.assertTrue(extension.enabled)
+
+        def switches():
+            found = []
+
+            def walk(widget):
+                if isinstance(widget, Gtk.Switch):
+                    found.append(widget)
+                child = widget.get_first_child()
+                while child is not None:
+                    walk(child)
+                    child = child.get_next_sibling()
+
+            walk(page.page)
+            return found
+
+        self.assertEqual(len(switches()), 1)
+        window.is_running = True
+        try:
+            page.refresh()
+            self.assertFalse(switches()[0].get_sensitive())
+            page._on_toggle(extension, False)
+            self.assertTrue(extension.enabled)
+        finally:
+            window.is_running = False
+        page.refresh()
+        self.assertTrue(switches()[0].get_sensitive())
+
+        store.set_enabled("acme", False)
+        page.refresh()
+        page._show_error = mock.Mock()
+        with mock.patch.object(
+                store, "set_enabled",
+                side_effect=ExtensionError("the action name is already used")):
+            page._on_toggle(store.extensions["acme"], True)
+        self.assertFalse(switches()[0].get_active())
+        page._show_error.assert_called_once()
 
     def _checks(self, window, directory):
         from isoxya.actions import registry
