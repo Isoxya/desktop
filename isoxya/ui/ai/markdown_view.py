@@ -10,11 +10,14 @@ inside the bubble instead of stretching the whole AI panel.
 
 from gi.repository import Gtk
 
+from isoxya.app.logging import get_logger
 from isoxya.ui.ai.markdown import (
     inline_markup,
     markdown_blocks,
     table_column_widths,
 )
+
+LOG = get_logger("ui.ai.markdown_view")
 
 
 # The table fills the message bubble it belongs to.  This upper bound only
@@ -28,7 +31,7 @@ def _apply_markup(label, markup, fallback):
     try:
         label.set_markup(markup)
     except Exception as exc:
-        print(f"Could not render AI message markup: {exc}")
+        LOG.warning("Could not render AI message markup: %s", exc)
         label.set_text(str(fallback or ""))
 
 

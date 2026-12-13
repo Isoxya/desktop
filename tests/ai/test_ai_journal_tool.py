@@ -24,8 +24,7 @@ def window(journal=None, snapshot=None):
 
 
 def call_tool(host, arguments=None):
-    prepared = prepare_tool(
-        host, "get_execution_journal", arguments or {})
+    prepared = prepare_tool(host, "run_log", arguments or {})
     result = execute_tool(host, prepared)
     try:
         payload = json.loads(result["content"])

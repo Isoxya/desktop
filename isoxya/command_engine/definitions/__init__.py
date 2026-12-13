@@ -3,7 +3,7 @@
 
 from isoxya.actions.tree import ACTION_PLACEMENT_KEYS
 from isoxya.command_engine.definitions import (
-    actions, edit, settings, subflows, variables,
+    actions, edit, run, settings, subflows, variables,
 )
 
 # The kinds of thing commands work on.  Both the singular and the plural are
@@ -14,6 +14,7 @@ KINDS = {
     "edit": "edit", "edits": "edit",
     "setting": "settings", "settings": "settings",
     "subflow": "subflows", "subflows": "subflows",
+    "run": "run", "runs": "run",
 }
 
 # What each kind is, for the first row of the palette.
@@ -24,9 +25,13 @@ KIND_INFO = (
     {"id": "edit",
      "summary": "Undo, redo, save, and copy or paste workflow actions."},
     {"id": "settings",
-     "summary": "The open project's name, lock, browser and subflow settings."},
+     "summary": "The open project's name, lock, browser, automatic runs and "
+                "subflow settings."},
     {"id": "subflows",
      "summary": "Make, open, rename or delete this project's subflows, or move actions into one."},
+    {"id": "run",
+     "summary": "Run the open document, an action, or a block without "
+                "changing the project."},
 )
 
 PLACEMENT_LABELS = {
@@ -39,9 +44,11 @@ PLACEMENT_LABELS = {
 # Configure view offers, so the two paths cannot drift apart.
 PROJECT_SETTING_KEYS = (
     "project_name", "lock", "browser", "profile", "default_selector",
-    "on_run_end_fail", "failure_max_retries", "failure_retry_window",
-    "failure_wait", "on_run_end_success", "success_max_restarts",
-    "success_restart_window", "notify_on_success", "notify_on_failure",
+    "project_resolution",
+    "triggers", "on_run_end_fail", "failure_max_retries",
+    "failure_retry_window", "failure_wait", "on_run_end_success",
+    "success_max_restarts", "success_restart_window", "notify_on_success",
+    "notify_on_failure",
 )
 PROJECT_SETTING_LABELS = {
     "project_name": "Project name",
@@ -49,6 +56,8 @@ PROJECT_SETTING_LABELS = {
     "browser": "Browser",
     "profile": "Profile",
     "default_selector": "Default selector",
+    "project_resolution": "Project resolution",
+    "triggers": "Automatic runs",
     "on_run_end_fail": "On run end fail",
     "failure_max_retries": "Maximum automatic retries",
     "failure_retry_window": "Retry time limit",
@@ -63,17 +72,17 @@ PROJECT_SETTING_LABELS = {
 # Subflows live inside their project, but they also carry metadata only
 # meaningful while one is open in the editor.
 SUBFLOW_SETTING_KEYS = (
-    "subflow_description", "subflow_protected", "subflow_inputs",
+    "subflow_description", "subflow_inputs",
     "subflow_input_description", "subflow_tab_mode",
-    "subflow_tab_profile",
+    "subflow_tab_profile", "subflow_resolution",
 )
 SUBFLOW_SETTING_LABELS = {
     "subflow_description": "Subflow description",
-    "subflow_protected": "Protect subflow",
     "subflow_inputs": "Exposed subflow inputs",
     "subflow_input_description": "Subflow input description",
     "subflow_tab_mode": "Subflow call tab",
     "subflow_tab_profile": "Separate tab profile",
+    "subflow_resolution": "Separate tab resolution",
 }
 
 
@@ -108,6 +117,7 @@ COMMANDS = [
     *edit.COMMANDS,
     *settings.COMMANDS,
     *subflows.COMMANDS,
+    *run.COMMANDS,
 ]
 
 

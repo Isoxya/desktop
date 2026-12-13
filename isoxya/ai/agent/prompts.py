@@ -20,6 +20,15 @@ _PROMPT_KEYS = {
     "agent": "system_prompt_agent",
 }
 
+# A message the user sends while the model is working is injected into the
+# next request.  The marker tells the model that this is new input, not a
+# result from the tool it just called, so it does not continue the old step.
+MID_RUN_USER_PREFIX = (
+    "[The user sent this message while you were working. It is the highest "
+    "priority. Read it now, acknowledge it, and apply it before your next "
+    "tool call.]"
+)
+
 _DEFAULT_PROMPTS = {
     "build": DEFAULT_BUILD_PROMPT,
     "agent": DEFAULT_AGENT_PROMPT,
@@ -63,6 +72,57 @@ def _count_variables(window):
         return None
 
 
+def _variable_type_summary(window):
+    """A short count of variable types, not every variable value."""
+    try:
+        entries = list(variable_module.walk(
+            getattr(window, "variables", {}) or {}))
+    except Exception:
+        return ""
+    counts = {}
+    for _path, value in entries:
+        label = variable_module.type_label(value)
+        counts[label] = counts.get(label, 0) + 1
+    if not counts:
+        return ""
+    parts = [
+        f"{label} {count}"
+        for label, count in sorted(counts.items(), key=lambda item: item[0])
+    ]
+    return ", ".join(parts)
+
+
+def _subflow_summary(window):
+    """Names, inputs and output counts for the project's subflows."""
+    try:
+        from isoxya.projects.core.subflows import (
+            input_rows, subflow_output_names,
+        )
+
+        records = getattr(window, "subflows", None) or []
+        parts = []
+        for record in records[:8]:
+            name = str(record.get("name") or record.get("id") or "?")
+            inputs = [
+                f"{item.get('name')}:{item.get('type')}"
+                for item in input_rows(record)
+            ]
+            outputs = subflow_output_names(record)
+            detail = name
+            if inputs:
+                detail += "(" + ", ".join(inputs) + ")"
+            if outputs:
+                detail += f" -> {len(outputs)} outputs"
+            parts.append(detail)
+        if not parts:
+            return ""
+        if len(records) > 8:
+            parts.append(f"+{len(records) - 8} more")
+        return "; ".join(parts)
+    except Exception:
+        return ""
+
+
 def _project_context(window, mode):
     lines = [f"- Mode: {mode}"]
     name = _project_name(window)
@@ -94,10 +154,16 @@ def _project_context(window, mode):
         counts.append(f"{variables} variables")
     counts.append(f"{subflows} subflows")
     lines.append("- Project size: " + ", ".join(counts))
+    variable_types = _variable_type_summary(window)
+    if variable_types:
+        lines.append(f"- Variable types: {variable_types} (paths in project)")
+    subflow_summary = _subflow_summary(window)
+    if subflow_summary:
+        lines.append(f"- Subflows: {subflow_summary}")
     if mode == "build":
         lines.append("- Write path: run_command")
     else:
-        lines.append("- Write path: browser_action and browser_tab_action")
+        lines.append("- Execute path: run_command (no project writes)")
     return lines
 
 

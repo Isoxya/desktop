@@ -5,6 +5,7 @@
 from gi.repository import Gtk, Adw, Gdk, GLib, Gio
 
 from isoxya.ai import labels as ai_labels
+from isoxya.app.logging import get_logger
 from isoxya.ui.ai import chat_pages
 from isoxya.ui.ai.markdown_view import MarkdownView
 from isoxya.secrets import redact_text
@@ -12,6 +13,8 @@ from isoxya.ui.a11y import describe_icon_controls
 from isoxya.ui.shell.errors import clear_status_error
 
 from isoxya.ui.icons import Icon
+
+LOG = get_logger("ui.ai.chat_view")
 
 
 
@@ -31,6 +34,8 @@ class AIChatViewMixin:
         self.ai_status_label = None
         self.ai_earlier_row = None
         self.ai_rows = {}
+        self.ai_tool_parts = {}
+        self.ai_batch_rows = {}
 
         if not self.ai_chat:
             self.ai_stack.set_visible_child_name("empty")
@@ -214,11 +219,20 @@ class AIChatViewMixin:
         try:
             Gtk.UriLauncher.new(uri).launch(self, None, None)
         except Exception as exc:
-            print(f"Could not open AI message link: {exc}")
+            LOG.warning("Could not open AI message link: %s", exc)
         return True
 
     def _ai_row_for_message(self, message):
-        """The row that shows a message, found by identity."""
+        """The row that shows a message, found by identity.
+
+        A grouped read-only call has its own sub-card inside the shared
+        bubble, so that is the part that changes when its result arrives.
+        """
+        finder = getattr(self, "_ai_tool_parts_for", None)
+        if callable(finder):
+            parts = finder(message)
+            if parts is not None:
+                return parts
         for parts in getattr(self, "ai_rows", {}).values():
             if parts.get("message") is message:
                 return parts
@@ -324,17 +338,15 @@ class AIChatViewMixin:
     def on_ai_send_clicked(self, button):
         """Send what is in the composer, or stop when the field is empty.
 
-        While a run is working, a message is added to the chat immediately
-        and handed to the model at its next call.  An empty field keeps the
-        stop action on the same button.
+        While the AI is working, a message is added to the chat immediately
+        and handed to the model at its next call.  A message sent during an
+        automation run is still saved; the AI answers it without starting a
+        conflicting run.  An empty field keeps the stop action on the same
+        button.
         """
         text = self._ai_input_text()
         compaction_active = getattr(self, "_ai_compaction_active", None)
         if callable(compaction_active) and compaction_active():
-            return
-        if text and getattr(self, "is_running", False):
-            self._set_ai_status(
-                "Stop the running automation before sending a message.")
             return
         if not text:
             if self.ai_busy:
@@ -395,7 +407,7 @@ class AIChatViewMixin:
                         "Summarizing older messages to free context…")
                 elif run_mode:
                     button.set_tooltip_text(
-                        "Stop the running automation to send a message")
+                        "Send while the automation is running")
                 elif self.ai_busy:
                     button.set_tooltip_text(
                         "Send while the AI is working")
@@ -403,6 +415,10 @@ class AIChatViewMixin:
                     button.set_tooltip_text("Send")
                 button.remove_css_class("destructive-action")
                 button.add_css_class("suggested-action")
+            if not compacting and getattr(self, "ai_chat", None):
+                button.set_tooltip_text(
+                    f"{button.get_tooltip_text()}\n"
+                    "Right-click to compact the conversation.")
             if not compacting:
                 context_tooltip = getattr(
                     self, "_ai_context_tooltip", None)
@@ -410,10 +426,11 @@ class AIChatViewMixin:
                 if note:
                     button.set_tooltip_text(
                         f"{button.get_tooltip_text()}\n{note}")
-            # Run mode is read-only for the project.  Keep the same button
-            # available as Stop while the AI is answering, but do not let a
-            # new message reach the model during the automation.
-            button.set_sensitive(stopping or not run_mode)
+            # Run mode is read-only for the project, but the chat is not:
+            # a typed message is queued during an AI run and starts a normal
+            # answer when the automation was started by the user.  An empty
+            # field in a user run has no action to offer.
+            button.set_sensitive(bool(has_text) or stopping or not run_mode)
             if compacting:
                 button.set_sensitive(False)
         resume = getattr(self, "_ai_update_resume_button", None)
@@ -490,8 +507,6 @@ class AIChatViewMixin:
         self._ai_close_fallback_approval()
         self._ai_close_fallback_question()
         self.ai_chat = []
-        self.ai_auto_approve_edits = False
-        self.ai_auto_approve_runs = False
         self._ai_browser_anchor = None
         self._ai_approval_waiters.clear()
         getattr(self, "_ai_answer_waiters", {}).clear()

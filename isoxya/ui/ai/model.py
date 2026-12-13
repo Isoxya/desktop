@@ -9,18 +9,82 @@ from gi.repository import GLib
 
 from isoxya.ai import rate_limit
 from isoxya.ai import retry as ai_retry
-from isoxya.ai.agent.prompts import build_system_prompt
+from isoxya.ai.agent.prompts import MID_RUN_USER_PREFIX, build_system_prompt
 from isoxya.ai.agent.tools.specs import tool_specs
-from isoxya.ai.config import tool_calls_require_signatures
+from isoxya.ai.config import normalize_config, tool_calls_require_signatures
+from isoxya.ai.harness import HarnessTrace
+from isoxya.ai.runtime.config import RunContext, policy_from_config
+from isoxya.ai.runtime.trace_store import TraceStore
 from isoxya.app.helpers import start_daemon_thread
+from isoxya.app.logging import get_logger
 from isoxya.ui.ai.common import prepare_calls_on_main
 from isoxya.secrets import redact_value
+
+LOG = get_logger("ui.ai.model")
 
 
 
 
 class AIModelMixin:
     """Calls the provider and maintains the model status line."""
+
+    def _ai_new_trace(self, run_id=None):
+        """Create the in-memory trace for one run on the main thread."""
+        label = f"run-{run_id}" if run_id is not None else None
+        trace = HarnessTrace(label)
+        self._ai_last_trace = trace
+        return trace
+
+    def _ai_runtime_policy(self, config=None):
+        """Build the guard policy for one run, tolerating old unlimited runs."""
+        config = normalize_config(config or {})
+        try:
+            return policy_from_config(config)
+        except ValueError:
+            # Older settings allowed 0 rounds without an explicit safety
+            # confirmation.  Keep those runs working with a bounded default;
+            # the settings UI gains the explicit confirmation in WS4.
+            safe = dict(config)
+            safe["allow_unlimited_steps"] = True
+            if int(safe.get("max_run_tokens") or 0) <= 0:
+                safe["max_run_seconds"] = (
+                    int(safe.get("max_run_seconds") or 0) or 3600)
+            return policy_from_config(safe)
+
+    @staticmethod
+    def _ai_run_context(run_id, mode, messages, tools, config=None,
+                        budget=None):
+        config = normalize_config(config or {})
+        return RunContext.create(
+            f"run-{run_id}" if run_id is not None else "",
+            config=config,
+            mode=mode,
+            messages=messages,
+            tools=tools,
+            budget=budget,
+        )
+
+    def _ai_persist_trace(self, run_id=None):
+        """Save the last trace when the user opted in to local persistence."""
+        trace = getattr(self, "_ai_last_trace", None)
+        if trace is None:
+            return None
+        config = normalize_config(getattr(self, "ai_config", None) or {})
+        if not config.get("trace_persist"):
+            return None
+        try:
+            store = TraceStore(
+                max_bytes=config.get("trace_max_bytes"),
+                retain_runs=config.get("trace_retain_runs"),
+            )
+            path = store.save_trace(
+                trace, run_id=f"run-{run_id}" if run_id is not None else "")
+            self._ai_last_trace_path = path
+            store.prune()
+            return path
+        except Exception as exc:
+            LOG.warning("Could not save the AI trace: %s", exc)
+            return None
 
     @staticmethod
     def _ai_retryable_error(error, config=None):
@@ -221,9 +285,13 @@ class AIModelMixin:
         if (run_id is not None
                 and run_id != getattr(self, "_ai_run_id", None)):
             return
-        for call in calls or []:
-            if not isinstance(call, dict):
-                continue
+        batch_calls = [call for call in (calls or []) if isinstance(call, dict)]
+        first_id = ""
+        if batch_calls:
+            first_id = str(batch_calls[0].get("id") or "").strip()
+        batch = f"{run_id}:{first_id or len(getattr(self, 'ai_chat', []) or [])}"
+        new_messages = []
+        for call in batch_calls:
             name = str(call.get("name") or "").strip()
             arguments = call.get("arguments")
             if not isinstance(arguments, dict):
@@ -241,20 +309,26 @@ class AIModelMixin:
                 call["id"] = call_id
                 message = self._ai_make_tool_message(
                     call_id, name, arguments, "pending", "", None,
-                    extra_content=extra_content)
+                    extra_content=extra_content, batch=batch)
                 message["run_id"] = str(run_id)
                 message["summary"] = self._ai_tool_summary(message)
                 self.ai_chat.append(message)
-                self._add_ai_tool_message(message)
+                new_messages.append(message)
             else:
                 message["name"] = name
                 message["arguments"] = redact_value(arguments)
                 if (isinstance(extra_content, dict) and extra_content
                         and not message.get("extra_content")):
                     message["extra_content"] = extra_content
+                message["batch"] = batch
                 message["run_id"] = str(run_id)
                 message["summary"] = self._ai_tool_summary(message)
                 self._ai_update_tool_message(message)
+        # Add the cards after the whole batch is in the conversation.  The
+        # chat view can then see how many calls share a batch and draw one
+        # bubble for a group of read-only calls.
+        for message in new_messages:
+            self._add_ai_tool_message(message)
         self._ai_mark_assistant_complete(run_id)
         self._ai_set_run_status("tools")
         self._ai_checkpoint(force=True)
@@ -286,10 +360,23 @@ class AIModelMixin:
         # A message sent while the model was working becomes the next user
         # turn.  It is already in the saved chat; hand it to the provider
         # here so the running loop sees it without starting a second run.
-        for entry in self._ai_take_pending_user_messages():
-            text = str(entry.get("content") or "").strip()
-            if text:
-                messages.append({"role": "user", "content": text})
+        #
+        # The final step sends no tools and tells the model to summarize, so
+        # consuming a message there would let that note bury it.  Leave it
+        # queued; _ai_finish_agent starts a fresh turn for it.
+        if tool_definitions:
+            pending = self._ai_take_pending_user_messages()
+            if pending:
+                LOG.info(
+                    "Delivering %d queued user message(s) to the model.",
+                    len(pending))
+            for entry in pending:
+                text = str(entry.get("content") or "").strip()
+                if text:
+                    messages.append({
+                        "role": "user",
+                        "content": f"{MID_RUN_USER_PREFIX}\n\n{text}",
+                    })
 
         GLib.idle_add(self._ai_start_model_wait_status, True)
         if not isinstance(config, dict):
@@ -371,7 +458,16 @@ class AIModelMixin:
     def _ai_start_worker(self, provider_messages, tools, run_id, cancel):
         from isoxya.ai.agent import loop as agent_module
 
-        config = dict(getattr(self, "ai_config", None) or {})
+        config = normalize_config(getattr(self, "ai_config", None) or {})
+        policy = self._ai_runtime_policy(config)
+        trace = self._ai_new_trace(run_id)
+        run_context = self._ai_run_context(
+            run_id, self._ai_mode(), provider_messages, tools,
+            config=config, budget=policy.budget)
+        run = getattr(self, "ai_run", None)
+        guard_state = (
+            run.get("guard_state") if isinstance(run, dict) else None)
+        save_guard_state = self._ai_guard_state_saver(run_id)
 
         def call_model(messages, tool_definitions, on_chunk, should_stop):
             return self._ai_call_model(
@@ -397,9 +493,14 @@ class AIModelMixin:
                     run_tool,
                     queue_text,
                     should_stop=cancel.is_set,
-                    max_steps=config.get("max_rounds"),
+                    max_steps=policy.budget.max_rounds,
                     round_delay=config.get("round_delay", 0),
                     on_tool_calls=prepare_calls,
+                    trace=trace,
+                    policy=policy,
+                    run_context=run_context,
+                    guard_state=guard_state,
+                    on_guard_state=save_guard_state,
                 )
             except Exception as exc:
                 error = str(exc)
@@ -436,6 +537,7 @@ class AIModelMixin:
         self._ai_run_id = run_id
         # A fresh user turn starts from whichever browser tab is visible now.
         self._ai_browser_anchor = None
+        self._ai_start_page_guard(run_id)
         self.ai_busy = True
         # A fresh event belongs to this run.  A worker from an older run
         # keeps its own event, so starting a new run neither revives it nor

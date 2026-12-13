@@ -4,8 +4,14 @@
 import threading
 import time
 
+from gi.repository import GLib
+
 from isoxya.ai.checkpoint import checkpoint_due, checkpoint_mode
+from isoxya.ai.runtime.page_token import PageToken
+from isoxya.app.logging import get_logger
 from isoxya.secrets import redact_text, redact_value
+
+LOG = get_logger("ui.ai.run")
 
 
 
@@ -20,6 +26,100 @@ class AIRunMixin:
 
     def _ai_run_stamp(self):
         return time.strftime("%Y-%m-%d %H:%M:%S")
+
+    def _ai_page_state(self):
+        """The page the AI currently sees, or ``None`` without a browser.
+
+        A loading page has no stable URL yet, so it is not a page change and
+        it must not replace the token the run started with.
+        """
+        try:
+            tab_view = getattr(self, "browser_tab_view", None)
+            page = (tab_view.get_selected_page()
+                    if tab_view is not None else None)
+        except Exception:
+            page = None
+        if page is None:
+            return None
+        try:
+            view = page.get_child()
+        except Exception:
+            view = None
+        if view is None:
+            return None
+        try:
+            if view.is_loading():
+                return None
+        except Exception:
+            pass
+        try:
+            url = str(view.get_uri() or "")
+        except Exception:
+            url = ""
+        tab = ""
+        try:
+            tab = str(getattr(view, "_ws_ai_tab_id", "") or "")
+        except Exception:
+            pass
+        if not tab:
+            try:
+                count = tab_view.get_n_pages()
+                for index in range(count):
+                    if tab_view.get_nth_page(index) is page:
+                        tab = str(index)
+                        break
+            except Exception:
+                pass
+        frame = ""
+        try:
+            path = getattr(self, "active_driver", None)
+            path = getattr(path, "_frame_path", None)
+            if isinstance(path, list):
+                frame = "/".join(str(step) for step in path)
+        except Exception:
+            pass
+        return url, tab, frame
+
+    def _ai_start_page_guard(self, run_id):
+        """Start watching the page for this run."""
+        self._ai_page_run_id = str(run_id or "")
+        self._ai_page_token = None
+        self._ai_sync_run_page()
+
+    def _ai_sync_run_page(self):
+        """Remember the page after the AI's own browser work."""
+        if not getattr(self, "_ai_page_run_id", ""):
+            return
+        state = self._ai_page_state()
+        if state is not None:
+            self._ai_page_token = PageToken(*state)
+
+    def _ai_page_conflict(self, run_id):
+        """A ``STALE_STATE`` message after a user page or tab change."""
+        if str(getattr(self, "_ai_page_run_id", "")) != str(run_id or ""):
+            return ""
+        token = getattr(self, "_ai_page_token", None)
+        if token is None:
+            return ""
+        state = self._ai_page_state()
+        if state is None or token.matches(*state):
+            return ""
+        return "The page changed while the AI owned the run."
+
+    def _ai_clear_page_guard(self, run_id=None):
+        """Stop watching the page when this run is over."""
+        current = str(getattr(self, "_ai_page_run_id", ""))
+        if run_id is not None and str(run_id) != current:
+            return False
+        self._ai_page_run_id = ""
+        self._ai_page_token = None
+        return True
+
+    def _ai_cancel_active_run(self, reason=""):
+        """Ask the editor's active AI run to stop at the next boundary."""
+        cancel = getattr(self, "ai_cancel", None)
+        if cancel is not None:
+            cancel.set()
 
     def _ai_has_active_run(self):
         run = getattr(self, "ai_run", None)
@@ -80,7 +180,36 @@ class AIRunMixin:
             "started_at": started or self._ai_run_stamp(),
             "updated_at": self._ai_run_stamp(),
             "retries": 0,
+            "guard_state": None,
         }
+
+    def _ai_guard_state_saver(self, run_id):
+        """Return a worker-safe callback that checkpoints guard progress."""
+        wanted = str(run_id)
+
+        def save(state):
+            try:
+                payload = state.to_dict() if hasattr(state, "to_dict") else (
+                    dict(state) if isinstance(state, dict) else None)
+            except Exception as exc:
+                LOG.warning("Could not serialize the guard state: %s", exc)
+                return
+            if payload is None:
+                return
+
+            def apply():
+                run = getattr(self, "ai_run", None)
+                if not isinstance(run, dict):
+                    return False
+                if str(run.get("run_id") or "") != wanted:
+                    return False
+                run["guard_state"] = payload
+                self._ai_checkpoint()
+                return False
+
+            GLib.idle_add(apply)
+
+        return save
 
     def _ai_checkpoint(self, force=False, blocking=False):
         """Write the conversation and the unfinished run to the project.
@@ -112,7 +241,7 @@ class AIRunMixin:
             else:
                 self.save_ai_chat()
         except Exception as exc:
-            print(f"Could not save the AI checkpoint: {exc}")
+            LOG.warning("Could not save the AI checkpoint: %s", exc)
 
     def _ai_new_message_id(self):
         sequence = getattr(self, "_ai_message_seq", 0) + 1
@@ -175,6 +304,9 @@ class AIRunMixin:
     def _ai_apply_prepared(self, message, prepared):
         if not isinstance(message, dict) or not isinstance(prepared, dict):
             return
+        kind = str(prepared.get("kind") or "").strip()
+        if kind:
+            message["kind"] = kind
         for key in ("summary", "detail", "warning"):
             value = redact_text(str(prepared.get(key) or "")).strip()
             if value:

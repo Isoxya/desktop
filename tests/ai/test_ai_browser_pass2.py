@@ -268,19 +268,19 @@ class BrowserPass2SpecTest(unittest.TestCase):
     def test_agent_specs_include_the_new_tools(self):
         specs = {spec["function"]["name"]: spec
                  for spec in tool_specs("agent")}
-        for name in ("browser_frame_action", "browser_dialog",
-                     "browser_screenshot", "browser_download"):
-            self.assertIn(name, specs)
-        action = specs["browser_action"]["function"]["parameters"]["properties"]
-        for name in ("drag", "evaluate"):
-            self.assertIn(name, action["op"]["enum"])
-        for name in ("modifiers", "target_selector", "script", "timeout"):
-            self.assertIn(name, action)
+        self.assertIn("browser_read", specs)
+        self.assertIn("run_command", specs)
+        browser = specs["browser_read"]["function"]["parameters"]["properties"]
+        for name in ("frames", "dialog", "screenshot", "downloads", "wait"):
+            self.assertIn(name, browser["op"]["enum"])
+        for name in ("selector", "selector_type", "condition", "state",
+                     "timeout", "wait"):
+            self.assertIn(name, browser)
 
     def test_agent_prompt_documents_the_new_tools(self):
-        for phrase in ("browser_frame_action", "browser_dialog",
-                       "browser_screenshot", "browser_download",
-                       "target_selector", "op=\"evaluate\""):
+        for phrase in ("browser_read", "op=frames", "op=dialog",
+                       "op=screenshot", "op=downloads", "shadow_css",
+                       "Execute_JavaScript", "actions\\execute"):
             self.assertIn(phrase, DEFAULT_AGENT_PROMPT)
         self.assertNotIn("Iframe content is not available yet",
                          DEFAULT_AGENT_PROMPT)
@@ -299,14 +299,11 @@ class BrowserPass2SpecTest(unittest.TestCase):
             self.assertLess(len(lines), 700, relative)
 
     def test_browser_router_stays_small_and_routes_new_tools(self):
-        path = REPO_ROOT / "isoxya/ai/agent/tools/browser.py"
+        path = REPO_ROOT / "isoxya/ai/agent/tools/registry.py"
         text = path.read_text(encoding="utf-8")
-        self.assertLess(len(text.splitlines()), 700)
-        for name in ("browser_frame_action", "browser_dialog",
-                     "browser_screenshot", "browser_download"):
-            self.assertIn('"%s"' % name, text)
-        self.assertIn("prepare_evaluate_action", text)
-        self.assertIn("prepare_drag_action", text)
+        self.assertIn('"browser_read"', text)
+        self.assertIn("browser_read._prepare_browser_read", text)
+        self.assertIn("browser_read._execute_browser_read", text)
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "GTK/WebKit is not importable here")
@@ -361,6 +358,16 @@ class BrowserPass2RuntimeTest(unittest.TestCase):
         self.assertEqual(self.target.frame_path(target), [])
         view._ws_ai_frame_path = "not-a-list"
         self.assertEqual(self.target.frame_path(target), [])
+
+    def test_driver_frame_path_is_the_shared_source_of_truth(self):
+        view = SimpleNamespace()
+        driver = SimpleNamespace(_frame_path=[1, "frame"])
+        window = SimpleNamespace(active_driver=driver)
+        target = SimpleNamespace(view=view, window=window)
+        self.assertEqual(self.target.frame_path(target), [1, "frame"])
+        self.target.set_frame_path(target, [2])
+        self.assertEqual(driver._frame_path, [2])
+        self.assertEqual(view._ws_ai_frame_path, [2])
 
     def test_dialog_records_are_described(self):
         record = SimpleNamespace(

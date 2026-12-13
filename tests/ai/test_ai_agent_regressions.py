@@ -259,20 +259,30 @@ class ChatViewSourceTest(unittest.TestCase):
             "isoxya/ui/ai/editing.py", "on_ai_save_message")
         self.assertIn("_ai_send_request(", save)
 
-    def test_tool_response_header_names_the_tool_and_card_hides_it(self):
+    def test_tool_card_uses_the_tool_identity_and_starts_collapsed(self):
+        card = _function_source(
+            "isoxya/ui/ai/tools.py", "_build_ai_collapsed_tool")
+        details = _function_source(
+            "isoxya/ui/ai/tools.py", "_ai_build_tool_details")
+        self.assertIn('"tool", message', card)
+        self.assertIn("set_expanded(False)", card)
+        self.assertIn("set_label_widget(summary)", card)
+        self.assertIn('add_css_class("ai-bubble")', card)
+        self.assertIn('add_css_class("ai-bubble-theirs")', card)
+        self.assertIn("bubble.append(expander)", card)
+        self.assertIn('self._ai_tool_section_title("Request")', details)
+        self.assertIn('label="Result"', details)
+
+    def test_readable_tools_keep_the_ai_identity(self):
+        readable = _function_source(
+            "isoxya/ui/ai/tools.py", "_build_ai_readable_tool")
+        self.assertIn('"assistant", message', readable)
+        self.assertIn('"Answer"', readable)
         tools = (REPO_ROOT / "isoxya" / "ui" / "ai" /
                  "tools.py").read_text(encoding="utf-8")
-        self.assertIn("show_name=False", tools)
-        self.assertIn("from isoxya.ai.labels import", tools)
-        self.assertIn("sender_name(role, message)", tools)
-
-    def test_tool_result_status_shares_the_result_row(self):
-        response = _function_source(
-            "isoxya/ui/ai/tools.py", "_build_ai_tool_response")
-        self.assertIn("with_top=False", response)
-        self.assertIn("set_label_widget(result_header)", response)
-        self.assertIn("result_header.append(status)", response)
-        self.assertNotIn("ai-tool-icon", response)
+        self.assertIn(
+            'READABLE_TOOL_NAMES = frozenset({"thought", "ask_user"})',
+            tools)
 
     def test_avatars_use_a_stable_text_seed(self):
         for relative in ("isoxya/ui/ai/chat_view.py",
@@ -471,9 +481,18 @@ class ScrollFollowTest(unittest.TestCase):
 
 @require_gtk
 class ToolResultCardTest(unittest.TestCase):
-    def test_result_status_is_on_the_result_row_without_an_icon(self):
+    @staticmethod
+    def _labels(widget):
         from gi.repository import Gtk
 
+        if isinstance(widget, Gtk.Label):
+            yield widget.get_label()
+        child = widget.get_first_child()
+        while child is not None:
+            yield from ToolResultCardTest._labels(child)
+            child = child.get_next_sibling()
+
+    def _host(self):
         from isoxya.ui.ai.tools import AIToolsMixin
 
         class Host(AIToolsMixin):
@@ -481,31 +500,127 @@ class ToolResultCardTest(unittest.TestCase):
             def _ai_avatar_icon(_role):
                 return "utilities-terminal-symbolic"
 
+        return Host()
+
+    def test_one_collapsed_card_holds_the_request_and_result(self):
+        from gi.repository import Gtk
+
         parts = {}
-        body = Host()._build_ai_tool_response({
+        identity = self._host()._build_ai_collapsed_tool({
             "role": "tool",
-            "name": "get_action_catalog",
+            "name": "help",
+            "arguments": {"id": "actions/execute"},
             "content": "[]",
             "status": "done",
             "time": "09:13",
         }, parts)
-        self.assertIsNotNone(body)
+        expander = parts["expander"]
 
-        expander = parts["result_expander"]
-        header = expander.get_label_widget()
-        self.assertIs(parts["status"].get_parent(), header)
-        self.assertEqual(header.get_first_child().get_label(), "Result")
-        self.assertIs(expander.get_parent().get_first_child(), expander)
+        self.assertIsInstance(expander, Gtk.Expander)
+        self.assertTrue(parts["card"].has_css_class("ai-bubble"))
+        self.assertTrue(parts["card"].has_css_class("ai-bubble-theirs"))
+        self.assertFalse(expander.get_expanded())
+        self.assertIsNotNone(parts["status"].get_parent())
+        identity_labels = list(self._labels(identity))
+        summary_labels = list(self._labels(expander.get_label_widget()))
+        body_labels = list(self._labels(expander.get_child()))
+        self.assertIn("help", identity_labels)
+        self.assertNotIn("AI", identity_labels)
+        self.assertIn("Command help actions/execute", summary_labels)
+        self.assertIn("Request", body_labels)
+        self.assertIn("Result", body_labels)
+        self.assertIn("[]", body_labels)
 
-        def images(widget):
-            if isinstance(widget, Gtk.Image):
-                yield widget
-            child = widget.get_first_child()
-            while child is not None:
-                yield from images(child)
-                child = child.get_next_sibling()
+    def test_read_only_batch_calls_share_one_bubble(self):
+        from gi.repository import Gtk
 
-        self.assertEqual(list(images(expander.get_parent())), [])
+        host = self._host()
+        host.ai_tool_parts = {}
+        parts = {}
+        first = {
+            "role": "tool",
+            "id": "a2",
+            "batch": "7:a2",
+            "name": "inspect",
+            "arguments": {"kind": "action", "id": "a2"},
+            "content": "first",
+            "status": "done",
+            "time": "09:13",
+        }
+        second = {
+            **first,
+            "id": "a3",
+            "arguments": {"kind": "action", "id": "a3"},
+            "content": "second",
+        }
+        identity = host._build_ai_batch_tool(first, parts)
+        host._add_batch_entry(parts, first)
+        host._add_batch_entry(parts, second)
+
+        self.assertTrue(parts["card"].has_css_class("ai-tool-batch"))
+        self.assertEqual(len(parts["messages"]), 2)
+        entries = []
+        child = parts["sub_box"].get_first_child()
+        while child is not None:
+            entries.append(child)
+            child = child.get_next_sibling()
+        self.assertEqual(len(entries), 2)
+        self.assertTrue(all(isinstance(entry, Gtk.Expander)
+                            for entry in entries))
+        self.assertIn("inspect", list(self._labels(identity)))
+
+    def test_an_approval_opens_the_collapsed_card(self):
+        from isoxya.ui.ai.tools import AIToolsMixin
+
+        class Host(AIToolsMixin):
+            AI_TOOL_STATUS = {"done": "Done", "awaiting_approval": "Waiting"}
+
+            @staticmethod
+            def _ai_avatar_icon(_role):
+                return "utilities-terminal-symbolic"
+
+            def _ai_chat_ready(self):
+                return True
+
+            def _ai_row_for_message(self, _message):
+                return self.parts
+
+        host = Host()
+        message = {
+            "role": "tool",
+            "name": "run_command",
+            "arguments": {"commands": ["actions/add\\Open_URL"]},
+            "content": "",
+            "status": "done",
+            "time": "09:13",
+        }
+        host.parts = {"kind": "tool"}
+        host._build_ai_collapsed_tool(message, host.parts)
+        expander = host.parts["expander"]
+        self.assertFalse(expander.get_expanded())
+
+        message["status"] = "awaiting_approval"
+        host._ai_update_tool_message(message)
+        self.assertTrue(expander.get_expanded())
+        self.assertTrue(host.parts["actions"].get_visible())
+
+    def test_readable_tools_keep_the_ai_identity(self):
+        for name, summary in (("thought", "check the page"),
+                              ("ask_user", "Which account?")):
+            parts = {}
+            body = self._host()._build_ai_readable_tool({
+                "role": "tool",
+                "name": name,
+                "summary": summary,
+                "arguments": {},
+                "content": "",
+                "status": "done",
+                "time": "09:13",
+            }, parts)
+            labels = list(self._labels(body))
+            self.assertIn("AI", labels)
+            self.assertIn(summary, labels)
+            self.assertNotIn(name, labels)
 
 
 @require_gtk
@@ -627,6 +742,86 @@ class ModelRateLimitTest(unittest.TestCase):
         self.assertEqual(
             rate_limit.effective_tokens_per_minute(config), 8000)
         self.assertEqual(rate_limit.learned_max_tokens(config), seen[1])
+
+
+@require_gtk
+class QueuedUserMessageTest(unittest.TestCase):
+    def _host(self, pending):
+        from isoxya.ui.ai.model import AIModelMixin
+
+        class Host(AIModelMixin):
+            def __init__(self):
+                self.pending = list(pending)
+
+            def _ai_take_pending_user_messages(self):
+                entries = self.pending
+                self.pending = []
+                return entries
+
+            def _ai_start_model_wait_status(self, *_args):
+                return False
+
+            def _set_ai_status(self, *_args):
+                return False
+
+        return Host()
+
+    def _config(self):
+        return {
+            "provider": "groq",
+            "model": "test-model",
+            "url": "https://example.test",
+            "max_tokens_per_minute": 0,
+            "num_predict": 100,
+        }
+
+    def test_a_working_message_is_delivered_with_a_priority_marker(self):
+        from isoxya.ai.agent.prompts import MID_RUN_USER_PREFIX
+
+        host = self._host([{
+            "role": "user",
+            "content": "img.x15mokao.x1ga7v0g is the selector",
+        }])
+        messages = [{"role": "user", "content": "start"}]
+        seen = []
+
+        def fake_stream(cfg, stream_messages, tools=None, on_chunk=None,
+                        should_stop=None):
+            seen.extend(stream_messages)
+            return {"content": "ok", "usage": {"total_tokens": 1}}
+
+        with patch("isoxya.ai.client.stream_chat", side_effect=fake_stream):
+            host._ai_call_model(
+                self._config(), messages, [{"type": "function"}],
+                lambda _piece, _whole: None, lambda: False)
+
+        delivered = [message for message in seen
+                     if message.get("role") == "user"
+                     and "img.x15mokao" in message.get("content", "")]
+        self.assertEqual(len(delivered), 1)
+        self.assertTrue(
+            delivered[0]["content"].startswith(MID_RUN_USER_PREFIX))
+        self.assertEqual(host.pending, [])
+
+    def test_the_final_step_leaves_a_working_message_for_a_new_turn(self):
+        host = self._host([{"role": "user", "content": "use this selector"}])
+        messages = [{"role": "user", "content": "start"}]
+        seen = []
+
+        def fake_stream(cfg, stream_messages, tools=None, on_chunk=None,
+                        should_stop=None):
+            seen.extend(stream_messages)
+            return {"content": "summary", "usage": {"total_tokens": 1}}
+
+        with patch("isoxya.ai.client.stream_chat", side_effect=fake_stream):
+            host._ai_call_model(
+                self._config(), messages, [],
+                lambda _piece, _whole: None, lambda: False)
+
+        self.assertFalse(any(
+            "use this selector" in message.get("content", "")
+            for message in seen))
+        self.assertEqual(len(host.pending), 1)
 
 
 @require_gtk

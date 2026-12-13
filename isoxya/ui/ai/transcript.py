@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
 """Saving and restoring the project's AI conversation."""
 
+from isoxya.app.logging import get_logger
 from isoxya.ui.ai import chat_pages
+
+LOG = get_logger("ui.ai.transcript")
 
 
 
@@ -15,7 +18,7 @@ class AITranscriptMixin:
         try:
             self.save_app_state()
         except Exception as exc:
-            print(f"Could not save the AI conversation: {exc}")
+            LOG.warning("Could not save the AI conversation: %s", exc)
 
     def set_ai_chat(self, messages, ai_run=None):
         """Take on the conversation and unfinished run of a project."""
@@ -37,8 +40,6 @@ class AITranscriptMixin:
         self._ai_close_fallback_question()
         self._ai_stop_model_wait_status()
         self._ai_status_text = ""
-        self.ai_auto_approve_edits = False
-        self.ai_auto_approve_runs = False
         self._ai_browser_anchor = None
         self._ai_approval_waiters.clear()
         getattr(self, "_ai_answer_waiters", {}).clear()

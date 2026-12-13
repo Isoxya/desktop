@@ -2,6 +2,8 @@
 """The palette's suggestion engine is headless and reads the command schema."""
 
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
 from isoxya.ui.palette.completions import CommandCompletionsMixin
 from isoxya.ui.palette.sources import project_settings, variables
@@ -23,8 +25,9 @@ class FakePalette(CommandCompletionsMixin):
              "subflow_description": "Signs the user in."},
         ]
         self.subflow_description = ""
-        self.subflow_protected = False
         self.subflow_inputs = None
+        self.subflow_tab_mode = "separate"
+        self.subflow_resolution = None
 
     def project_name(self):
         return "demo"
@@ -40,10 +43,10 @@ class CompletionTest(unittest.TestCase):
     def test_kinds_verbs_and_action_names_come_from_the_definitions(self):
         self.assertEqual(
             [entry[0] for entry in self.palette._command_entries([])],
-            ["actions", "variables", "edit", "settings", "subflows"])
+            ["actions", "variables", "edit", "settings", "subflows", "run"])
         self.assertEqual(
             [entry[0] for entry in self.palette._command_entries(["actions"])],
-            ["add", "edit", "delete", "pop", "parent", "unparent",
+            ["add", "execute", "edit", "delete", "pop", "parent", "unparent",
              "move_above", "move_under"])
         self.assertEqual(
             [entry[0] for entry in self.palette._command_entries(["subflows"])],
@@ -141,6 +144,29 @@ class CompletionTest(unittest.TestCase):
         self.assertIsNotNone(self.palette._command_that_can_run(
             "actions\\add\\Open_URL\\url=https://example.com"))
         self.assertIsNotNone(self.palette._command_that_can_run("edit\\save"))
+
+
+class RunCommandTest(unittest.TestCase):
+    def test_a_run_command_starts_the_shared_run_request(self):
+        try:
+            from isoxya.ui.palette.panel import CommandPaletteMixin
+        except Exception as exc:  # GTK is not available in a headless run
+            self.skipTest(f"GTK UI unavailable: {exc}")
+        from isoxya.command_engine.outcomes import CommandOutcome
+
+        request = {"actions": [{"id": "a1"}], "scope": "document"}
+        host = SimpleNamespace(
+            command_said=mock.Mock(),
+            start_run_request=mock.Mock(return_value=True),
+        )
+        with mock.patch(
+                "isoxya.ui.palette.panel.command_target",
+                return_value=object()), mock.patch(
+                "isoxya.ui.palette.panel.carry_out",
+                return_value=CommandOutcome("run", request)):
+            self.assertTrue(
+                CommandPaletteMixin.run_command(host, r"run\document"))
+        host.start_run_request.assert_called_once_with(request)
 
 
 if __name__ == "__main__":

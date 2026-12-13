@@ -204,9 +204,11 @@ def build_agent_messages(chat, system_prompt="",
     if prompt:
         messages.append({"role": "system", "content": prompt})
 
-    for entry in chat or []:
-        if not isinstance(entry, dict):
-            continue
+    entries = [entry for entry in (chat or []) if isinstance(entry, dict)]
+    index = 0
+    while index < len(entries):
+        entry = entries[index]
+        index += 1
         role = str(entry.get("role") or "").strip().lower()
         content = str(entry.get("content") or "")
         if entry.get("compaction") and content.strip():
@@ -222,45 +224,72 @@ def build_agent_messages(chat, system_prompt="",
                 # The call has not produced a result yet.  It is saved so an
                 # interrupted run can finish it; it is not a result to send.
                 continue
-            name = str(entry.get("name") or "tool").strip() or "tool"
-            arguments = entry.get("arguments")
-            if not isinstance(arguments, dict):
-                arguments = {}
-            extra_content = entry.get("extra_content")
-            if (unsigned_tool_results_as_text
-                    and not (isinstance(extra_content, dict)
-                             and extra_content)):
+            batch = str(entry.get("batch") or "").strip()
+            group = [entry]
+            if batch:
+                while index < len(entries):
+                    candidate = entries[index]
+                    if str(candidate.get("role") or "").strip().lower() \
+                            != "tool":
+                        break
+                    candidate_status = str(
+                        candidate.get("status") or "done").strip().lower()
+                    if candidate_status in (
+                            "pending", "awaiting_approval", "awaiting_answer",
+                            "running"):
+                        break
+                    if str(candidate.get("batch") or "").strip() != batch:
+                        break
+                    group.append(candidate)
+                    index += 1
+
+            calls = []
+            results = []
+            for item in group:
+                name = str(item.get("name") or "tool").strip() or "tool"
+                arguments = item.get("arguments")
+                if not isinstance(arguments, dict):
+                    arguments = {}
+                item_content = str(item.get("content") or "")
+                extra_content = item.get("extra_content")
+                if (unsigned_tool_results_as_text
+                        and not (isinstance(extra_content, dict)
+                                 and extra_content)):
+                    results.append({
+                        "role": "user",
+                        "content": (
+                            f"Result from the earlier {name} tool call:\n"
+                            f"{item_content or 'No result was returned.'}"),
+                    })
+                    continue
+                call_id = str(item.get("id") or "").strip()
+                tool_call = {
+                    "type": "function",
+                    "function": {
+                        "name": name,
+                        "arguments": arguments,
+                    },
+                }
+                if call_id:
+                    tool_call["id"] = call_id
+                if isinstance(extra_content, dict) and extra_content:
+                    tool_call["extra_content"] = extra_content
+                calls.append(tool_call)
+                tool_message = {
+                    "role": "tool",
+                    "tool_name": name,
+                    "content": item_content or "No result was returned.",
+                }
+                if call_id:
+                    tool_message["id"] = call_id
+                results.append(tool_message)
+            if calls:
                 messages.append({
-                    "role": "user",
-                    "content": (f"Result from the earlier {name} tool call:\n"
-                                f"{content or 'No result was returned.'}"),
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": calls,
                 })
-                continue
-            call_id = str(entry.get("id") or "").strip()
-            tool_call = {
-                "type": "function",
-                "function": {
-                    "name": name,
-                    "arguments": arguments,
-                },
-            }
-            if call_id:
-                tool_call["id"] = call_id
-            if isinstance(extra_content, dict) and extra_content:
-                tool_call["extra_content"] = extra_content
-            messages.append({
-                "role": "assistant",
-                "content": "",
-                "tool_calls": [tool_call],
-            })
-            tool_message = {
-                "role": "tool",
-                "tool_name": name,
-                "content": content or "No result was returned.",
-            }
-            if call_id:
-                tool_message["id"] = call_id
-            messages.append(tool_message)
+            messages.extend(results)
         elif role in ("user", "assistant"):
             if role == "assistant" and (entry.get("incomplete")
                                         or entry.get("interrupted")):

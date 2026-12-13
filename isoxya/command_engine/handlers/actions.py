@@ -3,7 +3,7 @@
 
 import copy
 
-from isoxya.actions.registry import get_spec
+from isoxya.actions.registry import get_spec, validate_action
 from isoxya.actions.tree import (
     ActionTreeError, OUT_OF_TREE, action_list, action_path,
     action_placement_target, holds, is_block_action, is_out_of_tree,
@@ -17,6 +17,7 @@ from isoxya.command_engine.handlers.common import (
 from isoxya.command_engine.language import (
     CommandError, read_action_name,
 )
+from isoxya.command_engine.outcomes import CommandOutcome
 
 
 def find_action(target, reference):
@@ -117,6 +118,50 @@ def add_action(target, tail, context=None):
     if context is not None:
         context["added_action"] = action
     return f"Added \"{name}\" as {action.get('id', '')}."
+
+
+def execute_action(target, tail, context=None):
+    """Build one detached action and ask the caller to run it.
+
+    Nothing is inserted, no id is assigned, and no undo snapshot is taken.
+    The AI layer supplies the run request builder because it also owns the
+    capability policy and the run-bar waiter.
+    """
+    name, rest = read_action_name(tail)
+    if not name:
+        raise CommandError("No action was named.")
+    spec = get_spec(name)
+    if spec is None:
+        raise CommandError(f"There is no action called \"{name}\".")
+    if spec.is_block:
+        raise CommandError(
+            "actions\\execute runs one ordinary action. Use run\\action "
+            "for a block or a saved scope.")
+
+    settings, placement = split_action_placement(
+        dict(settings_only(rest)))
+    if placement:
+        raise CommandError(
+            "actions\\execute cannot place an action. It is not saved in "
+            "the project.")
+    check_action_settings(name, settings)
+
+    action = action_with_settings(target, {
+        "name": name,
+        "children": [] if spec.is_block else None,
+        "collapsed": False,
+    }, settings)
+    problems = validate_action(
+        action, variables=getattr(target, "variables", None))
+    if problems:
+        raise CommandError(" ".join(str(item) for item in problems))
+
+    from isoxya.ai.agent.tools.run import _transient_run_request
+    request = _transient_run_request(target, name, action)
+    return CommandOutcome(
+        message=f"Run \"{name}\" once without saving it.",
+        run_request=request,
+    )
 
 
 def edit_action(target, tail, context=None):
@@ -276,6 +321,7 @@ def move_action_under(target, tail, context=None):
 
 HANDLERS = {
     "actions/add": add_action,
+    "actions/execute": execute_action,
     "actions/edit": edit_action,
     "actions/delete": delete_action,
     "actions/pop": pop_action,

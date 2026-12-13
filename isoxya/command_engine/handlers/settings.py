@@ -20,8 +20,8 @@ from isoxya.projects.core.naming import (
 )
 from isoxya.projects.core.subflows import (
     SUBFLOW_TAB_SEPARATE, normalize_subflow_input_descriptions,
-    normalize_subflow_inputs, normalize_subflow_tab_mode,
-    normalize_subflow_tab_profile,
+    normalize_subflow_inputs, normalize_subflow_resolution,
+    normalize_subflow_tab_mode, normalize_subflow_tab_profile,
 )
 from isoxya.settings.encoding import canonical_selector
 from isoxya.settings.defaults import DEFAULT_SELECTORS
@@ -30,12 +30,17 @@ from isoxya.settings.failure import (
     normalize_failure_behavior, normalize_failure_max_retries,
     normalize_failure_retry_window, normalize_failure_wait,
 )
+from isoxya.settings.project_resolution import (
+    PROJECT_RESOLUTION_ERROR, format_project_resolution,
+    parse_project_resolution,
+)
 from isoxya.settings.success import (
     MAX_SUCCESS_RESTARTS, MAX_SUCCESS_RESTART_WINDOW,
     normalize_notify_on_failure, normalize_notify_on_success,
     normalize_success_behavior, normalize_success_max_restarts,
     normalize_success_restart_window,
 )
+from isoxya.settings.triggers import TriggerError, parse_triggers_json
 
 
 def _browser_token(config):
@@ -184,6 +189,19 @@ def set_project_settings(target, tail, context=None):
                 + ", ".join(DEFAULT_SELECTORS) + ".")
         new_config["default_selector"] = selector
 
+    if "project_resolution" in values:
+        resolution = parse_project_resolution(values["project_resolution"])
+        if resolution is None:
+            raise CommandError(PROJECT_RESOLUTION_ERROR)
+        new_config["project_resolution"] = format_project_resolution(
+            *resolution)
+
+    if "triggers" in values:
+        try:
+            new_config["triggers"] = parse_triggers_json(values["triggers"])
+        except TriggerError as exc:
+            raise CommandError(str(exc)) from exc
+
     if "on_run_end_fail" in values:
         behavior = normalize_failure_behavior(
             values["on_run_end_fail"], None)
@@ -264,15 +282,6 @@ def set_project_settings(target, tail, context=None):
             target, "subflow_description", "")
         subflow_changes["subflow_description"] = str(
             values["subflow_description"] or "").strip()
-    if "subflow_protected" in values:
-        try:
-            protected = variable_module.parse_value(
-                "boolean", values["subflow_protected"])
-        except variable_module.VariableError as exc:
-            raise CommandError(str(exc)) from exc
-        subflow_previous["subflow_protected"] = getattr(
-            target, "subflow_protected", None)
-        subflow_changes["subflow_protected"] = protected
     if "subflow_inputs" in values:
         text = str(values["subflow_inputs"] or "").replace(",", "\n")
         selected = [piece.strip().lstrip("@")
@@ -347,6 +356,26 @@ def set_project_settings(target, tail, context=None):
         subflow_previous["subflow_tab_profile"] = getattr(
             target, "subflow_tab_profile", None)
         subflow_changes["subflow_tab_profile"] = profile
+    if "subflow_resolution" in values:
+        try:
+            resolution = normalize_subflow_resolution(
+                values["subflow_resolution"])
+        except Exception as exc:
+            raise CommandError(str(exc)) from exc
+        final_mode = subflow_changes.get("subflow_tab_mode")
+        if final_mode is None:
+            try:
+                final_mode = normalize_subflow_tab_mode(getattr(
+                    target, "subflow_tab_mode", None))
+            except Exception:
+                final_mode = None
+        if final_mode != SUBFLOW_TAB_SEPARATE:
+            raise CommandError(
+                "subflow_resolution can only be set while the subflow's "
+                "tab mode is separate.")
+        subflow_previous["subflow_resolution"] = getattr(
+            target, "subflow_resolution", None)
+        subflow_changes["subflow_resolution"] = resolution
 
     for key, value in subflow_changes.items():
         setattr(target, key, value)

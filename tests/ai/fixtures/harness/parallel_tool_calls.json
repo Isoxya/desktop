@@ -1,0 +1,35 @@
+{
+  "name": "parallel_tool_calls",
+  "description": "One assistant reply asks for two independent reads. They must be replayed as one grouped assistant message with two tool results.",
+  "max_steps": 2,
+  "model_turns": [
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "id": "call-thought",
+          "name": "thought",
+          "arguments": {"text": "Find the email variable and the page."}
+        },
+        {
+          "id": "call-variable",
+          "name": "inspect",
+          "arguments": {"kind": "variable", "path": "email"}
+        }
+      ]
+    },
+    {
+      "content": "finished",
+      "tool_calls": []
+    }
+  ],
+  "tool_results": {
+    "thought": {"ok": true, "content": "Noted."},
+    "inspect": {"ok": true, "content": "{\"path\":\"email\",\"type\":\"string\"}"}
+  },
+  "expected": {
+    "reason": "answer",
+    "tool_call_count": 2,
+    "grouped_tool_calls": 2
+  }
+}

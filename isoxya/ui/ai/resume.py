@@ -9,7 +9,7 @@ from gi.repository import GLib
 from isoxya.ai.agent.prompts import build_system_prompt
 from isoxya.ai.agent.tools.specs import tool_specs
 from isoxya.ai import retry as ai_retry
-from isoxya.ai.config import tool_calls_require_signatures
+from isoxya.ai.config import normalize_config, tool_calls_require_signatures
 from isoxya.app.helpers import start_daemon_thread
 from isoxya.secrets import redact_text
 
@@ -191,6 +191,7 @@ class AIResumeMixin:
         if not getattr(self, "ai_chat", None):
             self._ai_force_send_after_resume = False
             self.ai_run = None
+            self._ai_clear_page_guard()
             self._ai_checkpoint(force=True)
             return False
 
@@ -204,6 +205,7 @@ class AIResumeMixin:
             self._ai_mark_assistant_complete()
             self.ai_run = None
             self._ai_force_send_after_resume = False
+            self._ai_clear_page_guard()
             self._ai_checkpoint(force=True)
             if force_send:
                 self._ai_send_request()
@@ -214,6 +216,7 @@ class AIResumeMixin:
 
         run_id = getattr(self, "_ai_run_id", 0) + 1
         self._ai_run_id = run_id
+        self._ai_start_page_guard(run_id)
         self.ai_busy = True
         cancel = threading.Event()
         self.ai_cancel = cancel
@@ -239,6 +242,13 @@ class AIResumeMixin:
         self._ai_update_send_button()
         self._ai_show_run_status()
         self._ai_checkpoint(force=True)
+
+        config = normalize_config(getattr(self, "ai_config", None) or {})
+        policy = self._ai_runtime_policy(config)
+        trace = self._ai_new_trace(run_id)
+        guard_state = (
+            run.get("guard_state") if isinstance(run, dict) else None)
+        save_guard_state = self._ai_guard_state_saver(run_id)
 
         def prepare_calls(calls):
             prepare_calls_on_main(self, calls, run_id)
@@ -285,7 +295,9 @@ class AIResumeMixin:
                     unsigned_tool_results_as_text=(
                         tool_calls_require_signatures(self.ai_config)))
                 tools = tool_specs(self._ai_mode())
-                config = dict(getattr(self, "ai_config", None) or {})
+                run_context = self._ai_run_context(
+                    run_id, self._ai_mode(), provider_messages, tools,
+                    config=config, budget=policy.budget)
                 result = agent_module.run_agent(
                     provider_messages,
                     tools,
@@ -297,9 +309,14 @@ class AIResumeMixin:
                     lambda message, text: GLib.idle_add(
                         self._ai_queue_agent_text, message, text, run_id),
                     should_stop=cancel.is_set,
-                    max_steps=config.get("max_rounds"),
+                    max_steps=policy.budget.max_rounds,
                     round_delay=config.get("round_delay", 0),
                     on_tool_calls=prepare_calls,
+                    trace=trace,
+                    policy=policy,
+                    run_context=run_context,
+                    guard_state=guard_state,
+                    on_guard_state=save_guard_state,
                 )
             except Exception as exc:
                 error = str(exc)
@@ -432,6 +449,7 @@ class AIResumeMixin:
         if (run_id is not None
                 and run_id != getattr(self, "_ai_run_id", None)):
             return False
+        self._ai_persist_trace(run_id)
         self.ai_busy = False
         cancel = getattr(self, "ai_cancel", None)
         if clear_cancel and cancel is not None:
@@ -513,6 +531,8 @@ class AIResumeMixin:
                 )
                 self._ai_mark_assistant_complete(run_id)
             self._set_ai_status(None)
+        if not self._ai_has_active_run():
+            self._ai_clear_page_guard(run_id)
         self._ai_checkpoint(force=True)
         if (not error and not cancelled
                 and self._ai_has_pending_user_messages()):

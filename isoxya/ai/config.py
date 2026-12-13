@@ -70,6 +70,41 @@ DEFAULT_AI_CONFIG = {
     "timeout": 900,
     # Model/tool rounds for the project agent.  0 means unlimited.
     "max_rounds": 100,
+    # Hard ceilings for one run.  0 means no ceiling for that dimension.
+    "max_run_tokens": 0,
+    "max_run_seconds": 0,
+    # Recovery thresholds.  These are read once into a RuntimePolicy.
+    "repeat_failure_note_after": 2,
+    "repeat_failure_stop_after": 3,
+    "selector_probe_limit": 3,
+    "pre_write_probe_limit": 5,
+    "thought_nudge_steps": 10,
+    "thought_required_before_write": True,
+    "allow_unlimited_steps": False,
+    "transient_execute_limit": 8,
+    "transient_failure_limit": 2,
+    "transient_repeat_limit": 3,
+    # Action capability policy.  Dangerous capabilities stay off until the
+    # user enables them; enabling one still asks for approval when it is used.
+    "ai_allow_shell": False,
+    "ai_allow_python": False,
+    "ai_allow_api": False,
+    "ai_allow_filesystem_write": False,
+    "ai_allow_javascript": False,
+    "ai_allow_credentials": False,
+    "ai_allow_destructive": False,
+    "ai_allow_recursive": False,
+    "ai_action_allowlist": [],
+    "ai_action_denylist": [],
+    "ai_action_max_depth": 32,
+    # Opt-in local trace persistence.
+    "trace_persist": False,
+    "trace_max_bytes": 5_000_000,
+    "trace_retain_runs": 20,
+    # Application logging policy.
+    "log_level": "INFO",
+    "log_max_bytes": 2_000_000,
+    "log_retain_files": 5,
     # Seconds to wait before each new agent round.  Hosted free tiers often
     # reject several model requests in quick succession; this spaces them out
     # without slowing the first request or any tool execution.
@@ -85,6 +120,11 @@ DEFAULT_AI_CONFIG = {
     "retry_backoff": DEFAULT_RETRY_BACKOFF,
     "retry_max_delay": MAX_RETRY_DELAY,
     "retry_on": "",
+    # Transient read-only tool retries reuse ``retry_attempts`` for a small
+    # total budget, with their own short backoff.
+    "tool_retry_delay": 0.5,
+    "tool_retry_backoff": 2.0,
+    "tool_retry_max_delay": 4.0,
 }
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
@@ -102,10 +142,71 @@ def normalize_config(config):
     if isinstance(config, dict):
         merged.update(config)
     try:
-        merged["max_rounds"] = max(
-            0, int(merged.get("max_rounds", DEFAULT_AI_CONFIG["max_rounds"])))
+        rounds = int(merged.get("max_rounds", DEFAULT_AI_CONFIG["max_rounds"]))
     except (TypeError, ValueError):
-        merged["max_rounds"] = DEFAULT_AI_CONFIG["max_rounds"]
+        rounds = DEFAULT_AI_CONFIG["max_rounds"]
+    if rounds < 0:
+        raise ValueError("max_rounds cannot be negative.")
+    merged["max_rounds"] = min(1000, rounds)
+    for key, default, low, high in (
+        ("max_run_tokens", 0, 0, 10_000_000),
+        ("max_run_seconds", 0, 0, 86_400),
+        ("repeat_failure_note_after", 2, 1, 10),
+        ("repeat_failure_stop_after", 3, 2, 20),
+        ("selector_probe_limit", 3, 1, 10),
+        ("pre_write_probe_limit", 5, 1, 20),
+        ("thought_nudge_steps", 10, 1, 10),
+        ("transient_execute_limit", 8, 1, 50),
+        ("transient_failure_limit", 2, 1, 10),
+        ("transient_repeat_limit", 3, 2, 20),
+        ("ai_action_max_depth", 32, 1, 128),
+        ("trace_max_bytes", 5_000_000, 100_000, 50_000_000),
+        ("trace_retain_runs", 20, 1, 500),
+        ("log_max_bytes", 2_000_000, 100_000, 20_000_000),
+        ("log_retain_files", 5, 1, 50),
+    ):
+        try:
+            number = int(merged.get(key, default))
+        except (TypeError, ValueError):
+            number = default
+        merged[key] = max(low, min(high, number))
+    if (merged["repeat_failure_stop_after"]
+            <= merged["repeat_failure_note_after"]):
+        merged["repeat_failure_stop_after"] = min(
+            20, merged["repeat_failure_note_after"] + 1)
+    for key, default in (
+        ("thought_required_before_write", True),
+        ("allow_unlimited_steps", False),
+        ("ai_allow_shell", False),
+        ("ai_allow_python", False),
+        ("ai_allow_api", False),
+        ("ai_allow_filesystem_write", False),
+        ("ai_allow_javascript", False),
+        ("ai_allow_credentials", False),
+        ("ai_allow_destructive", False),
+        ("ai_allow_recursive", False),
+        ("trace_persist", False),
+    ):
+        value = merged.get(key, default)
+        if isinstance(value, bool):
+            merged[key] = value
+        else:
+            merged[key] = str(value or "").strip().lower() in (
+                "1", "true", "yes", "on", "enabled")
+    for key in ("ai_action_allowlist", "ai_action_denylist"):
+        value = merged.get(key, [])
+        if isinstance(value, str):
+            names = value.replace(",", " ").split()
+        elif isinstance(value, (list, tuple, set, frozenset)):
+            names = value
+        else:
+            names = ()
+        merged[key] = [
+            str(name).strip() for name in names if str(name).strip()
+        ]
+    level = str(merged.get("log_level") or "INFO").strip().upper()
+    merged["log_level"] = (
+        level if level in ("DEBUG", "INFO", "WARNING", "ERROR") else "INFO")
     try:
         merged["round_delay"] = max(
             0.0, min(3600.0, float(
@@ -148,6 +249,16 @@ def normalize_config(config):
     except (TypeError, ValueError):
         merged["retry_max_delay"] = DEFAULT_AI_CONFIG["retry_max_delay"]
     merged["retry_on"] = str(merged.get("retry_on") or "").strip()
+    for key, default, low, high in (
+        ("tool_retry_delay", 0.5, 0.0, 60.0),
+        ("tool_retry_backoff", 2.0, 1.0, 60.0),
+        ("tool_retry_max_delay", 4.0, 0.0, 300.0),
+    ):
+        try:
+            number = float(merged.get(key, default))
+        except (TypeError, ValueError):
+            number = default
+        merged[key] = max(low, min(high, number))
     for key in ("system_prompt", "system_prompt_build", "system_prompt_agent"):
         merged[key] = str(merged.get(key) or "")
     provider = str(merged.get("provider") or DEFAULT_PROVIDER_ID)

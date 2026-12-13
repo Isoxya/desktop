@@ -59,3 +59,18 @@ def command_help(command):
         "steps": [step_help(step) for step in steps],
         "example_arguments": command_example(steps),
     }
+
+
+def ordered_step_lines(command):
+    """The command's arguments in palette order, as short numbered lines."""
+    lines = []
+    for index, step in enumerate(command_help(command)["steps"], 1):
+        label = str(step.get("label") or step.get("key") or "argument")
+        if step.get("dynamic"):
+            suffix = "one or more key=value settings"
+        elif step.get("required"):
+            suffix = "required"
+        else:
+            suffix = "optional"
+        lines.append(f"{index}. {label} ({suffix})")
+    return lines

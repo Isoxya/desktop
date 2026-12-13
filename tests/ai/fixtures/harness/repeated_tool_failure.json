@@ -1,0 +1,28 @@
+{
+  "name": "repeated_tool_failure",
+  "description": "The model repeats one invalid action probe. The harness should note the second failure and stop the third.",
+  "max_steps": 6,
+  "model_turns": [
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "id": "call-repeat",
+          "name": "inspect",
+          "arguments": {"kind": "action", "id": "missing"}
+        }
+      ]
+    }
+  ],
+  "tool_results": {
+    "inspect": {
+      "ok": false,
+      "content": "There is no action with the id \"missing\"."
+    }
+  },
+  "expected": {
+    "reason": "repeated_failure",
+    "tool_call_count": 3,
+    "category": "wrong_action_or_tool"
+  }
+}

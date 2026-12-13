@@ -1,11 +1,16 @@
 # -*- coding: utf-8 -*-
-"""The test run tool: execute an action, a block or the whole document."""
+"""Build and start terminal run requests for ``run_command``."""
 
 import copy
 import threading
 
-from isoxya.actions.tree import action_list, action_path, is_block_action
-from isoxya.ai.agent.tools.common import ToolError
+from isoxya.actions.tree import (
+    action_list, action_path, is_block_action, split_action_placement,
+)
+from isoxya.ai.agent.tools.common import ToolError, _written_action_settings
+from isoxya.ai.runtime.action_policy import ActionPolicy, PolicyVerdict
+from isoxya.command_engine.builders import action_with_settings
+from isoxya.command_engine.language import CommandError, canonical_action_name
 
 # Siblings that belong to a conditional or a try block.  They only make
 # sense after the block that opened them, so a scoped run includes them.
@@ -104,42 +109,149 @@ def _scope_summary(window, reference):
     else:
         kind = "action"
         detail = f"Runs only {name}. The project is not changed."
-    return (f"Test run {kind} {_action_label(action)} in the {where}",
-            detail)
+    return (f"Run {kind} {_action_label(action)} in the {where}", detail)
 
 
-def _prepare_test_run(window, arguments):
-    """Validate the requested scope and snapshot exactly what will run."""
-    if getattr(window, "is_running", False):
-        raise ToolError(
-            "The automation is already running. Stop it before testing.")
-    raw = arguments.get("id")
-    if raw is None:
-        raw = arguments.get("action") or arguments.get("block") or ""
-    reference = str(raw or "").strip()
-    if reference.lower() in ("project", "all", "everything", "*"):
-        reference = ""
-    if len(reference) > 64:
-        raise ToolError("That action id is too long to be real.")
-    actions = _scope_path(window, reference)
-    if not actions:
-        raise ToolError(
-            "There is nothing to run: the open document has no actions.")
-    label, detail = _scope_summary(window, reference)
+def _subflow_actions(window):
+    """A name/id to actions map for the project's subflows."""
+    result = {}
+    for subflow in getattr(window, "subflows", None) or []:
+        if not isinstance(subflow, dict):
+            continue
+        actions = subflow.get("actions")
+        actions = actions if isinstance(actions, list) else []
+        for key in ("id", "name"):
+            value = str(subflow.get(key) or "").strip()
+            if value:
+                result[value] = actions
+    return result
+
+
+def _check_action_capabilities(window, actions):
+    """Deny a saved run if its tree needs a disabled capability."""
+    policy = ActionPolicy.from_config(
+        getattr(window, "ai_config", None) or {})
+    result = policy.check_tree(
+        actions, subflows=_subflow_actions(window))
+    if result.verdict is not PolicyVerdict.DENY:
+        return result
+    capabilities = sorted(
+        capability.value for capability in result.denied)
+    hints = [
+        policy.hint_for(capability) for capability in result.denied
+    ]
+    hints = [hint for hint in hints if hint]
+    detail = ", ".join(capabilities) or "recursive execution"
+    message = (
+        f"This run was not started because it needs a disabled capability: "
+        f"{detail}. {result.reason}")
+    if hints:
+        message += (
+            " Enable " + ", ".join(sorted(set(hints)))
+            + " in AI Settings, or remove the action from the run.")
+    raise ToolError(message)
+
+
+def _run_window(target):
+    """The window behind a command target, or the target itself in tests."""
+    return getattr(target, "_window", target)
+
+
+def _build_run_request(window, actions, label, detail, reference, scope):
+    """Snapshot a scope and check the capability policy before approval."""
     try:
         snapshot = copy.deepcopy(actions)
     except Exception as exc:
-        raise ToolError(
-            f"The actions could not be copied for a test run: {exc}") from exc
+        raise CommandError(
+            f"The actions could not be copied for a run: {exc}") from exc
+    try:
+        policy_result = _check_action_capabilities(window, snapshot)
+    except ToolError as exc:
+        raise CommandError(str(exc)) from exc
+    capabilities = sorted(
+        capability.value for capability in policy_result.capabilities)
     return {
-        "tool": "test_run",
-        "kind": "run",
+        "actions": snapshot,
         "summary": label,
         "detail": detail,
-        "actions": snapshot,
-        "test_scope": reference,
-        "arguments": {"id": reference},
+        "test_scope": str(reference or ""),
+        "scope": scope,
+        "risk": (
+            "destructive" if "destructive" in capabilities else "execute"),
+        "capabilities": capabilities,
+        "destructive": "destructive" in capabilities,
     }
+
+
+def _transient_run_request(target, name, action):
+    """The request for one detached action built by ``actions/execute``."""
+    window = _run_window(target)
+    label = f"Run {name} once"
+    return _build_run_request(
+        window, [action], label,
+        "Runs the action in the current browser. The project is not changed.",
+        "", "transient")
+
+
+def _saved_run_request(target, reference):
+    """The request for a saved action or block and its control-flow chain."""
+    window = _run_window(target)
+    try:
+        actions = _scope_path(window, reference)
+        label, detail = _scope_summary(window, reference)
+    except ToolError as exc:
+        raise CommandError(str(exc)) from exc
+    if not actions:
+        raise CommandError(
+            "There is nothing to run: the selected scope has no actions.")
+    return _build_run_request(
+        window, actions, label, detail, reference, "saved")
+
+
+def _document_run_request(target):
+    """The request for the open project or subflow."""
+    window = _run_window(target)
+    actions = _top_level_list(getattr(window, "actions", None))
+    if not actions:
+        raise CommandError(
+            "There is nothing to run: the open document has no actions.")
+    label, detail = _scope_summary(window, "")
+    return _build_run_request(
+        window, actions, label, detail, "", "document")
+
+
+def _run_request_preview(window, command_id, pieces):
+    """Build the run request for a command without starting it.
+
+    This is the prepare-time capability check.  The handler builds it again at
+    execution time because the project may have changed after approval.
+    """
+    if command_id == "actions/execute":
+        if not pieces:
+            raise ToolError("actions\\execute needs an action name.")
+        name = canonical_action_name(str(pieces[0]))
+        settings, placement = split_action_placement(
+            _written_action_settings(pieces[1:]))
+        if placement:
+            raise ToolError(
+                "actions\\execute cannot place an action. It is not saved "
+                "in the project.")
+        action = action_with_settings(window, {"name": name}, settings)
+        return _transient_run_request(window, name, action)
+    if command_id == "run/action":
+        if not pieces:
+            raise ToolError("run\\action needs an action or block id.")
+        return _saved_run_request(window, pieces[0])
+    if command_id == "run/document":
+        return _document_run_request(window)
+    return None
+
+
+def _start_run_request(window, request):
+    """Start a prepared command run and return the run-bar waiter."""
+    prepared = dict(request)
+    prepared["tool"] = "run_command"
+    return _execute_test_run(window, prepared)
 
 
 def _run_outcome(event):
@@ -160,6 +272,7 @@ def _run_outcome(event):
             "message": message or "The test run failed.",
             "failed_action": where,
             "error": reason,
+            "run_id": str(getattr(event, "run_id", "") or ""),
         }
     if isinstance(event, RunFinished):
         stopped = bool(getattr(event, "stopped", False))
@@ -173,28 +286,26 @@ def _run_outcome(event):
             "ok": status == "success",
             "status": status,
             "message": message or "The test run finished.",
+            "failed_action": "",
             "error": str(error) if error is not None else "",
+            "run_id": str(getattr(event, "run_id", "") or ""),
         }
     return {
         "ok": False,
         "status": "failed",
         "message": message or "The test run ended unexpectedly.",
+        "failed_action": "",
         "error": message,
+        "run_id": str(getattr(event, "run_id", "") or ""),
     }
 
 
 def _execute_test_run(window, prepared):
-    """Start the scoped run in the visible run bar and hand back a waiter."""
+    """Start the requested run in the visible run bar and hand back a waiter."""
     if getattr(window, "is_running", False):
         return {
             "ok": False,
             "content": "The automation is already running. Stop it first.",
-        }
-    starter = getattr(window, "start_test_run", None)
-    if not callable(starter):
-        return {
-            "ok": False,
-            "content": "Test runs are not available in this window.",
         }
     waiter = TestRunWaiter()
     actions = prepared.get("actions") or []
@@ -213,7 +324,20 @@ def _execute_test_run(window, prepared):
         finally:
             waiter.event.set()
 
-    started = starter(actions, label=label, on_finish=finished)
+    # The editor exposes one run entry point for its Run button, the palette
+    # and the assistant.  Falling back to ``start_test_run`` keeps lightweight
+    # test hosts and older windows working.
+    starter = getattr(window, "start_run_request", None)
+    if callable(starter):
+        started = starter(prepared, on_finish=finished)
+    else:
+        starter = getattr(window, "start_test_run", None)
+        if not callable(starter):
+            return {
+                "ok": False,
+                "content": "Test runs are not available in this window.",
+            }
+        started = starter(actions, label=label, on_finish=finished)
     if not started:
         return {
             "ok": False,

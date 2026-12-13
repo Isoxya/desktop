@@ -17,6 +17,7 @@ from isoxya.actions.runtime.execution.journal import (
 from isoxya.actions.runtime.interpreter import (
     execute_actions, next_index_after_skip,
 )
+from isoxya.app.events import RunFinished
 try:
     from isoxya.ui.shell.journal import WindowJournalMixin
     from isoxya.ui.shell.journal_view import WindowJournalViewMixin
@@ -215,6 +216,16 @@ class JournalOptInTest(unittest.TestCase):
         self.assertTrue(journal.durable)
         self.assertIsNotNone(journal.path)
 
+    def test_a_scoped_probe_gets_an_in_memory_journal(self):
+        window = FakeJournalWindow(
+            self.project, {"run_journal": True},
+            actions=[{"name": "One"}, {"name": "Two"}])
+        journal = window._new_journal(action_count=1, durable=False)
+        self.assertIsNotNone(journal)
+        self.assertFalse(journal.durable)
+        self.assertIsNone(journal.path)
+        self.assertEqual(journal.action_count, 1)
+
     def test_a_disabled_journal_is_not_offered_and_is_discarded(self):
         journal = RunJournal(self.project, "hash-1", "run-1", 2)
         journal.start({})
@@ -334,16 +345,19 @@ class ResumeWindow(FakeJournalWindow):
         self.project_hash = project_hash
         self.resumed = None
         self.started = None
+        self.resumed_callback = None
         self._resume_dialog_open = False
 
     def _project_hash(self):
         return self.project_hash
 
-    def _resume_journal(self, journal):
+    def _resume_journal(self, journal, on_finish=None):
         self.resumed = journal
+        self.resumed_callback = on_finish
 
-    def _begin_new_run(self, discard_existing=True):
+    def _begin_new_run(self, discard_existing=True, on_finish=None):
         self.started = discard_existing
+        self.started_callback = on_finish
 
 
 class ResumeDialogTest(unittest.TestCase):
@@ -415,8 +429,42 @@ class ResumeDialogTest(unittest.TestCase):
         journal = self.journal()
         window = ResumeWindow(self.project, "hash-1")
         window._resume_dialog_open = True
-        window._present_resume_dialog(journal)
+        self.assertFalse(window._present_resume_dialog(journal))
         self.assertEqual(FakeMessageDialog.instances, [])
+
+    def test_resume_forwards_the_ai_waiting_callback(self):
+        journal = self.journal()
+        window = ResumeWindow(self.project, "hash-1")
+
+        def callback(_event):
+            pass
+
+        window._present_resume_dialog(journal, on_finish=callback)
+        FakeMessageDialog.instances[-1].respond("resume")
+        self.assertIs(window.resumed, journal)
+        self.assertIs(window.resumed_callback, callback)
+
+    def test_start_over_forwards_the_ai_waiting_callback(self):
+        journal = self.journal()
+        window = ResumeWindow(self.project, "hash-2")
+
+        def callback(_event):
+            pass
+
+        window._present_resume_dialog(journal, on_finish=callback)
+        FakeMessageDialog.instances[-1].respond("start_over")
+        self.assertFalse(window.started)
+        self.assertIs(window.started_callback, callback)
+
+    def test_cancelling_a_resume_answers_the_waiting_ai(self):
+        journal = self.journal()
+        window = ResumeWindow(self.project, "hash-1")
+        events = []
+        window._present_resume_dialog(journal, on_finish=events.append)
+        FakeMessageDialog.instances[-1].respond("cancel")
+        self.assertEqual(len(events), 1)
+        self.assertIsInstance(events[0], RunFinished)
+        self.assertTrue(events[0].stopped)
 
 
 class SkipIndexTest(unittest.TestCase):

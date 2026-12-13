@@ -5,8 +5,6 @@ import queue
 import time
 import traceback
 import uuid
-from isoxya.actions.registry import validate_action
-from isoxya.actions.tree import iter_actions
 from isoxya.actions.runtime.execution.journal import discard_journal
 from isoxya.actions.runtime.debug import DebugController
 from isoxya.actions.runtime.interpreter import (
@@ -19,13 +17,13 @@ from isoxya.actions.runtime.process import stop_process
 from isoxya.ui.editor.dialogs.user_prompt import UserPromptDialog
 from isoxya.projects.core.subflows import apply_input_defaults
 from isoxya.secrets import redact_text, resolve_secret_refs
-from isoxya.settings.execution import execution_config
 from isoxya.runs.restart import restart_budget
 from isoxya.runs.retry import retry_budget
 from isoxya.settings.failure import (
     FAILURE_ASK, FAILURE_END, FAILURE_RETRY, FAILURE_SKIP, failure_behavior,
 )
 from isoxya.ui.shell.run_success import RunSuccessMixin
+from isoxya.ui.shell.run_test import WindowTestRunMixin
 from isoxya.ui.animation import flash
 from gi.repository import Adw, GLib
 
@@ -43,6 +41,9 @@ from isoxya.runs.notices import (
 )
 from isoxya.ui.shell.errors import report_status_error
 from isoxya.ui.shell.run_stop import WindowRunStopMixin
+from isoxya.ui.shell.run_viewport_warning import (
+    present_viewport_warning, viewport_warning_actions,
+)
 from isoxya.ui.shell.run_notice import (
     announce_editor_run, finished_detail, safe_line, withdraw_editor_run,
 )
@@ -54,7 +55,8 @@ from isoxya.ui.icons import Icon
 
 from isoxya.ui.shell.run_button_state import show_run_in_progress
 
-class WindowRunnerMixin(RunSuccessMixin, WindowRunStopMixin):
+class WindowRunnerMixin(
+        WindowTestRunMixin, RunSuccessMixin, WindowRunStopMixin):
     def _append_journal_status(self, status, text=None):
         """Add a timeline status when the window provides a journal view."""
         add_status = getattr(self, "add_journal_status", None)
@@ -107,6 +109,11 @@ class WindowRunnerMixin(RunSuccessMixin, WindowRunStopMixin):
 
     def _force_stop_active_work(self):
         """Break the action that is running instead of waiting for it."""
+        cancel_ai = getattr(self, "_ai_cancel_active_run", None)
+        if callable(cancel_ai):
+            # A user run or a quit takes the browser from an AI run.  Its
+            # worker stops at the next boundary instead of driving the page.
+            cancel_ai("A user run took the browser.")
         process = getattr(self, "active_process", None)
         if process is not None:
             try:
@@ -529,6 +536,7 @@ class WindowRunnerMixin(RunSuccessMixin, WindowRunStopMixin):
                 failed_action=failed_action,
                 snapshot=snapshot,
                 error=failure,
+                run_id=getattr(self, "run_id", ""),
             ))
             return
 
@@ -670,10 +678,17 @@ class WindowRunnerMixin(RunSuccessMixin, WindowRunStopMixin):
             skip_index=skip_index, skip_error=skip_error,
             reuse_driver=True, journal=journal, report=report,
             continuation=continuation,
-            actions_override=getattr(self, "_test_run_actions", None))
+            actions_override=getattr(self, "_run_scope_actions", None))
 
-    def _exit_run_mode(self, message):
-        """Leave run mode, close the run browser and restore saved variables."""
+    def _exit_run_mode(self, message, keep_browser=False,
+                       preserve_journal=False):
+        """Leave run mode and restore saved variables.
+
+        A document run closes the automation browser.  A scoped run keeps the
+        attached driver so the next transient execute sees the same page and
+        frame path.  ``preserve_journal`` keeps a failed probe's journal
+        readable by ``run_log`` after the assistant returns to editing.
+        """
         self.is_running = False
         # Outside run mode the bar is neutral again.  A finished, failed, or
         # stopped run must not keep tinting the editor while the user edits.
@@ -687,14 +702,17 @@ class WindowRunnerMixin(RunSuccessMixin, WindowRunStopMixin):
         self.failed_run_error = None
         self.current_running_action = None
         self.active_process = None
-        self._force_stop_active_work()
+        if not keep_browser:
+            self._force_stop_active_work()
         reset_incognito = getattr(self, "_reset_incognito_profile", None)
         if callable(reset_incognito):
             reset_incognito()
         journal = getattr(self, "run_journal", None)
         if journal is not None:
             # The worker may have already written the terminal status.
-            if journal.status not in ("success", "stopped"):
+            finished = (("success", "failed", "stopped")
+                        if preserve_journal else ("success", "stopped"))
+            if journal.status not in finished:
                 journal.finish("stopped")
         self.runtime_variables = copy.deepcopy(self.variables)
         self.runtime_snapshot = None
@@ -747,116 +765,103 @@ class WindowRunnerMixin(RunSuccessMixin, WindowRunStopMixin):
             return
         self._start_run()
 
-    def _compute_run_deadline(self):
-        """One deadline for the whole run, including manual Retry/Skip."""
-        config = execution_config(self)
+    def _start_run(self):
+        """Run the document through the same command the palette and AI use."""
+        if getattr(self, "run_complete", False):
+            # Play Again happens while the successful run is still on screen;
+            # the command engine rightly refuses commands during a run.
+            self._exit_run_mode("")
+        from isoxya.app.session import command_target
+        from isoxya.command_engine.engine import carry_out
+        from isoxya.command_engine.language import CommandError
+        from isoxya.command_engine.outcomes import CommandOutcome
+
         try:
-            timeout = int(config.get("run_timeout", 0) or 0)
-        except (TypeError, ValueError):
-            timeout = 0
-        return time.monotonic() + timeout if timeout > 0 else None
+            outcome = carry_out(command_target(self), r"run\document")
+        except CommandError as exc:
+            report_status_error(self, str(exc), heading="Run")
+            return False
+        request = (
+            outcome.run_request
+            if isinstance(outcome, CommandOutcome) else None)
+        if request is None:
+            return False
+        return self.start_run_request(request)
 
-    def start_test_run(self, actions, label="", on_finish=None):
-        """Run an explicit action list through the visible run mode.
+    def start_run_request(self, request, on_finish=None,
+                          _viewport_checked=False):
+        """Start a prepared ``run\\...`` request through the editor run bar.
 
-        The assistant uses this to test one action, a block or the whole
-        document without replacing the action list the editor shows.  The
-        callback receives a ``RunFinished`` or ``RunFailed`` event on the GTK
-        main thread.  Returns ``False`` when a run is already in progress.
+        The Run button, the palette and the assistant all arrive here.  A
+        document run follows the full editor path (validation, save, journal
+        and resume prompt); a scoped action or block still enters run mode and
+        keeps its own in-memory journal, but does not replace the document's
+        resumable journal.  ``on_finish`` is the assistant's one-shot waiter.
         """
         if getattr(self, "is_running", False):
             return False
+        request = request if isinstance(request, dict) else {}
+        actions = request.get("actions")
+        actions = list(actions) if isinstance(actions, list) else []
         if not actions:
-            return False
-        # Drop any stale completion state from a previous run so a late
-        # event from it cannot be mistaken for this test run.
-        self._test_run_on_finish = None
-        self._begin_new_run(
-            test_scope=actions, test_label=label, on_finish=on_finish)
-        return True
-
-    def stop_test_run(self):
-        """Stop or dismiss the run a test started, from any run state."""
-        # Once a result has been delivered the run bar is no longer the AI's:
-        # a cancel must never stop a run the user started afterwards.
-        if getattr(self, "_test_run_on_finish", None) is None:
-            return False
-        if not (getattr(self, "is_running", False)
-                or getattr(self, "run_complete", False)
-                or getattr(self, "run_failed_pending", False)):
-            return False
-        self.on_play_stop_clicked(None)
-        return True
-
-    def _notify_test_run_finished(self, event):
-        """Hand a terminal run event to the test run that asked for it."""
-        callback = getattr(self, "_test_run_on_finish", None)
-        self._test_run_on_finish = None
-        if not callable(callback):
-            return
-        try:
-            callback(event)
-        except Exception:
-            traceback.print_exc()
-        # A test run is a probe, not the user's session: return to editing so
-        # the assistant can act on the result and test again.
-        if not getattr(event, "stopped", False):
-            self._exit_run_mode("Test run finished. Back to editing.")
-
-    def _test_run_action_list(self):
-        """The scoped action list of a test run, or the document's own."""
-        actions = getattr(self, "_test_run_actions", None)
-        return actions if actions is not None else self.actions
-
-    def _editor_run_problems(self):
-        """Required settings missing from a full editor run.
-
-        Creation and graph wiring deliberately allow unfinished actions.  The
-        editor run is the boundary where a workflow must actually be runnable.
-        """
-        problems = []
-        variables = getattr(self, "variables", None) or {}
-        subflows = getattr(self, "subflows", None)
-        for action in iter_actions(self.actions):
-            action_id = str(action.get("id") or "")
-            for problem in validate_action(
-                    action, variables=variables, subflows=subflows):
-                problems.append(
-                    f"{action_id}: {problem}" if action_id else problem)
-        return problems
-
-    def _start_run(self):
-        if not self.actions:
             self.toast_overlay.add_toast(
                 Adw.Toast.new("No actions to run! Please add actions first."))
-            return
-        problems = self._editor_run_problems()
+            return False
+        scope = str(request.get("scope") or "document")
+        scoped = scope != "document"
+        problems = self._run_problems(actions)
         if problems:
             detail = " ".join(problems[:5])
             if len(problems) > 5:
                 detail += f" …and {len(problems) - 5} more."
             report_status_error(
                 self, detail, heading="Action Settings Needed")
-            return
-        if self.has_unsaved_changes and not self.save_app_state():
-            return
-        journal = self._resumable_journal()
-        if journal is not None:
-            self._present_resume_dialog(journal)
-            return
-        self._begin_new_run()
+            return False
+        if not _viewport_checked and on_finish is None:
+            names = viewport_warning_actions(
+                self, actions, getattr(self, "subflows", None))
+            if names:
+                return present_viewport_warning(
+                    self, names,
+                    lambda: self.start_run_request(
+                        request, on_finish, _viewport_checked=True))
+        if not scoped:
+            if self.has_unsaved_changes and not self.save_app_state():
+                return False
+            journal = self._resumable_journal()
+            if journal is not None:
+                return self._present_resume_dialog(
+                    journal, on_finish=on_finish)
+        self._begin_new_run(
+            discard_existing=not scoped, test_scope=actions,
+            test_label=str(request.get("summary") or ""),
+            on_finish=on_finish, scoped=scoped,
+            durable_journal=not scoped, reuse_driver=scoped)
+        return True
 
     def _begin_new_run(self, discard_existing=True, test_scope=None,
                        test_label="", on_finish=None,
-                       keep_restart_budget=False, keep_retry_budget=False):
-        if test_scope is not None:
-            # A probe is not the user's real run: never replace the project's
-            # resumable journal or its run report with test data.
+                       keep_restart_budget=False, keep_retry_budget=False,
+                       scoped=None, durable_journal=None, reuse_driver=None):
+        if scoped is None:
+            scoped = test_scope is not None
+        if scoped:
+            # A scoped probe is not the user's document run: never replace the
+            # project's resumable journal or its run report with probe data.
             discard_existing = False
+        if durable_journal is None:
+            durable_journal = not scoped
+        if reuse_driver is None:
+            reuse_driver = scoped
         if discard_existing:
             discard_journal(getattr(self, "state_file_path", None))
-        self._test_run_actions = (
+        self._run_scoped = bool(scoped)
+        self._run_scope_actions = (
             list(test_scope) if test_scope is not None else None)
+        # Any assistant-started run is a probe and stays quiet; a run the
+        # user started, even a scoped one, still gets the normal notice.
+        self._test_run_actions = (
+            self._run_scope_actions if on_finish is not None else None)
         self._test_run_label = str(test_label or "")
         self._test_run_callback = on_finish
         self._test_run_on_finish = on_finish
@@ -866,8 +871,10 @@ class WindowRunnerMixin(RunSuccessMixin, WindowRunStopMixin):
         if not keep_restart_budget:
             self._restart_budget = restart_budget(
                 getattr(self, "webdriver_config", None))
-        if self.is_running:
-            # A finished run may have left its browser open.
+        if self.is_running or not reuse_driver:
+            # A scoped run keeps its browser for the next execute, but a
+            # document run starts from the browser's current state and must
+            # not inherit the AI's driver.
             self._force_stop_active_work()
         reset_incognito = getattr(self, "_reset_incognito_profile", None)
         if callable(reset_incognito):
@@ -914,15 +921,16 @@ class WindowRunnerMixin(RunSuccessMixin, WindowRunStopMixin):
         self.current_running_action = None
         self.clear_journal_view(clear_snapshot=True)
         show_run_in_progress(self)
-        if test_scope is not None:
-            self.run_journal = None
+        self.run_journal = self._new_journal(
+            action_count=len(self._run_actions_snapshot),
+            durable=bool(durable_journal))
+        if self.run_journal is not None:
+            if not self.run_journal.start(
+                    snapshot_vars(self.runtime_variables)):
+                self.run_journal = None
+        if scoped:
             self.run_report = None
         else:
-            self.run_journal = self._new_journal()
-            if self.run_journal is not None:
-                if not self.run_journal.start(
-                        snapshot_vars(self.runtime_variables)):
-                    self.run_journal = None
             self.run_report = self._new_run_report()
             if self.run_report is not None:
                 self.run_report.start(snapshot_vars(self.runtime_variables))
@@ -935,7 +943,8 @@ class WindowRunnerMixin(RunSuccessMixin, WindowRunStopMixin):
             apply_defaults=False, journal=getattr(
                 self, "run_journal", None),
             report=getattr(self, "run_report", None),
-            actions_override=getattr(self, "_test_run_actions", None))
+            reuse_driver=bool(reuse_driver),
+            actions_override=getattr(self, "_run_scope_actions", None))
 
     def on_play_stop_clicked(self, button):
         if self.run_complete:

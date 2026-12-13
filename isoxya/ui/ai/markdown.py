@@ -9,6 +9,10 @@ monospace, and always escapes the original text before adding any markup.
 
 import re
 
+from isoxya.app.logging import get_logger
+
+LOG = get_logger("ui.ai.markdown")
+
 
 _ESCAPABLE = set("\\`*_{}[]()#+-.!~>|")
 
@@ -540,5 +544,5 @@ def set_label_markup(label, text):
     try:
         label.set_markup(to_pango_markup(text))
     except Exception as exc:
-        print(f"Could not render AI message markup: {exc}")
+        LOG.warning("Could not render AI message markup: %s", exc)
         label.set_text(str(text or ""))

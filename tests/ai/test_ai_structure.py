@@ -4,6 +4,7 @@
 import ast
 import json
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,6 +15,7 @@ from tests.support import REPO_ROOT
 
 from isoxya.ai.agent.loop import run_agent
 from isoxya.ai.agent.prompts import build_system_prompt
+from isoxya.ai.agent.tools.reads import _execute_help
 from isoxya.ai.agent.tools.specs import tool_specs
 from isoxya.ai.attachments import prepare_attachments
 from isoxya.ai.client import build_agent_messages
@@ -134,6 +136,64 @@ class AIStructureTest(unittest.TestCase):
         self.assertIn("_AUTO_COMPACT_RATIO = 0.80", context)
         self.assertIn("_ai_schedule_auto_compact", context)
 
+    def test_manual_compaction_uses_a_secondary_click_menu(self):
+        panel = (REPO_ROOT / "isoxya" / "ui" / "ai" /
+                 "panel.py").read_text(encoding="utf-8")
+        chat_view = (REPO_ROOT / "isoxya" / "ui" / "ai" /
+                     "chat_view.py").read_text(encoding="utf-8")
+        self.assertIn("Gtk.GestureClick()", panel)
+        self.assertIn("set_button(3)", panel)
+        self.assertIn("Gtk.PropagationPhase.CAPTURE", panel)
+        self.assertIn("Gtk.PositionType.TOP", panel)
+        self.assertIn("Compact conversation now", panel)
+        self.assertIn(
+            "_ai_start_context_compaction(automatic=False)", panel)
+        self.assertIn(
+            "Right-click to compact the conversation.", chat_view)
+        self.assertNotIn("ai_compact_btn", panel)
+
+    def test_tool_staging_is_at_least_half_the_old_payload(self):
+        """The hard cut must keep the per-round schema well below the old one."""
+        build = len(json.dumps(tool_specs("build"), ensure_ascii=False))
+        agent = len(json.dumps(tool_specs("agent"), ensure_ascii=False))
+        self.assertLessEqual(build, 22_337 // 2)
+        self.assertLessEqual(agent, 12_561 // 2)
+
+    def test_removed_tool_names_do_not_come_back(self):
+        """The hard cut must not leak an old tool into a prompt or test."""
+        removed = [
+            "test" + "_run",
+            "browser" + "_action",
+            "browser" + "_tab_action",
+            "browser" + "_frame_action",
+            "browser" + "_dialog",
+            "browser" + "_download",
+            "get" + "_action_catalog",
+            "get" + "_command_help",
+        ]
+        roots = [REPO_ROOT / "isoxya", REPO_ROOT / "tests/ai",
+                 REPO_ROOT / "tests/projects", REPO_ROOT / "docs"]
+        allowed = {
+            REPO_ROOT / "isoxya/ai/agent/tools/browser.py",
+            REPO_ROOT / "isoxya/ai/agent/tools/browser_pass2.py",
+            REPO_ROOT / "isoxya/ai/agent/tools/browser_read.py",
+            REPO_ROOT / "docs/ai-harness-hardening-plan.md",
+        }
+        allowed_dirs = (REPO_ROOT / "isoxya/ai/browser",)
+        hits = []
+        for root in roots:
+            for path in root.rglob("*"):
+                if not path.is_file() or path.suffix not in (".py", ".md"):
+                    continue
+                if path in allowed or any(
+                        path.is_relative_to(item) for item in allowed_dirs):
+                    continue
+                text = path.read_text(encoding="utf-8")
+                for name in removed:
+                    if re.search(r"\b" + re.escape(name) + r"\b", text):
+                        hits.append(f"{path.relative_to(REPO_ROOT)}: {name}")
+        self.assertEqual(hits, [])
+
     def test_ai_files_stay_readable(self):
         for path in (REPO_ROOT / "isoxya" / "ai").rglob("*.py"):
             lines = len(path.read_text(encoding="utf-8").splitlines())
@@ -151,18 +211,17 @@ class BuildPromptTest(unittest.TestCase):
         )
         for phrase in (
             "Isoxya's project agent",
-            "Read the project before writing",
-            "Discover every selector from the page; never guess one",
+            "Probe, plan, then build one action at a time",
+            "Do not guess a selector",
+            "update_plan",
             "Never invent an action ID",
-            "project_overview",
-            "search_project",
-            "get_execution_journal",
+            "`project` is the symbol table and AST outline",
+            "`inspect` reads one action, variable, file, or subflow",
+            "`run_log` is the run log",
             "Use `Run_Python_Code` only when no catalog action or command",
             "Use subflows instead of copying",
             "`Return` sends a dictionary",
-            "get_subflow",
-            "list_subflows",
-            "get_subflow_documentation",
+            "inspect kind=subflow",
             "subflows\\switch_to\\<name>",
             "subflows\\switch_back",
             "subflow_description=<text>",
@@ -230,11 +289,11 @@ class BuildPromptTest(unittest.TestCase):
         for phrase in (
             "Isoxya's web agent",
             "You do not change the project",
-            "browser_wait",
-            "condition=\"not_loading\"",
+            "browser_read` op=wait",
+            "not_loading",
             "shadow_css",
-            "browser_tab_action",
-            "Do not use `run_command`",
+            "actions\\execute",
+            "Agent mode denies project writes",
             "Current context",
         ):
             self.assertIn(phrase, prompt)
@@ -467,6 +526,26 @@ class AIProviderTest(unittest.TestCase):
         self.assertIn("rate_limit.request_cost", model)
         self.assertIn("limiter.wait(", model)
         self.assertIn("limiter.record(", model)
+
+    def test_both_production_call_sites_wire_trace_and_run_context(self):
+        for relative in ("isoxya/ui/ai/model.py",
+                         "isoxya/ui/ai/resume.py"):
+            source = (REPO_ROOT / relative).read_text(encoding="utf-8")
+            for phrase in (
+                "trace=trace",
+                "policy=policy",
+                "run_context=run_context",
+                "_ai_new_trace(",
+                "_ai_run_context(",
+            ):
+                self.assertIn(phrase, source, f"{relative}: {phrase}")
+        resume = (REPO_ROOT / "isoxya" / "ui" / "ai" /
+                  "resume.py").read_text(encoding="utf-8")
+        self.assertIn("_ai_persist_trace(run_id)", resume)
+        model = (REPO_ROOT / "isoxya" / "ui" / "ai" /
+                 "model.py").read_text(encoding="utf-8")
+        self.assertIn("TraceStore(", model)
+        self.assertIn("trace_persist", model)
 
     def test_prompt_overrides_are_preserved_and_default_to_empty(self):
         config = normalize_config({
@@ -893,6 +972,38 @@ class AgentLoopTest(unittest.TestCase):
         self.assertEqual(messages[-1]["content"], "done")
         self.assertEqual(len(seen), 1)
 
+    def test_a_final_answer_streams_even_without_provider_chunks(self):
+        shown = []
+
+        def call_model(provider_messages, tools, on_chunk, should_stop):
+            return {"content": "finished", "tool_calls": []}
+
+        run_agent(
+            [], [], call_model, lambda call: "",
+            lambda _message, text: shown.append(text))
+        self.assertEqual(shown, ["finished"])
+
+    def test_final_round_content_streams_even_if_a_tool_call_comes_back(self):
+        shown = []
+        calls = []
+
+        def call_model(provider_messages, tools, on_chunk, should_stop):
+            return {
+                "content": "answer",
+                "tool_calls": [{
+                    "id": "call-1",
+                    "name": "thought",
+                    "arguments": {"text": "look"},
+                }],
+            }
+
+        result = run_agent(
+            [], [], call_model, lambda call: calls.append(call) or "noted",
+            lambda _message, text: shown.append(text), max_steps=1)
+        self.assertEqual(shown, ["answer"])
+        self.assertEqual(result["content"], "answer")
+        self.assertEqual(calls, [])
+
     def test_a_tool_call_is_run_and_sent_back(self):
         messages = []
         calls = []
@@ -1005,65 +1116,50 @@ class AgentLoopTest(unittest.TestCase):
     def test_agent_mode_only_offers_browser_and_conversation_tools(self):
         names = {spec["function"]["name"] for spec in tool_specs("agent")}
         self.assertEqual(names, {
-            "ask_user", "thought", "browser_tabs", "browser_dom",
-            "browser_visible", "browser_url", "browser_wait",
-            "browser_action", "browser_tab_action",
-            "browser_frame_action", "browser_dialog",
-            "browser_screenshot", "browser_download",
+            "ask_user", "thought", "help", "run_command", "browser_read",
         })
         build_names = {spec["function"]["name"]
                        for spec in tool_specs("build")}
-        self.assertIn("run_command", build_names)
-        self.assertIn("test_run", build_names)
-        self.assertNotIn("test_run", names)
-        self.assertIn("project_overview", build_names)
-        self.assertIn("get_execution_journal", build_names)
-        self.assertIn("get_subflow", build_names)
-        self.assertIn("list_subflows", build_names)
-        self.assertIn("get_subflow_documentation", build_names)
-        self.assertNotIn("get_subflow", names)
-        self.assertNotIn("list_subflows", names)
-        self.assertNotIn("get_execution_journal", names)
+        self.assertEqual(build_names, {
+            "thought", "ask_user", "update_plan", "project", "inspect",
+            "help", "run_log", "run_command", "browser_read",
+        })
 
     def test_tool_specs_are_reused_per_mode(self):
         self.assertIs(tool_specs("agent"), tool_specs("agent"))
         self.assertIs(tool_specs("build"), tool_specs("build"))
         self.assertIsNot(tool_specs("agent"), tool_specs("build"))
 
+    def test_help_lists_command_groups(self):
+        result = _execute_help(None, {})
+        groups = {item["group"] for item in result["commands"]}
+        self.assertIn("actions", groups)
+        self.assertIn("run", groups)
+        self.assertTrue(all(item.get("group") for item in result["commands"]))
+
     def test_browser_tools_include_waits_pointer_actions_and_selectors(self):
         specs = {spec["function"]["name"]: spec
                  for spec in tool_specs("agent")}
-        wait = specs["browser_wait"]["function"]["parameters"]["properties"]
-        self.assertIn("selector", wait["condition"]["enum"])
-        self.assertIn("time", wait["condition"]["enum"])
-        self.assertIn("invisible", wait["state"]["enum"])
-        action = specs["browser_action"]["function"]["parameters"]["properties"]
-        for op in ("hover", "double_click", "right_click", "drag",
-                   "evaluate"):
-            self.assertIn(op, action["op"]["enum"])
+        browser = specs["browser_read"]["function"]["parameters"]
+        props = browser["properties"]
+        self.assertEqual(
+            props["op"]["enum"],
+            ["dom", "text", "url", "wait", "tabs", "frames", "dialog",
+             "downloads", "screenshot"])
+        self.assertIn("selector", props["condition"]["enum"])
+        self.assertIn("time", props["condition"]["enum"])
+        self.assertIn("invisible", props["state"]["enum"])
         for strategy in ("shadow_css", "shadow_text", "id", "name",
                          "class_name", "tag_name", "link_text",
                          "partial_link_text"):
-            self.assertIn(strategy, action["selector_type"]["enum"])
-        for parameter in ("modifiers", "target_selector",
-                          "target_selector_type", "script", "timeout"):
-            self.assertIn(parameter, action)
-        self.assertEqual(action["modifiers"]["items"]["enum"],
-                         ["ctrl", "shift", "alt", "meta"])
-        frame = specs["browser_frame_action"]["function"]["parameters"]
-        self.assertEqual(frame["properties"]["op"]["enum"],
-                         ["switch", "parent", "main", "list"])
-        dialog = specs["browser_dialog"]["function"]["parameters"]
-        self.assertEqual(dialog["properties"]["op"]["enum"],
-                         ["read", "wait", "accept", "dismiss"])
-        screenshot = specs["browser_screenshot"]["function"]["parameters"]
-        self.assertEqual(screenshot["properties"]["region"]["enum"],
-                         ["visible", "full"])
-        download = specs["browser_download"]["function"]["parameters"]
-        self.assertEqual(download["properties"]["op"]["enum"],
-                         ["list", "wait"])
-        self.assertIn("search_project",
-                      {spec["function"]["name"] for spec in tool_specs("build")})
+            self.assertIn(strategy, props["selector_type"]["enum"])
+        for parameter in ("selector", "selector_type", "condition",
+                          "state", "timeout", "seconds", "region", "wait"):
+            self.assertIn(parameter, props)
+        self.assertEqual(props["region"]["enum"], ["visible", "full"])
+        command = specs["run_command"]["function"]["parameters"]
+        self.assertIn("commands", command["properties"])
+        self.assertEqual(command["required"], ["commands"])
 
 
 if __name__ == "__main__":

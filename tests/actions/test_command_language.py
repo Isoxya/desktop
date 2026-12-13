@@ -6,8 +6,8 @@ import unittest
 
 from tests.support import SNAPSHOTS
 from isoxya.command_engine.builders import (
-    settings_command, variable_add_command, variable_delete_command,
-    variable_edit_command, variable_parent_command,
+    action_command, settings_command, variable_add_command,
+    variable_delete_command, variable_edit_command, variable_parent_command,
 )
 from isoxya.command_engine.definitions import COMMANDS, KIND_INFO
 from isoxya.command_engine.engine import is_complete
@@ -45,7 +45,7 @@ class CommandTableSnapshotTest(unittest.TestCase):
     def test_kinds_have_a_description(self):
         descriptions = {info["id"]: info["summary"] for info in KIND_INFO}
         self.assertEqual(set(descriptions), {"actions", "variables", "edit",
-                                             "settings", "subflows"})
+                                             "settings", "subflows", "run"})
         self.assertTrue(all(descriptions.values()))
 
     def test_subflow_commands_open_make_change_and_remove_subflows(self):
@@ -105,6 +105,18 @@ class CommandParsingTest(unittest.TestCase):
                          ("Open_URL", "url=x"))
         self.assertEqual(canonical_action_name("save_as_json"),
                          "Save_as_JSON")
+
+    def test_the_shared_builder_writes_add_edit_and_execute_lines(self):
+        action = {"id": "a1", "name": "Open_URL", "url": "https://example.com"}
+        self.assertEqual(
+            action_command(action, verb="execute"),
+            r"actions\execute\Open_URL\url=https://example.com")
+        self.assertEqual(
+            action_command(action),
+            r"actions\edit\a1\url=https://example.com")
+        self.assertEqual(
+            action_command(action, verb="add"),
+            r"actions\add\Open_URL\url=https://example.com")
 
 
 class CommandReadinessTest(unittest.TestCase):

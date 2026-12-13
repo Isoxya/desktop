@@ -5,7 +5,7 @@ import json
 import unittest
 
 from isoxya.ai.agent.tools.common import (
-    _trim_overview_result, _trim_tree_result,
+    _json_result, _trim_overview_result, _trim_tree_result,
 )
 
 
@@ -56,7 +56,7 @@ class OverviewTrimTest(unittest.TestCase):
             trimmed["returned_variables"], len(trimmed["variables"]))
         self.assertLess(trimmed["returned_actions"], 30)
         self.assertEqual(trimmed["returned_variables"], 0)
-        self.assertIn("get_action", trimmed["hint"])
+        self.assertIn("inspect", trimmed["hint"])
 
     def test_variables_appear_only_after_every_action_fits(self):
         result = self._result(action_count=3, variable_count=30)
@@ -70,6 +70,20 @@ class OverviewTrimTest(unittest.TestCase):
     def test_truncated_result_is_valid_json(self):
         trimmed = _trim_overview_result(self._result(), 300)
         self.assertEqual(json.loads(json.dumps(trimmed))["truncated"], True)
+
+
+class JsonResultFormatTest(unittest.TestCase):
+    def test_small_result_is_indented(self):
+        text = _json_result({"action": {"name": "Open_URL"}})
+        self.assertIn("\n  \"action\": {", text)
+        self.assertEqual(json.loads(text)["action"]["name"], "Open_URL")
+
+    def test_oversized_result_is_truncated(self):
+        value = {"items": ["x" * 50 for _ in range(100)]}
+        text = _json_result(value, limit=200)
+        parsed = json.loads(text)
+        self.assertTrue(parsed["truncated"])
+        self.assertLessEqual(len(text), 400)
 
 
 class TreeTrimTest(unittest.TestCase):

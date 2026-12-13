@@ -241,7 +241,35 @@ class SummaryMessageTest(unittest.TestCase):
         self.assertEqual(compacted[0]["id"], "msg_1")
         self.assertEqual([entry["content"] for entry in recent],
                          ["recent question", "recent answer"])
-        self.assertEqual(compacted[1:], recent)
+        self.assertTrue(compacted[1]["pinned_request"])
+        self.assertEqual(compacted[1]["content"], "old question")
+        self.assertEqual(compacted[2:], recent)
+
+    def test_compaction_pins_the_first_request_through_repeated_compaction(self):
+        chat = [
+            {"role": "user",
+             "content": "Use only Open_URL and Type_Text; do not ask for keys."},
+            {"role": "assistant", "content": "Understood."},
+            {"role": "user", "content": "Build the login flow."},
+            {"role": "assistant", "content": "Working."},
+        ]
+        compacted, _recent = context.compacted_chat(
+            "A summary.", chat, keep_tokens=0)
+        self.assertTrue(compacted[1]["pinned_request"])
+        self.assertEqual(
+            compacted[1]["content"],
+            "Use only Open_URL and Type_Text; do not ask for keys.")
+
+        compacted_again, _recent = context.compacted_chat(
+            "Another summary.", compacted, keep_tokens=0)
+        pinned = [
+            entry for entry in compacted_again
+            if entry.get("pinned_request")
+        ]
+        self.assertEqual(len(pinned), 1)
+        self.assertEqual(
+            pinned[0]["content"],
+            "Use only Open_URL and Type_Text; do not ask for keys.")
 
 
 if __name__ == "__main__":

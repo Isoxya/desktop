@@ -6,6 +6,7 @@ split: the command language, its checks and its handlers are headless.
 """
 
 import copy
+import json
 import os
 import tempfile
 import unittest
@@ -45,11 +46,11 @@ class FakeTarget:
         self.refreshed = 0
         self.subflows = []
         self.subflow_inputs = None
-        self.subflow_protected = None
         self.subflow_description = ""
         self.subflow_input_descriptions = {}
         self.subflow_tab_mode = None
         self.subflow_tab_profile = None
+        self.subflow_resolution = None
         self.has_unsaved_changes = False
         self.editor_context = "project"
         self._main_project_path = None
@@ -146,6 +147,63 @@ class CommandEngineTest(unittest.TestCase):
 
     def run_line(self, line, context=None):
         return carry_out(self.target, line, context=context)
+
+    def test_execute_is_a_run_event_not_command_history(self):
+        self.run_line(r"actions\execute\Comment\note=hello")
+        self.assertFalse(any(
+            entry["command"] == "actions/execute"
+            for entry in self.target.history))
+
+    def test_execute_accepts_locator_shorthand(self):
+        outcome = self.run_line(
+            r"actions\execute\Press_Element\by=css\selector=#submit")
+        self.assertEqual(
+            outcome.run_request["actions"][0]["locator_strategy"],
+            "CSS Selector")
+        self.assertEqual(
+            outcome.run_request["actions"][0]["locator_value"], "#submit")
+
+    def test_run_document_builds_the_editor_document_request(self):
+        self.target.actions = [
+            {"id": "a1", "name": "Comment", "note": "hello"}]
+        outcome = self.run_line(r"run\document")
+        self.assertEqual(outcome.run_request["scope"], "document")
+        self.assertEqual(
+            [action["id"] for action in outcome.run_request["actions"]],
+            ["a1"])
+        self.assertFalse(any(
+            entry["command"] == "run/document"
+            for entry in self.target.history))
+
+    def test_run_action_builds_a_saved_partial_request(self):
+        self.target.actions = [
+            {"id": "a1", "name": "Comment", "note": "hello"},
+            {"id": "a2", "name": "Comment", "note": "later"},
+        ]
+        outcome = self.run_line(r"run\action\a2")
+        self.assertEqual(outcome.run_request["scope"], "saved")
+        self.assertEqual(
+            [action["id"] for action in outcome.run_request["actions"]],
+            ["a2"])
+
+    def test_run_stop_uses_the_editor_stop_entry_point(self):
+        calls = []
+        self.target.is_running = True
+        self.target.stop_run_from_command = lambda: calls.append(True)
+        message = self.run_line(r"run\stop")
+        self.assertEqual(str(message), "Stopping the run.")
+        self.assertEqual(calls, [True])
+
+    def test_run_stop_says_when_nothing_is_running(self):
+        message = self.run_line(r"run\stop")
+        self.assertEqual(str(message), "Nothing is running.")
+
+    def test_run_stop_is_the_one_command_allowed_during_a_run(self):
+        self.target.is_running = True
+        stop, _tail = parse_command(r"run\stop")
+        add, _tail = parse_command(r"actions\add\Comment")
+        self.assertTrue(is_complete(stop, "", self.target))
+        self.assertFalse(is_complete(add, r"\note=hello", self.target))
 
     def test_actions_are_added_edited_moved_and_deleted(self):
         self.run_line(
@@ -341,10 +399,27 @@ class CommandEngineTest(unittest.TestCase):
             with self.assertRaises(CommandError, msg=bad):
                 self.run_line(rf"settings\set\notify_on_success={bad}")
 
+    def test_automatic_run_triggers_are_a_project_setting(self):
+        value = json.dumps([
+            {"id": "a", "kind": "interval", "every_minutes": 15},
+        ])
+        self.run_line(rf"settings\set\triggers={value}")
+        self.assertEqual(
+            self.target.webdriver_config["triggers"],
+            [{"id": "a", "kind": "interval", "enabled": True,
+              "every_minutes": 15}])
+        for bad in ("not-json", "[]x", "{}"):
+            with self.assertRaises(CommandError, msg=bad):
+                self.run_line(rf"settings\set\triggers={bad}")
+        with self.assertRaises(CommandError):
+            self.run_line(
+                r'settings\set\triggers=[{"id": "a", "kind": '
+                r'"app_start"}, {"id": "a", "kind": "app_start"}]')
+
     def test_settings_do_not_accept_subflow_metadata_on_a_normal_project(self):
         for line in (
                 r"settings\set\subflow_description=Adds numbers",
-                r"settings\set\subflow_protected=true",
+                r"settings\set\subflow_resolution=1440x900",
                 r"settings\set\subflow_inputs=a",
                 r"settings\set\subflow_input_description=a=First"):
             with self.assertRaises(CommandError):
@@ -363,19 +438,23 @@ class CommandEngineTest(unittest.TestCase):
         self.assertEqual(
             self.target.subflow_input_descriptions,
             {"a": "First number"})
-        self.run_line(r"settings\set\subflow_protected=true")
-        self.assertTrue(self.target.subflow_protected)
-        self.assertEqual(self.target.subflow_refreshed, 4)
-        self.assertGreaterEqual(self.target.saved, 4)
+        self.assertEqual(self.target.subflow_refreshed, 3)
+        self.assertGreaterEqual(self.target.saved, 3)
 
-    def test_subflow_call_tab_settings_require_separate_mode_for_profile(self):
+    def test_subflow_call_tab_settings_require_separate_mode(self):
         self.target.editor_context = "subflow"
         with self.assertRaises(CommandError):
             self.run_line(r"settings\set\subflow_tab_profile=Default")
+        with self.assertRaises(CommandError):
+            self.run_line(r"settings\set\subflow_resolution=1440x900")
         self.run_line(r"settings\set\subflow_tab_mode=separate")
         self.assertEqual(self.target.subflow_tab_mode, "separate")
         self.run_line(r"settings\set\subflow_tab_profile=Default")
         self.assertEqual(self.target.subflow_tab_profile, "Default")
+        self.run_line(r"settings\set\subflow_resolution=1440x900")
+        self.assertEqual(self.target.subflow_resolution, "1440x900")
+        self.run_line(r"settings\set\subflow_resolution=")
+        self.assertIsNone(self.target.subflow_resolution)
         self.run_line(r"settings\set\subflow_tab_mode=same")
         self.assertEqual(self.target.subflow_tab_mode, "same")
         self.assertEqual(self.target.subflow_tab_profile, "Default")

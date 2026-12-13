@@ -1,0 +1,54 @@
+{
+  "url": "https://portal.test/home",
+  "title": "Customer portal",
+  "dom": {
+    "tag": "html",
+    "attrs": {},
+    "children": [
+      {
+        "tag": "body",
+        "attrs": {},
+        "children": [
+          {
+            "tag": "h1",
+            "attrs": {
+              "id": "welcome"
+            },
+            "text": "Welcome to the customer portal",
+            "children": []
+          },
+          {
+            "tag": "a",
+            "attrs": {
+              "id": "account",
+              "href": "/account"
+            },
+            "text": "Account",
+            "children": []
+          }
+        ]
+      }
+    ]
+  },
+  "frames": [
+    {
+      "path": "main",
+      "url": "https://portal.test/home"
+    }
+  ],
+  "tabs": [
+    {
+      "id": "tab-1",
+      "url": "https://portal.test/home",
+      "title": "Customer portal"
+    }
+  ],
+  "cookies": [
+    {
+      "name": "session",
+      "value": "fixture"
+    }
+  ],
+  "dialogs": [],
+  "downloads": []
+}

@@ -1,0 +1,64 @@
+{
+  "url": "https://example.test/form",
+  "title": "Example form",
+  "dom": {
+    "tag": "html",
+    "attrs": {},
+    "children": [
+      {
+        "tag": "body",
+        "attrs": {},
+        "children": [
+          {
+            "tag": "h1",
+            "attrs": {
+              "id": "heading"
+            },
+            "text": "Example form",
+            "children": []
+          },
+          {
+            "tag": "input",
+            "attrs": {
+              "id": "email",
+              "name": "email",
+              "type": "email"
+            },
+            "value": "",
+            "children": []
+          },
+          {
+            "tag": "button",
+            "attrs": {
+              "id": "submit",
+              "name": "submit"
+            },
+            "text": "Submit",
+            "children": []
+          }
+        ]
+      }
+    ]
+  },
+  "frames": [
+    {
+      "path": "main",
+      "url": "https://example.test/form"
+    }
+  ],
+  "tabs": [
+    {
+      "id": "tab-1",
+      "url": "https://example.test/form",
+      "title": "Example form"
+    }
+  ],
+  "cookies": [
+    {
+      "name": "session",
+      "value": "fixture"
+    }
+  ],
+  "dialogs": [],
+  "downloads": []
+}

@@ -14,90 +14,20 @@ from isoxya.command_engine.definitions import (
     find_command,
 )
 from isoxya.command_engine.engine import carry_out, is_complete
-from isoxya.command_engine.help import command_help
+from isoxya.command_engine.help import ordered_step_lines
+from isoxya.command_engine.outcomes import CommandOutcome
 from isoxya.command_engine.language import (
     SEPARATOR, CommandError, canonical_action_name, parse_command, split_arguments,
 )
 from isoxya.actions import registry as action_registry
 from isoxya.variables.tree import VariablePathError, find_variable
-from isoxya.ai.agent.tools.actions import _action_help
+from isoxya.ai.agent.tools.actions import _missing_required_note
+from isoxya.ai.agent.tools.run import _run_request_preview
 from isoxya.ai.agent.tools.common import (
     AGENT_COMMAND_IDS, _AGENT_COMMAND_SET, ToolError, _guard_writable,
     _internal_command_id, _public_command_id,
-    _public_command_line,
+    _public_command_line, _written_action_settings,
 )
-
-def _command_help(window, arguments):
-    raw_id = str(arguments.get("id") or "").strip()
-    command_id = _internal_command_id(raw_id)
-    action_ref = str(arguments.get("action") or "").strip()
-    if action_ref and not command_id:
-        raise ToolError(
-            "The action argument is used with actions\\add or actions\\edit. "
-            "Also pass id=\"actions\\add\" or id=\"actions\\edit\".")
-    if command_id:
-        command = find_command(command_id)
-        if command is None or command_id not in _AGENT_COMMAND_SET:
-            raise ToolError(
-                f"There is no agent command called \"{raw_id or command_id}\".")
-        result = command_help(command)
-        result["id"] = _public_command_id(command_id)
-        if command_id == "actions/add":
-            result["argument_rule"] = (
-                "Write the command as a command-palette line, for example "
-                "actions\\add\\Open_URL\\url=https://example.com. The part "
-                "after actions\\add is the action name by itself; settings "
-                "follow as key=value. Do not write action=Open_URL.")
-        elif command_id == "actions/edit":
-            result["argument_rule"] = (
-                "Write the command as a command-palette line, for example "
-                "actions\\edit\\<id>\\setting=value. The part after "
-                "actions\\edit is the action id by itself; settings follow "
-                "as key=value. Do not write action=<id>.")
-        if action_ref:
-            action_help = _action_help(window, command_id, action_ref)
-            examples = action_help.get("argument_examples") or []
-            if examples:
-                result["example_arguments"] = examples[0]
-                example_line = _public_command_line(command_id, examples[0])
-                result["example_command"] = example_line
-                result["run_command_call"] = {
-                    "tool": "run_command",
-                    "arguments": {"commands": [example_line]},
-                }
-            # Keep the bulky catalog detail after the small, actionable
-            # fields so a truncated result still contains the exact call.
-            result["action_help"] = action_help
-        if command_id in ("actions/add", "actions/edit") and not action_ref:
-            result["action_help_hint"] = (
-                "Pass action=<action name> for actions\\add, or "
-                "action=<action id> for actions\\edit, to get that action's "
-                "exact required, defaulted, and optional settings from the "
-                "action catalog, plus a ready-to-use command line.")
-        return result
-
-    result = []
-    for command_id in AGENT_COMMAND_IDS:
-        command = find_command(command_id)
-        if command is None:
-            continue
-        result.append({
-            "id": _public_command_id(command_id),
-            "name": command["name"],
-            "syntax": command["syntax"],
-            "summary": command["summary"],
-            "supports_action_help": command_id in (
-                "actions/add", "actions/edit"),
-        })
-    return {
-        "commands": result,
-        "hint": ("For actions\\add and actions\\edit, call get_command_help "
-                 "with id and action=<action name or id> to get the exact "
-                 "settings generated from the action action_registry."),
-    }
-
-def _build_command_line(command_id, arguments):
-    return _public_command_line(command_id, arguments)
 
 def _command_pieces(container, label="arguments"):
     raw_arguments = container.get("arguments", [])
@@ -114,6 +44,7 @@ def _command_pieces(container, label="arguments"):
 
 _ACTION_REF_COMMANDS = frozenset({
     "actions/add",
+    "actions/execute",
     "actions/edit",
     "actions/delete",
     "actions/parent",
@@ -121,6 +52,15 @@ _ACTION_REF_COMMANDS = frozenset({
     "actions/move_above",
     "actions/move_under",
 })
+
+
+RUN_COMMAND_IDS = frozenset({
+    "actions/execute",
+    "run/action",
+    "run/document",
+    "run/stop",
+})
+_WRITE_COMMAND_IDS = frozenset(AGENT_COMMAND_IDS) - RUN_COMMAND_IDS
 
 
 def _normalize_command_pieces(command_id, pieces):
@@ -174,12 +114,19 @@ def _pieces_from_command_line(text):
     try:
         command, tail = parse_command(line)
     except CommandError as exc:
-        raise ToolError(str(exc)) from exc
+        message = str(exc)
+        if ("There is no command called" in message
+                or "not something the palette can work on" in message):
+            message += (
+                " Call help to list the commands the agent may run, or pass "
+                "id=<command> for its ordered steps.")
+        raise ToolError(message) from exc
     command_id = str(command.get("id") or "")
     if command_id not in _AGENT_COMMAND_SET:
         raise ToolError(
             f"\"{_public_command_id(command_id)}\" is not a command the "
-            "agent may run.")
+            "agent may run. Call help to list the commands the agent may "
+            "run.")
     pieces = []
     for item in split_arguments(tail):
         if isinstance(item, tuple):
@@ -290,12 +237,15 @@ def _parse_command_request(command_id, pieces):
     if command_id not in _AGENT_COMMAND_SET:
         raise ToolError(
             f"\"{_public_command_id(command_id)}\" is not a command the "
-            "agent may run.")
+            "agent may run. Call help to list the commands the agent may "
+            "run.")
     command = find_command(command_id)
     if command is None:
         raise ToolError(
-            f"There is no command called \"{_public_command_id(command_id)}\".")
-    line = _build_command_line(command_id, pieces)
+            f"There is no command called "
+            f"\"{_public_command_id(command_id)}\". Call help to list the "
+            "commands the agent may run.")
+    line = _public_command_line(command_id, pieces)
     try:
         parsed, tail = parse_command(line)
     except CommandError as exc:
@@ -303,16 +253,6 @@ def _parse_command_request(command_id, pieces):
     if parsed["id"] != command_id:
         raise ToolError("The command line did not match the command id.")
     return command, line, parsed, tail
-
-def _written_action_settings(pieces):
-    """The key=value settings in a command's raw argument list."""
-    settings = {}
-    for piece in pieces or ():
-        key, separator, value = str(piece).partition("=")
-        key = key.strip()
-        if separator and key:
-            settings[key] = value.strip()
-    return settings
 
 def _action_validation_problems(window, command_id, pieces):
     """The catalog's explanation for an incomplete add/edit, if any."""
@@ -335,6 +275,35 @@ def _action_validation_problems(window, command_id, pieces):
                     getattr(window, "actions", []) or [], placement)
             except ActionTreeError as exc:
                 return [str(exc)]
+        action = action_with_settings(
+            window, {"name": name}, settings)
+        # An unfinished card is allowed.  Validate the settings that were
+        # actually written, but do not reject the add because a required
+        # setting is still blank; the warning after the add says what is
+        # missing and how to finish it.
+        keys = setting_keys(name, settings)
+        return action_registry.validate_action(
+            action, only=keys,
+            variables=getattr(window, "variables", None))
+    if command_id == "actions/execute":
+        name = canonical_action_name(str(pieces[0]))
+        spec = action_registry.get_spec(name)
+        if spec is None:
+            return [f'There is no action called "{pieces[0]}".']
+        if spec.is_block:
+            return [
+                "actions\\execute runs one ordinary action. Use run\\action "
+                "for a block or a saved scope."]
+        settings, placement = split_action_placement(
+            _written_action_settings(pieces[1:]))
+        if placement:
+            return [
+                "actions\\execute cannot place an action. It is not saved "
+                "in the project."]
+        try:
+            check_action_settings(name, settings)
+        except CommandError as exc:
+            return [str(exc)]
         action = action_with_settings(
             window, {"name": name}, settings)
         return action_registry.validate_action(
@@ -364,6 +333,20 @@ def _action_validation_problems(window, command_id, pieces):
     return []
 
 def _check_command_ready(window, command_id, pieces, parsed, tail):
+    if command_id == "run/stop":
+        # Stopping is meaningful exactly while a run is active, so the normal
+        # idle-project check must not reject it.
+        return
+    if command_id in RUN_COMMAND_IDS:
+        if getattr(window, "is_running", False):
+            raise ToolError(
+                "The automation is already running. Stop it before "
+                "starting another run.")
+        try:
+            _run_request_preview(window, command_id, pieces)
+        except CommandError as exc:
+            raise ToolError(str(exc)) from exc
+        return
     _guard_writable(window, command_id, pieces)
     try:
         complete = is_complete(parsed, tail, window)
@@ -379,17 +362,33 @@ def _check_command_ready(window, command_id, pieces, parsed, tail):
         problems = [str(exc)]
     if not complete or problems:
         public_id = _public_command_id(command_id)
-        hint = f'Call get_command_help with id="{public_id}"'
-        if command_id in ("actions/add", "actions/edit"):
-            hint += (f" and action=<action name for {public_id}, or action "
-                     "ID for actions\\edit>")
-        detail = ""
-        if problems:
-            detail = " The catalog says: " + " ".join(problems)
-        raise ToolError(
-            "The command is incomplete or cannot be used on this project."
-            f"{detail} {hint} for the exact required and optional settings, "
-            "then try again.")
+        if command_id in ("actions/add", "actions/execute"):
+            hint = (
+                f'Call help with id="{public_id}" and action=<action>. It '
+                "returns the required, defaulted, and optional settings plus "
+                "a ready-to-run run_command call.")
+        elif command_id == "actions/edit":
+            hint = (
+                'Call help with id="actions\\edit" and action=<action id>. It '
+                "returns the current settings and a ready-to-run run_command "
+                "call.")
+        else:
+            hint = (
+                f'Call help with id="{public_id}" for the ordered arguments '
+                "and an example command.")
+        detail = (
+            " ".join(problems)
+            if problems else "required arguments are missing or invalid")
+        message = (
+            "The command could not be prepared.\n"
+            f"Command: {public_id}\n"
+            f"Why: {detail}")
+        if not complete:
+            command = find_command(command_id)
+            steps = ordered_step_lines(command) if command is not None else []
+            if steps:
+                message += "\nSteps:\n" + "\n".join(steps)
+        raise ToolError(f"{message}\nNext: {hint}")
 
 def _command_warning(window, command_id, pieces):
     warning = ""
@@ -426,49 +425,93 @@ def _command_warning(window, command_id, pieces):
             warning = "This deletes the variable and everything inside it."
     return warning
 
+def _batch_summary(items):
+    writes = sum(1 for item in items if item["risk"] == "write")
+    runs = len(items) - writes
+    parts = []
+    if writes:
+        parts.append(f"{writes} write{'s' if writes != 1 else ''}")
+    if runs:
+        parts.append(f"{runs} run{'s' if runs != 1 else ''}")
+    return ", ".join(parts) or f"{len(items)} commands"
+
+
 def _prepare_run_command(window, arguments):
     requests, is_batch = _read_command_requests(arguments)
+    run_positions = [
+        index for index, (command_id, _pieces) in enumerate(requests)
+        if command_id in RUN_COMMAND_IDS
+    ]
+    if any(index != len(requests) - 1 for index in run_positions):
+        raise ToolError(
+            "A run request must be the last command in a batch. A batch "
+            "cannot run an action it just added, because its id is only known "
+            "after the write.")
+    if len(run_positions) > 1:
+        raise ToolError("A batch can contain at most one run request.")
     items = []
     for index, (command_id, pieces) in enumerate(requests):
         command, line, parsed, tail = _parse_command_request(
             command_id, pieces)
-        # A later command may depend on one before it, so only the first is
-        # checked against the project before approval.  Execution checks each
-        # command in order again, after the earlier ones have run.
-        if not is_batch or index == 0:
+        # A later write may depend on one before it, so only the first write
+        # is checked against the project before approval. Execution checks
+        # each command in order again, after the earlier ones have run. A run
+        # is always checked now because its capability verdict must be known
+        # before the approval card is shown.
+        if not is_batch or index == 0 or command_id in RUN_COMMAND_IDS:
             _check_command_ready(window, command_id, pieces, parsed, tail)
+        request = None
+        risk = "write"
+        capabilities = []
+        if command_id in RUN_COMMAND_IDS:
+            request = _run_request_preview(window, command_id, pieces)
+            if request:
+                risk = str(request.get("risk") or "execute")
+                capabilities = list(request.get("capabilities") or ())
+            else:
+                risk = "execute"
+        settings = _written_action_settings(pieces[1:])
+        selector = str(settings.get("selector") or settings.get("locator_value")
+                       or settings.get("target") or "")
         items.append({
-            "command_id": _public_command_id(command_id),
-            "pieces": pieces,
-            "line": line,
+            "command_id": _public_command_id(command_id), "pieces": pieces,
+            "line": line, "selector": selector,
             "summary": str(command.get("name") or _public_command_id(command_id)),
             "warning": _command_warning(window, command_id, pieces),
+            "risk": risk, "capabilities": capabilities,
+            "run_request": request,
         })
-
-    if len(items) == 1:
+    is_run = bool(run_positions)
+    if len(items) == 1 and not is_run:
         item = items[0]
         return {
-            "tool": "run_command",
-            "kind": "write",
-            "command_id": item["command_id"],
-            "line": item["line"],
-            "summary": item["summary"],
-            "detail": item["line"],
-            "warning": item["warning"],
+            "tool": "run_command", "kind": "write",
+            "command_id": item["command_id"], "line": item["line"],
+            "summary": item["summary"], "detail": item["line"],
+            "warning": item["warning"], "risk": "write",
             "arguments": arguments,
         }
-
-    warnings = []
-    for index, item in enumerate(items, 1):
-        if item["warning"]:
-            warnings.append(f"{index}. {item['warning']}")
+    warnings = [f"{index}. {item['warning']}" for index, item in
+                enumerate(items, 1) if item["warning"]]
+    capabilities = sorted({
+        capability for item in items for capability in item["capabilities"]
+    })
+    risk = "write"
+    if is_run:
+        risk = "destructive" if "destructive" in capabilities else "execute"
     return {
-        "tool": "run_command",
-        "kind": "write",
+        "tool": "run_command", "kind": "do" if is_run else "write",
         "commands": items,
-        "summary": f"Run {len(items)} commands",
+        "command_id": (
+            items[0]["command_id"] if len(items) == 1 else "batch"),
+        "selector": next(
+            (item["selector"] for item in items if item["selector"]), ""),
+        "summary": _batch_summary(items),
         "detail": "\n".join(item["line"] for item in items),
-        "warning": "\n".join(warnings),
+        "warning": "\n".join(warnings), "risk": risk,
+        "capabilities": capabilities,
+        "destructive": "destructive" in capabilities,
+        "agent_allowed": all(item["risk"] != "write" for item in items),
         "arguments": arguments,
     }
 
@@ -484,14 +527,15 @@ def _run_command_batch(window, target, items):
     total = len(items)
     for index, item in enumerate(items, 1):
         line = str(item.get("line") or "")
-        command_id = str(item.get("command_id") or "")
+        command_id = _internal_command_id(
+            str(item.get("command_id") or ""))
         pieces = item.get("pieces")
         if not isinstance(pieces, list):
             pieces = []
         try:
             parsed, tail = parse_command(line)
             _check_command_ready(window, command_id, pieces, parsed, tail)
-            message = carry_out(target, line)
+            outcome = carry_out(target, line)
         except Exception as exc:
             failure = str(exc).strip() or exc.__class__.__name__
             results.append(f"{index}. {line}\nFailed: {failure}")
@@ -514,5 +558,41 @@ def _run_command_batch(window, target, items):
                 "total": total,
                 "content": "\n\n".join(results),
             }
+        run_request = (
+            outcome.run_request if isinstance(outcome, CommandOutcome) else None)
+        message = (
+            outcome.message if isinstance(outcome, CommandOutcome) else outcome)
+        if run_request is not None:
+            if index != total:
+                return {
+                    "ok": False,
+                    "applied": index - 1,
+                    "failed_index": index,
+                    "total": total,
+                    "content": (
+                        "A run request must be the last command and was not "
+                        "started."),
+                }
+            from isoxya.ai.agent.tools.run import _start_run_request
+            started = _start_run_request(window, run_request)
+            if not started.get("ok"):
+                results.append(
+                    f"{index}. {line}\n"
+                    f"{started.get('content') or 'The run could not start.'}")
+                return {
+                    "ok": False,
+                    "applied": index - 1,
+                    "failed_index": index,
+                    "total": total,
+                    "content": "\n\n".join(results),
+                }
+            return {
+                "ok": True,
+                "applied": index - 1,
+                "await_run": started.get("await_run"),
+            }
+        note = _missing_required_note(window, command_id, pieces)
+        if note:
+            message = f"{message or 'Done.'}\n{note}"
         results.append(f"{index}. {line}\n{message or 'Done.'}")
     return {"ok": True, "content": "\n\n".join(results)}

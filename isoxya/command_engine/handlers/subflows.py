@@ -27,11 +27,6 @@ def switch_to_subflow(target, tail, context=None):
         raise CommandError(
             f'This project has no subflow named "{reference}".')
     name = subflow.get("name") or reference
-    if subflow.get("subflow_protected"):
-        raise CommandError(
-            f'The subflow "{name}" is protected and cannot be opened '
-            "through commands. Open it from the project's subflow list "
-            "instead.")
     # A subflow of the project is part of the same document, so nothing has
     # to be saved first.
     if not target.switch_to_subflow(reference):

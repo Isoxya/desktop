@@ -207,8 +207,8 @@ def _execution_journal(window, arguments):
         "truncated": next_offset < total_entries,
         "hint": (
             "Dotted paths such as 0.1 are nested actions. Read failure "
-            "first for a failed run, then use project_overview, get_action, "
-            "and get_variable to inspect the current project."
+            "first for a failed run, then use project and inspect to read "
+            "the current project."
         ),
     }
     try:

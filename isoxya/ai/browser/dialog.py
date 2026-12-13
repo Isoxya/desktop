@@ -6,9 +6,12 @@ import time
 from isoxya.ai.browser.bridge import pump
 from isoxya.ai.browser.common import BrowserToolError, _assert_prepared_target
 from isoxya.ai.browser.target import selected_target
+from isoxya.app.logging import get_logger
 from isoxya.browser.builtin.common import WebKit
 from isoxya.browser.builtin.dialogs import DialogBroker
 from isoxya.browser.cdp.dialogs import CdpDialogBroker
+
+LOG = get_logger("ai.browser.dialog")
 
 
 class _WindowDriverAdapter:
@@ -35,7 +38,7 @@ class CdpAIDialogBroker(CdpDialogBroker):
         try:
             cdp = view.cdp
         except Exception as exc:
-            print("Could not watch CDP dialogs: %s" % (exc,))
+            LOG.warning("Could not watch CDP dialogs: %s", exc)
             return
         existing = self.subscriptions.get(key)
         if existing is not None:
@@ -65,7 +68,7 @@ class CdpAIDialogBroker(CdpDialogBroker):
                     lambda payload, h=view: self.closed(h, payload)),
             ]
         except Exception as exc:
-            print("Could not watch CDP dialogs: %s" % (exc,))
+            LOG.warning("Could not watch CDP dialogs: %s", exc)
             return
         self.subscriptions[key] = (cdp, subscriptions)
 

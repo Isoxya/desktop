@@ -174,6 +174,14 @@ class WindowCommandTarget:
         return bool(getattr(self._window, "is_running", False))
 
     @property
+    def webdriver_config(self):
+        return getattr(self._window, "webdriver_config", None) or {}
+
+    @property
+    def ai_config(self):
+        return getattr(self._window, "ai_config", None) or {}
+
+    @property
     def has_unsaved_changes(self):
         return bool(getattr(self._window, "has_unsaved_changes", False))
 
@@ -192,14 +200,6 @@ class WindowCommandTarget:
     @subflow_inputs.setter
     def subflow_inputs(self, value):
         self._window.subflow_inputs = value
-
-    @property
-    def subflow_protected(self):
-        return getattr(self._window, "subflow_protected", None)
-
-    @subflow_protected.setter
-    def subflow_protected(self, value):
-        self._window.subflow_protected = value
 
     @property
     def subflow_description(self):
@@ -232,6 +232,14 @@ class WindowCommandTarget:
     @subflow_tab_profile.setter
     def subflow_tab_profile(self, value):
         self._window.subflow_tab_profile = value
+
+    @property
+    def subflow_resolution(self):
+        return getattr(self._window, "subflow_resolution", None)
+
+    @subflow_resolution.setter
+    def subflow_resolution(self, value):
+        self._window.subflow_resolution = value
 
     def switch_to_subflow(self, reference):
         return self._window.switch_to_subflow(reference)
@@ -303,6 +311,20 @@ class WindowCommandTarget:
             self.sync_variable_library()
         if callable(end):
             end()
+
+    def start_run_request(self, request, on_finish=None):
+        return self._window.start_run_request(
+            request, on_finish=on_finish)
+
+    def start_test_run(self, actions, label="", on_finish=None):
+        return self._window.start_test_run(
+            actions, label=label, on_finish=on_finish)
+
+    def stop_test_run(self):
+        return self._window.stop_test_run()
+
+    def stop_run_from_command(self):
+        return self._window.stop_run_from_command()
 
     def save_app_state(self):
         return self._window.save_app_state()

@@ -27,6 +27,33 @@
     }
   },
   {
+    "id": "actions/execute",
+    "name": "Run an action once",
+    "syntax": "actions\\execute\\<action name>\\<setting>=<value>",
+    "summary": "Build one action without saving it and run it in the current browser. The project is not changed.",
+    "params": {
+      "kind": "action_catalog",
+      "check": "action.execute",
+      "steps": [
+        {
+          "key": "action",
+          "label": "Action name",
+          "required": true,
+          "source": "action_name"
+        },
+        {
+          "key": "params",
+          "label": "Action settings",
+          "dynamic": true,
+          "at_least": 0,
+          "source": "action_parameters",
+          "subject_from": "action",
+          "allow_placement": false
+        }
+      ]
+    }
+  },
+  {
     "id": "actions/edit",
     "name": "Edit an action",
     "syntax": "actions\\edit\\<id>\\<setting>=<value>",
@@ -459,7 +486,7 @@
     "id": "settings/set",
     "name": "Change project settings",
     "syntax": "settings\\set\\<setting>=<value>",
-    "summary": "Set the project name, lock, browser, profile, default selector, failure behavior, or subflow call behavior.",
+    "summary": "Set the project name, lock, browser, profile, default selector, resolution, automatic runs, failure behavior, or subflow call behavior.",
     "params": {
       "kind": "project_settings",
       "check": "settings.set",
@@ -585,6 +612,46 @@
           "source": "subflow_ref"
         }
       ]
+    }
+  },
+  {
+    "id": "run/action",
+    "name": "Run an action or block",
+    "syntax": "run\\action\\<action or block id>",
+    "summary": "Run a saved action or block, including its If/Else or Try/Catch chain, without changing the project.",
+    "params": {
+      "kind": "action_ref",
+      "check": "run.action",
+      "steps": [
+        {
+          "key": "action",
+          "label": "Action or block id",
+          "required": true,
+          "source": "action_ref"
+        }
+      ]
+    }
+  },
+  {
+    "id": "run/document",
+    "name": "Run the open document",
+    "syntax": "run\\document",
+    "summary": "Run the open project or subflow from the top.",
+    "params": {
+      "kind": "run",
+      "check": "run.document",
+      "steps": []
+    }
+  },
+  {
+    "id": "run/stop",
+    "name": "Stop the run",
+    "syntax": "run\\stop",
+    "summary": "Stop the current run without changing the project.",
+    "params": {
+      "kind": "run",
+      "check": "run.stop",
+      "steps": []
     }
   }
 ]

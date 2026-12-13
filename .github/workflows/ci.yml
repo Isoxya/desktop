@@ -88,6 +88,10 @@ jobs:
       # GTK is imported by the headless suite, so give it a display and a bus.
       - name: Run headless tests
         run: dbus-run-session -- xvfb-run -a python3 -m unittest -q
+      - name: Run golden eval
+        run: python3 -m isoxya.ai.eval run --suite golden --fail-on-regression
+      - name: Run held-out golden eval
+        run: python3 -m isoxya.ai.eval run --suite golden --held-out
 
   gtk-smoke:
     name: GTK smoke

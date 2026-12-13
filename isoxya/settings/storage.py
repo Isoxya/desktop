@@ -10,11 +10,14 @@ from usable defaults.
 import json
 import os
 
+from isoxya.app.logging import get_logger
 from isoxya.settings.defaults import (
     APP_SETTINGS_PATH, DEFAULT_EXECUTION_CONFIG,
 )
 from isoxya.settings.execution import strip_app_settings
 from isoxya.utils.files import atomic_write_text
+
+LOG = get_logger("settings.storage")
 
 
 def read_app_settings():
@@ -29,7 +32,8 @@ def read_app_settings():
     except FileNotFoundError:
         return {}
     except Exception as exc:
-        print(f"Could not read application settings, using defaults: {exc}")
+        LOG.warning(
+            "Could not read application settings, using defaults: %s", exc)
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -48,10 +52,12 @@ def write_app_settings(data):
         try:
             os.chmod(APP_SETTINGS_PATH, 0o600)
         except OSError as exc:
-            print(f"Could not restrict application settings permissions: {exc}")
+            LOG.warning(
+                "Could not restrict application settings permissions: %s",
+                exc)
         return True
     except Exception as exc:
-        print(f"Could not save application settings: {exc}")
+        LOG.warning("Could not save application settings: %s", exc)
         return False
 
 

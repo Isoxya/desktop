@@ -51,7 +51,19 @@ class RunSuccessMixin:
     def _restart_run(self, *, keep_restart_budget=False,
                      keep_retry_budget=False):
         """Start the same run again from the beginning."""
+        scope = getattr(self, "_run_scope_actions", None)
+        scoped = bool(getattr(self, "_run_scoped", False)) and scope is not None
+        if not scoped:
+            # A document restart is the historical path; keep its call shape
+            # stable for lightweight host implementations.
+            self._begin_new_run(
+                keep_restart_budget=keep_restart_budget,
+                keep_retry_budget=keep_retry_budget)
+            return True
         self._begin_new_run(
+            test_scope=(list(scope) if scope is not None else None),
+            test_label=getattr(self, "_test_run_label", ""),
+            scoped=True, durable_journal=False, reuse_driver=True,
             keep_restart_budget=keep_restart_budget,
             keep_retry_budget=keep_retry_budget)
         return True

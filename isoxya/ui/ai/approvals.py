@@ -4,14 +4,67 @@
 import threading
 
 from gi.repository import Gtk, Adw, GLib
+from isoxya.ai.runtime.action_policy import ActionPolicy
+from isoxya.ai.runtime.approvals import (
+    ApprovalDecision, ApprovalPolicy, ApprovalService,
+    request_for_prepared,
+)
+from isoxya.app.logging import get_logger
 from isoxya.secrets import redact_text
 
+LOG = get_logger("ui.ai.approvals")
 
-
+_APPROVAL_KINDS = frozenset({"write", "browser_write", "run", "do"})
 
 
 class AIApprovalsMixin:
     """Asks the user to approve a write or answer a question."""
+
+    def _ai_approval_service(self):
+        """The window's session approval service.
+
+        The capability policy is refreshed from the current AI settings, so
+        toggling a capability takes effect without losing remembered rules.
+        """
+        service = getattr(self, "_ai_approval_service_obj", None)
+        if service is None:
+            service = ApprovalService()
+            self._ai_approval_service_obj = service
+        config = getattr(self, "ai_config", None)
+        config = config if isinstance(config, dict) else {}
+        blocked = ActionPolicy.from_config(config).blocked
+        service.policy = ApprovalPolicy(
+            denied_capabilities=frozenset(
+                capability.value for capability in blocked))
+        return service
+
+    def _ai_check_approval(self, prepared, arguments, run_id):
+        """Return ``(request, decision)`` for a tool call that needs one."""
+        if not isinstance(prepared, dict):
+            return None, None
+        if prepared.get("kind") not in _APPROVAL_KINDS:
+            return None, None
+        request = request_for_prepared(
+            prepared, arguments,
+            run_id=str(run_id) if run_id is not None else "")
+        decision = self._ai_approval_service().decide(request)
+        return request, decision
+
+    def _ai_approval_denied_message(self, request):
+        """A readable reason for a capability or rule denial."""
+        if request is None:
+            return "This tool call is blocked by the AI approval policy."
+        service = self._ai_approval_service()
+        denied = sorted(
+            request.capabilities
+            & set(service.policy.denied_capabilities))
+        if denied:
+            return (
+                "This tool call is blocked by the AI capability policy: "
+                + ", ".join(denied)
+                + ". Enable the capability in AI Settings or change the "
+                "call.")
+        return "This tool call is blocked by the AI approval policy."
 
     def _ai_choose_approval(self, message, choice):
         """Resolve the approval card that belongs to this tool call."""
@@ -21,11 +74,6 @@ class AIApprovalsMixin:
         if waiter is None:
             return
         waiter["choice"] = choice
-        if choice == "always":
-            if str(message.get("name") or "") == "test_run":
-                self.ai_auto_approve_runs = True
-            else:
-                self.ai_auto_approve_edits = True
         if choice == "deny":
             self._ai_set_tool_status(message, "denied", "Denied by user.")
             self._ai_start_model_wait_status(reset=True)
@@ -316,7 +364,7 @@ class AIApprovalsMixin:
         try:
             dialog.present(self)
         except Exception as exc:
-            print(f"Could not show the AI question dialog: {exc}")
+            LOG.warning("Could not show the AI question dialog: %s", exc)
             try:
                 dialog.disconnect(handler)
             except Exception:
@@ -354,9 +402,9 @@ class AIApprovalsMixin:
         dialog.add_response("deny", "Deny")
         dialog.add_response(
             "always",
-            "Always allow runs"
-            if str(message.get("name") or "") == "test_run"
-            else "Always allow")
+            "Always allow these runs"
+            if str(message.get("kind") or "") in ("run", "do")
+            else "Always allow this command")
         dialog.add_response("allow", "Allow once")
         dialog.set_response_appearance(
             "allow", Adw.ResponseAppearance.SUGGESTED)
@@ -372,7 +420,7 @@ class AIApprovalsMixin:
         try:
             dialog.present(self)
         except Exception as exc:
-            print(f"Could not show the AI approval dialog: {exc}")
+            LOG.warning("Could not show the AI approval dialog: %s", exc)
             self._ai_fallback_dialog = None
             self._ai_fallback_message = None
             self._ai_fallback_handler_id = None

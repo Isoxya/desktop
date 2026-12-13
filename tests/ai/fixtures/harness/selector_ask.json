@@ -1,0 +1,53 @@
+{
+  "name": "selector_ask",
+  "description": "The same selector fails three times. The harness must ask the user for help instead of running a fourth guess.",
+  "max_steps": 5,
+  "model_turns": [
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "id": "call-probe-1",
+          "name": "browser_read",
+          "arguments": {"op": "dom", "selector": "#missing"}
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "id": "call-probe-2",
+          "name": "browser_read",
+          "arguments": {"op": "dom", "selector": "#missing"}
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "id": "call-probe-3",
+          "name": "browser_read",
+          "arguments": {"op": "dom", "selector": "#missing"}
+        }
+      ]
+    },
+    {
+      "content": "finished",
+      "tool_calls": []
+    }
+  ],
+  "tool_results": {
+    "browser_read": {
+      "ok": false,
+      "content": "No element matches selector #missing."
+    }
+  },
+  "ask_answer": "Use the email field with id=email.",
+  "expected": {
+    "reason": "answer",
+    "selector_probes": 3,
+    "ask_user_calls": 1
+  }
+}

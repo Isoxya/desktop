@@ -1,39 +1,61 @@
 # -*- coding: utf-8 -*-
 """The tool registry: specs, preparation and execution."""
 
+import json
+
 from isoxya.app.session import command_target
 from isoxya.command_engine.engine import carry_out
 from isoxya.command_engine.language import CommandError
 from isoxya.secrets import redact_value
-from isoxya.ai.agent.tools.common import (
-    _BROWSER_TOOL_NAMES, _THOUGHT_LIMIT, ToolError, _json_result,
-)
-from isoxya.ai.agent.tools.actions import _action_catalog
-from isoxya.ai.agent.tools.browser import (
-    _execute_browser, _prepare_browser,
-)
+from isoxya.ai.errors import coerce_tool_result
+from isoxya.ai.agent.tools.common import _THOUGHT_LIMIT, ToolError, _json_result
+from isoxya.ai.agent.tools import browser_read, reads
 from isoxya.ai.agent.tools.commands import (
-    _command_help, _execute_command_batch, _prepare_run_command,
+    _execute_command_batch, _prepare_run_command,
 )
 from isoxya.ai.agent.tools.interaction import _prepare_ask_user
-from isoxya.ai.agent.tools.journal import _execution_journal
-from isoxya.ai.agent.tools.project import (
-    _get_action, _get_subflow, _get_subflow_documentation, _get_variable,
-    _list_subflows, _project_overview, _read_project_path, _search_project,
+from isoxya.ai.agent.tools.plan import (
+    _execute_update_plan, _prepare_update_plan,
 )
-from isoxya.ai.agent.tools.run import _execute_test_run, _prepare_test_run
-from isoxya.ai.agent.tools.common import _trim_overview_result
+
+
+def _decoded_raw_arguments(raw):
+    """Unwrap a JSON string, including a double-encoded tool call."""
+    value = raw
+    for _attempt in range(4):
+        if not isinstance(value, str):
+            break
+        try:
+            value = json.loads(value)
+        except (json.JSONDecodeError, ValueError):
+            return None
+    return value if isinstance(value, dict) else None
+
 
 def prepare_tool(window, name, arguments, browser_anchor=None):
     """Validate a tool call before any approval or project change."""
     if not isinstance(arguments, dict):
         arguments = {}
+    for _attempt in range(4):
+        if "_raw" not in arguments:
+            break
+        decoded = _decoded_raw_arguments(arguments.get("_raw"))
+        if decoded is None:
+            break
+        arguments = decoded
     if "_raw" in arguments:
+        if name == "update_plan":
+            raise ToolError(
+                "update_plan arguments were sent as a string, not a JSON "
+                "object. Pass a flat object with goal at the top level: "
+                '{"goal": "...", "steps": [{"text": "...", "status": '
+                '"in_progress"}], "next_step": "...", "decisions": ["..."], '
+                '"context": ["..."]}. Do not wrap the fields under a "plan" '
+                "key and do not stringify the object.")
         raise ToolError(
-            "The tool arguments were not a JSON object. Call the tool again "
-            "with an object such as {\"path\": \"name\"}.")
-    if name in _BROWSER_TOOL_NAMES:
-        return _prepare_browser(window, name, arguments, browser_anchor)
+            "The arguments for %s were sent as a string, not a JSON object. "
+            "Call the tool again with the parameter names at the top level, "
+            "not wrapped in a string." % (name or "this tool"))
     if name == "thought":
         text = str(arguments.get("text") or "").strip()
         if not text:
@@ -48,89 +70,40 @@ def prepare_tool(window, name, arguments, browser_anchor=None):
             "detail": "",
             "arguments": {"text": text},
         }
-    if name == "project_overview":
-        return {"tool": name, "kind": "read",
-                "summary": "Project overview", "arguments": arguments}
-    if name == "get_execution_journal":
-        return {"tool": name, "kind": "read",
-                "summary": "Execution journal", "arguments": arguments}
-    if name == "get_action":
-        if not str(arguments.get("id") or "").strip():
-            raise ToolError("The action id is required.")
-        return {"tool": name, "kind": "read",
-                "summary": f"Action {arguments.get('id')}",
-                "arguments": arguments}
-    if name == "search_project":
-        query = str(arguments.get("query") or arguments.get("text")
-                    or arguments.get("term") or "").strip()
-        if not query:
-            raise ToolError("The search query is required.")
-        return {"tool": name, "kind": "read",
-                "summary": f"Search project for {query}",
-                "arguments": arguments}
-    if name == "get_subflow":
-        reference = str(arguments.get("id") or arguments.get("name")
-                        or "").strip()
-        if not reference:
-            raise ToolError("The subflow id or name is required.")
-        return {"tool": name, "kind": "read",
-                "summary": f"Subflow {reference}", "arguments": arguments}
-    if name == "list_subflows":
-        return {"tool": name, "kind": "read",
-                "summary": "Project subflows", "arguments": arguments}
-    if name == "get_subflow_documentation":
-        reference = str(arguments.get("id") or arguments.get("name")
-                        or arguments.get("subflow") or "").strip()
-        if not reference:
-            raise ToolError("The subflow id or name is required.")
-        return {
-            "tool": name, "kind": "read",
-            "summary": f"Subflow documentation {reference}",
-            "arguments": arguments,
-        }
-    if name == "get_variable":
-        path = str(arguments.get("path") or arguments.get("name") or "").strip()
-        if not path:
-            raise ToolError("The variable path is required.")
-        return {"tool": name, "kind": "read",
-                "summary": f"Variable {path}", "arguments": arguments}
-    if name == "read_project_file":
-        path = str(arguments.get("path") or "").strip()
-        if not path:
-            raise ToolError("The variable path is required.")
-        return {"tool": name, "kind": "read",
-                "summary": f"File or folder {path}", "arguments": arguments}
-    if name == "get_action_catalog":
-        action_name = str(arguments.get("name") or "").strip()
-        return {
-            "tool": name,
-            "kind": "read",
-            "summary": (f"Action schema {action_name}" if action_name
-                        else "Action catalog"),
-            "arguments": arguments,
-        }
-    if name == "get_command_help":
-        command_id = str(arguments.get("id") or "").strip()
-        action_ref = str(arguments.get("action") or "").strip()
-        summary = f"Command help {command_id}" if command_id else "Command help"
-        if action_ref:
-            summary += f" for {action_ref}"
-        return {
-            "tool": name,
-            "kind": "read",
-            "summary": summary,
-            "arguments": arguments,
-        }
+    if name == "update_plan":
+        return _prepare_update_plan(arguments)
+    if name == "project":
+        return reads._prepare_project(arguments)
+    if name == "inspect":
+        return reads._prepare_inspect(arguments)
+    if name == "help":
+        return reads._prepare_help(arguments)
+    if name == "run_log":
+        return reads._prepare_run_log(arguments)
+    if name == "browser_read":
+        return browser_read._prepare_browser_read(
+            window, arguments, browser_anchor)
     if name == "ask_user":
         return _prepare_ask_user(arguments)
     if name == "run_command":
         return _prepare_run_command(window, arguments)
-    if name == "test_run":
-        return _prepare_test_run(window, arguments)
     raise ToolError(f"There is no tool called \"{name}\".")
 
+
+def _execute_run_command(window, prepared):
+    """Run a prepared command line or batch."""
+    if prepared.get("kind") == "do" or isinstance(
+            prepared.get("commands"), list):
+        return _execute_command_batch(window, prepared.get("commands") or [])
+    try:
+        message = carry_out(command_target(window), prepared["line"])
+    except CommandError as exc:
+        return {"ok": False, "content": str(exc)}
+    return {"ok": True, "content": str(message) or "Done."}
+
+
 def _execute_tool_impl(window, prepared):
-    """Carry out a prepared tool.  Write tools must be approved first."""
+    """Carry out a prepared tool. Write tools must be approved first."""
     name = str(prepared.get("tool") or "")
     arguments = prepared.get("arguments")
     if not isinstance(arguments, dict):
@@ -151,45 +124,25 @@ def _execute_tool_impl(window, prepared):
     if prepared.get("kind") == "thought":
         return {"ok": True, "content": "Noted."}
 
-    if name in _BROWSER_TOOL_NAMES:
-        return _execute_browser(window, prepared)
+    if name == "update_plan":
+        return _execute_update_plan(prepared)
 
-    if name == "test_run":
-        return _execute_test_run(window, prepared)
+    if name == "browser_read":
+        return browser_read._execute_browser_read(window, prepared)
 
-    if prepared.get("kind") == "write":
-        batch = prepared.get("commands")
-        if isinstance(batch, list) and batch:
-            return _execute_command_batch(window, batch)
-        try:
-            message = carry_out(command_target(window), prepared["line"])
-        except CommandError as exc:
-            return {"ok": False, "content": str(exc)}
-        return {"ok": True, "content": message or "Done."}
+    if name == "run_command":
+        return _execute_run_command(window, prepared)
 
     try:
-        if name == "project_overview":
-            result = _trim_overview_result(_project_overview(window))
-        elif name == "get_execution_journal":
-            result = _execution_journal(window, arguments)
-        elif name == "get_action":
-            result = _get_action(window, arguments)
-        elif name == "search_project":
-            result = _search_project(window, arguments)
-        elif name == "get_subflow":
-            result = _get_subflow(window, arguments)
-        elif name == "list_subflows":
-            result = _list_subflows(window)
-        elif name == "get_subflow_documentation":
-            result = _get_subflow_documentation(window, arguments)
-        elif name == "get_variable":
-            result = _get_variable(window, arguments)
-        elif name == "read_project_file":
-            result = _read_project_path(window, arguments)
-        elif name == "get_action_catalog":
-            result = _action_catalog(arguments)
-        elif name == "get_command_help":
-            result = _command_help(window, arguments)
+        if name == "project":
+            result = reads._execute_project(window, prepared)
+        elif name == "inspect":
+            result = reads._execute_inspect(window, prepared)
+        elif name == "help":
+            result = reads._execute_help(window, arguments)
+            return {"ok": True, "content": reads._render_help(result)}
+        elif name == "run_log":
+            result = reads._execute_run_log(window, arguments)
         else:
             raise ToolError(f"There is no tool called \"{name}\".")
     except ToolError as exc:
@@ -198,6 +151,10 @@ def _execute_tool_impl(window, prepared):
 
 
 def execute_tool(window, prepared):
-    """Carry out a tool and redact every value that leaves it."""
-    return redact_value(_execute_tool_impl(window, prepared))
-
+    """Carry out a tool and return a redacted typed result."""
+    result = redact_value(_execute_tool_impl(window, prepared))
+    typed = coerce_tool_result(result)
+    return coerce_tool_result({
+        **typed.as_dict(),
+        "redacted": True,
+    })

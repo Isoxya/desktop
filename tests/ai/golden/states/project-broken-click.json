@@ -1,0 +1,15 @@
+{
+  "actions": [
+    {
+      "id": "actions/click",
+      "type": "Click",
+      "settings": {
+        "selector": "#missing"
+      }
+    }
+  ],
+  "variables": [],
+  "settings": {
+    "name": "Golden project with a stale click selector"
+  }
+}

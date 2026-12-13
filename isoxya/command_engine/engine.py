@@ -9,6 +9,7 @@ from isoxya.command_engine.handlers import HANDLERS
 from isoxya.command_engine.language import (
     CommandError, advance, parse_command, provided_settings, split_arguments,
 )
+from isoxya.command_engine.outcomes import CommandOutcome
 from isoxya.variables.tree import VariablePathError
 
 _DOMAIN_ERRORS = (ActionTreeError, VariablePathError, SelectionError)
@@ -21,7 +22,7 @@ def run(target, command, tail, context=None):
     block a freshly built action is to go into.  The same command line is
     used by the palette and by the dialogs.
     """
-    if target.is_running:
+    if target.is_running and command["id"] != "run/stop":
         raise CommandError(
             "Stop the automation before using commands.")
     handler = HANDLERS.get(command["id"])
@@ -39,21 +40,26 @@ def carry_out(target, text, context=None):
 
     This is the one way into the command engine: the palette and every
     dialog built from the schema use it, so neither can drift from the
-    other.  Successful commands are also handed to the target's command
-    history, which is the shared console for the palette, the AI and dialogs.
+    other.  Successful writes are also handed to the target's command history;
+    run requests are run events, not undoable edits, so they are not recorded.
     """
     command, tail = parse_command(text)
     undo_before = len(getattr(target, "undo_stack", None) or [])
-    message = run(target, command, tail, context=context)
+    outcome = run(target, command, tail, context=context)
+    message = outcome.message if isinstance(outcome, CommandOutcome) else outcome
+    is_run = (
+        str(command.get("id") or "").startswith("run/")
+        or (isinstance(outcome, CommandOutcome)
+            and outcome.run_request is not None))
     recorder = getattr(target, "record_command_history", None)
-    if callable(recorder):
+    if not is_run and callable(recorder):
         try:
             recorder(command, text, message, undo_before)
         except Exception as exc:
             # History is a convenience; it must never turn a command that
             # already happened into an error.
             print(f"Could not record command history: {exc}")
-    return message
+    return outcome
 
 
 def is_complete(command, tail, project=None):
@@ -62,7 +68,8 @@ def is_complete(command, tail, project=None):
     ``project`` is the command target (or anything with ``actions`` and
     ``variables``); it lets a check look at what a change would become.
     """
-    if project is not None and getattr(project, "is_running", False):
+    if (project is not None and getattr(project, "is_running", False)
+            and command["id"] != "run/stop"):
         return False
     steps = command_steps(command)
     provided = {}

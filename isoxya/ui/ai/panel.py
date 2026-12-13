@@ -98,12 +98,11 @@ class AIPanelMixin(AICommonMixin, AIChatViewMixin, AIContextMixin, AIEditingMixi
 
     def _build_ai_view(self):
         """Build the AI prompt as a page beside the action editor."""
+        self._ai_dispose_compaction_menu()
         if not hasattr(self, "ai_busy"):
             self.ai_busy = False
         if not hasattr(self, "ai_cancel"):
             self.ai_cancel = threading.Event()
-        if not hasattr(self, "ai_auto_approve_runs"):
-            self.ai_auto_approve_runs = False
         # A context summary runs independently of the agent loop, so it gets
         # its own cancellation token and never looks like a model answer.
         self._ai_cancel_context_compaction(quiet=True)
@@ -139,6 +138,8 @@ class AIPanelMixin(AICommonMixin, AIChatViewMixin, AIContextMixin, AIEditingMixi
         self._ai_status_timer_id = None
         self.ai_clear_dialog = None
         self.ai_rows = {}
+        self.ai_tool_parts = {}
+        self.ai_batch_rows = {}
 
         self.ai_clear_btn = Gtk.Button(icon_name=Icon.CLEAR_ALL)
         self.ai_clear_btn.set_tooltip_text("Clear the conversation")
@@ -325,12 +326,88 @@ class AIPanelMixin(AICommonMixin, AIChatViewMixin, AIContextMixin, AIEditingMixi
         self.ai_send_btn.add_css_class("ai-send-button")
         self.ai_send_btn.set_valign(Gtk.Align.CENTER)
         self.ai_send_btn.connect("clicked", self.on_ai_send_clicked)
+        self._build_ai_compaction_menu()
+        secondary = Gtk.GestureClick()
+        secondary.set_button(3)
+        secondary.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        secondary.connect(
+            "pressed", self._on_ai_send_secondary_pressed)
+        self.ai_send_btn.add_controller(secondary)
+        self._ai_compaction_gesture = secondary
         self._ai_context_meter = ContextMeter(self.ai_send_btn)
         self._ai_context_meter.set_valign(Gtk.Align.END)
         self._ai_context_meter.set_margin_bottom(2)
         bar.append(self._ai_context_meter)
 
         return bar
+
+    def _build_ai_compaction_menu(self):
+        """The one-item menu that starts a manual summary."""
+        popover = Gtk.Popover()
+        popover.set_parent(self.ai_send_btn)
+        popover.set_autohide(True)
+        popover.set_position(Gtk.PositionType.TOP)
+        popover.add_css_class("ai-compaction-menu")
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        box.set_margin_top(6)
+        box.set_margin_bottom(6)
+        box.set_margin_start(6)
+        box.set_margin_end(6)
+
+        item = Gtk.Button(label="Compact conversation now")
+        item.add_css_class("flat")
+        item.set_halign(Gtk.Align.FILL)
+        label = item.get_child()
+        if label is not None:
+            label.set_halign(Gtk.Align.START)
+        item.connect("clicked", self._on_ai_compaction_menu_activated)
+        box.append(item)
+        popover.set_child(box)
+        self._ai_compaction_menu = popover
+        self._ai_compaction_menu_item = item
+
+    def _ai_dispose_compaction_menu(self):
+        """Drop the menu before the send button it belongs to is rebuilt."""
+        menu = getattr(self, "_ai_compaction_menu", None)
+        if menu is not None:
+            try:
+                menu.popdown()
+            except Exception:
+                pass
+            if menu.get_parent() is not None:
+                menu.unparent()
+        self._ai_compaction_menu = None
+        self._ai_compaction_menu_item = None
+
+    def _on_ai_send_secondary_pressed(self, _gesture, _n_press, _x, _y):
+        """Open the compaction menu without sending the composer text."""
+        self._ai_open_compaction_menu()
+
+    def _ai_open_compaction_menu(self):
+        """Show the menu and explain why its item may be unavailable."""
+        menu = getattr(self, "_ai_compaction_menu", None)
+        item = getattr(self, "_ai_compaction_menu_item", None)
+        if menu is None or item is None:
+            return False
+        if self._ai_compaction_active():
+            item.set_sensitive(False)
+            item.set_tooltip_text("A summary is already in progress.")
+        elif not getattr(self, "ai_chat", None):
+            item.set_sensitive(False)
+            item.set_tooltip_text("There is no conversation to compact.")
+        else:
+            item.set_sensitive(True)
+            item.set_tooltip_text("Summarize older messages now.")
+        menu.popup()
+        return True
+
+    def _on_ai_compaction_menu_activated(self, _button):
+        """Start the existing manual compaction path from the menu."""
+        menu = getattr(self, "_ai_compaction_menu", None)
+        if menu is not None:
+            menu.popdown()
+        self._ai_start_context_compaction(automatic=False)
 
     def _ai_mode(self):
         """The mode the next request will use."""

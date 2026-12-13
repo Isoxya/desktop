@@ -12,21 +12,43 @@ from isoxya.ai.browser.urls import _clean_url
 class Target(object):
     """The page, view and profile of the tab the user is looking at."""
 
-    __slots__ = ("page", "view", "profile", "tab_id")
+    __slots__ = ("page", "view", "profile", "tab_id", "window")
 
-    def __init__(self, page, view, profile, tab_id):
+    def __init__(self, page, view, profile, tab_id, window=None):
         self.page = page
         self.view = view
         self.profile = profile
         self.tab_id = tab_id
+        self.window = window
+
+
+def _active_driver(target):
+    """The attached browser driver, when one is already running.
+
+    Reads and saved runs share one frame path.  The driver owns it; the view
+    attribute is a fallback for headless tests and legacy callers.
+    """
+    window = getattr(target, "window", None)
+    if window is None:
+        view = getattr(target, "view", None)
+        get_root = getattr(view, "get_root", None)
+        if callable(get_root):
+            try:
+                window = get_root()
+            except Exception:
+                window = None
+    return getattr(window, "active_driver", None) if window is not None else None
 
 
 def frame_path(target):
     """The AI's current frame path inside ``target``; [] means the top page."""
-    try:
-        path = getattr(target.view, "_ws_ai_frame_path", None)
-    except Exception:
-        path = None
+    driver = _active_driver(target)
+    path = getattr(driver, "_frame_path", None) if driver is not None else None
+    if not isinstance(path, list):
+        try:
+            path = getattr(target.view, "_ws_ai_frame_path", None)
+        except Exception:
+            path = None
     if not isinstance(path, list):
         return []
     return [step for step in path if isinstance(step, (int, str))]
@@ -39,6 +61,12 @@ def set_frame_path(target, path):
         target.view._ws_ai_frame_path = clean
     except Exception:
         pass
+    driver = _active_driver(target)
+    if driver is not None:
+        try:
+            driver._frame_path = list(clean)
+        except Exception:
+            pass
     return list(clean)
 
 
@@ -171,7 +199,7 @@ def selected_target(window):
         raise BrowserToolError(
             "The selected tab has no browser profile attached, so it cannot "
             "be used safely.")
-    return Target(page, view, profile, _tab_id(view))
+    return Target(page, view, profile, _tab_id(view), window)
 
 def target_state(target):
     return {

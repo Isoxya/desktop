@@ -56,7 +56,6 @@ def _project_overview(window):
             "path": str(subflow.get("path") or ""),
             "storage": "project",
             "description": str(subflow.get("subflow_description") or ""),
-            "protected": bool(subflow.get("subflow_protected")),
             "inputs": [
                 {"name": item["name"], "type": item["type"],
                  "description": item.get("description", "")}
@@ -174,14 +173,13 @@ def _get_subflow(window, arguments):
         "name": str(subflow.get("name") or ""),
         "path": str(subflow.get("path") or ""),
         "description": str(subflow.get("subflow_description") or ""),
-        "protected": bool(subflow.get("subflow_protected")),
         "inputs": inputs,
         "actions": actions,
     }
 
 
 def _list_subflows(window):
-    """List every project subflow with its inputs and protection state."""
+    """List every project subflow with its inputs and call settings."""
     from isoxya.projects.core.subflows import (
         input_rows, subflow_call_settings, subflow_output_names,
     )
@@ -200,7 +198,6 @@ def _list_subflows(window):
             "path": str(subflow.get("path") or ""),
             "storage": "project",
             "description": str(subflow.get("subflow_description") or ""),
-            "protected": bool(subflow.get("subflow_protected")),
             "call": subflow_call_settings(subflow),
             "inputs": inputs,
             "input_count": len(inputs),
@@ -212,7 +209,7 @@ def _list_subflows(window):
         "current_context": str(getattr(window, "editor_context", "project")),
         "hint": (
             "Open a subflow with subflows\\switch_to\\<name>. Use "
-            "get_subflow_documentation before editing or calling one. Make "
+            "inspect kind=subflow before editing or calling one. Make "
             "a new one with subflows\\new\\<name>, or move existing "
             "actions into one with subflows\\extract."),
     }
@@ -243,14 +240,8 @@ def _get_subflow_documentation(window, arguments):
             f"{item['name']}=" for item in documentation["inputs"]),
     }
     documentation["storage"] = "project"
-    protected = bool(documentation["protected"])
-    documentation["switch_command"] = (
-        None if protected else f"subflows\\switch_to\\{name}")
+    documentation["switch_command"] = f"subflows\\switch_to\\{name}"
     documentation["notes"] = (
-        "This subflow is protected. The command engine and AI cannot open "
-        "it; the user can still open and edit it from the project's subflow "
-        "list."
-        if protected else
         "It is part of this project. While it is open, every command "
         "changes the subflow. After editing, return with "
         "subflows\\switch_back.")
@@ -429,7 +420,7 @@ def _read_project_path(window, arguments):
             "returned_children": len(entries),
             "total_children": total,
             "truncated": total > len(entries),
-            "hint": "Pass an entry's path back to read_project_file.",
+            "hint": "Pass an entry's path back to inspect kind=file.",
         })
     raise ToolError(f"'{path}' is not a file value or dictionary.")
 
@@ -491,7 +482,7 @@ def _shorten(text, limit=200):
 
 
 def _search_project(window, arguments):
-    """Search actions, variables, settings and subflows by name or value."""
+    """Search saved project entries by name or value, not the action library."""
     query = str(arguments.get("query") or arguments.get("text")
                 or arguments.get("term") or "").strip()
     if not query:
@@ -590,19 +581,27 @@ def _search_project(window, arguments):
                 "id": str(subflow.get("id") or ""),
                 "name": name,
                 "path": path,
-                "protected": bool(subflow.get("subflow_protected")),
                 "description": _shorten(description),
                 "inputs": [item.get("name", "") for item in inputs],
             })
 
+    if not matches:
+        hint = (
+            f'No saved project entries match "{query}". This searches '
+            "project data, not the action library. Use help query=<word> "
+            "to find an action type, or project op=overview to see the "
+            "project.")
+    else:
+        hint = (
+            "Use inspect with kind=action and an id, kind=variable and a "
+            "path, or kind=subflow and a subflow id for the full entry.")
     return {
         "query": query,
         "kind": kind,
+        "scope": "project",
         "matches": matches[:limit],
         "returned": min(len(matches), limit),
         "total_matches": len(matches),
         "truncated": len(matches) > limit,
-        "hint": (
-            "Use get_action with an id, get_variable with a path, or "
-            "get_subflow with a subflow id for the full entry."),
+        "hint": hint,
     }

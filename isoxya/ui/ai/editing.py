@@ -266,8 +266,6 @@ class AIEditingMixin:
         self._ai_reset_for_transcript_change()
         if not self.ai_chat:
             # An empty conversation has no edits to allow.
-            self.ai_auto_approve_edits = False
-            self.ai_auto_approve_runs = False
             self._ai_browser_anchor = None
         self.render_ai_chat()
         self._ai_sync_status_bar()

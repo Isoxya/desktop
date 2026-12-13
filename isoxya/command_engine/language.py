@@ -12,10 +12,12 @@ stand for one, so an argument may hold the separator itself.  An argument
 that holds an equals sign is a key and a value; the others are plain words.
 """
 
+import difflib
+
 from isoxya import variables as variable_module
 from isoxya.actions.registry import ACTION_CATALOG, subscribe
 from isoxya.command_engine.definitions import (
-    KINDS, command_steps, find_command,
+    COMMANDS, KINDS, command_steps, find_command,
 )
 
 # What separates one argument of a command line from the next.  A backslash
@@ -192,14 +194,30 @@ def parse_command(text):
     head, _, tail = text.partition(SEPARATOR)
     kind = KINDS.get(head.strip().lower())
     if kind is None:
+        nearest = difflib.get_close_matches(
+            head.strip().lower(), sorted(KINDS), n=1, cutoff=0.6)
+        hint = f" Did you mean \"{nearest[0]}\"?" if nearest else ""
         raise CommandError(
-            f"\"{head.strip()}\" is not something the palette can work on.")
+            f"\"{head.strip()}\" is not something the palette can work on."
+            f"{hint}")
 
     verb, _, rest = tail.partition(SEPARATOR)
-    command = find_command(f"{kind}/{verb.strip().lower()}")
+    command_id = f"{kind}/{verb.strip().lower()}"
+    command = find_command(command_id)
     if command is None:
+        candidates = [
+            item["id"] for item in COMMANDS
+            if item["id"].startswith(kind + "/")
+        ]
+        nearest = difflib.get_close_matches(
+            command_id, candidates, n=1, cutoff=0.6)
+        hint = ""
+        if nearest:
+            hint = (
+                " Did you mean "
+                f"\"{nearest[0].replace('/', SEPARATOR)}\"?")
         raise CommandError(
-            f"There is no command called \"{kind}/{verb.strip().lower()}\".")
+            f"There is no command called \"{command_id}\".{hint}")
 
     return command, rest
 

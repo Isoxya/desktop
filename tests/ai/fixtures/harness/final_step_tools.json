@@ -1,0 +1,35 @@
+{
+  "name": "final_step_tools",
+  "description": "On the last allowed round the model still asks for a tool. The harness must send no tools and ignore the call, returning the final text.",
+  "max_steps": 2,
+  "model_turns": [
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "id": "call-first",
+          "name": "thought",
+          "arguments": {"text": "first"}
+        }
+      ]
+    },
+    {
+      "content": "finished",
+      "tool_calls": [
+        {
+          "id": "call-ignored",
+          "name": "thought",
+          "arguments": {"text": "should not run"}
+        }
+      ]
+    }
+  ],
+  "tool_results": {
+    "thought": {"ok": true, "content": "Noted."}
+  },
+  "expected": {
+    "reason": "step_limit",
+    "tool_call_count": 1,
+    "final_tools_empty": true
+  }
+}

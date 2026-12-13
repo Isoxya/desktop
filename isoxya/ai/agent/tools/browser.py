@@ -9,7 +9,7 @@ from isoxya.ai.agent.tools.common import (
 )
 from isoxya.ai.agent.tools import browser_pass2
 
-_BROWSER_JSON_LIMIT = 12000
+_BROWSER_JSON_LIMIT = 8000
 
 _SELECTOR_LABELS = {
     "css selector": "CSS",
@@ -598,13 +598,13 @@ def _execute_browser(window, prepared):
 
         if name == "browser_dom":
             try:
-                max_nodes = int(arguments.get("max_nodes", 250))
+                max_nodes = int(arguments.get("max_nodes", 160))
             except Exception:
-                max_nodes = 250
+                max_nodes = 160
             try:
-                max_depth = int(arguments.get("max_depth", 10))
+                max_depth = int(arguments.get("max_depth", 8))
             except Exception:
-                max_depth = 10
+                max_depth = 8
             result = ai_tools.dom_snapshot(
                 window,
                 selector=str(arguments.get("selector") or "").strip() or None,

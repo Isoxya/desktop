@@ -16,6 +16,7 @@ class ToolError(Exception):
 
 AGENT_COMMAND_IDS = (
     "actions/add",
+    "actions/execute",
     "actions/edit",
     "actions/delete",
     "actions/parent",
@@ -41,26 +42,20 @@ AGENT_COMMAND_IDS = (
     "subflows/extract",
     "subflows/rename",
     "subflows/delete",
+    "run/action",
+    "run/document",
+    "run/stop",
 )
 _AGENT_COMMAND_SET = set(AGENT_COMMAND_IDS)
 
-_JSON_LIMIT = 12000
-_PROJECT_JSON_LIMIT = 12000
+# Tool results are part of every later request.  Keep the default result
+# small enough to leave room for the plan and several probe results; a tool
+# that needs more can still ask for a narrower query or a specific id.
+_JSON_LIMIT = 8000
+_PROJECT_JSON_LIMIT = 8000
 _THOUGHT_LIMIT = 2000
 
-_BROWSER_TOOL_NAMES = (
-    "browser_tabs",
-    "browser_dom",
-    "browser_visible",
-    "browser_url",
-    "browser_wait",
-    "browser_action",
-    "browser_tab_action",
-    "browser_frame_action",
-    "browser_dialog",
-    "browser_screenshot",
-    "browser_download",
-)
+_BROWSER_TOOL_NAMES = ("browser_read",)
 _BROWSER_ACTIONS = ("click", "type", "select", "press_key", "scroll",
                     "open_url", "hover", "double_click", "right_click",
                     "drag", "evaluate")
@@ -73,8 +68,9 @@ _BROWSER_WAIT_CONDITIONS = (
     "title_contains", "time",
 )
 _BROWSER_WAIT_STATES = ("present", "visible", "clickable", "invisible")
-_AGENT_MODE_TOOL_NAMES = frozenset(
-    ("ask_user", "thought") + _BROWSER_TOOL_NAMES)
+_AGENT_MODE_TOOL_NAMES = frozenset({
+    "thought", "ask_user", "help", "run_command", "browser_read",
+})
 
 def _public_command_id(command_id):
     """The command id as the user writes it, with a backslash."""
@@ -91,33 +87,48 @@ def _public_command_line(command_id, arguments):
         escape_piece(piece) for piece in pieces)
 
 def _internal_command_id(command_id):
-    """Accept either the public ``actions\\add`` or internal ``actions/add``."""
+    """Accept the public id, the internal id, or a JSON-escaped double.
+
+    A provider sends tool arguments as JSON, so one backslash in the value is
+    written as two in the raw request.  Models sometimes copy the escaped
+    spelling back into the next call.  Collapsing a repeated separator here
+    recovers that call instead of reporting that the command does not exist.
+    """
     text = str(command_id or "").strip()
-    if text in _AGENT_COMMAND_SET:
-        return text
-    if SEPARATOR in text:
-        parts = text.split(SEPARATOR)
-        if len(parts) == 2:
-            candidate = f"{parts[0].strip()}/{parts[1].strip()}"
-            if candidate in _AGENT_COMMAND_SET:
-                return candidate
+    normalized = text.replace(SEPARATOR, "/")
+    while "//" in normalized:
+        normalized = normalized.replace("//", "/")
+    if normalized in _AGENT_COMMAND_SET:
+        return normalized
     return text
 
-def _json_result(value, limit=_JSON_LIMIT):
-    """Encode a tool result, keeping a very large answer readable."""
+def _json_result(value, limit=_JSON_LIMIT, indent=2):
+    """Encode a tool result with indentation when it stays inside the limit.
+
+    Small and medium reads are easier for the model to scan when keys and
+    nested values are on separate lines.  A result that would grow past the
+    context budget falls back to compact JSON, so indentation never pushes a
+    large browser tree or project overview over the limit.
+    """
     try:
-        text = json.dumps(
-            redact_value(value), ensure_ascii=False, default=str)
+        clean = redact_value(value)
+        pretty = json.dumps(
+            clean, ensure_ascii=False, default=str, indent=indent)
+        compact = json.dumps(clean, ensure_ascii=False, default=str)
     except Exception as exc:
         return json.dumps(
             {"error": f"The result could not be encoded: {exc}"},
             ensure_ascii=False,
+            indent=indent,
         )
-    if len(text) <= limit:
-        return text
+    if len(pretty) <= limit:
+        return pretty
+    if len(compact) <= limit:
+        return compact
     return json.dumps(
-        {"truncated": True, "preview": text[:limit]},
+        {"truncated": True, "preview": compact[:limit]},
         ensure_ascii=False,
+        indent=indent,
     )
 
 def _encoded_length(value):
@@ -133,8 +144,8 @@ def _trim_overview_result(result, limit=_PROJECT_JSON_LIMIT):
 
     Actions come first because the agent usually needs to find an action
     before it needs a variable.  The totals and returned counts tell the
-    model that the list is partial and that get_action/get_variable can fetch
-    one entry exactly.
+    model that the list is partial and that inspect can fetch one entry
+    exactly.
 
     Each entry is encoded once.  The retained prefix is then chosen from those
     lengths, so trimming a large overview does not serialize nearly the same
@@ -184,8 +195,8 @@ def _trim_overview_result(result, limit=_PROJECT_JSON_LIMIT):
         value["returned_actions"] = action_count
         value["returned_variables"] = variable_count
         value["hint"] = (
-            "The overview was cut to fit. Use get_action with an id or "
-            "get_variable with a path to read one entry exactly.")
+            "The overview was cut to fit. Use inspect with kind=action and "
+            "an id, or kind=variable and a path, to read one entry exactly.")
         return value
 
     template = candidate(0, 0)
@@ -399,6 +410,17 @@ def _guard_writable(window, command_id="", pieces=()):
             return
     raise ToolError("This project is locked, so nothing was changed.")
 
+def _written_action_settings(pieces):
+    """The key=value settings in a command's raw argument list."""
+    settings = {}
+    for piece in pieces or ():
+        key, separator, value = str(piece).partition("=")
+        key = key.strip()
+        if separator and key:
+            settings[key] = value.strip()
+    return settings
+
+
 def _type_name(value):
     return str(getattr(value, "__name__", value))
 
@@ -507,7 +529,7 @@ def _example_value(param):
 def _argument_examples(spec, command_id, params, groups, action_id=None):
     """Concrete argument arrays shaped from the live action registry."""
     by_key = {str(param.get("key") or ""): param for param in params}
-    if command_id == "actions/add":
+    if command_id in ("actions/add", "actions/execute"):
         arguments = [spec.name]
         for key in groups["required"]:
             paramet = by_key.get(key, {"key": key})

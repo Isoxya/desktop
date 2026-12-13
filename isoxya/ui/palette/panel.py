@@ -18,6 +18,7 @@ from gi.repository import Gtk, Gdk, GLib, Adw
 from isoxya.app.session import command_target
 from isoxya.command_engine.engine import carry_out
 from isoxya.command_engine.language import CommandError
+from isoxya.command_engine.outcomes import CommandOutcome
 from isoxya.ui.palette.completions import CommandCompletionsMixin
 from isoxya.ui.palette.rows import CommandRowsMixin
 from isoxya.ui.shell.errors import report_status_error
@@ -204,19 +205,41 @@ class CommandPaletteMixin(CommandRowsMixin, CommandCompletionsMixin):
         return False
 
     # -- carrying a command out ---------------------------------------------- #
-    def run_command(self, text):
+    def run_command(self, text, _resolution_confirmed=False):
         """Carry out a command line.
 
         Returns True when the command was carried out.
         """
+        if not _resolution_confirmed:
+            from isoxya.ui.shell.project_resolution_warning import (
+                command_project_resolution_change,
+                confirm_project_resolution_change,
+            )
+
+            change = command_project_resolution_change(self, text)
+            if change is not None:
+                old, new = change
+                if confirm_project_resolution_change(
+                        self, old, new,
+                        lambda: self.run_command(
+                            text, _resolution_confirmed=True),
+                        parent=self):
+                    return True
         try:
-            message = carry_out(command_target(self), text)
+            outcome = carry_out(command_target(self), text)
         except CommandError as exc:
             self.command_failed(str(exc))
             return False
 
+        message = (outcome.message
+                   if isinstance(outcome, CommandOutcome) else outcome)
         if message:
             self.command_said(message)
+        if (isinstance(outcome, CommandOutcome)
+                and outcome.run_request is not None):
+            starter = getattr(self, "start_run_request", None)
+            if callable(starter):
+                return bool(starter(outcome.run_request))
         return True
 
     # -- what a command shows ------------------------------------------------ #

@@ -7,6 +7,14 @@ from unittest import mock
 from tests.support import require_gtk
 
 
+def _widgets(root):
+    child = root.get_first_child()
+    while child is not None:
+        yield child
+        yield from _widgets(child)
+        child = child.get_next_sibling()
+
+
 @require_gtk
 class ContextRingTest(unittest.TestCase):
     def _ring(self):
@@ -220,6 +228,37 @@ class CompactionControlsTest(unittest.TestCase):
         self.assertIn("Older work summary.", host.ai_chat[0]["content"])
         self.assertEqual(host.ai_chat[1]["content"], "recent question")
         self.assertIn("Compacted the conversation", host.status)
+
+    def test_manual_compaction_ignores_the_auto_threshold(self):
+        host = self._host()
+        host._ai_context_stats.update({
+            "used": 100, "ratio": 0.1, "fraction": 0.1})
+        with mock.patch(
+                "isoxya.ui.ai.context.start_daemon_thread",
+                side_effect=self._run_now), mock.patch(
+                    "isoxya.ui.ai.context.GLib.idle_add",
+                    side_effect=self._idle_now), mock.patch(
+                        "isoxya.ui.ai.context.context_module."
+                        "summarize_conversation",
+                        return_value="Older work summary."):
+            self.assertTrue(
+                host._ai_start_context_compaction(automatic=False))
+        self.assertEqual(host.rendered, 1)
+        self.assertTrue(host.ai_chat[0]["compaction"])
+
+    def test_manual_compaction_waits_for_an_answer(self):
+        host = self._host()
+        host.ai_busy = True
+        self.assertFalse(
+            host._ai_start_context_compaction(automatic=False))
+        self.assertIn("Wait for the answer", host.status)
+
+    def test_manual_compaction_waits_for_a_running_automation(self):
+        host = self._host()
+        host.is_running = True
+        self.assertFalse(
+            host._ai_start_context_compaction(automatic=False))
+        self.assertIn("Stop the running automation", host.status)
 
     def test_the_context_update_schedules_auto_compaction(self):
         host = self._host()
@@ -462,3 +501,153 @@ class SendButtonRowsTest(unittest.TestCase):
         host._ai_more_state = None
         host._ai_update_send_button()
         self.assertEqual(button.calls, 3)
+
+
+@require_gtk
+class CompactionMenuTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import gi
+
+        gi.require_version("Adw", "1")
+        from gi.repository import Adw
+
+        Adw.init()
+
+    def host(self, chat=None, busy=False, running=False, compacting=False):
+        from gi.repository import Adw
+
+        from isoxya.ui.ai.panel import AIPanelMixin
+
+        class Host(Adw.Window, AIPanelMixin):
+            def _ai_mode(self):
+                return "build"
+
+            def _ai_has_active_run(self):
+                return False
+
+            def save_ai_chat(self):
+                pass
+
+            def _ai_update_resume_button(self):
+                pass
+
+            def _ai_start_context_compaction(self, automatic=False):
+                self.compactions.append(automatic)
+                return True
+
+        window = Host()
+        self.addCleanup(window.destroy)
+        window.ai_chat = list(chat or [])
+        window.ai_busy = busy
+        window.is_running = running
+        window.ai_config = {}
+        window._ai_compact_in_progress = compacting
+        window.compactions = []
+        window.ai_rows = {}
+        window.set_content(window._build_ai_composer())
+        return window
+
+    def secondary_gesture(self, host):
+        from gi.repository import Gtk
+
+        gestures = [
+            controller for controller in host.ai_send_btn.observe_controllers()
+            if isinstance(controller, Gtk.GestureClick)
+        ]
+        self.assertEqual(len(gestures), 1)
+        return gestures[0]
+
+    def test_right_click_opens_the_menu_without_sending(self):
+        from gi.repository import Gtk
+
+        host = self.host(chat=[{"role": "user", "content": "hello"}])
+        gesture = self.secondary_gesture(host)
+        self.assertEqual(gesture.get_button(), 3)
+        self.assertEqual(
+            gesture.get_propagation_phase(), Gtk.PropagationPhase.CAPTURE)
+        with mock.patch.object(host, "on_ai_send_clicked") as send, \
+                mock.patch.object(
+                    host._ai_compaction_menu, "popup") as popup:
+            host._on_ai_send_secondary_pressed(gesture, 1, 10.0, 10.0)
+        popup.assert_called_once_with()
+        send.assert_not_called()
+
+    def test_a_primary_click_does_not_open_the_menu(self):
+        host = self.host(chat=[{"role": "user", "content": "hello"}])
+        with mock.patch.object(
+                host._ai_compaction_menu, "popup") as popup, \
+                mock.patch.object(host, "on_ai_send_clicked"):
+            host.ai_send_btn.emit("clicked")
+        popup.assert_not_called()
+
+    def test_the_menu_has_one_item_and_is_reused(self):
+        from gi.repository import Gtk
+
+        host = self.host(chat=[{"role": "user", "content": "hello"}])
+        menu = host._ai_compaction_menu
+        item = host._ai_compaction_menu_item
+        self.assertIs(menu.get_parent(), host.ai_send_btn)
+        self.assertTrue(menu.get_autohide())
+        self.assertEqual(menu.get_position(), Gtk.PositionType.TOP)
+        buttons = [
+            widget for widget in _widgets(menu.get_child())
+            if isinstance(widget, Gtk.Button)
+        ]
+        self.assertEqual(buttons, [item])
+        self.assertEqual(item.get_label(), "Compact conversation now")
+        with mock.patch.object(menu, "popup") as popup:
+            host._ai_open_compaction_menu()
+            host._ai_open_compaction_menu()
+        self.assertEqual(popup.call_count, 2)
+        self.assertIs(host._ai_compaction_menu, menu)
+        self.assertIs(host._ai_compaction_menu_item, item)
+
+    def test_an_empty_conversation_disables_the_item(self):
+        host = self.host(chat=[])
+        with mock.patch.object(host._ai_compaction_menu, "popup"):
+            host._ai_open_compaction_menu()
+        item = host._ai_compaction_menu_item
+        self.assertFalse(item.get_sensitive())
+        self.assertIn("no conversation", item.get_tooltip_text().lower())
+
+    def test_an_active_summary_disables_the_item(self):
+        host = self.host(
+            chat=[{"role": "user", "content": "hello"}], compacting=True)
+        with mock.patch.object(host._ai_compaction_menu, "popup"):
+            host._ai_open_compaction_menu()
+        item = host._ai_compaction_menu_item
+        self.assertFalse(item.get_sensitive())
+        self.assertIn("already in progress", item.get_tooltip_text().lower())
+
+    def test_activating_the_item_starts_manual_compaction_once(self):
+        host = self.host(chat=[{"role": "user", "content": "hello"}])
+        with mock.patch.object(
+                host._ai_compaction_menu, "popdown") as popdown:
+            host._ai_compaction_menu_item.emit("clicked")
+        self.assertEqual(host.compactions, [False])
+        popdown.assert_called_once_with()
+
+    def test_the_send_tooltip_mentions_manual_compaction(self):
+        from gi.repository import Gtk
+
+        host = self.host(chat=[{"role": "user", "content": "hello"}])
+        host.ai_panel_ready = True
+        host.ai_log = Gtk.ListBox()
+        host._ai_update_send_button()
+        self.assertIn(
+            "Right-click to compact the conversation.",
+            host.ai_send_btn.get_tooltip_text())
+        host.ai_chat = []
+        host._ai_update_send_button()
+        self.assertNotIn(
+            "Right-click to compact",
+            host.ai_send_btn.get_tooltip_text())
+
+    def test_rebuilding_the_composer_unparents_the_old_menu(self):
+        host = self.host(chat=[{"role": "user", "content": "hello"}])
+        menu = host._ai_compaction_menu
+        host._ai_dispose_compaction_menu()
+        self.assertIsNone(menu.get_parent())
+        self.assertIsNone(host._ai_compaction_menu)
+        self.assertIsNone(host._ai_compaction_menu_item)

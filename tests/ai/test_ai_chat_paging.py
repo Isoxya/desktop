@@ -11,7 +11,7 @@ def conversation(count):
     for index in range(count):
         if index % 3 == 1:
             chat.append({
-                "role": "tool", "name": "get_action", "status": "done",
+                "role": "tool", "name": "inspect", "status": "done",
                 "content": f"result {index}", "arguments": {"id": index},
                 "id": f"m{index}"})
         else:
@@ -57,7 +57,6 @@ class ChatPagingTest(unittest.TestCase):
         window.ai_run = None
         window.ai_mode = "build"
         window.ai_config = {}
-        window.ai_auto_approve_edits = False
         window._ai_approval_waiters = {}
         window._ai_answer_waiters = {}
         window._ai_run_id = 0

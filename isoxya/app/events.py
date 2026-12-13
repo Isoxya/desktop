@@ -138,3 +138,4 @@ class RunFailed:
     failed_action: dict | None = None
     snapshot: Any = None
     error: BaseException | None = None
+    run_id: str = ""

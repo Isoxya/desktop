@@ -48,15 +48,20 @@ class WindowJournalMixin:
             getattr(self, "project_outputs", None),
             getattr(self, "subflows", None))
 
-    def _new_journal(self):
+    def _new_journal(self, action_count=None, durable=None):
         path = getattr(self, "state_file_path", None)
-        # The view always gets a journal; only an enabled, saved project
-        # writes it to disk for crash recovery.
-        durable = bool(path and self._journal_enabled())
+        # The view always gets a journal; only an enabled, saved document run
+        # writes it to disk for crash recovery.  A scoped probe passes
+        # ``durable=False`` because its indexes do not describe the document
+        # a later resume would replay.
+        if durable is None:
+            durable = bool(path and self._journal_enabled())
+        if action_count is None:
+            action_count = len(self.actions)
         try:
             return RunJournal(
                 path or "", self._project_hash(), self.run_id,
-                len(self.actions), durable=durable)
+                action_count, durable=bool(durable))
         except Exception as exc:
             print(f"Could not create the run journal: {exc}")
             return None
@@ -78,9 +83,12 @@ class WindowJournalMixin:
             return None
         return journal
 
-    def _present_resume_dialog(self, journal):
+    def _present_resume_dialog(self, journal, on_finish=None):
         if getattr(self, "_resume_dialog_open", False):
-            return
+            # Another resume prompt already owns the decision.  A second
+            # caller (for example the assistant) must not be left waiting on
+            # a dialog whose response only knows about the first caller.
+            return False
         self._resume_dialog_open = True
         matches = journal.matches(self._project_hash())
         body = journal.summary()
@@ -120,10 +128,26 @@ class WindowJournalMixin:
             self._resume_dialog_open = False
             try:
                 if response == "resume":
-                    self._resume_journal(journal)
+                    if callable(on_finish):
+                        self._resume_journal(
+                            journal, on_finish=on_finish)
+                    else:
+                        self._resume_journal(journal)
                 elif response == "start_over":
                     discard_journal(getattr(self, "state_file_path", None))
-                    self._begin_new_run(discard_existing=False)
+                    if callable(on_finish):
+                        self._begin_new_run(
+                            discard_existing=False, on_finish=on_finish)
+                    else:
+                        self._begin_new_run(discard_existing=False)
+                elif callable(on_finish):
+                    # The assistant is waiting for a terminal event even
+                    # though this run never started.
+                    from isoxya.app.events import RunFinished
+                    on_finish(RunFinished(
+                        message="Run cancelled before it started.",
+                        stopped=True, run_id=journal.run_id,
+                        status="stopped"))
             finally:
                 dialog.destroy()
                 # A cancelled resume starts no run; tell the manager so it
@@ -134,10 +158,20 @@ class WindowJournalMixin:
 
         dialog.connect("response", on_response)
         dialog.present()
+        return True
 
-    def _resume_journal(self, journal):
+    def _resume_journal(self, journal, on_finish=None):
         self.run_journal = journal
         self.run_id = journal.run_id or uuid.uuid4().hex
+        self._run_scoped = False
+        self._run_scope_actions = None
+        # An assistant-started resume is still a probe: keep run-end desktop
+        # notices quiet without treating the journal as a scoped run.
+        self._test_run_actions = (
+            self.actions if callable(on_finish) else None)
+        self._test_run_label = ""
+        self._test_run_callback = on_finish
+        self._test_run_on_finish = on_finish
         self.run_deadline = self._compute_run_deadline()
         self.skipped_count = journal.skipped_count
         self.stop_requested = False
@@ -171,6 +205,20 @@ class WindowJournalMixin:
             notify = getattr(self, "_notify_run_ui_observer", None)
             if callable(notify):
                 notify()
+            if callable(on_finish):
+                # The assistant must not wait forever on a resumed run that
+                # is already sitting at its failure decision.  Report it once;
+                # the editor keeps Retry/Skip available for the user.
+                from isoxya.app.events import RunFailed
+                callback = self._test_run_callback
+                self._test_run_callback = None
+                self._test_run_on_finish = None
+                callback(RunFailed(
+                    message=(
+                        f"Resuming the run that failed at action {index + 1}."),
+                    failed_index=index, failed_action=action,
+                    snapshot=snapshot, error=journal.error(),
+                    run_id=self.run_id))
             return
         start_index = min(journal.next_index, len(self.actions))
         self.is_running = True

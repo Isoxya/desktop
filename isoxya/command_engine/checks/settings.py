@@ -16,19 +16,21 @@ from isoxya.projects.core.naming import (
     is_safe_project_name, strip_project_extension,
 )
 from isoxya.projects.core.subflows import (
-    SUBFLOW_TAB_SEPARATE, normalize_subflow_tab_mode,
-    normalize_subflow_tab_profile,
+    SUBFLOW_TAB_SEPARATE, normalize_subflow_resolution,
+    normalize_subflow_tab_mode, normalize_subflow_tab_profile,
 )
 from isoxya.settings.encoding import canonical_selector
 from isoxya.settings.failure import (
     normalize_failure_behavior, normalize_failure_max_retries,
     normalize_failure_retry_window, normalize_failure_wait,
 )
+from isoxya.settings.project_resolution import parse_project_resolution
 from isoxya.settings.success import (
     normalize_notify_on_failure, normalize_notify_on_success,
     normalize_success_behavior, normalize_success_max_restarts,
     normalize_success_restart_window,
 )
+from isoxya.settings.triggers import TriggerError, parse_triggers_json
 
 
 def _check_project_settings(provided, project, command):
@@ -43,7 +45,7 @@ def _check_project_settings(provided, project, command):
     for key, value in settings.items():
         if key not in allowed:
             return False
-        if key == "lock" or key == "subflow_protected":
+        if key == "lock":
             if not variable_module.parses("boolean", value):
                 return False
         elif key in ("subflow_description", "subflow_inputs",
@@ -63,6 +65,17 @@ def _check_project_settings(provided, project, command):
                 if not normalize_subflow_tab_profile(value):
                     return False
             except Exception:
+                return False
+        elif key == "subflow_resolution":
+            try:
+                normalize_subflow_resolution(value)
+            except Exception:
+                return False
+        elif key == "default_selector":
+            if canonical_selector(value) is None:
+                return False
+        elif key == "project_resolution":
+            if parse_project_resolution(value) is None:
                 return False
         elif key == "on_run_end_fail":
             try:
@@ -96,6 +109,11 @@ def _check_project_settings(provided, project, command):
                 return False
         elif key == "notify_on_failure":
             if normalize_notify_on_failure(value, None) is None:
+                return False
+        elif key == "triggers":
+            try:
+                parse_triggers_json(value)
+            except TriggerError:
                 return False
         elif not str(value or "").strip():
             return False
@@ -163,6 +181,15 @@ def _check_project_settings(provided, project, command):
                 browser_token_for_config(
                     getattr(project, "webdriver_config", None)))
         except SelectionError:
+            return False
+    if "subflow_resolution" in settings:
+        try:
+            mode = normalize_subflow_tab_mode(
+                settings.get("subflow_tab_mode",
+                             getattr(project, "subflow_tab_mode", None)))
+        except Exception:
+            return False
+        if mode != SUBFLOW_TAB_SEPARATE:
             return False
     return True
 

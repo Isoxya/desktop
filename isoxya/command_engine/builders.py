@@ -5,7 +5,9 @@ Dialogs and the palette use these so every path writes the same syntax and
 escapes the separator in exactly one place.
 """
 
-from isoxya.actions.registry import get_spec, normalize_action
+from isoxya.actions.registry import (
+    get_spec, normalize_action, normalize_action_settings,
+)
 from isoxya.actions.spec import RETRY_PARAMS
 from isoxya.command_engine.language import (
     SEPARATOR, CommandError, escape_piece,
@@ -79,26 +81,31 @@ def variable_parent_command(reference, parent):
     return _variable_line("variables", "parent", str(reference), str(parent))
 
 
-def action_command(action, is_new=False):
-    """The command line that adds or changes an action.
+def action_command(action, is_new=False, verb=None):
+    """The command line that adds, changes, or executes an action.
 
     A dialog builds the whole action, asks for this line, and lets the
     command engine carry it out.  Every setting of the schema is written, so
     the line says exactly what the form showed -- including a setting the
-    user emptied.
+    user emptied.  ``verb`` lets a caller ask for ``actions\\execute`` without
+    duplicating the line builder.
     """
     name = str(action.get("name") or "")
     spec = get_spec(name)
     if spec is None:
         raise CommandError(f"There is no action called \"{name}\".")
 
-    if is_new:
-        pieces = ["actions", "add", name]
-    else:
+    if verb is None:
+        verb = "add" if is_new else "edit"
+    if verb in ("add", "execute"):
+        pieces = ["actions", verb, name]
+    elif verb == "edit":
         action_id = str(action.get("id") or "").strip()
         if not action_id:
             raise CommandError("This action has no id, so it cannot be changed.")
         pieces = ["actions", "edit", action_id]
+    else:
+        raise CommandError(f"There is no action command called \"{verb}\".")
 
     for param in spec.params:
         value = action.get(param.key, param.default)
@@ -139,6 +146,8 @@ def action_with_settings(project, action, settings):
         if merged.get(key) in (None, ""):
             merged[key] = value
     spec = get_spec(str(merged.get("name") or ""))
+    if spec is not None:
+        settings = normalize_action_settings(spec, settings)
     for key, value in settings.items():
         param = spec.param(key) if spec is not None else None
         target_key = param.key if param is not None else key

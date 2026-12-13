@@ -9,6 +9,7 @@ from isoxya.ai.agent.tools.browser import (
 )
 from isoxya.ai.agent.tools.common import ToolError
 from isoxya.ai.agent.tools.registry import execute_tool, prepare_tool
+from isoxya.ai.runtime.approvals import ApprovalDecision
 
 
 
@@ -16,10 +17,14 @@ from isoxya.ai.agent.tools.registry import execute_tool, prepare_tool
 class AIToolRunnerMixin:
     """Runs prepared tools on the GTK main thread."""
 
+    def _ai_stop_requested(self, cancel):
+        """Whether the editor's active AI run was asked to stop."""
+        return bool(cancel is not None and cancel.is_set())
+
     def _ai_wait_for_test_run(self, message, waiter, run_id, cancel):
         """Wait on the worker for a run bar test run to finish.
 
-        ``waiter`` is handed back by ``test_run`` after it starts the run.
+        ``waiter`` is handed back by ``run_command`` after it starts the run.
         The main thread must stay free for the run bar's own event loop, so
         this method only runs from the agent worker thread.
         """
@@ -31,7 +36,7 @@ class AIToolRunnerMixin:
                     and run_id != getattr(self, "_ai_run_id", None)):
                 self._ai_call_main(self._ai_stop_test_run)
                 raise agent_module.AgentCancelled()
-            if cancel is not None and cancel.is_set():
+            if self._ai_stop_requested(cancel):
                 self._ai_call_main(self._ai_stop_test_run)
                 self._ai_call_main(
                     lambda: self._ai_set_tool_status(
@@ -64,12 +69,16 @@ class AIToolRunnerMixin:
                 content += f"\nFailed action: {failed}"
             if error and error not in content:
                 content += f"\nError: {error}"
+            content += "\nUse run_log for the full journal."
         payload = {
             "ok": ok,
             "status": status,
             "message": str(result.get("message") or ""),
             "failed_action": str(result.get("failed_action") or ""),
             "error": str(result.get("error") or ""),
+            "run_id": str(result.get("run_id") or ""),
+            "hint": ("Use run_log for the full journal."
+                     if not ok and status != "stopped" else ""),
         }
         content += "\n" + json.dumps(payload, ensure_ascii=False)
         self._ai_call_main(
@@ -98,8 +107,18 @@ class AIToolRunnerMixin:
         if (run_id is not None
                 and run_id != getattr(self, "_ai_run_id", None)):
             raise agent_module.AgentCancelled()
-        if cancel is not None and cancel.is_set():
+        if self._ai_stop_requested(cancel):
             raise agent_module.AgentCancelled()
+        if run_id is not None:
+            page_error = self._ai_page_conflict(run_id)
+            if page_error:
+                self._ai_cancel_active_run(page_error)
+                return {
+                    "ok": False,
+                    "content": page_error,
+                    "code": "stale_state",
+                    "retryable": False,
+                }
 
         call = call if isinstance(call, dict) else {}
         name = str(call.get("name") or "").strip()
@@ -124,18 +143,30 @@ class AIToolRunnerMixin:
                         and run_id != getattr(self, "_ai_run_id", None)):
                     return {"prepared": None, "message": None,
                             "error": "Cancelled."}
-                if cancel is not None and cancel.is_set():
+                if self._ai_stop_requested(cancel):
                     return {"prepared": None, "message": None,
                             "error": "Cancelled."}
+                request = None
+                decision = None
                 try:
-                    if self._ai_mode() == "agent" and name == "run_command":
-                        raise ToolError(
-                            "Agent mode cannot change the project. Use the "
-                            "browser tools instead.")
                     prepared = prepare_tool(
                         self, name, arguments,
                         browser_anchor=getattr(
                             self, "_ai_browser_anchor", None))
+                    if (self._ai_mode() == "agent"
+                            and name == "run_command"
+                            and not prepared.get("agent_allowed")):
+                        raise ToolError(
+                            "Agent mode can run actions\\execute, run\\action, "
+                            "run\\document, and run\\stop, but it cannot change "
+                            "the project.")
+                    request, decision = self._ai_check_approval(
+                        prepared, arguments, run_id)
+                    if decision in (
+                            ApprovalDecision.DENY,
+                            ApprovalDecision.CANCEL):
+                        raise ToolError(
+                            self._ai_approval_denied_message(request))
                 except ToolError as exc:
                     error = str(exc)
                     if message is None:
@@ -160,10 +191,12 @@ class AIToolRunnerMixin:
                 is_question = prepared.get("kind") == "question"
                 is_gate = prepared.get("kind") == "browser_gate"
                 is_write = prepared.get("kind") in ("write", "browser_write")
-                is_run = prepared.get("kind") == "run"
-                needs_approval = (
-                    (is_write and not self.ai_auto_approve_edits)
-                    or (is_run and not self.ai_auto_approve_runs))
+                is_run = prepared.get("kind") in ("run", "do")
+                if (is_write or is_run) and decision is None:
+                    # A prepared approval kind must never fall through to an
+                    # unapproved run just because a decision went missing.
+                    decision = ApprovalDecision.ASK
+                needs_approval = decision is ApprovalDecision.ASK
                 if is_question or is_gate:
                     status = "awaiting_answer"
                 elif needs_approval:
@@ -197,23 +230,37 @@ class AIToolRunnerMixin:
                     # first click always has something to open.
                     waiter = self._ai_wait_for_approval(message)
                 return {"prepared": prepared, "message": message,
-                        "waiter": waiter}
+                        "waiter": waiter, "request": request,
+                        "decision": decision}
 
             def reprepare():
                 """Re-check the tool after a gate or an approval."""
                 if (run_id is not None
                         and run_id != getattr(self, "_ai_run_id", None)):
                     return {"prepared": None, "error": "Cancelled."}
-                if cancel is not None and cancel.is_set():
+                if self._ai_stop_requested(cancel):
                     return {"prepared": None, "error": "Cancelled."}
                 try:
                     fresh = prepare_tool(
                         self, name, arguments,
                         browser_anchor=getattr(
                             self, "_ai_browser_anchor", None))
+                    request, decision = self._ai_check_approval(
+                        fresh, arguments, run_id)
+                    if decision in (
+                            ApprovalDecision.DENY,
+                            ApprovalDecision.CANCEL):
+                        return {
+                            "prepared": None,
+                            "request": request,
+                            "decision": decision,
+                            "error": self._ai_approval_denied_message(
+                                request),
+                        }
                 except ToolError as exc:
                     return {"prepared": None, "error": str(exc)}
-                return {"prepared": fresh, "error": None}
+                return {"prepared": fresh, "error": None,
+                        "request": request, "decision": decision}
 
             def wait_for(waiter):
                 while not waiter["event"].wait(0.1):
@@ -221,7 +268,7 @@ class AIToolRunnerMixin:
                             and run_id != getattr(
                                 self, "_ai_run_id", None)):
                         raise agent_module.AgentCancelled()
-                    if cancel is not None and cancel.is_set():
+                    if self._ai_stop_requested(cancel):
                         self._ai_call_main(
                             lambda: self._ai_cancel_tool(message))
                         raise agent_module.AgentCancelled()
@@ -230,8 +277,13 @@ class AIToolRunnerMixin:
                 nonlocal prepared, prepared_box
                 prepared = fresh["prepared"]
                 self._ai_remember_browser_anchor(prepared)
-                prepared_box = {"prepared": prepared, "message": message,
-                                "waiter": None}
+                prepared_box = {
+                    "prepared": prepared,
+                    "message": message,
+                    "waiter": None,
+                    "request": fresh.get("request"),
+                    "decision": fresh.get("decision"),
+                }
                 self._ai_call_main(
                     lambda: self._ai_apply_prepared(message, prepared))
                 self._ai_call_main(
@@ -243,6 +295,8 @@ class AIToolRunnerMixin:
                 raise agent_module.AgentCancelled()
             message = prepared_box.get("message")
             prepared = prepared_box.get("prepared")
+            request = prepared_box.get("request")
+            decision = prepared_box.get("decision")
             if prepared is None:
                 return {
                     "ok": False,
@@ -259,6 +313,19 @@ class AIToolRunnerMixin:
                         "content": "The tool could not be prepared.",
                     }
                 kind = prepared.get("kind")
+                request = prepared_box.get("request")
+                decision = prepared_box.get("decision")
+                if (kind in ("write", "browser_write", "run", "do")
+                        and decision is None):
+                    decision = ApprovalDecision.ASK
+                if decision in (
+                        ApprovalDecision.DENY,
+                        ApprovalDecision.CANCEL):
+                    error = self._ai_approval_denied_message(request)
+                    self._ai_call_main(
+                        lambda: self._ai_set_tool_status(
+                            message, "denied", error))
+                    return {"ok": False, "content": error}
 
                 if kind == "browser_gate":
                     gate_rounds += 1
@@ -298,7 +365,10 @@ class AIToolRunnerMixin:
                             lambda: self._ai_set_tool_status(
                                 message, "denied", content))
                         self._ai_browser_anchor = None
-                        return {"ok": False, "content": content}
+                        return {
+                            "ok": False, "content": content,
+                            "code": "denied", "retryable": False,
+                        }
                     try:
                         self._ai_call_main(
                             lambda: resolve_browser_gate(
@@ -355,12 +425,7 @@ class AIToolRunnerMixin:
                     return {"ok": True, "content": str(answer)}
 
                 needs_approval = (
-                    (kind in ("write", "browser_write")
-                     and not self.ai_auto_approve_edits
-                     and not approved)
-                    or (kind == "run"
-                        and not self.ai_auto_approve_runs
-                        and not approved))
+                    decision is ApprovalDecision.ASK and not approved)
                 if needs_approval:
                     waiter = prepared_box.get("waiter")
                     if waiter is None:
@@ -375,28 +440,30 @@ class AIToolRunnerMixin:
                         self._ai_call_main(
                             lambda: self._ai_set_tool_status(
                                 message, "denied", "Denied by user."))
-                        return {"ok": False, "content": "Denied by user."}
+                        return {
+                            "ok": False, "content": "Denied by user.",
+                            "code": "denied", "retryable": False,
+                        }
                     if choice == "cancel":
                         self._ai_call_main(
                             lambda: self._ai_set_tool_status(
                                 message, "cancelled", "Cancelled."))
                         raise agent_module.AgentCancelled()
-                    if choice == "always":
-                        if kind == "run":
-                            self._ai_call_main(
-                                lambda: setattr(
-                                    self, "ai_auto_approve_runs", True))
-                        else:
-                            self._ai_call_main(
-                                lambda: setattr(
-                                    self, "ai_auto_approve_edits", True))
+                    if choice == "always" and request is not None:
+                        # Scope the session rule to this command/action
+                        # rather than switching on a global auto-approval.
+                        self._ai_approval_service().remember(
+                            request, ApprovalDecision.ALLOW_COMMAND)
                     if choice not in ("allow", "always"):
                         # A closed or lost approval card must never run the
                         # tool by accident.
                         self._ai_call_main(
                             lambda: self._ai_set_tool_status(
                                 message, "denied", "Denied by user."))
-                        return {"ok": False, "content": "Denied by user."}
+                        return {
+                            "ok": False, "content": "Denied by user.",
+                            "code": "denied", "retryable": False,
+                        }
                     approved = True
                     self._ai_call_main(
                         lambda: self._ai_set_tool_status(
@@ -421,7 +488,11 @@ class AIToolRunnerMixin:
                     "Running the commands…"
                     if isinstance(batch, list) and len(batch) > 1
                     else "Running the command…")
+            elif kind == "plan":
+                running_text = "Updating the plan…"
             elif kind == "run":
+                running_text = "Running the automation…"
+            elif kind == "do":
                 running_text = "Running the automation…"
             elif kind in ("browser_write", "browser_control"):
                 running_text = "Using the built-in browser…"
@@ -432,7 +503,7 @@ class AIToolRunnerMixin:
             self._ai_call_main(
                 lambda: self._set_ai_status(running_text))
 
-            if cancel is not None and cancel.is_set():
+            if self._ai_stop_requested(cancel):
                 self._ai_call_main(
                     lambda: self._ai_set_tool_status(
                         message, "cancelled", "Cancelled."))
@@ -449,7 +520,7 @@ class AIToolRunnerMixin:
                         "ok": False,
                         "content": f"Tool failed: {exc}",
                     }
-                outcome = outcome if isinstance(outcome, dict) else {}
+                outcome = outcome if hasattr(outcome, "get") else {}
                 if outcome.get("browser_anchor_set"):
                     self._ai_browser_anchor = outcome.get("browser_anchor")
                 if outcome.get("await_run") is not None:
@@ -457,6 +528,7 @@ class AIToolRunnerMixin:
                     # here would block the GTK main loop, so the worker does
                     # it below, outside ``_ai_call_main``.
                     return outcome
+                self._ai_sync_run_page()
                 status = "done" if outcome.get("ok") else "error"
                 content = str(outcome.get("content") or "")
                 if not content:
@@ -466,10 +538,12 @@ class AIToolRunnerMixin:
                 return outcome
 
             outcome = self._ai_call_main(execute)
-            waiter = outcome.get("await_run") if isinstance(outcome, dict) else None
+            waiter = (outcome.get("await_run")
+                      if hasattr(outcome, "get") else None)
             if waiter is not None:
                 outcome = self._ai_wait_for_test_run(
                     message, waiter, run_id, cancel)
+                self._ai_call_main(self._ai_sync_run_page)
             if (run_id is not None
                     and run_id != getattr(self, "_ai_run_id", None)):
                 raise agent_module.AgentCancelled()

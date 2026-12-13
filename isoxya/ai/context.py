@@ -30,16 +30,36 @@ SUMMARY_TOOL_LIMIT = 6000
 SUMMARY_ENTRY_LIMIT = 12000
 
 SUMMARY_SYSTEM_PROMPT = """You compact a long assistant conversation so \
-another assistant can take over without losing the thread. Write a concise, \
-structured Markdown summary. Preserve:
-- the user's objective, constraints, and preferences
-- decisions made and why
-- work completed, files or pages involved, and changes applied
-- current work, open questions, blockers, and failed attempts
-- concrete next steps
-Include exact names, IDs, URLs, commands, variable names, and error messages \
-when they matter. Do not invent anything. Do not call tools. Output only the \
-summary."""
+another assistant can take over without losing the thread. Write concise, \
+structured Markdown with exactly these sections:
+
+## Goal and constraints
+The user's objective, limits, preferences, and any instruction that still \
+applies.
+
+## Plan and progress
+The latest plan, completed steps, the step in progress, and anything blocked. \
+The newest `update_plan` result is authoritative; do not replace it with an \
+older plan.
+
+## Next step
+The next concrete action, including the action ID and setting to change.
+
+## Decisions
+Choices already made and the reason, especially rejected selectors or \
+settings.
+
+## Probed context
+Exact selectors, selector strategies, URLs, page titles, element names, \
+variable paths and types, action IDs, commands, and error messages that the \
+next assistant must not rediscover.
+
+## Work completed
+Changes applied and the files, pages, or actions involved.
+
+Keep the system prompt and its constraints intact in meaning. Include exact \
+names, IDs, URLs, commands, variables, and errors when they matter. Do not \
+invent anything. Do not call tools. Output only the summary."""
 
 
 class CompactionCancelled(Exception):
@@ -204,12 +224,19 @@ def transcript_for_summary(chat, max_tokens):
         budget_chars = int(
             UNKNOWN_SUMMARY_INPUT_TOKENS * rate_limit.CHARS_PER_TOKEN)
 
+    entries = [item for item in (chat or []) if isinstance(item, dict)]
     blocks = []
-    for index, entry in enumerate(
-            [item for item in (chat or []) if isinstance(item, dict)]):
+    plan_index = None
+    plan_block = ""
+    for index, entry in enumerate(entries):
         block = _entry_block(entry)
-        if block:
-            blocks.append((index, block))
+        if not block:
+            continue
+        blocks.append((index, block))
+        if (str(entry.get("role") or "").lower() == "tool"
+                and str(entry.get("name") or "") == "update_plan"):
+            plan_index = index
+            plan_block = block
     if not blocks:
         return ""
 
@@ -224,6 +251,18 @@ def transcript_for_summary(chat, max_tokens):
             break
         selected[index] = block
         used += needed
+
+    # A long tool history can push the latest plan out of the newest tail.
+    # Always carry it forward, clipped if necessary, before filling the tail.
+    if plan_index is not None and plan_index not in selected:
+        plan_budget = max(500, int(budget_chars * 0.25))
+        chosen = (
+            _clip(plan_block, plan_budget)
+            if len(plan_block) > plan_budget else plan_block)
+        needed = len(chosen) + (2 if selected else 0)
+        if used + needed <= budget_chars:
+            selected[plan_index] = chosen
+            used += needed
 
     for index, block in reversed(blocks):
         if index in selected:
@@ -343,8 +382,50 @@ def summary_message(summary, when="", message_id=""):
     return message
 
 
+def pinned_request_message(chat):
+    """The first real user request, kept verbatim through compaction.
+
+    Returns ``(message, source_entry)``.  A message already marked as pinned
+    is reused so repeated compactions do not lose the original constraints.
+    """
+    entries = [entry for entry in (chat or []) if isinstance(entry, dict)]
+    for entry in entries:
+        if not entry.get("pinned_request"):
+            continue
+        content = str(entry.get("content") or "").strip()
+        if content:
+            return {
+                "role": "user",
+                "content": content,
+                "pinned_request": True,
+            }, entry
+    for entry in entries:
+        if entry.get("compaction"):
+            continue
+        if str(entry.get("role") or "").strip().lower() != "user":
+            continue
+        content = str(entry.get("content") or "").strip()
+        if content:
+            return {
+                "role": "user",
+                "content": content,
+                "pinned_request": True,
+            }, entry
+    return None, None
+
+
 def compacted_chat(summary, chat, keep_tokens=DEFAULT_KEEP_TOKENS,
                    when="", message_id=""):
-    """Return the replacement chat: one summary plus the recent exact part."""
+    """Return the replacement chat: summary, pinned request, recent exact part."""
     _older, recent = split_for_compaction(chat, keep_tokens)
-    return [summary_message(summary, when, message_id)] + recent, recent
+    pinned, pinned_source = pinned_request_message(chat)
+    if pinned is not None:
+        recent = [
+            entry for entry in recent
+            if not entry.get("pinned_request") and entry is not pinned_source
+        ]
+    replacement = [summary_message(summary, when, message_id)]
+    if pinned is not None:
+        replacement.append(pinned)
+    replacement.extend(recent)
+    return replacement, recent
