@@ -174,18 +174,43 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn('icon_name=Icon.APP_SETTINGS', manager)
         self.assertIn("header_bar.pack_start(self.settings_btn)", manager)
         self.assertNotIn("header_bar.pack_end(self.settings_btn)", manager)
-        self.assertIn("opener(transient_for=self)", manager)
+        self.assertIn("return opener()", manager)
         self.assertIn("def open_settings_window", session)
-        self.assertIn("transient_for=None", settings)
-        self.assertIn("transient_for=transient_for", session)
+        self.assertNotIn("super().__init__(transient_for", settings)
+        opening = session[session.index("def open_settings_window"):]
+        opening = opening[:opening.index("def _schedule_settings_onboarding")]
+        self.assertNotIn("transient_for", opening)
 
-    def test_settings_window_attaches_to_the_main_window(self):
+    def test_settings_window_is_independent_but_owned_by_the_editor(self):
         settings = (REPO_ROOT / "isoxya" / "ui" / "settings" /
                     "window.py").read_text(encoding="utf-8")
-        self.assertIn(
-            "super().__init__(transient_for=transient_for or parent, modal=True)",
-            settings)
+        self.assertIn("super().__init__()", settings)
+        self.assertNotIn("modal=True", settings)
+        self.assertIn("self.set_application(application)", settings)
+        self.assertIn("self.set_destroy_with_parent(True)", settings)
         self.assertIn("self.parent_window = parent", settings)
+        self.assertIn("self._isoxya_editor_owned = parent", settings)
+
+    def test_detached_panels_are_independent_windows(self):
+        sidebar = (REPO_ROOT / "isoxya" / "ui" / "shell" /
+                   "sidebar.py").read_text(encoding="utf-8")
+        self.assertNotIn("Adw.Window(transient_for=self)", sidebar)
+        self.assertIn("self._prepare_detached_window(", sidebar)
+        self.assertIn("window.set_application(application)", sidebar)
+        self.assertIn("window.set_modal(False)", sidebar)
+        self.assertIn("window.set_destroy_with_parent(True)", sidebar)
+        self.assertIn("window._isoxya_editor_owned = self", sidebar)
+
+    def test_independent_windows_can_move_freely_but_close_with_the_editor(self):
+        app = (REPO_ROOT / "isoxya" / "main.py").read_text(encoding="utf-8")
+        manager = (REPO_ROOT / "isoxya" / "ui" / "projects" /
+                   "manager.py").read_text(encoding="utf-8")
+        self.assertIn("def _close_editor_owned_windows", app)
+        self.assertIn('getattr(window, "_isoxya_editor_owned", None)', app)
+        self.assertIn("if window.get_transient_for() is editor:", app)
+        self.assertNotIn("super().__init__(transient_for=parent, modal=True)",
+                         manager)
+        self.assertIn("self.set_application(application)", manager)
 
     def test_new_projects_start_without_actions_or_variables(self):
         manager = (REPO_ROOT / "isoxya" / "ui" / "projects" /
@@ -258,6 +283,168 @@ class WindowStructureTest(unittest.TestCase):
                       recorder)
         self.assertIn('config.get("default_selector"', recorder)
         self.assertIn("window.__eyedropperBy", frame)
+
+    def test_coordinate_picker_tool_has_axis_menu_and_copies_value(self):
+        icon_names = (REPO_ROOT / "isoxya" / "icon_names.py").read_text(
+            encoding="utf-8")
+        embedded = (REPO_ROOT / "isoxya" / "ui" / "browser" /
+                    "embedded.py").read_text(encoding="utf-8")
+        recorder = (REPO_ROOT / "isoxya" / "ui" / "browser" /
+                    "recorder.py").read_text(encoding="utf-8")
+        tabs = (REPO_ROOT / "isoxya" / "ui" / "browser" /
+                "tabs.py").read_text(encoding="utf-8")
+        frame = (REPO_ROOT / "isoxya" / "ui" / "browser" /
+                 "frame_scripts.py").read_text(encoding="utf-8")
+        styles = (REPO_ROOT / "isoxya" / "ui" / "shell" /
+                  "style_panels.py").read_text(encoding="utf-8")
+        icon_path = (REPO_ROOT / "assets" / "icons" / "Isoxya" /
+                     "symbolic" / "actions" /
+                     "crosshair-symbolic.svg")
+        self.assertIn('CROSSHAIR = "crosshair-symbolic"', icon_names)
+        self.assertTrue(icon_path.is_file())
+        icon_svg = icon_path.read_text(encoding="utf-8")
+        self.assertIn("M 11 8 L 5 8 M 8 5 L 8 11", icon_svg)
+        self.assertIn("foreground-stroke", icon_svg)
+        self.assertIn("Icon.CROSSHAIR", embedded)
+        self.assertIn("coordinate_picker_btn", embedded)
+        self.assertIn("coordinate_picker_axis_btn", embedded)
+        self.assertIn("browser_page_overlay = Gtk.Overlay()", embedded)
+        self.assertIn("coordinate_picker_overlay_canvas", embedded)
+        self.assertIn("coordinate_picker_overlay_bar", embedded)
+        self.assertIn("coordinate_picker_overlay_labels", embedded)
+        self.assertIn('("x", "X:0.0")', embedded)
+        self.assertIn('("y", "Y:0.0")', embedded)
+        self.assertIn("Gtk.EventControllerMotion()", embedded)
+        self.assertIn("on_coordinate_picker_overlay_motion", embedded)
+        self.assertIn("Gtk.EventControllerKey()", embedded)
+        self.assertIn("on_coordinate_picker_key_pressed", embedded)
+        self.assertIn("Gtk.PropagationPhase.CAPTURE", embedded)
+        for removed in ("Prs", "Size:1.0", "P: 1 / 1", "Xv:0.0", "Yv:0.0"):
+            self.assertNotIn(removed, embedded)
+        self.assertNotIn("coordinate_picker_banner_revealer", embedded)
+        self.assertIn("_toggle_coordinate_picker_axis_menu", embedded)
+        self.assertIn("_refresh_coordinate_picker_button", embedded)
+        self.assertIn("COORDINATE_PICKER_AXES = (\"X\", \"Y\")", recorder)
+        self.assertIn("_pick_coordinate_picker_axis", recorder)
+        self.assertIn("on_coordinate_picker_key_pressed", recorder)
+        self.assertIn("active_browser_tool", recorder)
+        self.assertIn("BROWSER_TOOLS", recorder)
+        self.assertIn("def _set_active_browser_tool", recorder)
+        self.assertIn('force_fixed("coordinate picking")', recorder)
+        self.assertNotIn("coordinate_picker_banner_revealer", recorder)
+        self.assertIn("_set_coordinate_picker_overlay_active", recorder)
+        self.assertIn("_update_coordinate_picker_overlay_point", recorder)
+        self.assertIn("def on_coordinate_received", recorder)
+        self.assertIn("clipboard.set(str(value))", recorder)
+        self.assertIn("coordinateHandler", tabs)
+        self.assertIn("coordinateHandler", frame)
+        self.assertIn(".coordinate-picker-overlay-bar", styles)
+        self.assertIn(".coordinate-picker-overlay-cell-active", styles)
+        self.assertNotIn(".coordinate-picker-overlay-cell-red", styles)
+        self.assertNotIn(".coordinate-picker-banner", styles)
+        overlay = (REPO_ROOT / "isoxya" / "ui" / "browser" /
+                   "coordinate_overlay.py").read_text(encoding="utf-8")
+        self.assertIn("def _set_coordinate_picker_overlay_active", overlay)
+        self.assertIn("def on_coordinate_picker_overlay_motion", overlay)
+        self.assertIn("def _sync_coordinate_picker_overlay_axis", overlay)
+        self.assertIn("coordinate-picker-overlay-cell-active", overlay)
+        self.assertIn("coordinate_picker_overlay_widget_point", overlay)
+        for removed in ("P: 1 / 1", "Xv", "Yv", "Prs", "Size:"):
+            self.assertNotIn(removed, overlay)
+        self.assertIn("cursor: crosshair !important", frame)
+        self.assertNotIn("data:image/svg+xml", frame)
+        self.assertNotIn("__isoxya_coordinate_picker_ui", frame)
+
+    def test_browser_capture_tools_share_one_active_state(self):
+        recorder = (REPO_ROOT / "isoxya" / "ui" / "browser" /
+                    "recorder.py").read_text(encoding="utf-8")
+        build = (REPO_ROOT / "isoxya" / "ui" / "shell" /
+                 "build.py").read_text(encoding="utf-8")
+        for marker in (
+                "BROWSER_TOOL_RECORDER",
+                "BROWSER_TOOL_EYEDROPPER",
+                "BROWSER_TOOL_COORDINATE_PICKER",
+                "def active_browser_tool",
+                "def _set_active_browser_tool",
+                "self.active_browser_tool = tool",
+                "def on_coordinate_picker_key_pressed"):
+            self.assertIn(marker, recorder)
+        for old_assignment in (
+                "self.is_recording =",
+                "self.eyedropper_active =",
+                "self.coordinate_picker_active ="):
+            self.assertNotIn(old_assignment, recorder)
+        self.assertIn("self.active_browser_tool = None", build)
+
+    def test_recorder_mode_menu_only_changes_the_record_mode(self):
+        embedded = (REPO_ROOT / "isoxya" / "ui" / "browser" /
+                    "embedded.py").read_text(encoding="utf-8")
+        recorder = (REPO_ROOT / "isoxya" / "ui" / "browser" /
+                    "recorder.py").read_text(encoding="utf-8")
+        self.assertIn("record_mode_btn", embedded)
+        self.assertIn("_toggle_record_mode_menu", embedded)
+        self.assertIn("Gtk.Button(icon_name=Icon.RECORD)", embedded)
+        self.assertIn("RECORDER_MODE_NORMAL", recorder)
+        self.assertIn("RECORDER_MODE_COORDINATES", recorder)
+        self.assertIn("_pick_recorder_mode", recorder)
+        self.assertIn('preferences["recorder_mode"] = mode', recorder)
+        self.assertIn("_force_fixed_browser_viewport", recorder)
+        self.assertIn('force_fixed("coordinate recording")', recorder)
+
+    def test_coordinate_mode_locks_the_panel_viewport(self):
+        recorder = (REPO_ROOT / "isoxya" / "ui" / "browser" /
+                    "recorder.py").read_text(encoding="utf-8")
+        viewport = (REPO_ROOT / "isoxya" / "ui" / "browser" /
+                    "viewport.py").read_text(encoding="utf-8")
+        self.assertIn("def _recorder_locks_fixed_viewport", recorder)
+        self.assertIn("RECORDER_MODE_COORDINATES", recorder)
+        self.assertIn("refresh_viewport = getattr(", recorder)
+        self.assertIn("def _browser_viewport_locked_to_fixed", viewport)
+        self.assertIn("_browser_viewport_locked_to_fixed()", viewport)
+        self.assertIn("def on_browser_viewport_btn_toggled", viewport)
+        self.assertIn(
+            "Coordinates mode requires the 1024 × 720 browser ", viewport)
+        self.assertIn(
+            "Switch the recorder to Normal mode to use the ", viewport)
+
+    def test_recorder_settings_offer_the_hard_actions(self):
+        page = (REPO_ROOT / "isoxya" / "ui" / "settings" / "pages" /
+                "recorder.py").read_text(encoding="utf-8")
+        for name in ("Click_Coordinates", "Hover_Coordinates", "Press_Keys",
+                     "Drag_and_Drop_Coordinates"):
+            self.assertIn(f'("{name}",', page)
+
+    def test_hard_actions_warn_outside_the_fixed_viewport(self):
+        runner = (REPO_ROOT / "isoxya" / "ui" / "shell" /
+                  "runner.py").read_text(encoding="utf-8")
+        warning = (REPO_ROOT / "isoxya" / "ui" / "shell" /
+                   "run_viewport_warning.py").read_text(encoding="utf-8")
+        self.assertIn("viewport_warning_actions(", runner)
+        self.assertIn("present_viewport_warning(", runner)
+        self.assertIn("BROWSER_HARD_ACTIONS_GROUP", warning)
+        self.assertIn('heading="Use the Fixed Browser Viewport?"', warning)
+        self.assertIn('dialog.add_response("run", "Run Anyway")', warning)
+        self.assertIn(
+            'dialog.add_response("fixed", "Use 1024 × 720 and Run")', warning)
+        self.assertIn('force_fixed("hard browser actions")', warning)
+
+    def test_coordinate_recorder_writes_hard_actions(self):
+        recorder = (REPO_ROOT / "isoxya" / "ui" / "browser" /
+                    "recorder.py").read_text(encoding="utf-8")
+        recorder_event = (REPO_ROOT / "isoxya" / "ui" / "browser" /
+                          "recorder_event.py").read_text(encoding="utf-8")
+        frame = (REPO_ROOT / "isoxya" / "ui" / "browser" /
+                 "frame_scripts.py").read_text(encoding="utf-8")
+        for name in ("Click_Coordinates", "Hover_Coordinates", "Press_Keys",
+                     "Drag_and_Drop_Coordinates"):
+            self.assertIn(f'"name": "{name}"', recorder_event)
+        self.assertIn("coordinate_mode", recorder)
+        self.assertIn("coordinates=coordinates", recorder)
+        self.assertIn('"x": x,', recorder_event)
+        self.assertIn('"source_x": sx,', recorder_event)
+        self.assertNotIn('"offset": f"{sx}, {sy}"', recorder_event)
+        self.assertIn("__isoxyaCoordinates", frame)
+        self.assertIn("x: point.x, y: point.y", frame)
 
     def test_browser_first_tab_is_seeded_before_panel_opens(self):
         tabs = (REPO_ROOT / "isoxya" / "ui" / "browser" /
@@ -353,16 +540,17 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("Icon.DELETE", editor)
         self.assertIn("r.set_reveal_child(True)", editor)
 
-    def test_ai_send_button_is_disabled_in_run_mode(self):
+    def test_ai_send_button_queues_a_message_in_run_mode(self):
         chat = (REPO_ROOT / "isoxya" / "ui" / "ai" /
                 "chat_view.py").read_text(encoding="utf-8")
         lock = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                 "lock.py").read_text(encoding="utf-8")
         self.assertIn(
             'run_mode = bool(getattr(self, "is_running", False))', chat)
-        self.assertIn("button.set_sensitive(stopping or not run_mode)", chat)
         self.assertIn(
-            'if text and getattr(self, "is_running", False):', chat)
+            "button.set_sensitive(bool(has_text) or stopping or not run_mode)",
+            chat)
+        self.assertIn('"Send while the automation is running"', chat)
         self.assertIn(
             'update_ai_send = getattr(self, "_ai_update_send_button", None)',
             lock)
@@ -428,12 +616,52 @@ class WindowStructureTest(unittest.TestCase):
             "main_content_box.append(self.journal_revealer)", build)
         self.assertIn(
             "main_content_box.append(self.command_history_revealer)", build)
+        self.assertIn(
+            "main_content_box.append(self.browser_log_revealer)", build)
         self.assertNotIn(
             "self.actions_view.append(self.journal_revealer)", build)
         self.assertNotIn(
             "self.actions_view.append(self.command_history_revealer)", build)
+        self.assertNotIn(
+            "self.actions_view.append(self.browser_log_revealer)", build)
         self.assertNotIn('show_center_view("actions")', status)
         self.assertNotIn('show_center_view("actions")', history)
+
+    def test_browser_log_and_status_live_in_the_editor_status_bar(self):
+        build = (REPO_ROOT / "isoxya" / "ui" / "shell" / "build.py"
+                 ).read_text(encoding="utf-8")
+        status = (REPO_ROOT / "isoxya" / "ui" / "shell" / "status_bar.py"
+                  ).read_text(encoding="utf-8")
+        embedded = (REPO_ROOT / "isoxya" / "ui" / "browser" /
+                    "embedded.py").read_text(encoding="utf-8")
+        panel = (REPO_ROOT / "isoxya" / "ui" / "browser" / "panel.py"
+                 ).read_text(encoding="utf-8")
+        styles = (REPO_ROOT / "isoxya" / "ui" / "shell" /
+                  "style_panels.py").read_text(encoding="utf-8")
+        self.assertIn('title="Browser Log"', build)
+        self.assertIn("build_bottom_console(", build)
+        self.assertIn("self.browser_log_revealer", build)
+        self.assertIn("main_content_box.append(self.browser_log_revealer)",
+                      build)
+        self.assertIn(
+            "host.browser_log_btn = Gtk.Button(icon_name=Icon.GLOBE)",
+            status)
+        self.assertIn("host.status_bar_box.append(host.browser_log_btn)",
+                      status)
+        self.assertNotIn("browser_status_lbl", status)
+        self.assertNotIn("browser_status_marquee", status)
+        self.assertNotIn("browser_status_lbl", panel)
+        self.assertIn("command_status_label", panel)
+        self.assertNotIn("browser_expand_log_btn", embedded)
+        self.assertNotIn("browser_status_lbl", embedded)
+        self.assertNotIn("browser_log_revealer", embedded)
+        self.assertIn("def on_browser_log_clicked", panel)
+        self.assertIn("BottomConsoleRow", panel)
+        self.assertIn(".browser-log-panel", styles)
+        self.assertIn(".browser-log-title", styles)
+        self.assertIn(".browser-log-status", styles)
+        self.assertIn(".browser-log-list row", styles)
+        self.assertNotIn(".browser-status {", styles)
 
     def test_command_history_has_a_header_bar_and_empty_status(self):
         build = (REPO_ROOT / "isoxya" / "ui" / "shell" / "build.py"
@@ -442,8 +670,9 @@ class WindowStructureTest(unittest.TestCase):
                    ).read_text(encoding="utf-8")
         style = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                  "style_panels.py").read_text(encoding="utf-8")
-        self.assertIn('label="Command History"', build)
-        self.assertIn('label="No commands yet"', build)
+        self.assertIn('title="Command History"', build)
+        self.assertIn('empty_status="No commands yet"', build)
+        self.assertIn("build_bottom_console(", build)
         self.assertIn("self.command_history_title_label", build)
         self.assertIn("self.command_history_status_label", build)
         self.assertIn("self._set_command_history_status(entries)", history)
@@ -468,6 +697,22 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("host.pause_btn.set_visible(False)", status_bar)
         self.assertIn("self.pause_btn.set_visible(False)", runner)
 
+    def test_action_group_text_uses_normal_foreground_over_colored_tints(self):
+        style = (REPO_ROOT / "isoxya" / "ui" / "shell" /
+                 "style_panels.py").read_text(encoding="utf-8")
+        start = style.index("/* Action groups look like")
+        group_block = style[start:style.index(".var-row:hover", start)]
+        lines = {line.strip() for line in group_block.splitlines()}
+        self.assertIn("color: @window_fg_color;", lines)
+        for token in ("@accent_color", "@success_color", "@error_color",
+                      "@warning_color", "@purple_3", "@orange_3"):
+            self.assertNotIn(f"color: {token};", lines)
+            self.assertIn(
+                f"background-color: alpha({token}, 0.18);", lines)
+        for color in ("blue", "green", "red", "yellow", "purple", "orange",
+                      "pink", "teal"):
+            self.assertIn(f".action-group-{color} {{", group_block)
+
     def test_status_bar_click_copies_its_visible_text(self):
         status_bar = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                       "status_bar.py").read_text(encoding="utf-8")
@@ -485,6 +730,52 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("def _status_bar_clicked(host, x, y, display=None):",
                       status_bar)
         self.assertIn('Adw.Toast.new("Copied status to clipboard")', status_bar)
+
+    def test_configure_page_separates_identity_browser_and_run_behavior(self):
+        layout = (REPO_ROOT / "isoxya" / "ui" / "settings" / "forms" /
+                  "browser_profile" / "layout.py").read_text(
+                      encoding="utf-8")
+        automatic = (REPO_ROOT / "isoxya" / "ui" / "settings" / "forms" /
+                     "browser_profile" / "automatic_runs.py").read_text(
+                         encoding="utf-8")
+        for title in ("Project", "Subflow", "Browser", "Action Defaults",
+                      "Run Behavior", "When a Run Fails",
+                      "When a Run Succeeds", "Notifications"):
+            self.assertIn(f'"{title}"', layout)
+        self.assertIn('set_title("Automatic Runs")', automatic)
+        self.assertIn('set_title("Automatic Runs Are Paused")', automatic)
+        self.assertIn("InlineTriggerEditor", automatic)
+        self.assertNotIn("TriggerEditorDialog", automatic)
+        self.assertIn("def flush_pending_trigger_edits", automatic)
+        self.assertIn("def discard_pending_trigger_edits", automatic)
+        closing = (REPO_ROOT / "isoxya" / "ui" / "shell" /
+                   "closing.py").read_text(encoding="utf-8")
+        self.assertIn("def _flush_pending_configure_edits", closing)
+        self.assertIn("def _discard_pending_configure_edits", closing)
+        build = (REPO_ROOT / "isoxya" / "ui" / "shell" /
+                 "build.py").read_text(encoding="utf-8")
+        self.assertIn("same_project", build)
+        self.assertIn("_flush_pending_configure_edits", build)
+        self.assertIn("_discard_pending_configure_edits", build)
+        self.assertIn("page.add(project_group)", layout)
+        self.assertIn("page.add(browser_group)", layout)
+        self.assertIn("page.add(behavior_group)", layout)
+        self.assertIn("page.add(notifications_group)", layout)
+        self.assertIn("page.add(self.subflow_call_group)", layout)
+        self.assertIn("page.add(self.subflow_inputs_group)", layout)
+        self.assertIn("page.add(selector_group)", layout)
+        self.assertLess(
+            layout.index("page.add(project_group)"),
+            layout.index("page.add(browser_group)"))
+        self.assertLess(
+            layout.index("page.add(browser_group)"),
+            layout.index("self._build_trigger_group(page)"))
+        self.assertLess(
+            layout.index("self._build_trigger_group(page)"),
+            layout.index("page.add(behavior_group)"))
+        self.assertLess(
+            layout.index("page.add(behavior_group)"),
+            layout.index("page.add(notifications_group)"))
 
     def test_execution_settings_live_only_in_preferences(self):
         layout = (REPO_ROOT / "isoxya" / "ui" / "settings" / "forms" /
@@ -525,6 +816,10 @@ class WindowStructureTest(unittest.TestCase):
         layout = (REPO_ROOT / "isoxya" / "ui" / "settings" / "forms" /
                   "browser_profile" / "layout.py").read_text(
                       encoding="utf-8")
+        subflow_call = (
+            REPO_ROOT / "isoxya" / "ui" / "settings" / "forms" /
+            "browser_profile" / "subflow_call.py").read_text(
+                encoding="utf-8")
         session = (REPO_ROOT / "isoxya" / "ui" / "shell" /
                    "subflow_settings.py").read_text(encoding="utf-8")
         self.assertIn("win.editing_subflow()", build)
@@ -533,19 +828,31 @@ class WindowStructureTest(unittest.TestCase):
         self.assertIn("Subflow Inputs", layout)
         self.assertIn("_build_subflow_inputs_group", layout)
         self.assertIn("_sync_subflow_input_switches", layout)
-        self.assertIn("Protected Subflow", layout)
+        self.assertNotIn("Protected Subflow", layout)
+        self.assertNotIn("subflow_protected", layout)
         self.assertIn("_build_subflow_description_row", layout)
         self.assertIn("Gtk.TextView", layout)
         self.assertIn("subflow_description_buffer", layout)
-        self.assertIn("on_subflow_protected_saved", build)
+        self.assertIn("Separate Tab Resolution", subflow_call)
+        self.assertIn("on_subflow_resolution_applied", subflow_call)
+        self.assertIn("subflow_resolution", subflow_call)
+        self.assertIn("subflow_resolution", build)
         self.assertIn("subflow_description", build)
         self.assertIn("on_subflow_description_saved", build)
         self.assertIn("on_subflow_input_descriptions_saved", build)
+        self.assertIn("on_subflow_resolution_saved", build)
         self.assertIn("def on_subflow_inputs_saved", session)
-        self.assertIn("def on_subflow_protected_saved", session)
+        self.assertIn("def on_subflow_resolution_saved", session)
         self.assertIn("def on_subflow_description_saved", session)
         self.assertIn("def on_subflow_input_descriptions_saved", session)
         self.assertIn("_on_subflow_input_description_changed", layout)
+        self.assertIn(
+            "else:\n"
+            "                page.add(browser_group)\n"
+            "                self._build_trigger_group(page)\n"
+            "                page.add(behavior_group)\n"
+            "                page.add(notifications_group)",
+            layout)
 
     def test_debug_options_hide_breakpoints_and_run_reports(self):
         build = (REPO_ROOT / "isoxya" / "ui" / "shell" / "build.py"

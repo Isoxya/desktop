@@ -69,8 +69,8 @@ class ActionDialog(Adw.Window):
         """A GNOME dialog: Cancel and the main button live in the header bar.
 
         The action's readable name is the title and its category the subtitle;
-        a warning or an error is a banner under the header, so it stays in
-        view however far the form is scrolled.
+        a save error is a banner under the header, so it stays in view however
+        far the form is scrolled.
         """
         self.set_default_size(580, -1)
         self.set_size_request(440, 240)
@@ -102,16 +102,6 @@ class ActionDialog(Adw.Window):
         self.set_default_widget(self.save_button)
         self.toolbar.add_top_bar(header)
         self._add_save_shortcut()
-
-        self.documentation_expander = None
-        if self.spec.danger:
-            warning = Adw.Banner(
-                title="This action can run code, delete data or spend money.")
-            warning.set_button_label("Documentation")
-            warning.connect(
-                "button-clicked", lambda _b: self._show_documentation())
-            warning.set_revealed(True)
-            self.toolbar.add_top_bar(warning)
 
         self.error_banner = Adw.Banner()
         self.error_banner.add_css_class("action-dialog-error")
@@ -146,14 +136,6 @@ class ActionDialog(Adw.Window):
         controller.add_shortcut(Gtk.Shortcut.new(trigger, action))
         self.add_controller(controller)
 
-    def _show_documentation(self):
-        """Open the documentation section and bring it into view."""
-        expander = self.documentation_expander
-        if expander is None:
-            return
-        expander.set_expanded(True)
-        expander.grab_focus()
-
     def _build_documentation(self):
         """The action's notes and every setting's help, collapsed by default."""
         expander = Adw.ExpanderRow()
@@ -186,7 +168,6 @@ class ActionDialog(Adw.Window):
                 retry.add_row(make_row(title, text))
             expander.add_row(retry)
 
-        self.documentation_expander = expander
         return expander
 
     def _build_description(self):

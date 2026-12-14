@@ -37,14 +37,24 @@ class SettingsWindow(Adw.Window):
     # (id, sidebar title, subtitle, icon name)
     DESTINATIONS = list(_SETTINGS_DESTINATIONS)
 
-    def __init__(self, parent, initial=_DEFAULT_DESTINATION, *,
-                 transient_for=None):
-        # Settings belongs to the editor window, exactly like the project
-        # manager: it opens attached and blocks the parent until closed.  A
-        # standalone manager can supply itself as the visible parent while the
-        # hidden editor remains the settings host.
-        super().__init__(transient_for=transient_for or parent, modal=True)
+    def __init__(self, parent, initial=_DEFAULT_DESTINATION):
+        # Settings is an independent top-level window: it can go behind the
+        # editor, on another workspace, or on another monitor.  It still
+        # belongs to the editor's lifecycle, so it closes with that window.
+        super().__init__()
         self.parent_window = parent
+        self._isoxya_editor_owned = parent
+        if parent is not None:
+            application = getattr(parent, "get_application", lambda: None)()
+            if application is not None:
+                try:
+                    self.set_application(application)
+                except Exception:
+                    pass
+            try:
+                self.set_destroy_with_parent(True)
+            except Exception:
+                pass
         self.set_default_size(940, 680)
         self.set_title("Settings")
         self._pages = {}
@@ -281,8 +291,7 @@ class SettingsWindow(Adw.Window):
         self._current_dest = dest_id
         row = self._rows[dest_id]
         self.sidebar_list.select_row(row)
-        self.window_title.set_title(row.get_title())
-        self.window_title.set_subtitle("")
+        self._sync_header_title(row.get_title(), page)
         self.content_stack.set_visible_child_name(dest_id)
         # Collapsed, the sidebar overlays the pane, so choosing a destination
         # has to move the content into view.
@@ -301,8 +310,7 @@ class SettingsWindow(Adw.Window):
             self.select(dest_id)
             return
         self._current_dest = dest_id
-        self.window_title.set_title(row.get_title())
-        self.window_title.set_subtitle("")
+        self._sync_header_title(row.get_title(), page)
         self.content_stack.set_visible_child_name(dest_id)
         # Collapsed, selecting a row on the overlay list should reveal the pane.
         if self.split_view.get_collapsed():
@@ -334,6 +342,16 @@ class SettingsWindow(Adw.Window):
         self._extensions_page = None
         self.select(current)
         return False
+
+    def _sync_header_title(self, title, page):
+        """Use a page's own switcher in the header bar when it has one."""
+        self.window_title.set_title(title)
+        self.window_title.set_subtitle("")
+        widget = getattr(page, "header_widget", None)
+        if widget is None:
+            widget = self.window_title
+        if self.content_header.get_title_widget() is not widget:
+            self.content_header.set_title_widget(widget)
 
     # -- destination builders --------------------------------------------------- #
     def _build_destination(self, dest_id):
@@ -419,4 +437,6 @@ class SettingsWindow(Adw.Window):
     def _dest_extensions(self):
         page = ExtensionsPage(self.parent_window, self)
         self._extensions_page = page
-        return self._wrap(page.build_page(), page.build_bottom_bar())
+        wrapped = self._wrap(page.build_page(), page.build_bottom_bar())
+        wrapped.header_widget = page.header_widget
+        return wrapped

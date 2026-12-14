@@ -42,6 +42,8 @@ class IsoxyaApp(Adw.Application):
         # subscription that keeps it true while there is no window.
         self._background_notice = None
         self._unfollow_runs = None
+        self._trigger_service = None
+        self._trigger_library_watcher = None
         self._add_background_actions()
         # Flows announce themselves when no window is in front.
         from isoxya.ui.run.notifier import RunNotifier
@@ -55,6 +57,115 @@ class IsoxyaApp(Adw.Application):
     def _dispatch_to_main_loop(self, callback):
         """Run a tray-thread callback on the GTK main loop."""
         GLib.idle_add(callback)
+
+    # -- automatic runs --------------------------------------------------- #
+    def _start_trigger_service(self):
+        """Build the application-wide trigger service after the manager."""
+        if self._trigger_service is not None:
+            return False
+        from isoxya.platform.notifications import (
+            background_preference_supported,
+        )
+        from isoxya.projects import library as project_library
+        from isoxya.projects.core import load_project_config
+        from isoxya.projects.recent import visible_projects
+        from isoxya.runs.launch import read_project
+        from isoxya.runs.triggers import TriggerService
+        from isoxya.runs.webhooks import WebhookListener
+        from isoxya.settings.defaults import DEFAULT_PROJECT_CONFIG
+        from isoxya.settings.project_automation import is_project_enabled
+        from isoxya.settings.ui_preferences import (
+            background_mode_enabled, load_ui_preferences, webhook_port,
+        )
+        from isoxya.ui.library_monitor import DirectoryWatcher
+        from isoxya.ui.run.scheduler import GLibScheduler, shared_registry
+        from isoxya.ui.run.trigger_watchers import GioFileChangeWatcher
+
+        def live_preferences():
+            """Apply a just-toggled preference before its disk write lands."""
+            window = getattr(self, "_main_window", None)
+            state = getattr(window, "application_state", None)
+            live = getattr(state, "ui_preferences", None)
+            if isinstance(live, dict):
+                return live
+            return load_ui_preferences()
+
+        def background_allowed():
+            return background_preference_supported(
+                background_mode_enabled(live_preferences()))
+
+        def port():
+            return webhook_port(live_preferences())
+
+        service = None
+        try:
+            service = TriggerService(
+                shared_registry(),
+                GLibScheduler(),
+                visible_projects,
+                lambda path: load_project_config(path, DEFAULT_PROJECT_CONFIG),
+                is_enabled=is_project_enabled,
+                watcher_factory=GioFileChangeWatcher,
+                state_loader=read_project,
+                webhook_factory=WebhookListener,
+                webhook_port=port,
+                background_allowed=background_allowed,
+                dispatch=GLib.idle_add,
+                report_error=self._report_trigger_error,
+            )
+            service.start()
+        except Exception as exc:
+            if service is not None:
+                try:
+                    service.stop()
+                except Exception:
+                    pass
+            self._trigger_service = None
+            self._report_trigger_error(
+                f"Could not start automatic runs: {exc}")
+            return False
+        self._trigger_service = service
+        # Saving a project changes its triggers without the editor necessarily
+        # being the source of the file event; the directory monitor also
+        # catches imports and files copied into the library.
+        try:
+            self._trigger_library_watcher = DirectoryWatcher(
+                project_library.projects_dir(),
+                self.refresh_project_triggers)
+        except Exception as exc:
+            self._report_trigger_error(
+                f"Could not watch the project library for automatic runs: "
+                f"{exc}")
+        return False
+
+    def refresh_project_triggers(self):
+        """Re-arm automatic runs after a project, setting or file change."""
+        service = getattr(self, "_trigger_service", None)
+        if service is None:
+            return
+        try:
+            service.refresh()
+        except Exception as exc:
+            self._report_trigger_error(
+                f"Could not reload automatic runs: {exc}")
+
+    def _report_trigger_error(self, message):
+        """Report a broken trigger without stopping the other triggers."""
+        from isoxya.ui.shell.errors import show_error_toast
+
+        for window in self.get_windows():
+            if window.get_visible():
+                show_error_toast(window, message)
+                return
+        notifier = getattr(self, "run_notifier", None)
+        announce = getattr(notifier, "announce_automatic_run_error", None)
+        if callable(announce):
+            try:
+                if announce(message):
+                    return
+            except Exception as exc:
+                print(f"Could not announce an automatic-run error: {exc}")
+        print(f"Automatic run: {message}")
 
     def _add_background_actions(self):
         """The two things the "still running" notification can do."""
@@ -106,6 +217,15 @@ class IsoxyaApp(Adw.Application):
         if enabled and self._background_portal_enabled():
             from isoxya.ui import background_portal
             background_portal.request_background()
+        # Automatic runs are gated by this preference.  Turning it off stops
+        # timers and the webhook listener; turning it on arms them again.
+        refresh_triggers = getattr(self, "refresh_project_triggers", None)
+        if callable(refresh_triggers):
+            refresh_triggers()
+        editor = getattr(self, "_main_window", None)
+        refresh = getattr(editor, "refresh_project_settings", None)
+        if callable(refresh):
+            refresh()
 
     def _leave_application(self):
         """Nothing is left to show: end, or keep running without a window."""
@@ -311,6 +431,7 @@ class IsoxyaApp(Adw.Application):
 
     def _on_window_destroyed(self, window):
         if getattr(self, "_main_window", None) is window:
+            self._close_editor_owned_windows(window)
             self._main_window = None
             # Closing the editor ends that browser session.  Reopening a
             # project must not inherit the old temporary Incognito data.
@@ -319,6 +440,29 @@ class IsoxyaApp(Adw.Application):
                 profiles.cleanup_incognito()
             except Exception as exc:
                 print(f"Could not clean the Incognito session: {exc}")
+
+    @staticmethod
+    def _close_editor_owned_windows(editor):
+        """Close independent windows that only make sense with the editor.
+
+        Settings and the detached panels are top-level windows now, so they
+        are not transient children that GTK destroys automatically.  Their
+        content still belongs to the editor, so close them explicitly.
+        """
+        for attribute in (
+                "_settings_window", "detached_browser_window",
+                "detached_var_window"):
+            window = getattr(editor, attribute, None)
+            if window is None:
+                continue
+            try:
+                window.destroy()
+            except Exception as exc:
+                print(f"Could not close the editor window {attribute}: {exc}")
+            try:
+                setattr(editor, attribute, None)
+            except Exception:
+                pass
 
     def _main_window_is_visible(self):
         window = getattr(self, "_main_window", None)
@@ -357,9 +501,10 @@ class IsoxyaApp(Adw.Application):
     def _other_windows_open(self, editor):
         """Whether a window of its own is open besides the editor.
 
-        The project manager counts, and so does any other window that is not
-        just a part of the editor.  A dialog, the settings or a detached panel
-        that belongs to the editor goes away with it, so it does not.
+        The project manager counts, and so does any other application window
+        that is not part of the editor.  Settings and the detached panels are
+        independent top-level windows, but they belong to the editor and are
+        closed with it, so they do not count.
         """
         manager = getattr(self, "_project_manager_window", None)
         if (manager is not None and manager is not editor
@@ -369,6 +514,8 @@ class IsoxyaApp(Adw.Application):
             if window is editor or window is manager:
                 continue
             if not window.get_visible():
+                continue
+            if getattr(window, "_isoxya_editor_owned", None) is editor:
                 continue
             if window.get_transient_for() is editor:
                 continue
@@ -437,9 +584,21 @@ class IsoxyaApp(Adw.Application):
         return True
 
     def do_shutdown(self):
-        """Release the hidden browsers of any runs still going."""
+        """Release hidden browsers, timers and the webhook listener."""
         from isoxya.ui.run.scheduler import shared_registry
 
+        service = getattr(self, "_trigger_service", None)
+        if service is not None:
+            try:
+                service.stop()
+            except Exception as exc:
+                print(f"Could not stop automatic runs: {exc}")
+        watcher = getattr(self, "_trigger_library_watcher", None)
+        if watcher is not None:
+            try:
+                watcher.stop()
+            except Exception as exc:
+                print(f"Could not stop the project library watcher: {exc}")
         try:
             shared_registry().stop_all()
         except Exception as exc:
@@ -473,9 +632,9 @@ class IsoxyaApp(Adw.Application):
         """Replace a closing editor with the project manager.
 
         Used when other windows are still open, so the application carries on
-        with the manager as its root window.  Hide the editor before
-        creating the manager so the manager is standalone rather than a
-        transient child of the window that is about to disappear.
+        with the manager as its root window.  Hide the editor before creating
+        the manager so it becomes the primary window rather than staying
+        behind the editor that is about to disappear.
         """
         if getattr(self, "_main_window", None) is not editor:
             return
@@ -485,13 +644,7 @@ class IsoxyaApp(Adw.Application):
             pass
 
         manager = getattr(self, "_project_manager_window", None)
-        if manager is not None:
-            try:
-                manager.set_transient_for(None)
-                manager.set_modal(False)
-            except Exception:
-                pass
-        else:
+        if manager is None:
             manager = self.open_project_manager()
         if manager is not None:
             # The editor is going away; the next project builds a fresh one.
@@ -628,6 +781,10 @@ class IsoxyaApp(Adw.Application):
         # runs once the main loop can process events, keeping the manager
         # responsive while the heavy editor UI is constructed.
         GLib.idle_add(self._build_editor_in_background)
+        # Automatic runs belong to the application, not to the manager.  Start
+        # them after the first window can paint, and keep them alive when the
+        # manager is closed.
+        GLib.idle_add(self._start_trigger_service)
 
     def _build_editor_in_background(self):
         """Build the editor window on the idle loop.
@@ -743,6 +900,9 @@ def _load_extensions():
 
 
 def main():
+    from isoxya.app.logging import configure_logging
+
+    configure_logging()
     # Windows has no application-id activation like GApplication gets from
     # D-Bus, so guard the GUI with a session-wide mutex before doing the rest
     # of the startup work.  On Linux this is a no-op.

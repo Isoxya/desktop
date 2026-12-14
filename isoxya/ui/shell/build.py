@@ -9,6 +9,7 @@ import weakref
 from gi.repository import Gtk, Adw, GLib, Gio
 
 from isoxya.app.application_state import ApplicationState
+from isoxya.browser.session_state import empty_browser_session
 from isoxya.settings.defaults import (
     DEFAULT_PROJECT_CONFIG, DEFAULT_VARIABLES,
 )
@@ -16,6 +17,7 @@ from isoxya.ui.settings.forms.browser_profile import WebDriverConfigDialog
 from isoxya.ui.graph.view import GraphView
 from isoxya.ui.key_handling import ShortcutController
 from isoxya.ui.shell import shortcut_actions
+from isoxya.ui.shell.bottom_console import build_bottom_console
 from isoxya.ui.shell.status_bar import build_run_status_bar
 from isoxya.ui.shell.styles import install_window_css
 from isoxya.ui.dnd import attach_edge_autoscroll
@@ -40,11 +42,11 @@ class WindowBuildMixin:
         self.project_inputs = []
         self.project_outputs = []
         self.subflow_inputs = None
-        self.subflow_protected = None
         self.subflow_description = ""
         self.subflow_input_descriptions = {}
         self.subflow_tab_mode = None
         self.subflow_tab_profile = None
+        self.subflow_resolution = None
         self.editor_context = "project"
         self._main_project_path = None
         self.active_subflow_id = None
@@ -53,6 +55,8 @@ class WindowBuildMixin:
         self.ai_chat = []
         self.ai_run = None
         self.ai_mode = "build"
+        self.browser_session = empty_browser_session()
+        self._browser_session_save_dirty = False
         self.has_unsaved_changes = False
         self.command_history = []
         self._command_history_seq = 0
@@ -96,7 +100,12 @@ class WindowBuildMixin:
         self.overlay_split_view.set_sidebar_position(Gtk.PackType.END)
         self.overlay_split_view.set_min_sidebar_width(self.BROWSER_SIDEBAR_MIN_WIDTH)
         self.overlay_split_view.set_max_sidebar_width(self.BROWSER_SIDEBAR_MAX_WIDTH)
-        self.overlay_split_view.set_sidebar_width_fraction(0.4)
+        # The browser panel keeps a pixel width for the session and reapplies
+        # it after each layout; this seed matches its 520px minimum at the
+        # initial window size.
+        self.overlay_split_view.set_sidebar_width_fraction(
+            self.BROWSER_SIDEBAR_MIN_WIDTH
+            / float(self.ACTIONS_MIN_WIDTH + self.BROWSER_SIDEBAR_MIN_WIDTH))
         self.overlay_split_view.set_show_sidebar(False)
         self.overlay_split_view.connect("notify::show-sidebar", self.on_browser_sidebar_notify_show)
         self.toast_overlay.set_child(self.overlay_split_view)
@@ -378,103 +387,60 @@ class WindowBuildMixin:
         # last one.
         self.journal_action_rows = {}
         self.journal_status_rows = []
-        self.journal_panel = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        self.journal_panel.add_css_class("journal-panel")
+        journal = build_bottom_console(
+            title="Run Journal",
+            empty_status="No run yet",
+            panel_class="journal-panel",
+            title_class="journal-title",
+            status_class="journal-status",
+            list_class="journal-timeline",
+            scroll_class="journal-scroll",
+            height=180,
+            list_top_margin=2,
+        )
+        self.journal_timeline = journal.list_box
+        self.journal_scrolled = journal.scrolled
+        self.journal_panel = journal.panel
+        self.journal_title_label = journal.title_label
+        self.journal_status_label = journal.status_label
+        self.journal_revealer = journal.revealer
 
-        journal_header = Gtk.Box(
-            orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        journal_header.set_margin_top(6)
-        journal_header.set_margin_start(12)
-        journal_header.set_margin_end(12)
-        self.journal_title_label = Gtk.Label(label="Run Journal")
-        self.journal_title_label.add_css_class("journal-title")
-        self.journal_title_label.set_halign(Gtk.Align.START)
-        journal_header.append(self.journal_title_label)
-        self.journal_status_label = Gtk.Label(label="No run yet")
-        self.journal_status_label.add_css_class("journal-status")
-        self.journal_status_label.add_css_class("dim-label")
-        self.journal_status_label.set_halign(Gtk.Align.END)
-        self.journal_status_label.set_hexpand(True)
-        journal_header.append(self.journal_status_label)
-        self.journal_panel.append(journal_header)
+        # The command history and browser log are deliberately built by the
+        # same code: identical panel chrome, boxed list, rows, spacing and
+        # revealer, so they read as two instances of one console widget.
+        history = build_bottom_console(
+            title="Command History",
+            empty_status="No commands yet",
+            panel_class="command-history-panel",
+            title_class="command-history-title",
+            status_class="command-history-status",
+            list_class="command-history-list",
+            scroll_class="command-history-scroll",
+            height=160,
+        )
+        self.command_history_list = history.list_box
+        self.command_history_scrolled = history.scrolled
+        self.command_history_panel = history.panel
+        self.command_history_title_label = history.title_label
+        self.command_history_status_label = history.status_label
+        self.command_history_revealer = history.revealer
 
-        self.journal_timeline = Gtk.ListBox()
-        self.journal_timeline.set_selection_mode(Gtk.SelectionMode.NONE)
-        self.journal_timeline.add_css_class("boxed-list")
-        self.journal_timeline.add_css_class("journal-timeline")
-        self.journal_timeline.set_margin_start(12)
-        self.journal_timeline.set_margin_end(12)
-        self.journal_timeline.set_margin_top(2)
-        self.journal_timeline.set_margin_bottom(6)
-
-        self.journal_scrolled = Gtk.ScrolledWindow()
-        self.journal_scrolled.set_child(self.journal_timeline)
-        self.journal_scrolled.set_size_request(-1, 180)
-        self.journal_scrolled.set_policy(
-            Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        self.journal_scrolled.add_css_class("journal-scroll")
-        self.journal_panel.append(self.journal_scrolled)
-
-        # Revealer so expanding/collapsing the journal slides instead of snapping.
-        self.journal_revealer = Gtk.Revealer()
-        self.journal_revealer.set_transition_type(
-            Gtk.RevealerTransitionType.SLIDE_DOWN)
-        self.journal_revealer.set_transition_duration(250)
-        self.journal_revealer.set_reveal_child(False)
-        self.journal_revealer.set_child(self.journal_panel)
-
-        # The command history uses the same compact timeline styling as the
-        # run journal: a boxed list of small rows inside a bottom panel.
-        self.command_history_list = Gtk.ListBox()
-        self.command_history_list.set_selection_mode(Gtk.SelectionMode.NONE)
-        self.command_history_list.add_css_class("boxed-list")
-        self.command_history_list.add_css_class("command-history-list")
-        self.command_history_list.set_margin_start(12)
-        self.command_history_list.set_margin_end(12)
-        self.command_history_list.set_margin_top(6)
-        self.command_history_list.set_margin_bottom(6)
-
-        self.command_history_scrolled = Gtk.ScrolledWindow()
-        self.command_history_scrolled.set_child(self.command_history_list)
-        self.command_history_scrolled.set_size_request(-1, 160)
-        self.command_history_scrolled.set_policy(
-            Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        self.command_history_scrolled.add_css_class(
-            "command-history-scroll")
-
-        self.command_history_panel = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        self.command_history_panel.add_css_class("command-history-panel")
-
-        history_header = Gtk.Box(
-            orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        history_header.set_margin_top(6)
-        history_header.set_margin_start(12)
-        history_header.set_margin_end(12)
-        self.command_history_title_label = Gtk.Label(
-            label="Command History")
-        self.command_history_title_label.add_css_class(
-            "command-history-title")
-        self.command_history_title_label.set_halign(Gtk.Align.START)
-        history_header.append(self.command_history_title_label)
-        self.command_history_status_label = Gtk.Label(
-            label="No commands yet")
-        self.command_history_status_label.add_css_class(
-            "command-history-status")
-        self.command_history_status_label.add_css_class("dim-label")
-        self.command_history_status_label.set_halign(Gtk.Align.END)
-        self.command_history_status_label.set_hexpand(True)
-        history_header.append(self.command_history_status_label)
-        self.command_history_panel.append(history_header)
-        self.command_history_panel.append(self.command_history_scrolled)
-
-        self.command_history_revealer = Gtk.Revealer()
-        self.command_history_revealer.set_transition_type(
-            Gtk.RevealerTransitionType.SLIDE_DOWN)
-        self.command_history_revealer.set_transition_duration(250)
-        self.command_history_revealer.set_reveal_child(False)
-        self.command_history_revealer.set_child(self.command_history_panel)
+        browser_log = build_bottom_console(
+            title="Browser Log",
+            empty_status="No browser activity",
+            panel_class="browser-log-panel",
+            title_class="browser-log-title",
+            status_class="browser-log-status",
+            list_class="browser-log-list",
+            scroll_class="browser-log-scroll",
+            height=160,
+        )
+        self.browser_log_list = browser_log.list_box
+        self.browser_log_scrolled = browser_log.scrolled
+        self.browser_log_panel = browser_log.panel
+        self.browser_log_title_label = browser_log.title_label
+        self.browser_log_status_label = browser_log.status_label
+        self.browser_log_revealer = browser_log.revealer
 
         build_run_status_bar(self)
 
@@ -551,11 +517,12 @@ class WindowBuildMixin:
         main_content_box.append(self.center_view_stack)
         self._sync_center_view_controls()
 
-        # The journal and command history sit outside the view stack so they
-        # can stay open over either the editor or the AI prompt without
-        # forcing the user back to the editor.
+        # The journal, command history and browser log sit outside the view
+        # stack so they can stay open over either the editor or the AI prompt
+        # without forcing the user back to the editor.
         main_content_box.append(self.journal_revealer)
         main_content_box.append(self.command_history_revealer)
+        main_content_box.append(self.browser_log_revealer)
         main_content_box.append(self.status_bar_box)
 
         # Keep the content box reachable so the editor's run chrome can be
@@ -615,24 +582,25 @@ class WindowBuildMixin:
             subflow_variables=copy.deepcopy(win.variables),
             subflow_inputs=copy.deepcopy(
                 getattr(win, "subflow_inputs", None)),
-            subflow_protected=bool(
-                getattr(win, "subflow_protected", False)),
             subflow_description=getattr(win, "subflow_description", ""),
             subflow_input_descriptions=copy.deepcopy(
                 getattr(win, "subflow_input_descriptions", {})),
             subflow_tab_mode=getattr(win, "subflow_tab_mode", None),
             subflow_tab_profile=getattr(win, "subflow_tab_profile", None),
+            subflow_resolution=getattr(win, "subflow_resolution", None),
             on_subflow_inputs_saved=win.on_subflow_inputs_saved,
-            on_subflow_protected_saved=win.on_subflow_protected_saved,
             on_subflow_description_saved=win.on_subflow_description_saved,
             on_subflow_input_descriptions_saved=(
                 win.on_subflow_input_descriptions_saved),
             on_subflow_tab_mode_saved=win.on_subflow_tab_mode_saved,
             on_subflow_tab_profile_saved=win.on_subflow_tab_profile_saved,
+            on_subflow_resolution_saved=(
+                win.on_subflow_resolution_saved),
         )
         # The detached page keeps the dialog alive through signal handlers.
         # Keep a strong reference while it is embedded and a weak one for the
         # lock-state sync, matching the old Settings page behaviour.
+        dlg.project_path = str(getattr(win, "state_file_path", "") or "")
         self._configure_dialog = dlg
         self._project_settings_ref = weakref.ref(dlg)
         page = dlg.build_page()
@@ -651,6 +619,18 @@ class WindowBuildMixin:
         page = getattr(self, "_configure_page", None)
         if page is None:
             return
+        dialog = getattr(self, "_configure_dialog", None)
+        current_path = str(getattr(self, "state_file_path", "") or "")
+        same_project = (
+            dialog is not None
+            and str(getattr(dialog, "project_path", "") or "") == current_path
+        )
+        if same_project:
+            self._flush_pending_configure_edits()
+        else:
+            # Never let an old project's debounced trigger write into the
+            # project that replaced it.
+            self._discard_pending_configure_edits()
         parent = page.get_parent()
         if parent is not None:
             parent.remove(page)
@@ -677,13 +657,21 @@ class WindowBuildMixin:
         self.last_focused_action = None
         self.detached_browser_window = None
         self.detached_var_window = None
-        self.eyedropper_active = False
-        self.is_recording = False
+        self.active_browser_tool = None
+        self.coordinate_picker_axis = "X"
+        refresh_recorder_mode = getattr(
+            self, "_refresh_recorder_mode_button", None)
+        if callable(refresh_recorder_mode):
+            refresh_recorder_mode()
         self._tab_event_from_code = False
         self._tab_event_clear_scheduled = False
         self._recreating_browser_tabs = False
         self._switching_builtin_profile = False
         self._shutting_down = False
+
+        apply_viewport = getattr(self, "_apply_browser_viewport_mode", None)
+        if callable(apply_viewport):
+            apply_viewport(self._browser_viewport_preference())
 
         # A crashed previous session must not leave temporary browser data
         # behind.  This is a new app session, so any dead Incognito roots are

@@ -66,7 +66,7 @@ def _marquee_frame(scrolled, _clock, label):
 
 
 def current_status_text(bar):
-    """The text the shared bar is showing: a run/AI status or a command."""
+    """The text the shared bar is showing: run/AI or unified activity."""
     rows = (
         ("status_label", "status_marquee"),
         ("command_status_label", "command_status_marquee"),
@@ -298,9 +298,9 @@ def build_run_status_bar(host, *, include_commands=True, include_report=True,
     host.status_bar_box.status_label = host.status_label
 
     if include_commands:
-        # The newest command is always visible here.  The History button
-        # reveals the full shared log, including commands from the AI and
-        # dialogs, which never pass through the palette.
+        # One idle status area shows the newest command or browser activity.
+        # The History button reveals the full shared log, including commands
+        # from the AI and dialogs, which never pass through the palette.
         host.command_status_label = Gtk.Label(
             label="No commands in session")
         host.command_status_label.add_css_class("command-status")
@@ -311,7 +311,7 @@ def build_run_status_bar(host, *, include_commands=True, include_report=True,
         host.command_status_label.set_single_line_mode(True)
         host.command_status_label.set_wrap(False)
         host.command_status_label.set_tooltip_text(
-            "Commands run by you, the AI, or a dialog appear here.")
+            "Commands and browser activity appear here.")
         host.status_bar_box.append(
             _build_status_marquee(
                 host, host.command_status_label, "command_status_marquee"))
@@ -344,6 +344,14 @@ def build_run_status_bar(host, *, include_commands=True, include_report=True,
         host.history_btn.set_tooltip_text("Show Command History")
         host.history_btn.connect("clicked", host.on_command_history_clicked)
         host.status_bar_box.append(host.history_btn)
+
+    host.browser_log_btn = Gtk.Button(icon_name=Icon.GLOBE)
+    host.browser_log_btn.add_css_class("flat")
+    host.browser_log_btn.set_tooltip_text("Show Browser Log")
+    browser_log_clicked = getattr(host, "on_browser_log_clicked", None)
+    if callable(browser_log_clicked):
+        host.browser_log_btn.connect("clicked", browser_log_clicked)
+    host.status_bar_box.append(host.browser_log_btn)
 
     # The text marquees handle clicks on the text itself.  This second
     # gesture covers the bar's padding and the gaps between the controls, so

@@ -212,6 +212,21 @@ WINDOW_CSS_PANELS = """
                 padding: 10px 16px;
                 font-size: 12px;
             }
+            /* The browser header and its vertical tool rail share one flat
+               surface.  Both stay transparent so they inherit the sidebar
+               colour when attached and the window colour when detached, in
+               active and backdrop states alike. */
+            .browser-chrome {
+                background-color: transparent;
+            }
+            .browser-status-bar {
+                padding: 8px 6px;
+                font-size: 12px;
+            }
+            .browser-tool-dropdown {
+                min-height: 20px;
+                padding: 0 4px;
+            }
             .status-bar.run-running {
                 /* Running is ordinary activity, not a warning or a result. */
                 background-color: rgba(0, 0, 0, 0.06);
@@ -325,27 +340,27 @@ WINDOW_CSS_PANELS = """
             .breakpoint-toggle:checked:hover {
                 background-color: alpha(@error_color, 0.24);
             }
-            .log-console {
-                background-color: rgba(0, 0, 0, 0.04);
-                border-top: 1px solid rgba(0, 0, 0, 0.1);
-                padding: 0px;
-                font-family: monospace;
-            }
-            /* The run journal is the execution record. */
-            .journal-panel {
+            /* The run journal, command history and browser log share one
+               bottom-panel surface. */
+            .journal-panel,
+            .command-history-panel,
+            .browser-log-panel {
                 background-color: rgba(0, 0, 0, 0.04);
                 border-top: 1px solid rgba(0, 0, 0, 0.1);
             }
             .journal-title,
-            .command-history-title {
+            .command-history-title,
+            .browser-log-title {
                 font-weight: bold;
             }
             .journal-status,
-            .command-history-status {
+            .command-history-status,
+            .browser-log-status {
                 font-size: 11px;
                 font-weight: bold;
             }
-            .journal-scroll {
+            .journal-scroll,
+            .browser-log-scroll {
                 background: transparent;
             }
             .journal-timeline row {
@@ -405,7 +420,8 @@ WINDOW_CSS_PANELS = """
             .command-history-scroll {
                 background: transparent;
             }
-            .command-history-list row {
+            .command-history-list row,
+            .browser-log-list row {
                 padding: 0;
                 border-radius: 6px;
             }
@@ -500,8 +516,65 @@ WINDOW_CSS_PANELS = """
                 color: @accent_color;
             }
             .browser-sidebar {
-                border-left: 1px solid rgba(0, 0, 0, 0.12);
                 padding: 0px;
+            }
+            /* Inset the page and DevTools slightly so their rounded corners
+               and subtle shadow stay visible in both fitted and fixed modes. */
+            .browser-viewport-host,
+            .browser-devtools {
+                margin: 8px;
+            }
+            .browser-viewport,
+            .browser-devtools {
+                border-radius: 10px;
+                background-color: @theme_base_color;
+                box-shadow: 0 1px 4px alpha(black, 0.18),
+                            0 0 0 1px alpha(black, 0.06);
+            }
+            /* Keep the split between the page and DevTools draggable, but
+               don't draw a divider line between their inset viewports. */
+            .browser-devtools-pane > separator {
+                background-color: transparent;
+                background-image: none;
+                border: none;
+                box-shadow: none;
+                min-height: 2px;
+            }
+            /* A narrow grab strip over the browser panel's leading edge. */
+            .browser-resize-handle {
+                background-color: transparent;
+                border-left: 1px solid transparent;
+            }
+            .browser-resize-handle:hover {
+                background-color: alpha(@accent_color, 0.16);
+                border-left-color: alpha(@accent_color, 0.55);
+            }
+            /* The drag guide is a two-pixel accent line drawn over the window. */
+            .browser-resize-preview {
+                color: @accent_color;
+            }
+            /* Native pointer-location-style coordinate overlay: a segmented
+               data strip across the top of the page and a drawing layer for
+               the crosshair axes. */
+            .coordinate-picker-overlay-bar {
+                background-color: rgba(226, 226, 226, 0.90);
+                border-bottom: 1px solid rgba(0, 0, 0, 0.42);
+            }
+            .coordinate-picker-overlay-cell {
+                color: #1b1b1b;
+                border-right: 1px solid rgba(0, 0, 0, 0.38);
+                border-left: 1px solid rgba(255, 255, 255, 0.28);
+                padding: 4px 8px;
+                font-family: monospace;
+                font-size: 12px;
+                font-weight: 700;
+            }
+            .coordinate-picker-overlay-cell-active {
+                background-color: #3584e4;
+                color: #ffffff;
+            }
+            .coordinate-picker-overlay-canvas {
+                background-color: transparent;
             }
             .variables-sidebar {
                 padding: 6px;
@@ -628,13 +701,16 @@ WINDOW_CSS_PANELS = """
                 color: @error_color;
             }
             /* Action groups look like an oversized version of the small
-               value chips, with the same tint, border and shadow recipe. */
+               value chips, with the same tint, border and shadow recipe.
+               The group color only paints the surface; text and controls keep
+               the normal foreground so they stay readable on top of it. */
             .action-row.action-group-row {
                 padding: 10px 14px;
                 border-radius: 12px;
                 border: 1px solid alpha(currentColor, 0.4);
                 background-color: alpha(currentColor, 0.18);
                 box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+                color: @window_fg_color;
             }
             .action-row.action-group-row:hover {
                 background-color: alpha(currentColor, 0.24);
@@ -644,48 +720,96 @@ WINDOW_CSS_PANELS = """
                 font-weight: bold;
             }
             .action-row.action-group-row button.action-id {
-                color: inherit;
+                color: @window_fg_color;
                 background-color: alpha(currentColor, 0.14);
             }
             .action-row.action-group-row button.action-id:hover {
                 background-color: alpha(currentColor, 0.24);
             }
             .action-row.action-group-row.action-group-blue {
-                color: @accent_color;
+                border-color: alpha(@accent_color, 0.4);
+                background-color: alpha(@accent_color, 0.18);
+            }
+            .action-row.action-group-row.action-group-blue:hover {
+                background-color: alpha(@accent_color, 0.24);
             }
             .action-row.action-group-row.action-group-green {
-                color: @success_color;
+                border-color: alpha(@success_color, 0.4);
+                background-color: alpha(@success_color, 0.18);
+            }
+            .action-row.action-group-row.action-group-green:hover {
+                background-color: alpha(@success_color, 0.24);
             }
             .action-row.action-group-row.action-group-red {
-                color: @error_color;
+                border-color: alpha(@error_color, 0.4);
+                background-color: alpha(@error_color, 0.18);
+            }
+            .action-row.action-group-row.action-group-red:hover {
+                background-color: alpha(@error_color, 0.24);
             }
             .action-row.action-group-row.action-group-yellow {
-                color: @warning_color;
+                border-color: alpha(@warning_color, 0.4);
+                background-color: alpha(@warning_color, 0.18);
+            }
+            .action-row.action-group-row.action-group-yellow:hover {
+                background-color: alpha(@warning_color, 0.24);
             }
             .action-row.action-group-row.action-group-purple {
-                color: @purple_3;
+                border-color: alpha(@purple_3, 0.4);
+                background-color: alpha(@purple_3, 0.18);
+            }
+            .action-row.action-group-row.action-group-purple:hover {
+                background-color: alpha(@purple_3, 0.24);
             }
             .action-row.action-group-row.action-group-orange {
-                color: @orange_3;
+                border-color: alpha(@orange_3, 0.4);
+                background-color: alpha(@orange_3, 0.18);
+            }
+            .action-row.action-group-row.action-group-orange:hover {
+                background-color: alpha(@orange_3, 0.24);
             }
             .action-row.action-group-row.action-group-pink {
-                color: #d56199;
+                border-color: alpha(#d56199, 0.4);
+                background-color: alpha(#d56199, 0.18);
+            }
+            .action-row.action-group-row.action-group-pink:hover {
+                background-color: alpha(#d56199, 0.24);
             }
             .action-row.action-group-row.action-group-teal {
-                color: #2190a4;
+                border-color: alpha(#2190a4, 0.4);
+                background-color: alpha(#2190a4, 0.18);
+            }
+            .action-row.action-group-row.action-group-teal:hover {
+                background-color: alpha(#2190a4, 0.24);
             }
             @media (prefers-color-scheme: dark) {
                 .action-row.action-group-row.action-group-purple {
-                    color: @purple_2;
+                    border-color: alpha(@purple_2, 0.4);
+                    background-color: alpha(@purple_2, 0.18);
+                }
+                .action-row.action-group-row.action-group-purple:hover {
+                    background-color: alpha(@purple_2, 0.24);
                 }
                 .action-row.action-group-row.action-group-orange {
-                    color: @orange_2;
+                    border-color: alpha(@orange_2, 0.4);
+                    background-color: alpha(@orange_2, 0.18);
+                }
+                .action-row.action-group-row.action-group-orange:hover {
+                    background-color: alpha(@orange_2, 0.24);
                 }
                 .action-row.action-group-row.action-group-pink {
-                    color: #f0a6c8;
+                    border-color: alpha(#f0a6c8, 0.4);
+                    background-color: alpha(#f0a6c8, 0.18);
+                }
+                .action-row.action-group-row.action-group-pink:hover {
+                    background-color: alpha(#f0a6c8, 0.24);
                 }
                 .action-row.action-group-row.action-group-teal {
-                    color: #6fd3e5;
+                    border-color: alpha(#6fd3e5, 0.4);
+                    background-color: alpha(#6fd3e5, 0.18);
+                }
+                .action-row.action-group-row.action-group-teal:hover {
+                    background-color: alpha(#6fd3e5, 0.24);
                 }
             }
             .var-row:hover {

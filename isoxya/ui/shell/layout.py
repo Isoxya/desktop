@@ -214,6 +214,10 @@ class WindowLayoutMixin:
         dismisses them and the header should stay uncluttered.
         """
         self._apply_panel_overlay_geometry()
+        apply_browser_width = getattr(
+            self, "_apply_browser_sidebar_width", None)
+        if callable(apply_browser_width):
+            apply_browser_width()
         for split, button in (
             (getattr(self, "overlay_split_view", None),
              getattr(self, "browser_sidebar_back_btn", None)),
@@ -222,3 +226,7 @@ class WindowLayoutMixin:
         ):
             if split is not None and button is not None:
                 button.set_visible(bool(split.get_collapsed()))
+        sync_resize_handle = getattr(
+            self, "_sync_browser_sidebar_resize_handle", None)
+        if callable(sync_resize_handle):
+            sync_resize_handle()

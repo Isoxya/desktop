@@ -251,7 +251,8 @@ class VariableSelectorPopup(VariablePanelMixin, Adw.Window):
 
         dialog = AddOrEditVariableDialog(
             parent=self,
-            var_type_idx=0,
+            var_type_idx=variable_module.menu_index_for_types(
+                self.allowed_types),
             var_name="",
             var_val=None,
             on_saved_type=on_saved,

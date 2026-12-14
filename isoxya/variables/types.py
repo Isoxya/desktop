@@ -195,6 +195,40 @@ def menu_index_for_value(value):
     return menu_index("string")
 
 
+def menu_index_for_types(kinds):
+    """The menu position for the first supported value class in ``kinds``.
+
+    A variable destination that accepts only lists should create a list
+    variable, not fall back to the first menu entry (String).  Empty or
+    unknown restrictions keep the String default.
+    """
+    if not kinds:
+        return menu_index("string")
+    if not isinstance(kinds, tuple):
+        try:
+            kinds = tuple(kinds)
+        except TypeError:
+            kinds = (kinds,)
+    for kind in kinds:
+        if kind is bool:
+            return menu_index("boolean")
+        if kind is int:
+            return menu_index("integer")
+        if kind is float:
+            return menu_index("float")
+        if kind is str:
+            return menu_index("string")
+        if kind is dict:
+            return menu_index("dictionary")
+        if kind is list:
+            return menu_index("list")
+        if kind is FileValue:
+            return menu_index("file")
+        if kind in (SecretRef, SecretStr):
+            return menu_index("secret")
+    return menu_index("string")
+
+
 def value_choices_for(type_name):
     """The few words a value of a type may take."""
     kind = BY_NAME.get(base_type(type_name))

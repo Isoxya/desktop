@@ -32,10 +32,15 @@ from isoxya.ui.shell.report import WindowReportMixin
 from isoxya.ui.shell.run_host import WindowRunHostMixin
 from isoxya.ui.shell.runner import WindowRunnerMixin
 from isoxya.ui.shell.sidebar import WindowSidebarMixin
+from isoxya.ui.browser.coordinate_overlay import (
+    BrowserCoordinateOverlayMixin,
+)
+from isoxya.ui.browser.devtools import BrowserDevtoolsMixin
 from isoxya.ui.browser.panel import BrowserPanelMixin
 from isoxya.ui.browser.profiles import BrowserProfilesMixin
 from isoxya.ui.browser.recorder import BrowserRecorderMixin
 from isoxya.ui.browser.tabs import BrowserTabsMixin
+from isoxya.ui.browser.viewport import BrowserViewportMixin
 from isoxya.ui.palette.panel import CommandPaletteMixin
 
 
@@ -55,7 +60,10 @@ class MyAppWindow(
         BrowserPanelMixin,
         BrowserProfilesMixin,
         BrowserRecorderMixin,
+        BrowserCoordinateOverlayMixin,
+        BrowserDevtoolsMixin,
         BrowserTabsMixin,
+        BrowserViewportMixin,
         WindowJournalMixin,
         WindowJournalViewMixin,
         WindowReportMixin,
@@ -84,7 +92,6 @@ class MyAppWindow(
         self.ai_chat = []
         self.ai_run = None
         self.ai_mode = "build"
-        self.ai_auto_approve_edits = False
         self._ai_approval_waiters = {}
         self._ai_answer_waiters = {}
         self._ai_run_id = 0

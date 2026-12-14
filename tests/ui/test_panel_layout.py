@@ -105,3 +105,18 @@ class SplitStateOrderTest(unittest.TestCase):
 
         self.assertEqual(self.layout.main_split_view.min_width, 320)
         self.assertEqual(self.layout.main_split_view.max_width, 320.0)
+
+    def test_panel_sync_reapplies_browser_width_and_resize_handle(self):
+        self.layout.overlay_split_view = FakeSplit(
+            collapsed=False, shown=True)
+        self.layout.main_split_view = FakeSplit(
+            collapsed=False, shown=False)
+        calls = []
+        self.layout._apply_browser_sidebar_width = (
+            lambda: calls.append("width"))
+        self.layout._sync_browser_sidebar_resize_handle = (
+            lambda: calls.append("handle"))
+
+        self.layout._sync_sidebar_back_buttons()
+
+        self.assertEqual(calls, ["width", "handle"])

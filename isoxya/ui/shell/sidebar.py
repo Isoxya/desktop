@@ -24,12 +24,37 @@ class WindowSidebarMixin:
             if callable(seed):
                 seed()
 
+    def _prepare_detached_window(self, window):
+        """Make a panel its own window without making it a transient child.
+
+        The window can be moved behind the editor, to another workspace, or
+        to another monitor.  It still belongs to the editor for lifecycle
+        purposes, so closing the editor closes the panel with it.
+        """
+        application = getattr(self, "get_application", lambda: None)()
+        if application is not None:
+            try:
+                window.set_application(application)
+            except Exception:
+                pass
+        try:
+            window.set_modal(False)
+        except Exception:
+            pass
+        try:
+            window.set_destroy_with_parent(True)
+        except Exception:
+            pass
+        window._isoxya_editor_owned = self
+        return window
+
     def on_var_detach_toggle_clicked(self, button):
         if self.detached_var_window is None:
             self.main_split_view.set_sidebar(None)
             self.main_split_view.set_show_sidebar(False)
 
-            self.detached_var_window = Adw.Window(transient_for=self)
+            self.detached_var_window = self._prepare_detached_window(
+                Adw.Window())
             self.detached_var_window.set_default_size(400, 550)
             self.detached_var_window.set_title("Project Library")
             self.detached_var_window.connect("close-request", lambda _w: self.on_reattach_var_panel())
@@ -122,7 +147,8 @@ class WindowSidebarMixin:
             seed = getattr(self, "_seed_browser_tab", None)
             if callable(seed):
                 seed()
-            self.detached_browser_window = Adw.Window(transient_for=self)
+            self.detached_browser_window = self._prepare_detached_window(
+                Adw.Window())
             self.detached_browser_window.set_default_size(850, 650)
             self.detached_browser_window.set_title("")
             self.detached_browser_window.connect("close-request", lambda _w: self.on_reattach_panel())
@@ -183,7 +209,9 @@ class WindowSidebarMixin:
                 stack.set_visible_child_name("browser")
                 self.overlay_split_view.set_sidebar(stack)
             else:
-                self.overlay_split_view.set_sidebar(self.sidebar_toolbar)
+                self.overlay_split_view.set_sidebar(
+                    getattr(self, "browser_sidebar_overlay",
+                            self.sidebar_toolbar))
             self.overlay_split_view.set_show_sidebar(True)
 
             self.detach_btn.set_icon_name(Icon.DETACH)

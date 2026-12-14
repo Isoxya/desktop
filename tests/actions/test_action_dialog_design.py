@@ -109,19 +109,14 @@ class ActionDialogDesignTest(unittest.TestCase):
                   if isinstance(w, Gtk.Label)]
         self.assertEqual(labels, [dialog.spec.summary])
 
-    def test_a_dangerous_action_shows_a_banner_with_a_documentation_button(self):
+    def test_a_dangerous_action_has_no_warning_banner(self):
         from gi.repository import Adw
 
         dialog, _p = self.dialog("Run_Python_Code")
         self.assertTrue(dialog.spec.danger)
-        banners = [w for w in _widgets(dialog) if isinstance(w, Adw.Banner)]
-        warning = [b for b in banners if b.get_revealed()
-                   and "run code" in b.get_title()]
-        self.assertEqual(len(warning), 1)
-        self.assertEqual(warning[0].get_button_label(), "Documentation")
-        self.assertFalse(dialog.documentation_expander.get_expanded())
-        warning[0].emit("button-clicked")
-        self.assertTrue(dialog.documentation_expander.get_expanded())
+        banners = [w for w in _widgets(dialog) if isinstance(w, Adw.Banner)
+                   and w.get_revealed()]
+        self.assertEqual(banners, [])
 
     def test_a_safe_action_has_no_warning(self):
         from gi.repository import Adw

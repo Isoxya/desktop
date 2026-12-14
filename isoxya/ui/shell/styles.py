@@ -17,7 +17,7 @@ WINDOWS_MONO_FONT_CSS = """
             .ai-tool-detail,
             .command-syntax,
             .command-status,
-            .log-console,
+            .browser-log-scroll,
             .command-history-time,
             .command-history-text {
                 font-family: "Courier New", "Liberation Mono", monospace;

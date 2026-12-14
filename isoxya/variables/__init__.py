@@ -46,10 +46,11 @@ from isoxya.secrets.values import (
 )
 from isoxya.variables.types import (
     base_type, BY_NAME, COMMAND_TYPE_NAMES, describe, FILE_TYPE_MENU,
-    FILE_TYPE_NAMES, menu_index, menu_index_for_value, parse_like,
-    parse_value, parses, parses_like, type_class_label, type_label,
-    type_names, type_from_menu, TYPE_MENU_LABELS, TYPE_NAMES,
-    value_choices, value_choices_for, VariableType, VARIABLE_TYPES,
+    FILE_TYPE_NAMES, menu_index, menu_index_for_value,
+    menu_index_for_types, parse_like, parse_value, parses, parses_like,
+    type_class_label, type_label, type_names, type_from_menu,
+    TYPE_MENU_LABELS, TYPE_NAMES, value_choices, value_choices_for,
+    VariableType, VARIABLE_TYPES,
 )
 
 __all__ = [
@@ -65,6 +66,7 @@ __all__ = [
     "COMMAND_TYPE_NAMES", "FILE_TYPE_MENU", "TYPE_MENU_LABELS",
     "type_names", "type_label", "type_class_label", "base_type",
     "type_from_menu", "menu_index", "menu_index_for_value",
+    "menu_index_for_types",
     "value_choices_for",
     "value_choices", "parse_value", "parse_like", "parses", "parses_like",
     "needs_value", "describe", "normalize_name", "name_problem",

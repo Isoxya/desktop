@@ -7,7 +7,31 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from isoxya.ui.browser.sidebar_geometry import (
+    browser_sidebar_fraction, browser_sidebar_max_width,
+    clamp_browser_sidebar_width,
+)
 from tests.support import PACKAGE_ROOT, REPO_ROOT
+
+
+class BrowserSidebarGeometryTest(unittest.TestCase):
+    def test_browser_width_leaves_room_for_the_content_minimum(self):
+        self.assertEqual(
+            browser_sidebar_max_width(1200, 470, 520, 1100), 730.0)
+        self.assertEqual(
+            browser_sidebar_max_width(2000, 470, 520, 1100), 1100.0)
+        self.assertEqual(
+            browser_sidebar_max_width(900, 790, 520, 1100), 520.0)
+
+    def test_drag_requests_clamp_to_the_available_range(self):
+        self.assertEqual(clamp_browser_sidebar_width(800, 730, 520), 730.0)
+        self.assertEqual(clamp_browser_sidebar_width(400, 730, 520), 520.0)
+        self.assertEqual(clamp_browser_sidebar_width(1000, 1100, 520), 1000.0)
+
+    def test_fraction_stays_inside_the_split_view_property_range(self):
+        self.assertAlmostEqual(browser_sidebar_fraction(600, 1500), 0.4)
+        self.assertEqual(browser_sidebar_fraction(800, 500), 1.0)
+        self.assertEqual(browser_sidebar_fraction(600, 0), 0.0)
 
 
 class BrowserStructureTest(unittest.TestCase):
@@ -71,6 +95,9 @@ class BrowserStructureTest(unittest.TestCase):
         self.assertIn(
             "parent_window.browser_devtools_pane = Gtk.Paned(", embedded)
         self.assertIn(
+            'parent_window.browser_devtools_pane.add_css_class(\n'
+            '        "browser-devtools-pane")', embedded)
+        self.assertIn(
             "parent_window.browser_devtools_pane.set_end_child(",
             embedded)
         self.assertIn(
@@ -89,28 +116,203 @@ class BrowserStructureTest(unittest.TestCase):
             "parent_window.browser_devtools_container.set_size_request(-1, 200)",
             embedded)
 
-    def test_browser_inspector_is_kept_attached_at_any_window_size(self):
-        tabs = (PACKAGE_ROOT / "ui" / "browser" / "tabs.py").read_text(
+    def test_browser_viewport_choice_lives_in_the_status_bar(self):
+        embedded = (PACKAGE_ROOT / "ui" / "browser" / "embedded.py").read_text(
             encoding="utf-8")
-        self.assertIn("def _embed_browser_inspector", tabs)
-        self.assertIn('inspector.connect("attach"', tabs)
-        self.assertIn('inspector.connect("detach"', tabs)
-        self.assertIn('"open-window"', tabs)
-        self.assertIn('inspector.connect("closed"', tabs)
-        self.assertIn("container.append(view)", tabs)
-        self.assertIn("def _sync_browser_devtools_button", tabs)
-        self.assertIn("inspector.close()", tabs)
+        viewport = (PACKAGE_ROOT / "ui" / "browser" / "viewport.py").read_text(
+            encoding="utf-8")
+        styles = (PACKAGE_ROOT / "ui" / "shell" / "style_panels.py").read_text(
+            encoding="utf-8")
+        self.assertIn(
+            "browser_viewport_btn = Gtk.ToggleButton(icon_name=Icon.DISPLAY)",
+            embedded)
+        self.assertIn(
+            '"toggled", parent_window.on_browser_viewport_btn_toggled',
+            embedded)
+        self.assertNotIn("browser_viewport_menu_box", embedded)
+        self.assertIn("browser_viewport_frame = Gtk.AspectFrame(", embedded)
+        self.assertIn(
+            "browser_status_bar.append(parent_window.browser_viewport_btn)",
+            embedded)
+        self.assertIn("VIEWPORT_WIDTH = 1024", viewport)
+        self.assertIn("VIEWPORT_HEIGHT = 720", viewport)
+        self.assertIn("fit the browser panel", viewport)
+        self.assertIn("Click to force a 1024 × 720 viewport", viewport)
+        self.assertIn("button.set_active(fixed)", viewport)
+        self.assertIn("set_zoom_level", viewport)
+        self.assertIn("set_fixed_viewport", viewport)
+        self.assertIn("def _force_fixed_browser_viewport", viewport)
+        self.assertIn('browser_viewport_mode"] = mode', viewport)
+        self.assertNotIn(".browser-viewport-bars", styles)
+        self.assertIn(
+            'browser_viewport_host.add_css_class("browser-viewport-host")',
+            embedded)
+
+    def test_browser_viewport_has_rounded_corners_and_a_subtle_shadow(self):
+        embedded = (PACKAGE_ROOT / "ui" / "browser" / "embedded.py").read_text(
+            encoding="utf-8")
+        styles = (PACKAGE_ROOT / "ui" / "shell" / "style_panels.py").read_text(
+            encoding="utf-8")
+        self.assertIn(
+            'browser_page_overlay.add_css_class("browser-viewport")',
+            embedded)
+        self.assertIn(
+            "browser_page_overlay.set_overflow(Gtk.Overflow.HIDDEN)", embedded)
+        self.assertIn(
+            "parent_window.browser_devtools_container.set_overflow(\n"
+            "        Gtk.Overflow.HIDDEN)", embedded)
+        selector = (
+            ".browser-viewport-host,\n"
+            "            .browser-devtools {")
+        self.assertIn(selector, styles)
+        host_rule = styles.split(selector, 1)[1].split("}", 1)[0]
+        self.assertIn("margin: 8px;", host_rule)
+        surface_selector = (
+            ".browser-viewport,\n"
+            "            .browser-devtools {")
+        self.assertIn(surface_selector, styles)
+        rule = styles.split(surface_selector, 1)[1].split("}", 1)[0]
+        self.assertIn("border-radius: 10px;", rule)
+        self.assertIn("box-shadow:", rule)
+        divider = styles.split(
+            ".browser-devtools-pane > separator {", 1)[1].split("}", 1)[0]
+        self.assertIn("background-color: transparent;", divider)
+        self.assertIn("border: none;", divider)
+
+    def test_browser_controls_are_a_vertical_rail_on_the_right(self):
+        embedded = (PACKAGE_ROOT / "ui" / "browser" / "embedded.py").read_text(
+            encoding="utf-8")
+        panel = (PACKAGE_ROOT / "ui" / "browser" / "panel.py").read_text(
+            encoding="utf-8")
+        styles = (PACKAGE_ROOT / "ui" / "shell" / "style_panels.py").read_text(
+            encoding="utf-8")
+        self.assertIn(
+            "body = Gtk.Box("
+            "orientation=Gtk.Orientation.HORIZONTAL, spacing=0)",
+            embedded)
+        self.assertIn(
+            "browser_status_bar = Gtk.Box("
+            "orientation=Gtk.Orientation.VERTICAL, spacing=8)",
+            embedded)
+        self.assertIn(
+            'browser_status_bar.add_css_class("browser-chrome")', embedded)
+        self.assertIn(
+            'browser_status_bar.add_css_class("browser-status-bar")',
+            embedded)
+        self.assertIn(
+            "browser_status_bar.set_halign(Gtk.Align.END)", embedded)
+        self.assertIn('header_bar.add_css_class("browser-chrome")', panel)
+        for group in ("record_group", "eyedropper_group", "coordinate_group"):
+            self.assertIn(
+                f"{group} = Gtk.Box(\n"
+                "        orientation=Gtk.Orientation.VERTICAL, spacing=0)",
+                embedded)
+        self.assertLess(
+            embedded.index("body.append(parent_window.browser_devtools_pane)"),
+            embedded.index("body.append(browser_status_bar)"))
+        self.assertIn("tool_spacer.set_vexpand(True)", embedded)
+        self.assertLess(
+            embedded.index("browser_status_bar.append(coordinate_group)"),
+            embedded.index("browser_status_bar.append(tool_spacer)"))
+        self.assertLess(
+            embedded.index("browser_status_bar.append(tool_spacer)"),
+            embedded.index(
+                "browser_status_bar.append("
+                "parent_window.browser_viewport_btn)"))
+        self.assertEqual(embedded.count('"browser-tool-dropdown"'), 3)
+        dropdown_rule = styles.split(
+            ".browser-tool-dropdown {", 1)[1].split("}", 1)[0]
+        self.assertIn("min-height: 20px;", dropdown_rule)
+        rail_rule = styles.split(
+            ".browser-status-bar {", 1)[1].split("}", 1)[0]
+        self.assertNotIn("border-left", rail_rule)
+        sidebar_rule = styles.split(
+            ".browser-sidebar {", 1)[1].split("}", 1)[0]
+        self.assertNotIn("border-left", sidebar_rule)
+        chrome_rule = styles.split(".browser-chrome {", 1)[1].split("}", 1)[0]
+        self.assertIn("background-color: transparent;", chrome_rule)
+        self.assertNotIn(".browser-chrome:backdrop", styles)
+
+    def test_browser_panel_can_be_resized_without_changing_convergence(self):
+        panel = (PACKAGE_ROOT / "ui" / "browser" / "panel.py").read_text(
+            encoding="utf-8")
+        sidebar = (PACKAGE_ROOT / "ui" / "shell" / "sidebar.py").read_text(
+            encoding="utf-8")
+        layout = (PACKAGE_ROOT / "ui" / "shell" / "layout.py").read_text(
+            encoding="utf-8")
+        styles = (PACKAGE_ROOT / "ui" / "shell" / "style_panels.py").read_text(
+            encoding="utf-8")
+        for marker in (
+                "self._browser_sidebar_width = float(",
+                "self.browser_resize_handle = Gtk.Box()",
+                'add_css_class("browser-resize-handle")',
+                'set_cursor_from_name("col-resize")',
+                "self.browser_resize_drag = Gtk.GestureDrag()",
+                '"drag-begin", self._on_browser_sidebar_resize_begin',
+                '"drag-update", self._on_browser_sidebar_resize_update',
+                '"drag-end", self._on_browser_sidebar_resize_end',
+                '"cancel", self._on_browser_sidebar_resize_cancel',
+                "self.browser_resize_preview = Gtk.DrawingArea()",
+                'add_css_class("browser-resize-preview")',
+                "self.browser_resize_preview.set_can_target(False)",
+                "self.browser_resize_preview.set_draw_func(",
+                "window_overlay.add_overlay(self.browser_resize_preview)",
+                "self.browser_sidebar_overlay = Gtk.Overlay()",
+                "self.browser_sidebar_overlay.set_child(self.sidebar_toolbar)",
+                "self.browser_sidebar_overlay.add_overlay("
+                "self.browser_resize_handle)",
+                'self.sidebar_stack.add_named('
+                'self.browser_sidebar_overlay, "browser")',
+                "def _draw_browser_resize_preview(self, area, cr, width, height):",
+                "def _apply_browser_sidebar_width(self):",
+                "def _sync_browser_sidebar_resize_handle(self):",
+                "browser_sidebar_fraction(target, width)",
+        ):
+            self.assertIn(marker, panel)
+        self.assertIn('getattr(self, "browser_sidebar_overlay"', sidebar)
+        self.assertIn("_apply_browser_sidebar_width", layout)
+        self.assertIn("_sync_browser_sidebar_resize_handle", layout)
+        update = panel.split(
+            "def _on_browser_sidebar_resize_update", 1)[1].split(
+                "\n    def ", 1)[0]
+        self.assertIn("_show_browser_resize_preview", update)
+        self.assertNotIn("set_sidebar_width_fraction", update)
+        self.assertNotIn("_apply_panel_layout", update)
+        self.assertNotIn("set_collapsed", update)
+        self.assertNotIn("set_show_sidebar", update)
+        end = panel.split(
+            "def _on_browser_sidebar_resize_end", 1)[1].split(
+                "\n    def ", 1)[0]
+        self.assertIn("_apply_browser_sidebar_width", end)
+        handle_rule = styles.split(
+            ".browser-resize-handle {", 1)[1].split("}", 1)[0]
+        self.assertIn("background-color: transparent;", handle_rule)
+        self.assertIn(".browser-resize-handle:hover", styles)
+        self.assertIn(".browser-resize-preview", styles)
+        self.assertNotIn(".browser-resize-handle.dragging", styles)
+
+    def test_browser_inspector_is_kept_attached_at_any_window_size(self):
+        devtools = (PACKAGE_ROOT / "ui" / "browser" / "devtools.py"
+                    ).read_text(encoding="utf-8")
+        self.assertIn("def _embed_browser_inspector", devtools)
+        self.assertIn('inspector.connect("attach"', devtools)
+        self.assertIn('inspector.connect("detach"', devtools)
+        self.assertIn('"open-window"', devtools)
+        self.assertIn('inspector.connect("closed"', devtools)
+        self.assertIn("container.append(view)", devtools)
+        self.assertIn("def _sync_browser_devtools_button", devtools)
+        self.assertIn("inspector.close()", devtools)
 
     def test_browser_devtools_pane_is_resizable(self):
-        tabs = (PACKAGE_ROOT / "ui" / "browser" / "tabs.py").read_text(
-            encoding="utf-8")
-        self.assertIn("def _position_browser_devtools_pane", tabs)
-        self.assertIn('"notify::position"', tabs)
-        self.assertIn("def _on_browser_devtools_pane_moved", tabs)
-        self.assertIn("pane.set_position(", tabs)
-        self.assertIn("container.set_visible(True)", tabs)
-        self.assertIn("minimum = 200", tabs)
-        self.assertIn("self._devtools_pane_size = max(200, size)", tabs)
+        devtools = (PACKAGE_ROOT / "ui" / "browser" / "devtools.py"
+                    ).read_text(encoding="utf-8")
+        self.assertIn("def _position_browser_devtools_pane", devtools)
+        self.assertIn('"notify::position"', devtools)
+        self.assertIn("def _on_browser_devtools_pane_moved", devtools)
+        self.assertIn("pane.set_position(", devtools)
+        self.assertIn("container.set_visible(True)", devtools)
+        self.assertIn("minimum = 200", devtools)
+        self.assertIn("self._devtools_pane_size = max(200, size)", devtools)
 
     def test_builtin_driver_is_a_composition_of_mixins(self):
         path = PACKAGE_ROOT / "browser" / "builtin" / "driver.py"

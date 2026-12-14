@@ -3,9 +3,16 @@
 
 from gi.repository import Gtk, Adw
 
-from isoxya.app.helpers import log_timestamp
+from isoxya.app.helpers import command_timestamp
 
 from isoxya.ui.browser.embedded import create_browser_sidebar_widget
+from isoxya.ui.browser.sidebar_geometry import (
+    browser_sidebar_fraction, browser_sidebar_max_width,
+    clamp_browser_sidebar_width,
+)
+from isoxya.ui.shell.bottom_console import (
+    BottomConsoleRow, scroll_console_to_bottom,
+)
 from isoxya.ui.shell.errors import report_status_error
 
 from isoxya.ui.icons import Icon
@@ -41,12 +48,202 @@ class BrowserPanelMixin:
         self.browser_content_widget = create_browser_sidebar_widget(self)
         self.sidebar_toolbar.set_content(self.browser_content_widget)
 
+        # The browser keeps a pixel width for this session.  Dragging only
+        # moves a guide line; release commits the width through
+        # OverlaySplitView's width fraction, leaving the layout to decide
+        # side-by-side versus overlay from the window width.
+        self._browser_sidebar_width = float(
+            self.BROWSER_SIDEBAR_MIN_WIDTH)
+        self._browser_sidebar_resize_start_width = None
+        self._browser_sidebar_resize_max_width = None
+        self._browser_sidebar_preview_x = None
+
+        self.browser_resize_handle = Gtk.Box()
+        self.browser_resize_handle.add_css_class("browser-resize-handle")
+        self.browser_resize_handle.set_size_request(6, -1)
+        self.browser_resize_handle.set_halign(Gtk.Align.START)
+        self.browser_resize_handle.set_valign(Gtk.Align.FILL)
+        self.browser_resize_handle.set_can_target(True)
+        self.browser_resize_handle.set_cursor_from_name("col-resize")
+        self.browser_resize_handle.set_tooltip_text(
+            "Drag to resize the Browser Panel")
+        self.browser_resize_handle.set_visible(False)
+
+        self.browser_resize_drag = Gtk.GestureDrag()
+        self.browser_resize_drag.set_button(1)
+        self.browser_resize_drag.set_propagation_phase(
+            Gtk.PropagationPhase.CAPTURE)
+        self.browser_resize_drag.connect(
+            "drag-begin", self._on_browser_sidebar_resize_begin)
+        self.browser_resize_drag.connect(
+            "drag-update", self._on_browser_sidebar_resize_update)
+        self.browser_resize_drag.connect(
+            "drag-end", self._on_browser_sidebar_resize_end)
+        self.browser_resize_drag.connect(
+            "cancel", self._on_browser_sidebar_resize_cancel)
+        self.browser_resize_handle.add_controller(self.browser_resize_drag)
+
+        # A full-window guide line tracks the pointer without resizing the
+        # web view on every motion event.  The width is committed on release.
+        self.browser_resize_preview = Gtk.DrawingArea()
+        self.browser_resize_preview.add_css_class("browser-resize-preview")
+        self.browser_resize_preview.set_hexpand(True)
+        self.browser_resize_preview.set_vexpand(True)
+        self.browser_resize_preview.set_halign(Gtk.Align.FILL)
+        self.browser_resize_preview.set_valign(Gtk.Align.FILL)
+        self.browser_resize_preview.set_can_target(False)
+        self.browser_resize_preview.set_draw_func(
+            self._draw_browser_resize_preview)
+        self.browser_resize_preview.set_visible(False)
+        window_overlay = getattr(self, "window_overlay", None)
+        if window_overlay is not None:
+            window_overlay.add_overlay(self.browser_resize_preview)
+
+        # The handle sits over the sidebar's leading edge.  Keeping it inside
+        # the attached stack means it disappears with the panel when detached.
+        self.browser_sidebar_overlay = Gtk.Overlay()
+        self.browser_sidebar_overlay.set_hexpand(True)
+        self.browser_sidebar_overlay.set_vexpand(True)
+        self.browser_sidebar_overlay.set_child(self.sidebar_toolbar)
+        self.browser_sidebar_overlay.add_overlay(self.browser_resize_handle)
+
         # The embedded browser panel lives in the right slot.
         self.sidebar_stack = Gtk.Stack()
         self.sidebar_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         self.sidebar_stack.set_transition_duration(150)
-        self.sidebar_stack.add_named(self.sidebar_toolbar, "browser")
+        self.sidebar_stack.add_named(self.browser_sidebar_overlay, "browser")
         self.overlay_split_view.set_sidebar(self.sidebar_stack)
+
+    def _browser_content_min_width(self):
+        """Keep the actions editor and variables list out of the drag range."""
+        main = getattr(self, "main_split_view", None)
+        minimum = 0.0
+        if main is not None:
+            try:
+                minimum = float(main.measure(
+                    Gtk.Orientation.HORIZONTAL, -1)[0])
+            except Exception:
+                minimum = 0.0
+        return max(float(self.ACTIONS_MIN_WIDTH), minimum)
+
+    def _apply_browser_sidebar_width(self):
+        """Reapply the remembered pixel width for the current window width."""
+        split = getattr(self, "overlay_split_view", None)
+        if split is None:
+            return
+        width = split.get_width()
+        if width <= 0:
+            width = self.get_width()
+        if width <= 0:
+            return
+        target = getattr(
+            self, "_browser_sidebar_width", self.BROWSER_SIDEBAR_MIN_WIDTH)
+        split.set_sidebar_width_fraction(
+            browser_sidebar_fraction(target, width))
+
+    def _sync_browser_sidebar_resize_handle(self):
+        """Only show the handle where there is an actual vertical seam."""
+        split = getattr(self, "overlay_split_view", None)
+        handle = getattr(self, "browser_resize_handle", None)
+        if split is None or handle is None:
+            return
+        handle.set_visible(
+            bool(split.get_show_sidebar())
+            and not bool(split.get_collapsed()))
+
+    def _draw_browser_resize_preview(self, area, cr, width, height):
+        x = getattr(self, "_browser_sidebar_preview_x", None)
+        if x is None:
+            return
+        try:
+            color = area.get_color()
+        except Exception:
+            from gi.repository import Gdk
+            color = Gdk.RGBA()
+            color.parse("#3584e4")
+        cr.set_source_rgba(
+            float(color.red), float(color.green), float(color.blue), 0.9)
+        line = max(0.0, min(float(width) - 2.0, float(x)))
+        cr.rectangle(line, 0.0, 2.0, float(height))
+        cr.fill()
+
+    def _show_browser_resize_preview(self, x):
+        x = float(round(float(x)))
+        preview = getattr(self, "browser_resize_preview", None)
+        already_visible = bool(
+            preview is not None and preview.get_visible())
+        if already_visible and self._browser_sidebar_preview_x == x:
+            return
+        self._browser_sidebar_preview_x = x
+        if preview is None:
+            return
+        if not already_visible:
+            preview.set_visible(True)
+        preview.queue_draw()
+
+    def _browser_sidebar_resize_target(self, offset_x):
+        start_width = getattr(
+            self, "_browser_sidebar_resize_start_width", None)
+        max_width = getattr(self, "_browser_sidebar_resize_max_width", None)
+        split = getattr(self, "overlay_split_view", None)
+        if start_width is None or max_width is None or split is None:
+            return None
+        width = split.get_width()
+        if width <= 0:
+            width = self.get_width()
+        if width <= 0:
+            return None
+        target = clamp_browser_sidebar_width(
+            start_width - offset_x, max_width, self.BROWSER_SIDEBAR_MIN_WIDTH)
+        return target, float(width) - float(target)
+
+    def _finish_browser_sidebar_resize(self):
+        self._browser_sidebar_resize_start_width = None
+        self._browser_sidebar_resize_max_width = None
+        self._browser_sidebar_preview_x = None
+        preview = getattr(self, "browser_resize_preview", None)
+        if preview is not None:
+            preview.set_visible(False)
+
+    def _on_browser_sidebar_resize_begin(self, gesture, start_x, start_y):
+        split = getattr(self, "overlay_split_view", None)
+        stack = getattr(self, "sidebar_stack", None)
+        if (split is None or stack is None or split.get_collapsed()
+                or not split.get_show_sidebar()):
+            self._browser_sidebar_resize_start_width = None
+            return
+        width = split.get_width()
+        if width <= 0:
+            width = self.get_width()
+        if width <= 0:
+            self._browser_sidebar_resize_start_width = None
+            return
+        start_width = stack.get_width()
+        if start_width <= 0:
+            start_width = getattr(
+                self, "_browser_sidebar_width", self.BROWSER_SIDEBAR_MIN_WIDTH)
+        self._browser_sidebar_resize_start_width = float(start_width)
+        self._browser_sidebar_resize_max_width = browser_sidebar_max_width(
+            width, self._browser_content_min_width(),
+            self.BROWSER_SIDEBAR_MIN_WIDTH, self.BROWSER_SIDEBAR_MAX_WIDTH)
+        self._show_browser_resize_preview(width - start_width)
+
+    def _on_browser_sidebar_resize_update(self, gesture, offset_x, offset_y):
+        position = self._browser_sidebar_resize_target(offset_x)
+        if position is None:
+            return
+        self._show_browser_resize_preview(position[1])
+
+    def _on_browser_sidebar_resize_end(self, gesture, offset_x, offset_y):
+        position = self._browser_sidebar_resize_target(offset_x)
+        self._finish_browser_sidebar_resize()
+        if position is None:
+            return
+        self._browser_sidebar_width = position[0]
+        self._apply_browser_sidebar_width()
+
+    def _on_browser_sidebar_resize_cancel(self, *_args):
+        self._finish_browser_sidebar_resize()
 
     def build_browser_nav(self):
         """Create the shared browser navigation/actions toolbar."""
@@ -65,6 +262,7 @@ class BrowserPanelMixin:
         side of a centred title widget, which left a gap beyond the trailing
         buttons; packed, the navigation simply runs to the edge.
         """
+        header_bar.add_css_class("browser-chrome")
         if not hasattr(self, "browser_nav_box"):
             self.browser_nav_box = self.build_browser_nav()
         else:
@@ -407,22 +605,55 @@ class BrowserPanelMixin:
         dialog.set_close_response("ok")
         dialog.present()
 
+    def on_browser_log_clicked(self, button):
+        """Show or hide the browser log in the editor's bottom panels."""
+        revealer = getattr(self, "browser_log_revealer", None)
+        if revealer is None:
+            return
+        showing = not revealer.get_reveal_child()
+        revealer.set_reveal_child(showing)
+        log_button = getattr(self, "browser_log_btn", button)
+        if log_button is not None:
+            log_button.set_tooltip_text(
+                "Hide Browser Log" if showing else "Show Browser Log")
+
     def on_browser_expand_log_clicked(self, button):
-        current_vis = self.browser_log_revealer.get_reveal_child()
-        self.browser_log_revealer.set_reveal_child(not current_vis)
-        if not current_vis:
-            self.browser_expand_log_btn.set_icon_name(Icon.DOWN)
-            self.browser_expand_log_btn.set_tooltip_text("Collapse Log")
-        else:
-            self.browser_expand_log_btn.set_icon_name(Icon.UP)
-            self.browser_expand_log_btn.set_tooltip_text("Expand Log")
+        """Compatibility alias for the moved status-bar button."""
+        self.on_browser_log_clicked(button)
+
+    def _set_browser_status_text(self, text):
+        """Push browser activity into the one shared status area."""
+        value = str(text or "").strip()
+        label = getattr(self, "command_status_label", None)
+        if label is not None:
+            label.set_text(value)
+            label.set_tooltip_text(
+                value or "Commands and browser activity appear here.")
+            if value:
+                label.remove_css_class("dim-label")
+            else:
+                label.add_css_class("dim-label")
+        log_status = getattr(self, "browser_log_status_label", None)
+        if log_status is not None:
+            log_status.set_text(value or "No browser activity")
 
     def log_browser_message(self, msg):
-        full_line = log_timestamp() + msg
-        end_iter = self.browser_log_buffer.get_end_iter()
-        self.browser_log_buffer.insert(end_iter, full_line + "\n")
-        first_line = msg.splitlines()[0] if msg else ""
-        self.browser_status_lbl.set_text(first_line)
+        text = str(msg or "")
+        first_line = text.splitlines()[0] if text else ""
+        self._set_browser_status_text(first_line)
+        list_box = getattr(self, "browser_log_list", None)
+        if list_box is None:
+            return
+        row_text = " ".join(
+            line.strip() for line in text.splitlines() if line.strip())
+        entry = {
+            "time": command_timestamp(),
+            "text": row_text,
+            "message": "",
+        }
+        list_box.append(BottomConsoleRow(entry))
+        scroll_console_to_bottom(
+            getattr(self, "browser_log_scrolled", None))
 
     def on_browser_back(self, button):
         web_view = getattr(self, "web_view", None)
@@ -460,7 +691,11 @@ class BrowserPanelMixin:
                         f"Recorded navigation to {url}")
 
     def on_web_uri_changed(self, web_view, pspec):
-        # Only the visible tab drives the address bar and back/forward buttons.
+        # A background tab still has a URL worth remembering, even though only
+        # the visible tab drives the address bar and back/forward buttons.
+        remember = getattr(self, "_remember_browser_session", None)
+        if callable(remember):
+            remember()
         if web_view is not getattr(self, "web_view", None):
             return
         uri = web_view.get_uri()
@@ -475,23 +710,46 @@ class BrowserPanelMixin:
             is_webkit = hasattr(web_view, "get_user_content_manager")
             if load_event == LoadEvent.STARTED:
                 if is_active:
-                    self.browser_status_lbl.set_text("Loading page...")
+                    self._set_browser_status_text("Loading page...")
             elif load_event == LoadEvent.COMMITTED:
                 # Every new document starts with capture disabled.  Re-arm as
                 # soon as the document exists instead of waiting for FINISHED,
                 # which can be delayed by slow or long-polling subresources.
                 if (is_active
                         and (getattr(self, "is_recording", False)
-                             or getattr(self, "eyedropper_active", False))):
+                             or getattr(self, "eyedropper_active", False)
+                             or getattr(self, "coordinate_picker_active", False))):
                     self._apply_browser_capture_mode(web_view)
             elif load_event == LoadEvent.FINISHED:
                 if is_active:
-                    self.browser_status_lbl.set_text("Page load complete")
+                    self._set_browser_status_text("Page load complete")
                     self.update_browser_nav_buttons()
+                # Re-apply the panel's viewport choice once the document exists.
+                # This also covers a view created before its tab had a size.
+                apply_viewport = getattr(
+                    self, "_apply_browser_viewport_to_view", None)
+                if callable(apply_viewport):
+                    apply_viewport(web_view)
                 if (is_active
                         and (getattr(self, "is_recording", False)
-                             or getattr(self, "eyedropper_active", False))):
+                             or getattr(self, "eyedropper_active", False)
+                             or getattr(self, "coordinate_picker_active", False))):
                     self._apply_browser_capture_mode(web_view)
+                # The saved URL is only a placeholder until the real document
+                # commits.  Do not let it mask a later navigation.
+                uri = None
+                try:
+                    uri = web_view.get_uri()
+                except Exception:
+                    pass
+                if uri and str(uri).strip().lower() != "about:blank":
+                    try:
+                        web_view._ws_restored_url = None
+                    except Exception:
+                        pass
+                remember = getattr(self, "_remember_browser_session", None)
+                if callable(remember):
+                    remember()
                 # Manual browsing mutates the active built-in profile
                 # (cookies, logins, site storage).  Snapshot it back over its
                 # archive once the page settles, so those changes are kept

@@ -5,6 +5,10 @@ import os
 
 from gi.repository import Gtk, Adw, GLib
 
+from isoxya.browser.session_state import (
+    DEFAULT_BROWSER_PAGE, empty_browser_session, normalize_browser_page,
+    normalize_browser_session, restore_browser_session,
+)
 from isoxya.ui.browser.frame_scripts import FRAME_SCRIPT, NETWORK_IDLE_SCRIPT
 
 
@@ -44,14 +48,17 @@ class BrowserTabsMixin:
         return -1
 
     def _seed_browser_tab(self):
-        """Create the first tab once the project's browser profile is known."""
+        """Create the project's tabs once its browser profile is known."""
         tab_view = getattr(self, "browser_tab_view", None)
         if tab_view is None or tab_view.get_n_pages():
             return None
         profile_name = (getattr(self, "_applied_builtin_profile", None)
                         or self.builtin_profile_name())
-        page = self.create_browser_tab(
-            "https://duckduckgo.com", profile_name=profile_name)
+        self._restore_browser_session(getattr(self, "browser_session", None))
+        try:
+            page = tab_view.get_selected_page()
+        except Exception:
+            page = None
         if page is None or self.active_browser_profile_name() != profile_name:
             self._applied_builtin_profile = None
         return page
@@ -86,7 +93,248 @@ class BrowserTabsMixin:
         profile_name = (getattr(self, "_applied_builtin_profile", None)
                         or self.builtin_profile_name())
         return self.create_browser_tab(
-            "https://duckduckgo.com", profile_name=profile_name) is not None
+            DEFAULT_BROWSER_PAGE, profile_name=profile_name) is not None
+
+    BROWSER_SESSION_SAVE_MS = 600
+
+    def current_browser_session(self):
+        """The open tabs' URLs and the selected tab index.
+
+        Incognito tabs deliberately report no session so private browsing is
+        never written into a project file.
+        """
+        tab_view = getattr(self, "browser_tab_view", None)
+        session = empty_browser_session()
+        if tab_view is None:
+            return session
+        try:
+            selected = tab_view.get_selected_page()
+            count = tab_view.get_n_pages()
+        except Exception:
+            return session
+        tabs = []
+        selected_index = 0
+        for index in range(count):
+            try:
+                page = tab_view.get_nth_page(index)
+            except Exception:
+                continue
+            view = page.get_child() if page is not None else None
+            if view is None:
+                continue
+            profile_name = getattr(view, "_ws_profile_name", None)
+            if profile_name:
+                try:
+                    from isoxya.browser import profiles
+                    if profiles.is_incognito(profile_name):
+                        return empty_browser_session()
+                except Exception:
+                    pass
+            try:
+                uri = view.get_uri()
+            except Exception:
+                uri = None
+            # A restored tab can report about:blank until its saved URL
+            # commits.  Keep the saved URL during that short window so a URI
+            # signal cannot overwrite the session with a blank page.
+            restored_url = getattr(view, "_ws_restored_url", None)
+            if restored_url and (not uri
+                                 or str(uri).strip().lower() == "about:blank"):
+                uri = restored_url
+            page_url = normalize_browser_page(uri)
+            if not page_url:
+                continue
+            if selected is not None and page is selected:
+                selected_index = len(tabs)
+            tabs.append(page_url)
+        return normalize_browser_session(
+            {"tabs": tabs, "selected": selected_index})
+
+    def sync_browser_session_state(self):
+        """Copy the open tab URLs into the project's saved value."""
+        if (getattr(self, "is_running", False)
+                or getattr(self, "_shutting_down", False)
+                or getattr(self, "_recreating_browser_tabs", False)
+                or getattr(self, "_switching_builtin_profile", False)):
+            return normalize_browser_session(
+                getattr(self, "browser_session", None))
+        session = self.current_browser_session()
+        if session["tabs"]:
+            self.browser_session = session
+        return normalize_browser_session(
+            getattr(self, "browser_session", None))
+
+    def _remember_browser_session(self):
+        """Record the tab list after the user opens, closes, or changes one."""
+        if (getattr(self, "is_running", False)
+                or getattr(self, "_recreating_browser_tabs", False)
+                or getattr(self, "_switching_builtin_profile", False)
+                or getattr(self, "_restoring_browser_session", False)):
+            return False
+        session = self.current_browser_session()
+        if not session["tabs"]:
+            return False
+        stored = normalize_browser_session(
+            getattr(self, "browser_session", None))
+        if session == stored:
+            return False
+        self.browser_session = session
+        self._browser_session_save_dirty = True
+        self._schedule_browser_session_save()
+        return True
+
+    def _schedule_browser_session_save(self):
+        if not getattr(self, "state_file_path", None):
+            return False
+        if (getattr(self, "is_running", False)
+                or getattr(self, "ai_busy", False)):
+            return False
+        self._cancel_browser_session_save()
+        self._browser_session_save_source = GLib.timeout_add(
+            self.BROWSER_SESSION_SAVE_MS, self._save_browser_session_state)
+        return True
+
+    def _cancel_browser_session_save(self):
+        source = getattr(self, "_browser_session_save_source", None)
+        if source is not None:
+            try:
+                GLib.source_remove(source)
+            except Exception:
+                pass
+            self._browser_session_save_source = None
+
+    def _save_browser_session_state(self):
+        """Persist tab changes without touching unsaved edits.
+
+        Browsing is workspace state, not an edit, so it must never commit
+        unrelated pending changes.  When the project is clean the archive is
+        rewritten in the background with the new URLs; when it is dirty the
+        next ordinary save carries them too.
+        """
+        self._browser_session_save_source = None
+        if (not getattr(self, "_browser_session_save_dirty", False)
+                or not getattr(self, "state_file_path", None)
+                or getattr(self, "is_running", False)
+                or getattr(self, "ai_busy", False)
+                or getattr(self, "_shutting_down", False)
+                or getattr(self, "_recreating_browser_tabs", False)
+                or getattr(self, "_switching_builtin_profile", False)):
+            return False
+        if getattr(self, "has_unsaved_changes", False):
+            return False
+        self._browser_session_save_dirty = False
+        starter = getattr(self, "_start_background_save", None)
+        if callable(starter):
+            return bool(starter())
+        save = getattr(self, "save_app_state", None)
+        if callable(save):
+            return bool(save())
+        return False
+
+    def _flush_browser_session_save(self):
+        """Write a pending tab change before switching or closing."""
+        self._cancel_browser_session_save()
+        if (not getattr(self, "state_file_path", None)
+                or getattr(self, "is_running", False)
+                or getattr(self, "ai_busy", False)
+                or getattr(self, "_recreating_browser_tabs", False)
+                or getattr(self, "_switching_builtin_profile", False)):
+            return False
+        if getattr(self, "has_unsaved_changes", False):
+            return False
+        if not (getattr(self, "_browser_session_save_dirty", False)
+                or getattr(self, "_save_in_flight", False)):
+            return False
+        self.sync_browser_session_state()
+        self._browser_session_save_dirty = False
+        save = getattr(self, "save_app_state", None)
+        return bool(save()) if callable(save) else False
+
+    def _restore_browser_session(self, session=None):
+        """Replace the tab strip with the project's saved tabs."""
+        wanted = restore_browser_session(
+            getattr(self, "browser_session", None)
+            if session is None else session)
+        self.browser_session = wanted
+        tab_view = getattr(self, "browser_tab_view", None)
+        if tab_view is None:
+            return False
+        existing = []
+        try:
+            existing = [tab_view.get_nth_page(i)
+                        for i in range(tab_view.get_n_pages())]
+        except Exception:
+            existing = []
+        if existing and self.current_browser_session() == wanted:
+            return False
+        profile_name = (getattr(self, "_applied_builtin_profile", None)
+                        or self.builtin_profile_name())
+        mark_code = getattr(self, "_mark_tab_event_from_code", None)
+        new_pages = []
+        self._restoring_browser_session = True
+        try:
+            # Build the saved tabs first.  If the profile cannot open them,
+            # the tabs that are already on screen must stay usable.
+            for url in wanted["tabs"]:
+                page = self.create_browser_tab(
+                    url, select=False, profile_name=profile_name)
+                if page is None:
+                    raise RuntimeError("the saved tab could not be created")
+                view = page.get_child()
+                if view is not None:
+                    view._ws_restored_url = url
+                new_pages.append(page)
+        except Exception as exc:
+            self._recreating_browser_tabs = True
+            try:
+                for page in new_pages:
+                    if self._tab_index(page) >= 0:
+                        try:
+                            tab_view.close_page(page)
+                        except Exception:
+                            pass
+            finally:
+                self._restoring_browser_session = False
+                self._recreating_browser_tabs = False
+            print(f"Could not restore the project's browser tabs: {exc}")
+            return False
+
+        try:
+            self._recreating_browser_tabs = True
+            try:
+                if callable(mark_code):
+                    mark_code()
+                for page in existing:
+                    try:
+                        tab_view.close_page(page)
+                    except Exception:
+                        pass
+            finally:
+                self._recreating_browser_tabs = False
+            remaining = [page for page in existing
+                         if self._tab_index(page) >= 0]
+            if remaining:
+                # Never leave the outgoing project's tabs beside the incoming
+                # ones; that would mix two workspaces in one strip.
+                self._recreating_browser_tabs = True
+                try:
+                    for page in new_pages:
+                        if self._tab_index(page) >= 0:
+                            try:
+                                tab_view.close_page(page)
+                            except Exception:
+                                pass
+                finally:
+                    self._recreating_browser_tabs = False
+                return False
+            selected = min(wanted["selected"], len(new_pages) - 1)
+            if callable(mark_code):
+                mark_code()
+            tab_view.set_selected_page(new_pages[selected])
+            self.sync_browser_active_view()
+            return True
+        finally:
+            self._restoring_browser_session = False
 
     def on_browser_page_count_changed(self, tab_view, _pspec):
         """Schedule recovery when the tab view becomes empty.
@@ -100,6 +348,8 @@ class BrowserTabsMixin:
             empty = False
         if empty:
             GLib.idle_add(self._ensure_browser_tab)
+        else:
+            GLib.idle_add(self._remember_browser_session)
 
     def _report_profile_error(self, profile_name, exc):
         """Make a failed profile open visible instead of silently using Default."""
@@ -238,6 +488,11 @@ class BrowserTabsMixin:
                 content_manager.register_script_message_handler("xpathHandler")
                 content_manager.connect(
                     "script-message-received::xpathHandler", self.on_xpath_received)
+                content_manager.register_script_message_handler(
+                    "coordinateHandler")
+                content_manager.connect(
+                    "script-message-received::coordinateHandler",
+                    self.on_coordinate_received)
                 content_manager.register_script_message_handler("recorderHandler")
                 content_manager.connect(
                     "script-message-received::recorderHandler",
@@ -301,6 +556,9 @@ class BrowserTabsMixin:
                 child.set_script_message_handler(
                     "xpathHandler",
                     lambda payload: self.on_xpath_received(None, payload))
+                child.set_script_message_handler(
+                    "coordinateHandler",
+                    lambda payload: self.on_coordinate_received(None, payload))
             except Exception as exc:
                 print(f"Could not register {handler_label} script handlers: {exc}")
         else:
@@ -318,6 +576,9 @@ class BrowserTabsMixin:
         page.set_tooltip("New Tab")
         if getattr(child, "_ws_profile_name", None):
             page._ws_profile_name = child._ws_profile_name
+
+        if getattr(self, "_apply_browser_viewport_to_view", None):
+            self._apply_browser_viewport_to_view(child)
 
         if url and backend.available:
             child.load_uri(url)
@@ -422,8 +683,10 @@ class BrowserTabsMixin:
                     {"name": "Switch_Tab", "index": str(index),
                      "children": None, "collapsed": False},
                     f"Recorded switch to tab {index}")
+        self._remember_browser_session()
         if (getattr(self, "is_recording", False)
-                or getattr(self, "eyedropper_active", False)):
+                or getattr(self, "eyedropper_active", False)
+                or getattr(self, "coordinate_picker_active", False)):
             self._apply_browser_capture_mode()
 
     def on_browser_tab_close_page(self, tab_view, page):
@@ -458,288 +721,3 @@ class BrowserTabsMixin:
         if overview is None:
             return
         overview.set_open(not overview.get_open())
-
-    def _track_browser_inspector(self, inspector):
-        """Connect once to the signals that control where the inspector lives."""
-        if inspector is None:
-            return
-        tracked = getattr(self, "_tracked_browser_inspectors", None)
-        if tracked is None:
-            tracked = set()
-            self._tracked_browser_inspectors = tracked
-        try:
-            if inspector in tracked:
-                return
-            tracked.add(inspector)
-            inspector.connect("attach", self._on_browser_inspector_attach)
-            inspector.connect("detach", self._on_browser_inspector_detach)
-            inspector.connect(
-                "open-window", self._on_browser_inspector_open_window)
-            inspector.connect("closed", self._on_browser_inspector_closed)
-        except Exception:
-            pass
-
-    def _on_browser_inspector_attach(self, inspector):
-        if getattr(inspector, "uses_native_window", False):
-            self._hide_browser_devtools()
-            return True
-        self._schedule_browser_inspector_embed(inspector)
-        return True
-
-    def _on_browser_inspector_detach(self, inspector):
-        if getattr(inspector, "uses_native_window", False):
-            self._hide_browser_devtools()
-            return True
-        self._schedule_browser_inspector_embed(inspector)
-        return True
-
-    def _on_browser_inspector_open_window(self, inspector):
-        # WebKit's separate inspector window is suppressed and the view is
-        # docked in the browser panel.  CDP has no dockable view, so its
-        # native window is left alone.
-        if getattr(inspector, "uses_native_window", False):
-            self._hide_browser_devtools()
-            return True
-        self._schedule_browser_inspector_embed(inspector)
-        return True
-
-    def _on_browser_inspector_closed(self, inspector):
-        if inspector is not getattr(self, "_devtools_inspector", None):
-            return
-        self._cancel_browser_inspector_embed()
-        view = getattr(self, "_devtools_view", None)
-        self._devtools_view = None
-        if view is not None:
-            parent = view.get_parent()
-            if parent is not None:
-                try:
-                    parent.remove(view)
-                except Exception:
-                    try:
-                        view.unparent()
-                    except Exception:
-                        pass
-        self._devtools_inspector = None
-        self._devtools_open = False
-        self._hide_browser_devtools()
-        self._sync_browser_devtools_button()
-
-    def _embed_browser_inspector(self, inspector):
-        """Put the inspector view in the browser pane at any window size."""
-        if not getattr(self, "_devtools_open", False):
-            return False
-        if inspector is not getattr(self, "_devtools_inspector", None):
-            return False
-        if getattr(inspector, "uses_native_window", False):
-            # CDP opens DevTools in its own native window; there is no
-            # widget to dock in the browser pane.
-            self._hide_browser_devtools()
-            return False
-        container = getattr(self, "browser_devtools_container", None)
-        pane = getattr(self, "browser_devtools_pane", None)
-        if container is None or pane is None:
-            return False
-        try:
-            view = inspector.get_web_view()
-        except Exception:
-            view = None
-        if view is None:
-            return True
-        try:
-            child = container.get_first_child()
-            while child is not None:
-                next_child = child.get_next_sibling()
-                if child is not view:
-                    container.remove(child)
-                child = next_child
-            if view.get_parent() is not container:
-                if view.get_parent() is not None:
-                    view.unparent()
-                container.append(view)
-            view.set_hexpand(True)
-            view.set_vexpand(True)
-            view.set_visible(True)
-            self._devtools_view = view
-            self._show_browser_devtools_pane()
-        except Exception as exc:
-            print(f"Error embedding developer tools: {exc}")
-        return False
-
-    def _schedule_browser_inspector_embed(self, inspector):
-        self._cancel_browser_inspector_embed()
-        if self._embed_browser_inspector(inspector):
-            self._devtools_embed_source = GLib.timeout_add(
-                50, self._poll_browser_inspector_embed, inspector)
-
-    def _poll_browser_inspector_embed(self, inspector):
-        self._devtools_embed_source = None
-        if (not getattr(self, "_devtools_open", False)
-                or inspector is not getattr(
-                    self, "_devtools_inspector", None)):
-            return False
-        if self._embed_browser_inspector(inspector):
-            self._devtools_embed_source = GLib.timeout_add(
-                50, self._poll_browser_inspector_embed, inspector)
-        return False
-
-    def _cancel_browser_inspector_embed(self):
-        source = getattr(self, "_devtools_embed_source", None)
-        if source is not None:
-            try:
-                GLib.source_remove(source)
-            except Exception:
-                pass
-            self._devtools_embed_source = None
-
-    def _show_browser_devtools_pane(self):
-        pane = getattr(self, "browser_devtools_pane", None)
-        container = getattr(self, "browser_devtools_container", None)
-        if pane is None or container is None:
-            return
-        if pane.get_end_child() is not container:
-            try:
-                pane.set_end_child(container)
-            except Exception:
-                pass
-        if not getattr(self, "_devtools_pane_position_handler", None):
-            self._devtools_pane_position_handler = pane.connect(
-                "notify::position", self._on_browser_devtools_pane_moved)
-        self._cancel_browser_devtools_position()
-        self._position_browser_devtools_pane()
-        container.set_visible(True)
-
-    def _position_browser_devtools_pane(self):
-        self._devtools_pane_position_source = None
-        pane = getattr(self, "browser_devtools_pane", None)
-        container = getattr(self, "browser_devtools_container", None)
-        if pane is None or container is None:
-            return False
-        if pane.get_end_child() is not container:
-            return False
-        height = pane.get_height()
-        if height <= 0:
-            self._devtools_pane_position_source = GLib.timeout_add(
-                50, self._position_browser_devtools_pane)
-            return False
-        minimum = 200
-        desired = max(minimum, getattr(self, "_devtools_pane_size", minimum))
-        size = min(desired, max(minimum, height - 120))
-        pane.set_position(max(0, height - size))
-        return False
-
-    def _on_browser_devtools_pane_moved(self, pane, _pspec):
-        container = getattr(self, "browser_devtools_container", None)
-        if container is None or not container.get_visible():
-            return
-        if pane.get_end_child() is not container:
-            return
-        height = pane.get_height()
-        if height <= 0:
-            return
-        size = height - pane.get_position()
-        if size > 0:
-            self._devtools_pane_size = max(200, size)
-
-    def _cancel_browser_devtools_position(self):
-        source = getattr(self, "_devtools_pane_position_source", None)
-        if source is not None:
-            try:
-                GLib.source_remove(source)
-            except Exception:
-                pass
-            self._devtools_pane_position_source = None
-
-    def _hide_browser_devtools(self):
-        self._cancel_browser_devtools_position()
-        pane = getattr(self, "browser_devtools_pane", None)
-        container = getattr(self, "browser_devtools_container", None)
-        if pane is None or container is None:
-            return
-        height = pane.get_height()
-        if height > 0:
-            size = height - pane.get_position()
-            if size > 0:
-                self._devtools_pane_size = max(200, size)
-        container.set_visible(False)
-
-    def _sync_browser_devtools_button(self):
-        button = getattr(self, "browser_devtools_btn", None)
-        if button is None:
-            return
-        opened = bool(getattr(self, "_devtools_open", False))
-        try:
-            button.set_active(opened)
-        except Exception:
-            pass
-        button.set_tooltip_text(
-            "Close Developer Tools (Web Inspector)" if opened
-            else "Open Developer Tools (Web Inspector)")
-
-    def _open_browser_devtools(self, inspector):
-        self._track_browser_inspector(inspector)
-        self._devtools_inspector = inspector
-        self._devtools_open = True
-        self._sync_browser_devtools_button()
-        try:
-            inspector.show()
-        except Exception as exc:
-            self._devtools_open = False
-            self._devtools_inspector = None
-            self._sync_browser_devtools_button()
-            print(f"Error opening developer tools: {exc}")
-            return
-        if getattr(inspector, "uses_native_window", False):
-            self._hide_browser_devtools()
-        else:
-            self._schedule_browser_inspector_embed(inspector)
-        self.log_browser_message("Opened developer tools (Web Inspector)")
-
-    def _close_browser_devtools(self):
-        inspector = getattr(self, "_devtools_inspector", None)
-        self._cancel_browser_inspector_embed()
-        self._devtools_open = False
-        self._sync_browser_devtools_button()
-        self._hide_browser_devtools()
-        if inspector is None:
-            return
-        try:
-            inspector.close()
-        except Exception as exc:
-            print(f"Error closing developer tools: {exc}")
-            return
-        self.log_browser_message("Closed developer tools (Web Inspector)")
-
-    def on_browser_devtools_clicked(self, button):
-        web_view = getattr(self, "web_view", None)
-        if web_view is None or not hasattr(web_view, "get_inspector"):
-            try:
-                button.set_active(False)
-            except Exception:
-                pass
-            toast = Adw.Toast.new(
-                "Developer Tools are only available in the embedded browser.")
-            self.toast_overlay.add_toast(toast)
-            return
-        try:
-            inspector = web_view.get_inspector()
-        except Exception as exc:
-            try:
-                button.set_active(False)
-            except Exception:
-                pass
-            print(f"Error opening developer tools: {exc}")
-            return
-        if inspector is None:
-            try:
-                button.set_active(False)
-            except Exception:
-                pass
-            return
-        opened = bool(getattr(self, "_devtools_open", False))
-        if opened and inspector is getattr(
-                self, "_devtools_inspector", None):
-            self._close_browser_devtools()
-            return
-        if opened:
-            self._close_browser_devtools()
-        self._open_browser_devtools(inspector)

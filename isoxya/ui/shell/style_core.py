@@ -90,6 +90,15 @@ WINDOW_CSS_CORE = """
                 background-color: alpha(currentColor, 0.14);
                 box-shadow: 0 1px 2px alpha(black, 0.10);
             }
+            .count-badge {
+                background-color: alpha(currentColor, 0.18);
+                border-radius: 999px;
+                min-width: 13px;
+                min-height: 13px;
+                padding: 0 3px;
+                font-size: 9px;
+                font-weight: 700;
+            }
 
             button.action-id {
                 font-family: monospace;
@@ -196,21 +205,32 @@ WINDOW_CSS_CORE = """
                 font-size: 12px;
                 opacity: 0.65;
             }
-            /* A tool call is its own kind of row: a terminal mark, a request,
-               an approval, and the result the project gave back. */
-            .ai-tool-card {
-                background-color: alpha(currentColor, 0.045);
-                border: 1px solid alpha(currentColor, 0.12);
-                border-radius: 10px;
-                padding: 9px 11px;
+            /* A tool call is a message bubble too: the avatar and name sit
+               outside, and the summary opens to the request and result. */
+            .ai-tool-bubble {
+                padding: 6px 10px;
             }
-            .ai-tool-icon {
-                opacity: 0.65;
+            .ai-tool-bubble > expander {
+                background-color: transparent;
+                padding: 0;
             }
-            .ai-tool-name {
-                font-size: 12px;
+            /* Several read-only calls from one model reply share a bubble. */
+            .ai-tool-batch-entries {
+                margin-top: 2px;
+            }
+            .ai-tool-batch-entry {
+                background-color: transparent;
+                padding: 0;
+            }
+            .ai-tool-section-title {
+                font-size: 11px;
                 font-weight: bold;
-                opacity: 0.8;
+                opacity: 0.6;
+            }
+            .ai-tool-thought-text {
+                font-weight: normal;
+                font-style: italic;
+                opacity: 0.9;
             }
             .ai-tool-status {
                 font-size: 11px;
@@ -276,10 +296,6 @@ WINDOW_CSS_CORE = """
             .ai-tool-result {
                 font-size: 12px;
                 opacity: 0.85;
-            }
-            .ai-tool-result-box {
-                font-size: 11px;
-                opacity: 0.75;
             }
             .ai-tool-actions {
                 margin-top: 2px;

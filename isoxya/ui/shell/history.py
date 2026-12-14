@@ -3,7 +3,7 @@
 
 import copy
 
-from gi.repository import Adw, Gdk, GLib, Gtk, Pango
+from gi.repository import Adw, Gdk, Gtk
 
 from isoxya.actions.runtime.execution.journal import discard_journal
 from isoxya.actions.tree import walk_actions
@@ -20,7 +20,12 @@ from isoxya.secrets import redact_text
 from isoxya.command_engine.language import (
     CommandError,
 )
+from isoxya.ui.shell.bottom_console import (
+    BottomConsoleRow, scroll_console_to_bottom,
+)
 from isoxya.ui.shell.errors import clear_status_error, show_error_toast
+
+CommandHistoryRow = BottomConsoleRow
 
 
 def _collapsed_by_id(actions):
@@ -50,49 +55,28 @@ def _restore_collapsed(actions, states):
         action["collapsed"] = bool(states.get(action_id, False))
 
 
-class CommandHistoryRow(Gtk.ListBoxRow):
-    """One compact row for a successful command."""
-
-    def __init__(self, entry):
-        super().__init__()
-        self.set_activatable(False)
-        self.set_selectable(False)
-        self.add_css_class("command-history-row")
-
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        box.add_css_class("command-history-content")
-
-        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        stamp = Gtk.Label(label=f"[{entry.get('time') or '--:--:--'}]")
-        stamp.set_valign(Gtk.Align.START)
-        stamp.add_css_class("command-history-time")
-        top.append(stamp)
-
-        text = str(entry.get("text") or "")
-        command = Gtk.Label(label=text)
-        command.set_xalign(0)
-        command.set_hexpand(True)
-        command.set_ellipsize(Pango.EllipsizeMode.END)
-        command.add_css_class("command-history-text")
-        command.set_tooltip_text(text)
-        top.append(command)
-        box.append(top)
-
-        message = str(entry.get("message") or "")
-        if message:
-            note = Gtk.Label(label=f"→ {message}")
-            note.set_xalign(0)
-            note.set_ellipsize(Pango.EllipsizeMode.END)
-            note.add_css_class("command-history-message")
-            note.set_tooltip_text(message)
-            box.append(note)
-
-        self.set_child(box)
-
-
 class WindowHistoryMixin:
     def run_edit_command(self, line, context=None):
         """Carry out an edit command and tell the user what happened."""
+        context = context or {}
+        if not context.get("project_resolution_confirmed"):
+            from isoxya.ui.shell.project_resolution_warning import (
+                command_project_resolution_change,
+                confirm_project_resolution_change,
+            )
+
+            change = command_project_resolution_change(self, line)
+            if change is not None:
+                old, new = change
+
+                def confirmed():
+                    self.run_edit_command(
+                        line, {**context,
+                               "project_resolution_confirmed": True})
+
+                if confirm_project_resolution_change(
+                        self, old, new, confirmed, parent=self):
+                    return True
         try:
             message = carry_out(command_target(self), line, context=context)
         except CommandError as exc:
@@ -202,7 +186,7 @@ class WindowHistoryMixin:
         if entry is None:
             label.set_text("No commands in session")
             label.set_tooltip_text(
-                "Commands run by you, the AI, or a dialog appear here.")
+                "Commands and browser activity appear here.")
             label.add_css_class("dim-label")
             return
         text = str(entry.get("text") or "")
@@ -251,19 +235,8 @@ class WindowHistoryMixin:
 
     def _scroll_command_history_to_bottom(self):
         """Keep the newest command in view after the list is laid out."""
-        scrolled = getattr(self, "command_history_scrolled", None)
-        if scrolled is None:
-            return
-
-        def scroll():
-            adjustment = scrolled.get_vadjustment()
-            if adjustment is not None:
-                adjustment.set_value(max(
-                    0.0,
-                    adjustment.get_upper() - adjustment.get_page_size()))
-            return False
-
-        GLib.idle_add(scroll)
+        scroll_console_to_bottom(
+            getattr(self, "command_history_scrolled", None))
 
     def on_command_history_clicked(self, button):
         """Show or hide the command history below either center view."""

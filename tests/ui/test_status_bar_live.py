@@ -36,6 +36,9 @@ class StatusBarCopyLiveTest(unittest.TestCase):
         def on_command_history_clicked(self, *_args):
             pass
 
+        def on_browser_log_clicked(self, *_args):
+            pass
+
         def _debug_button(self, *_args):
             from gi.repository import Gtk
             return Gtk.Button()
@@ -99,6 +102,20 @@ class StatusBarCopyLiveTest(unittest.TestCase):
         self.assertEqual(
             current_status_text(self.bar),
             "Command: select\\cssSelector\\button")
+
+    def test_browser_status_uses_the_command_status_area(self):
+        from isoxya.ui.browser.panel import BrowserPanelMixin
+        from isoxya.ui.shell.status_bar import current_status_text
+
+        self.host.status_label.set_visible(False)
+        self.host.command_status_label.set_visible(True)
+        BrowserPanelMixin._set_browser_status_text(
+            self.host, "Page load complete")
+
+        self.assertEqual(
+            current_status_text(self.bar), "Page load complete")
+        self.assertFalse(hasattr(self.host, "browser_status_lbl"))
+        self.assertFalse(hasattr(self.host, "browser_status_marquee"))
 
     def test_the_status_text_and_its_free_space_are_clickable(self):
         from gi.repository import Gtk

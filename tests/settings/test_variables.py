@@ -45,6 +45,20 @@ class VariableTypeLabelTest(unittest.TestCase):
         self.assertEqual(v.type_from_menu(v.menu_index_for_value(True)),
                          "boolean")
 
+    def test_menu_positions_follow_accepted_value_classes(self):
+        self.assertEqual(
+            v.type_from_menu(v.menu_index_for_types((list,))), "list")
+        self.assertEqual(
+            v.type_from_menu(v.menu_index_for_types((dict,))), "dictionary")
+        self.assertEqual(
+            v.type_from_menu(v.menu_index_for_types((int, float))), "integer")
+        self.assertEqual(
+            v.type_from_menu(v.menu_index_for_types((bool,))), "boolean")
+        self.assertEqual(
+            v.type_from_menu(v.menu_index_for_types((v.FileValue,))), "file")
+        self.assertEqual(
+            v.type_from_menu(v.menu_index_for_types(None)), "string")
+
     def test_type_labels_read_from_values_and_classes(self):
         self.assertEqual(v.type_label(1), "Whole number")
         self.assertEqual(v.type_label(1.5), "Decimal number")

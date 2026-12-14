@@ -10,6 +10,7 @@ from gi.repository import Gtk, Adw, GLib
 from isoxya.app.clone import clone_data
 from isoxya.app.shortcut_registry import primary_label
 from isoxya.app.document_sessions import switch_plan
+from isoxya.browser.session_state import normalize_browser_session
 from isoxya.projects.core import (
     StateLoadError,
     backup_state_file,
@@ -148,6 +149,15 @@ class WindowSessionMixin:
 
     def _project_save_snapshot(self):
         """Copy the project state so a worker can write it without races."""
+        # The open tabs are workspace state.  Capture them here on the UI
+        # thread while the tab view is safe to inspect; a run keeps the last
+        # user page instead of saving the automation's transient pages.
+        sync_browser = getattr(self, "sync_browser_session_state", None)
+        if callable(sync_browser):
+            try:
+                sync_browser()
+            except Exception as exc:
+                print(f"Could not capture the browser tabs: {exc}")
         # While a local subflow is open, the project's own workflow waits in
         # a stash and is what gets written beside the subflows.
         main = self.main_document()
@@ -165,8 +175,6 @@ class WindowSessionMixin:
             "project_outputs": copy.deepcopy(
                 getattr(self, "project_outputs", [])),
             "subflow_inputs": copy.deepcopy(main["subflow_inputs"]),
-            "subflow_protected": copy.deepcopy(
-                getattr(self, "subflow_protected", None)),
             "subflow_description": (main["subflow_description"] or None),
             "subflow_input_descriptions": copy.deepcopy(
                 main["subflow_input_descriptions"] or None),
@@ -174,10 +182,14 @@ class WindowSessionMixin:
                 getattr(self, "subflow_tab_mode", None)),
             "subflow_tab_profile": copy.deepcopy(
                 getattr(self, "subflow_tab_profile", None)),
+            "subflow_resolution": copy.deepcopy(
+                getattr(self, "subflow_resolution", None)),
             "local_subflows": self.local_subflow_snapshot(),
             "extension": copy.deepcopy(
                 getattr(self, "extension_section", None)),
             "view_state": copy.deepcopy(getattr(self, "view_state", None)),
+            "browser_session": copy.deepcopy(
+                getattr(self, "browser_session", None)),
             "variable_meta": [
                 item.to_storage() if hasattr(item, "to_storage") else copy.deepcopy(item)
                 for item in (getattr(self, "variable_meta", []) or [])
@@ -314,6 +326,7 @@ class WindowSessionMixin:
         action is aborted rather than discarded.
         """
         if not self.has_unsaved_changes:
+            self._flush_pending_configure_edits()
             on_proceed()
             return
 
@@ -333,9 +346,11 @@ class WindowSessionMixin:
 
         def on_response(dlg, response_id):
             if response_id == "save":
+                self._flush_pending_configure_edits()
                 if self.save_app_state():
                     on_proceed()
             elif response_id == "discard":
+                self._discard_pending_configure_edits()
                 on_proceed()
 
         dialog.connect("response", on_response)
@@ -364,12 +379,14 @@ class WindowSessionMixin:
         def on_response(dlg, response_id):
             self._close_dialog_open = False
             if response_id == "save":
+                self._flush_pending_configure_edits()
                 if self.save_app_state():
                     self._return_to_project_manager()
                 else:
                     self._shutting_down = False
                     self._cancel_quit()
             elif response_id == "discard":
+                self._discard_pending_configure_edits()
                 self.has_unsaved_changes = False
                 self._return_to_project_manager()
             else:
@@ -414,14 +431,21 @@ class WindowSessionMixin:
 
     def on_ui_preferences_saved(self, new_config, _new_name=None):
         """Apply interface preferences and coalesce their file write."""
+        previous = getattr(self.application_state, "ui_preferences", {}) or {}
+        previous_port = previous.get("webhook_port")
         self.application_state.set_ui_preferences(new_config)
         self._schedule_ui_preferences_save()
+        get_application = getattr(self, "get_application", None)
+        application = get_application() if callable(get_application) else None
         background = bool((new_config or {}).get("run_in_background"))
         if background != getattr(self, "_background_pref", background):
-            hook = getattr(self.get_application(),
-                           "background_mode_changed", None)
+            hook = getattr(application, "background_mode_changed", None)
             if callable(hook):
                 hook(background)
+        elif (new_config or {}).get("webhook_port") != previous_port:
+            refresh = getattr(application, "refresh_project_triggers", None)
+            if callable(refresh):
+                refresh()
         self._background_pref = background
         if hasattr(self, "var_list_box"):
             self.rebuild_var_list()
@@ -479,12 +503,24 @@ class WindowSessionMixin:
             self.webdriver_config.update(copy.deepcopy(new_config))
         else:
             self.webdriver_config = copy.deepcopy(new_config)
+        apply_viewport_resolution = getattr(
+            self, "_apply_browser_viewport_resolution", None)
+        if callable(apply_viewport_resolution):
+            apply_viewport_resolution()
         self._sync_applied_builtin_profile()
         refresh_eyedropper = getattr(
             self, "_refresh_eyedropper_selector_button", None)
         if callable(refresh_eyedropper):
             refresh_eyedropper()
-        return self.save_app_state()
+        saved = self.save_app_state()
+        if saved is not False:
+            get_application = getattr(self, "get_application", None)
+            application = get_application() if callable(get_application) else None
+            refresh_triggers = getattr(
+                application, "refresh_project_triggers", None)
+            if callable(refresh_triggers):
+                refresh_triggers()
+        return saved
 
     def switch_to_subflow(self, reference):
         """Open one of the project's subflows in the editor."""
@@ -512,6 +548,10 @@ class WindowSessionMixin:
         banner = getattr(self, "refresh_subflow_banner", None)
         if callable(banner):
             banner()
+        apply_viewport_resolution = getattr(
+            self, "_apply_browser_viewport_resolution", None)
+        if callable(apply_viewport_resolution):
+            apply_viewport_resolution()
 
     def rename_current_project(self, new_name):
         """Rename the open project's file, keeping the backup and open path in sync.
@@ -564,8 +604,8 @@ class WindowSessionMixin:
         remember_project(new_path)
         return True
 
-    def open_settings_window(self, initial="preferences", *, transient_for=None):
-        """Open (or raise) the Settings window with its sidebar of pages."""
+    def open_settings_window(self, initial="preferences"):
+        """Open (or raise) the independent Settings window."""
         existing = getattr(self, "_settings_window", None)
         if existing is not None:
             try:
@@ -576,8 +616,7 @@ class WindowSessionMixin:
             except Exception:
                 # The window was closed/destroyed; fall through and rebuild.
                 self._settings_window = None
-        window = SettingsWindow(
-            self, initial=initial, transient_for=transient_for)
+        window = SettingsWindow(self, initial=initial)
         self._settings_window = window
         window.connect("close-request",
                        lambda _w: (setattr(self, "_settings_window", None), False)[1])
@@ -606,13 +645,22 @@ class WindowSessionMixin:
     def _adopt_project(self, filepath, actions, variables, webdriver_config, locked=False,
                        chat=None, ai_run=None, ai_mode="build",
                        project_inputs=None, project_outputs=None,
-                       subflow_inputs=None, subflow_protected=None,
-                       subflow_description=None,
+                       subflow_inputs=None, subflow_description=None,
                        subflow_input_descriptions=None,
                        subflow_tab_mode=None, subflow_tab_profile=None,
+                       subflow_resolution=None,
                        local_subflows=None, extension=None,
-                       view_state=None, variable_meta=None):
+                       view_state=None, variable_meta=None,
+                       browser_session=None):
         """Switch the whole editor over to a project that has already loaded."""
+        # The project being left must keep its tabs even when the switch comes
+        # before the debounced browser save had a chance to run.
+        flush_browser = getattr(self, "_flush_browser_session_save", None)
+        if callable(flush_browser):
+            try:
+                flush_browser()
+            except Exception as exc:
+                print(f"Could not save the outgoing browser tabs: {exc}")
         # A pending debounced save belongs to the project being left.
         self._cancel_pending_save()
         # Invalidate any in-flight save result from the old project.
@@ -646,6 +694,9 @@ class WindowSessionMixin:
         self.view_state = view_state_module.clean_document(view_state,
             variable_registry.all_names(variable_meta or [])) \
             if view_state is not None else view_state_module.empty_document()
+        self.browser_session = normalize_browser_session(browser_session)
+        self._browser_session_save_dirty = False
+        self._pending_browser_session = self.browser_session
         self.variable_meta = list(variable_meta or [])
         refresh = getattr(self, "refresh_detached_actions", None)
         if callable(refresh):
@@ -664,15 +715,18 @@ class WindowSessionMixin:
         self.project_outputs = list(project_outputs or [])
         self.subflow_inputs = (list(subflow_inputs)
                                if subflow_inputs is not None else None)
-        self.subflow_protected = (bool(subflow_protected)
-                                  if subflow_protected is not None else None)
         self.subflow_description = str(subflow_description or "")
         self.subflow_input_descriptions = dict(
             subflow_input_descriptions or {})
         self.subflow_tab_mode = subflow_tab_mode
         self.subflow_tab_profile = subflow_tab_profile
+        self.subflow_resolution = subflow_resolution
         self.webdriver_config = webdriver_config
         self.project_locked = bool(locked)
+        apply_viewport_resolution = getattr(
+            self, "_apply_browser_viewport_resolution", None)
+        if callable(apply_viewport_resolution):
+            apply_viewport_resolution()
         # The AI conversation belongs to the project, so it is replaced with
         # the one that came with it.  An unfinished run resumes when the chat
         # is opened.  The AI mode is part of the project too.
@@ -734,7 +788,16 @@ class WindowSessionMixin:
         self.apply_project_lock()
         # The project's own built-in profile must drive the browser panel and
         # the header avatar, exactly as it does on a cold start.
-        self._sync_applied_builtin_profile()
+        try:
+            self._sync_applied_builtin_profile()
+            restore_browser = getattr(self, "_restore_browser_session", None)
+            if callable(restore_browser):
+                try:
+                    restore_browser(self.browser_session)
+                except Exception as exc:
+                    print(f"Could not restore the project's browser tabs: {exc}")
+        finally:
+            self._pending_browser_session = None
         if self.actions:
             self.main_stack.set_visible_child_name("list")
         else:
@@ -789,13 +852,14 @@ class WindowSessionMixin:
                 include_mode=True,
                 include_project=True,
                 include_subflow_inputs=True,
-                include_subflow_protected=True,
                 include_subflow_description=True,
                 include_subflow_input_descriptions=True,
                 include_subflow_tab=True,
+                include_subflow_resolution=True,
                 include_local_subflows=True,
                 include_extension=True,
                 include_view_state=True,
+                include_browser_session=True,
             )
 
         def done(value):
@@ -853,11 +917,10 @@ class WindowSessionMixin:
         try:
             (actions, variables, webdriver_config, locked, chat,
              ai_run, ai_mode, project_inputs,
-             project_outputs, subflow_inputs,
-             subflow_protected, subflow_description,
+             project_outputs, subflow_inputs, subflow_description,
              subflow_input_descriptions, subflow_tab_mode,
-             subflow_tab_profile, local_subflows, extension,
-             view_state, variable_meta) = loaded
+             subflow_tab_profile, subflow_resolution, local_subflows,
+             extension, view_state, variable_meta, browser_session) = loaded
 
             if profile_name:
                 self._apply_profile_choice(
@@ -869,15 +932,16 @@ class WindowSessionMixin:
                                 project_inputs=project_inputs,
                                 project_outputs=project_outputs,
                                 subflow_inputs=subflow_inputs,
-                                subflow_protected=subflow_protected,
                                 subflow_description=subflow_description,
                                 subflow_input_descriptions=subflow_input_descriptions,
                                 subflow_tab_mode=subflow_tab_mode,
                                 subflow_tab_profile=subflow_tab_profile,
+                                subflow_resolution=subflow_resolution,
                                 local_subflows=local_subflows,
                                 extension=extension,
                                 view_state=view_state,
-                                variable_meta=variable_meta)
+                                variable_meta=variable_meta,
+                                browser_session=browser_session)
         finally:
             self.hide_loading()
         return True

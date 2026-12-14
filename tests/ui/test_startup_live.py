@@ -109,7 +109,8 @@ class StartupLiveTest(unittest.TestCase):
             is not None))
         settings = app._main_window._settings_window
         self.assertTrue(settings.get_visible())
-        self.assertIs(settings.get_transient_for(), manager)
+        self.assertIsNone(settings.get_transient_for())
+        self.assertFalse(settings.get_modal())
         settings.destroy()
 
         for window in (app._main_window, manager, editor):

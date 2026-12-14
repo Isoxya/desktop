@@ -85,6 +85,12 @@ class VariableAddUiSourceTest(unittest.TestCase):
         self.assertIn("allow_type_change=True", self.selector_source)
         self.assertIn("on_saved_type=on_saved", self.selector_source)
 
+    def test_picker_preselects_the_fields_accepted_variable_type(self):
+        self.assertIn(
+            "var_type_idx=variable_module.menu_index_for_types(",
+            self.selector_source)
+        self.assertIn("self.allowed_types", self.selector_source)
+
     def test_promote_opens_the_variable_dialog(self):
         graph_source = (
             PACKAGE_ROOT / "ui" / "graph" / "interaction.py"

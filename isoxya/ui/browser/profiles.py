@@ -39,14 +39,11 @@ class BrowserProfilesMixin:
 
     def _set_profile_saving_status(self, saving):
         """Say why the window is still open while a snapshot finishes."""
-        label = getattr(self, "browser_status_lbl", None)
-        if label is None:
-            return
-        try:
-            label.set_text("Saving browser profile…" if saving
-                           else "Page load complete")
-        except Exception:
-            pass
+        text = ("Saving browser profile…" if saving
+                else "Page load complete")
+        set_status = getattr(self, "_set_browser_status_text", None)
+        if callable(set_status):
+            set_status(text)
 
     def _sync_profiles(self):
         """Write mutated browser profiles on a worker thread.
@@ -214,6 +211,14 @@ class BrowserProfilesMixin:
         old_pages = []
         urls = []
         selected = None
+        # During a project switch the tab strip still shows the outgoing
+        # project.  Build the incoming project's tabs instead of carrying the
+        # old URLs into a different profile, where they could be recorded in
+        # the wrong session's history.
+        pending = getattr(self, "_pending_browser_session", None)
+        if pending is not None:
+            from isoxya.browser.session_state import restore_browser_session
+            pending = restore_browser_session(pending)
         current = tab_view.get_selected_page()
         for i in range(tab_view.get_n_pages()):
             page = tab_view.get_nth_page(i)
@@ -224,7 +229,11 @@ class BrowserProfilesMixin:
             uri = view.get_uri() if view is not None and hasattr(view, "get_uri") else None
             urls.append(uri or "https://duckduckgo.com")
 
-        if not old_pages:
+        if pending is not None:
+            urls = list(pending["tabs"])
+            selected = pending["selected"]
+
+        if not old_pages and pending is None:
             page = self.create_browser_tab(
                 "https://duckduckgo.com", select=True, profile_name=target)
             if page is None:
@@ -243,6 +252,10 @@ class BrowserProfilesMixin:
                     url, select=False, profile_name=target)
                 if page is None:
                     raise RuntimeError("the new tab could not be created")
+                if pending is not None:
+                    view = page.get_child()
+                    if view is not None:
+                        view._ws_restored_url = url
                 new_pages.append(page)
             for page in new_pages:
                 view = page.get_child()
