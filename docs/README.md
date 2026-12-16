@@ -9,6 +9,9 @@ decisions are recorded in [`adr.md`](adr.md).
 - [Windows support](#windows-support)
 - [Linux support](#linux-support)
 - [AI providers](#ai-providers)
+- [AI conversation context](#ai-conversation-context)
+- [AI harness investigation](ai-harness.md)
+- [Commands for the AI](commands-for-the-ai.md)
 - [Architecture decisions](adr.md)
 - [Building from source](../BUILD.md)
 
@@ -223,3 +226,20 @@ or a plain list).
 Each provider's API key is stored in the desktop keyring under its own
 provider id. Switching providers loads only that provider's key; the key is
 never written to the application settings file.
+
+## AI conversation context
+
+The ring around the AI send button shows how much of the selected model's
+context window the next request will use. Older messages compact automatically
+when the next request would use more than 80% of a known window.
+
+To compact sooner, right-click the send button and choose **Compact conversation
+now**. A normal left-click still sends, queues, or stops exactly as before.
+Compaction runs in the background, and the send button and status line show
+when a summary is in progress. If there is no conversation or a summary is
+already running, the menu item is unavailable. If the conversation is already
+compact enough, Isoxya reports that instead of dropping messages.
+
+The build agent keeps a structured plan, repeated-failure guard, selector
+help, and compact action probes. The measurements and replay fixtures are in
+[`ai-harness.md`](ai-harness.md).

@@ -72,14 +72,23 @@ libadwaita, CEF).
   dictionaries, files, secrets), expressions, JSON, CSV, regex, dates, SQLite,
   and about 95 built-in actions in 13 groups.
 - **Control the flow.** If/else, loops, try/catch/finally, retries, break,
-  continue, and subflows. Reusable subflows can be published as extensions.
+  continue, and subflows. Reusable subflows can be published as extensions, and
+  the Extensions page can browse the official store. Each installed extension
+  has an on/off switch.
 - **Run several projects.** The project manager runs projects at the same time,
   with pause, stop, retry, and skip. Runs can continue in the background, and
   they notify you when they need attention.
+- **Run on a schedule.** Start saved projects on an interval, at a daily time,
+  when a file changes, when Isoxya starts, or from a local webhook. Automatic
+  runs use the saved project file and need Keep Running in the Background.
+  A switch on each project card can pause automatic runs without blocking
+  manual runs.
 - **Use AI where it helps.** Prompt a model or extract fields with AI as
-  ordinary actions. Local Ollama and LM Studio work out of the box, along with
-  OpenAI, Anthropic, Gemini, Mistral, and other hosted services. You can add
-  any OpenAI- or Anthropic-compatible service with a JSON file.
+  ordinary actions. The context ring shows how full the next request is, and
+  right-clicking the send button compacts a long conversation early. Local
+  Ollama and LM Studio work out of the box, along with OpenAI, Anthropic,
+  Gemini, Mistral, and other hosted services. You can add any OpenAI- or
+  Anthropic-compatible service with a JSON file.
 
 Secret values are stored in your desktop keyring, not in project files, and
 API keys are kept out of the settings file.

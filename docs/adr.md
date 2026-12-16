@@ -760,3 +760,131 @@ attract attention at the end, without changing the default notice rules.
   must be safe to run more than once.
 - Alerts are explicit per project, so an unrelated project cannot start making
   noise.
+
+---
+
+## ADR 0020: Automatic runs belong to the application
+
+- Date: 2026-12-11
+- Status: implemented
+
+### Context
+
+Projects need to start without the editor being open: on a schedule, after a
+file changes, when Isoxya starts, or when another local program calls a
+webhook.  Putting those timers in the project manager would stop them as soon
+as its window closed, and putting last-fire state in the project file would
+make runtime state travel with an exported project.  Trigger definitions still
+need to travel with the project, because they describe how the project is
+meant to run.
+
+### Decision
+
+- Trigger definitions live in the project's `webdriver_config["triggers"]`.
+  They are normalized by `isoxya/settings/triggers.py` and changed through
+  `settings\set\triggers=<json>`, so the Configure editor and the command
+  engine share one write path.
+- The application owns one `TriggerService`, started from `main.py`, not from
+  the manager window.  It uses the application's `RunRegistry`, a GLib
+  scheduler, Gio file monitors, and the same project-library directory watcher
+  used elsewhere.
+- Automatic runs are gated by `run_in_background`.  Turning the preference off
+  cancels timers, file monitors, and the webhook listener immediately; the
+  Configure page explains that triggers will not fire after Isoxya is closed.
+- Per-project enablement is a per-machine setting in `app_settings.json` under
+  `project_automation.disabled_projects`, not a project setting.  A project
+  with no entry is enabled.  The project manager's switch writes the setting
+  and asks the trigger service to refresh; manual runs ignore it.  Renaming a
+  project migrates its entry, and deleting or removing it forgets the entry.
+- `interval` and `daily` use the saved last-fire time in the application state
+  file `triggers.json`, not the project.  `app_start` fires once per
+  application session.  `file_change` treats a missing path as inactive and
+  reports it once.  Starting a project that is already running is ignored
+  because the registry already guarantees one run per project.
+- Webhooks are inbound `POST /hooks/<secret>` requests handled by a small
+  loopback HTTP listener.  The listener binds to `127.0.0.1`, uses an
+  application-wide port preference, returns `202 Accepted` before the run is
+  dispatched, and exposes the request as `webhook_body`, `webhook_json`,
+  `webhook_headers`, and `webhook_received_at` run variables.  Remote callers
+  must use a tunnel or reverse proxy; Isoxya does not expose the listener on a
+  network interface.
+- Automatic runs read the saved project file.  Unsaved editor changes are not
+  part of a trigger run, and the Configure editor says so.
+
+### Consequences
+
+- Closing the last window only keeps triggers alive when background mode is
+  on.  With background mode off, closing Isoxya stops automatic runs.
+- A project's last-fire time is per installation, so copying or importing a
+  project does not copy its schedule history or its automatic-run switch.
+- A busy or unavailable webhook port is reported without preventing other
+  triggers from arming.
+- The listener has no remote authentication layer beyond the per-trigger
+  secret; putting it on a network requires a reverse proxy that adds one.
+
+### Implementation status
+
+- `isoxya/runs/triggers.py` contains the headless service.
+- `isoxya/settings/project_automation.py` stores per-machine enablement.
+- `isoxya/runs/trigger_state.py` persists last-fire times in `triggers.json`.
+- `isoxya/runs/webhooks.py` contains the loopback listener.
+- `isoxya/ui/run/trigger_watchers.py` adapts Gio file monitors.
+- `isoxya/ui/settings/forms/browser_profile/triggers.py` is the trigger
+  editor; Configure embeds it in its Automatic Runs group.
+- `isoxya/main.py` starts, refreshes, and stops the service with the
+  application.
+
+---
+
+## ADR 0021: The extension store is the official repository
+
+- Date: 2026-12-11
+- Status: implemented
+
+### Context
+
+Extensions add actions that run inside projects.  A store that allowed an
+arbitrary catalog URL would let a setting point the application at another
+catalog, while a catalog that supplied arbitrary download URLs would let that
+catalog choose the host of every file.  Both make the trust boundary harder to
+explain, and the project already publishes a community extension repository.
+
+### Decision
+
+- The app reads the catalog from the fixed official location
+  `https://raw.githubusercontent.com/Isoxya/extensions/main/index.json`.  There
+  is no catalog URL preference.
+- The catalog uses schema 1 and names files relative to the official repository,
+  such as `extensions/<id>/<id>-<version>.isy`.  The client derives the raw
+  download URL itself and rejects paths outside `extensions/`.
+- Every catalog entry must provide a SHA-256 digest and a positive size.  A
+  download must match both before the existing `parse_extension()` gate sees it.
+- Catalog and extension URLs must use HTTPS.  Local `file://` catalogs and
+  loopback HTTP test servers are the only exceptions, which keeps tests
+  offline and deterministic.
+- The last validated catalog is cached in the application cache directory and
+  is shown as an offline fallback after a network failure.  A malformed or
+  oversized fresh catalog is an error, not a reason to use stale data.
+- The store is a Browse view inside the existing Extensions destination.  The
+  Installed view keeps the local “Add Extension…” action and the per-extension
+  on/off switch.
+
+### Consequences
+
+- Isoxya cannot be pointed at a third-party store through settings.
+- If the official repository moves, the application must be updated rather than
+  reconfigured by the user.
+- Installing from the store uses the same validated installer and rollback path
+  as a local `.isy` file; the store adds transport and catalog checks, not a
+  second installation mechanism.
+- Catalog metadata cannot mark an extension as dangerous because the official
+  schema has no such flag.  The client inspects the parsed extension after
+  download and asks for confirmation when one of its actions runs code.
+
+### Implementation status
+
+- `isoxya/extensions/catalog.py` parses, caches, checks, and downloads entries.
+- `isoxya/ui/settings/pages/extension_store.py` is the Browse view.
+- `isoxya/ui/settings/pages/extensions.py` contains the Installed/Browse
+  switcher and keeps the local install controls.
+- `isoxya/ui/settings/window.py` shows the switcher in the Settings header bar.

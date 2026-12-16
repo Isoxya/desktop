@@ -23,6 +23,10 @@ finish-args:
   - --device=dri
   - --socket=fallback-x11
   - --socket=session-bus
+  # WebKitGTK plays page media through GStreamer's PulseAudio sink.  PipeWire
+  # exposes its PulseAudio server through this socket too; without it the
+  # sandbox has no audio server at all.
+  - --socket=pulseaudio
   - --own-name=io.github.isoxya.Isoxya
   - --talk-name=org.a11y.Bus
   - --talk-name=org.freedesktop.portal.*
